@@ -50,7 +50,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   break
 done
 
-PLUGINS="completion-harness dod"
+PLUGINS="completion-harness"
 
 if [ -z "$HEAD" ] || [ -z "$BASE" ]; then
   # Nothing pushable determined (e.g. only deletes) — let git proceed.

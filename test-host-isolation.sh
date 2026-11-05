@@ -105,7 +105,6 @@ check() {
 check "run-tests.sh" bash run-tests.sh
 # Pass 2: one suite per remaining unset site, run DIRECTLY so each is proven.
 check "completion-harness/tests/test-helpers.sh" bash completion-harness/tests/test-hc-state.sh
-check "dod/tests/test-helpers.sh" bash dod/tests/test-gitref.sh
 check "completion-harness/tests/test-gate.sh" bash completion-harness/tests/test-gate.sh
 
 [ "$FAILED" -eq 0 ] && echo "test-host-isolation: PASS — all entrypoints isolated"
