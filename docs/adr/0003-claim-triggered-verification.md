@@ -1,11 +1,11 @@
 ---
 status: superseded
-superseded-by: docs/design-v2.md
+superseded-by: claude-plugins/plugins/dod/docs/design-v2.md
 ---
 
 > **Superseded.** The mechanism described here (`dod-complete-task.sh`,
 > `dod-gate.sh`, `dod-user-turn.sh`, `task-dod/`) was replaced end-to-end by
-> the `dod/` plugin — see [`design-v2.md`](../design-v2.md) §5.1/§6.2 for the
+> the dod plugin — see `design-v2.md` (claude-plugins repo, `claude-plugins/plugins/dod/docs/design-v2.md`) §5.1/§6.2 for the
 > current gate, and §6.5/D8 for the current claim-latch design (the
 > `state.edits` abandonment guard this ADR's "Update" sections were reasoning
 > toward). The asymmetry rule and the `UserPromptSubmit`-is-not-a-user-signal

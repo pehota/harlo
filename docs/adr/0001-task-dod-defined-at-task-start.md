@@ -1,11 +1,11 @@
 ---
 status: superseded
-superseded-by: docs/design-v2.md
+superseded-by: claude-plugins/plugins/dod/docs/design-v2.md
 ---
 
 > **Superseded.** The mechanism described here (`.claude/.harness/task-dod/`,
 > `dod-collect`, `done-state`) was replaced by the `dod/` plugin's
-> `contract.json`/`result.json` pair — see [`design-v2.md`](../design-v2.md).
+> `contract.json`/`result.json` pair — see `design-v2.md` (claude-plugins repo, `claude-plugins/plugins/dod/docs/design-v2.md`).
 > Kept as historical record of the reasoning that motivated a first-class,
 > append-only DoD artifact; do not use it as a description of current
 > behaviour.

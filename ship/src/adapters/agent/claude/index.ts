@@ -69,7 +69,7 @@ import { type ClaudeReply, parseAgentArgv, runClaude } from "../../cli/claude/ru
 type Ctx = { agentBin: string; agentArgs: string[]; requirements: RequirementsMode; usage?: Usage };
 
 /** harlo-61: the requirements shape Define emits. `plain` is `{criteria, runbook}`; `dod` is the contract
- *  dod/lib/contract.sh enforces (`{works_when, requirements: [...]}`). Only Define reads it. */
+ *  claude-plugins/plugins/dod/lib/contract.sh enforces (`{works_when, requirements: [...]}`). Only Define reads it. */
 const REQUIREMENTS_MODES = ["plain", "dod"] as const;
 type RequirementsMode = (typeof REQUIREMENTS_MODES)[number];
 
@@ -302,7 +302,7 @@ const defineSchema = {
 } as const;
 
 // ── define, `--requirements dod` (harlo-61) ──
-// The shape dod/lib/contract.sh enforces on write, mirrored here so a dod-mode Define never emits a contract that
+// The shape claude-plugins/plugins/dod/lib/contract.sh enforces on write, mirrored here so a dod-mode Define never emits a contract that
 // dod itself would reject. Flat at the root (no top-level oneOf, see checkSchema below); the runtime check in
 // dodContractErrors, not this schema, is what actually enforces the rules.
 const DOD_PROTOCOL_IDS = ["tests", "e2e", "scenario", "docs", "review"] as const;
@@ -363,7 +363,7 @@ const docPathProblem = (path: string): string | undefined => {
   return undefined;
 };
 
-/** Every way `out` breaks dod/lib/contract.sh's write-time rules (works_when, the protocol ids, proves, reason on
+/** Every way `out` breaks claude-plugins/plugins/dod/lib/contract.sh's write-time rules (works_when, the protocol ids, proves, reason on
  *  applicable:false, cmd/expect_exit on an applicable check, an explicit applicable on e2e/scenario/docs, doc_paths
  *  on an applicable docs); empty when it is a valid contract. An absent `applicable` elsewhere means applicable. */
 const dodContractErrors = (out: { works_when?: unknown; requirements?: unknown }): string[] => {

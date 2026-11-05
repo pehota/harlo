@@ -122,7 +122,7 @@ agent/claude/index.ts [--agent-bin=<path>] [--requirements=plain|dod] [--agent-a
 
 - **`plain`** (the default, also what you get with no flag):
   `{requirements: {criteria: string[], runbook: string[]}}`.
-- **`dod`**: `{requirements: <contract>}`, the shape `dod/lib/contract.sh` enforces:
+- **`dod`**: `{requirements: <contract>}`, the shape `claude-plugins/plugins/dod/lib/contract.sh` enforces:
 
   ```ts
   {
@@ -219,7 +219,7 @@ Why not `--safe-mode` (used until harlo-64): dogfooding harlo-62 (2026-10-08)
 found it disables every plugin skill and agent, `--plugin-dir` ones included, so a
 Delivery could never use the project's own skills. `--bare` loads them but cannot
 authenticate with OAuth/keychain. Probed with claude 2.1.295: the default set plus
-`--plugin-dir <harlo>/dod` loads dod's skills and agents, no user-installed
+`--plugin-dir <claude-plugins>/plugins/dod` loads dod's skills and agents, no user-installed
 plugin, no hook, and the repo's CLAUDE.md; auth works. Always loaded, whatever the
 flags: the four built-in `cc-plugin-*` plugins, the user's global CLAUDE.md header
 (not its `@` imports), and plugins the repo enables in its own `.claude/settings.json`.
@@ -254,9 +254,9 @@ adapter): give Define and Check the dod plugin, and Check one MCP server:
 
 ```json
 "define": ["bun", "<ship>/src/adapters/agent/claude/index.ts", "--requirements=dod",
-  "--agent-arg=--plugin-dir=<harlo>/dod"],
+  "--agent-arg=--plugin-dir=<claude-plugins>/plugins/dod"],
 "check": ["bun", "<ship>/src/adapters/agent/claude/index.ts",
-  "--agent-arg=--plugin-dir=<harlo>/dod",
+  "--agent-arg=--plugin-dir=<claude-plugins>/plugins/dod",
   "--agent-arg=--mcp-config={\"mcpServers\":{\"docs\":{\"command\":\"npx\",\"args\":[\"some-mcp\"]}}}"]
 ```
 
