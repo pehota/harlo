@@ -299,6 +299,32 @@ Need him
 
 What qualifies as "need you" is PARKED. Only this format is defined.
 
+### Team and meetings
+
+**Team boundary.** The lead's team is the roles in `~/Work/mine/harlo/agents` (today lead,
+researcher, refuter). It picks roles by their frontmatter `description`, which states each role's
+expertise and limits in 1-2 lines. It uses another installed agent type only when no team role
+fits, and logs which and why under "Decisions I made". Reason: the team roles carry the sourcing
+and independence rules; a generic agent does not.
+
+**Meetings.** The lead convenes one when a conclusion needs combined expertise no single role has,
+or when two roles' outputs conflict (a role flagging "conflicts with X" or "needs Y's input"
+counts). It logs "Meeting convened: <question>, why" under "Decisions I made".
+
+| Step | Rule |
+|---|---|
+| File | `~/.harlo/delegations/<id>/meeting.md`, next to task.md. Header (lead writes it): question, decision needed, participants, round cap 3 |
+| Chair | The lead. Calls turns, does not argue a position |
+| Turn | Each participant (a subagent given the file path and its role) reads the thread so far and returns its position plus ONE new argument, or "agree" / "nothing new". Participants cannot write files (Edit, Write withheld), so the lead appends each turn verbatim, attributed. The lead resumes the researcher that did the research (SendMessage) so its evidence is in context; if that is not possible, it passes the researcher its own claims ([cN] range) with the meeting file path |
+| Sources | A source first cited in a meeting turn is copied into Findings as a new [cN] before the report uses it: the report uses findings only and every claim needs its [cN] |
+| Stop | First of: consensus; a full round with no new argument (stalemate); round cap |
+| Decide | Consensus: record it. Stalemate or cap: the lead decides against his goal and the done means. Reversible and within the goal: decide, log under "Decisions I made" with the dissent (who, why). Irreversible, outside the goal, or his call (push, scope, product): need-you ping with both positions and the lead's rec |
+| Judges | The refuter never attends; it checks the outcome afterwards |
+
+Why the lead decides: it holds the goal and the done means and argues no position, and he wants
+autonomy on reversible choices with the dissent kept visible so he can overturn it. Why judges
+stay out: a judge who debates starts agreeing, and its later verdict is no longer independent.
+
 ## 7. Steering vs fencing
 
 | Steered (instructions only) | Stays fenced (exists today, unchanged) |
@@ -441,6 +467,10 @@ Decisions:
   the shell. Same argv as the §4 line.
 - `hc run` passes `--agent` after `claude` through to the program (checked with
   `hc run --name argcheck echo --agent lead x`, output `--agent lead x`); polish #7 needs no `--`.
+
+- Meetings and team boundary (§6 "Team and meetings"): lead convenes, chairs and decides;
+  researchers take part, the refuter never attends; meeting.md sits next to task.md. Verified by a
+  smoke run on the consensus path; the stalemate/cap and need-you branches are not yet exercised.
 
 - Refuter now gets the task file path (reads only Goal and Done means) and labels a finding blocking only when it names what breaks (goal, done-means items about report.md, claim truth; process items like verdict, Status line and ping are ignored); lead Done block updated to match.
 

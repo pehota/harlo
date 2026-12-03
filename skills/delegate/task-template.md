@@ -15,6 +15,7 @@ report ready (nothing published; send only the pings to me)
 ## Plan
 
 ## Decisions I made
+(if a meeting was held, meeting.md next to this file records the positions; the decision is here)
 
 ## Findings
 
