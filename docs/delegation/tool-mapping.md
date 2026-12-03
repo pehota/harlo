@@ -144,8 +144,8 @@ PASS, checked by refuter (round 1 of 2): N/N claims sourced, M marked partial.
 ## Open questions (need you)
 - none blocking. Q1 (non-blocking): run a trial on one package? rec: yes, as a build task.
 
-## Polish (fix/skip rec)
-- Add a cost table: skip (not asked).
+## Polish skipped (why)
+- Add a cost table: skipped (not asked). Applied polish is under Decisions I made.
 
 ## Follow-ups
 - Build task "migrate one package to oxfmt" if he says yes to Q1.
@@ -204,7 +204,7 @@ Steps:
    steps such as push), from the type and the lookups. No access probe; a list he can fix in one go.
    For a build task, the launch line carries the `git push` deny (open question 6).
 5. ONE OK (AskUserQuestion).
-6. Run the `hc run --bg --outlive-parent ...` line. Print the task id and the board commands.
+6. Run the `hc run --bg --outlive-parent ...` line. On success print one line only: `Delegated <id>. I'll ping you when it's done or needs you.` On a failed launch show the hc error and the exact retry command (context only when he must act).
 
 /goal template (stays under 4,000 chars; done means must be visible in the transcript, since the
 evaluator reads nothing else):
@@ -237,8 +237,8 @@ ready /goal text under `## Resume goal` in the task file as a record only; he do
 | Role | Purpose | Key instructions | Tools | Model |
 |---|---|---|---|---|
 | lead | Leads the task to the stop point | Draft below | all (inherits) incl. Agent, Workflow, connectors | opus |
-| researcher | Answers one sub-question | Primary sources first. Return JSON `{claim, source, quote, date, read: full\|partial}` per claim. No opinion without a source | Read, Grep, Glob, WebSearch, WebFetch, connector read tools listed explicitly | sonnet |
-| refuter | Tries to break the result | Check every claim against its source. Label each finding blocking or polish. End with `Verdict: PASS\|FAIL` and what was checked. Never edit | Read, Grep, Glob, WebSearch, WebFetch | opus |
+| researcher | Answers one sub-question | Primary sources first. Return JSON `{claim, source, quote, date, read: full\|partial}` per claim. No opinion without a source | Read, Grep, Glob, WebSearch, WebFetch, connector read tools listed explicitly (superseded: see PoC status) | sonnet |
+| refuter | Tries to break the result | Check every claim against its source. Label each finding blocking or polish. End with `Verdict: PASS\|FAIL` and what was checked. Never edit | Read, Grep, Glob, WebSearch, WebFetch (superseded: see PoC status) | opus |
 | implementor | Makes the change | Follow repo patterns. TDD for logic. Commit locally only, never push. Report what changed and how it was checked | all except Agent | sonnet |
 | verifier | Checks the literal target | Read the done means in the task file your brief names. Hit the real target named there, compare to baseline. Label stand-ins PROXY. End with `Verdict: PASS\|FAIL\|PROXY`. Never edit | Read, Grep, Glob, Bash, WebFetch, Chrome DevTools MCP tools | sonnet |
 
@@ -270,7 +270,7 @@ Done
   unreachable, send a need-you ping with the exact manual check step for him.
 - Max 2 review-fix rounds, blocking findings only. Past that, no more rounds: apply the safe
   rec, list it under "Decisions I made", and ask him only when no safe rec exists.
-- Polish findings go into the task file with a fix/skip rec. They never interrupt him.
+- Polish on the lead's own report that does not change the answer: the lead applies it and logs it under "Decisions I made"; skipped polish goes under "Polish skipped" with the reason. Never asked, never in a ping.
 
 Stop
 - Stop exactly at the stop point. Push, deploy, merge, secrets and anything sent in his name
@@ -387,7 +387,7 @@ Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed th
 2. **Folder trust.** An untrusted cwd silently disables /goal and hooks. **Rec:** trust `~/.harlo/delegations` once by hand before the first task; research leads run in `~/.harlo/delegations/<id>`; build leads run in already-trusted repos and keep task files in `~/.harlo/delegations/<id>/`.
 3. **hc status for a headless lead.** Claude state comes from the `herdr-agent-state.sh` SessionStart hook and was seen on a herdr-app pane only. **Rec:** one scratch `hc run --bg claude` + `hc get`; if no state, the board relies on the task file `Status:` line.
 4. **Connectors in subagents.** A role with a `tools` allowlist gets MCP tools only when listed. **Rec:** list connector read tools explicitly in `researcher.md` and test one call; if it fails, the lead does org lookups and passes results in the brief.
-5. **Ping target.** The lead needs his session's hc name. **Rec:** he names his main session (e.g. `me`) once; `/delegate` writes it into the /goal and task file.
+5. **Ping target.** The lead needs his session's hc name. **Rec:** he names his main session (e.g. `me`) once; `/delegate` writes it into the /goal and task file. (Superseded: see PoC status; `/delegate` uses `$HC_TERMINAL_ID`.)
 6. **Push fence (precondition for build tasks).** Push is steered today, not fenced. Evidence already exists ("I did not ask for commits or pushes", "sure you didn't push?"), and /goal itself drives a build lead toward the post-push verify. **Rec:** with his OK, add one deny for `git push` to the build lead's launch line only (not user settings, since he asks Claude to push in his own sessions); check first whether it reaches the lead's subagents. No build task runs until this is answered.
 7. **Auto mode in a headless lead.** If the classifier asks for approval, the lead sits `blocked` unseen. **Rec:** test once; if it blocks, the lead pings "need you" before the risky step, and `hc ls` shows `blocked`.
 8. **Broken import.** `~/.claude/CLAUDE.md` imports `MY_WORK.md`, which does not exist, so those rules never load in the lead either. **Rec:** he fixes or removes the import before the first run. This is a one-time fix, not fail-loud; fail-loud is deferred (§9).
@@ -404,6 +404,42 @@ Scratch tests run by an agent inside hc-tui. All passed.
 | T2 ping into a busy session | PASS | `hc send $HC_TERMINAL_ID "PING-A"` mid-turn arrived once, inserted after the current tool call |
 | T3 lead re-arms its own /goal | PASS | `hc send rearm '/goal create b.txt'` returned immediately, goal set mid-turn, both files created. Ending the turn first was not exercised and is not needed |
 
+## PoC status (2026-12-03)
+
+Research PoC built from §4 and §6.
+
+| File | Role |
+|---|---|
+| `skills/delegate/SKILL.md` | `/delegate`: research type only, id `r-<MMDD>-<slug>`, lookups, /goal into `goal.txt`, task.md, one OK, launch |
+| `skills/delegate/task-template.md` | Task file sections as in the §4 sample |
+| `agents/lead.md` | Lead (opus), research shape, the §6 lead instructions |
+| `agents/researcher.md` | Researcher (sonnet), returns JSON claims |
+| `agents/refuter.md` | Refuter (opus), returns findings and `Verdict: PASS\|FAIL`, writes nothing |
+
+Links (sources stay in harlo):
+
+```
+ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate
+ln -s ~/Work/mine/harlo/agents/lead.md ~/.claude/agents/lead.md
+ln -s ~/Work/mine/harlo/agents/researcher.md ~/.claude/agents/researcher.md
+ln -s ~/Work/mine/harlo/agents/refuter.md ~/.claude/agents/refuter.md
+mkdir -p ~/.harlo/delegations
+```
+
+In scope: research tasks. Out of scope (deferred): implementor, verifier, build tasks and the
+`git push` deny on the build lead launch.
+
+Decisions:
+- **Ping target** = `$HC_TERMINAL_ID` of the session that ran `/delegate` (answers open question 5
+  without naming a session). Empty means not in hc; `/delegate` stops.
+- **Researcher uses `disallowedTools: Edit, Write, NotebookEdit`, not a `tools` allowlist**, so it
+  inherits connector (MCP) tools (answers open question 4). Its no-edit rule is prompt-level: it
+  still has Bash. The refuter also withholds Bash.
+- The launch passes the /goal as `"$(cat <id>/goal.txt)"`, so quotes or `$` in his words survive
+  the shell. Same argv as the §4 line.
+- `hc run` passes `--agent` after `claude` through to the program (checked with
+  `hc run --name argcheck echo --agent lead x`, output `--agent lead x`); polish #7 needs no `--`.
+
 ## Open polish (not applied)
 
 POLISH findings from the revision 3 review. Not applied. One rec each.
@@ -416,6 +452,6 @@ POLISH findings from the revision 3 review. Not applied. One rec each.
 | 4 | Delegated decision classes and the catalog were replaced by "decide every reversible choice", silently | **Fix**: say so in §3 and list the catalog under §9 Deferred |
 | 5 | Child-task splitting for mixed work and the advisor role are not mapped | **Fix**: add both to §9 Deferred with a trigger |
 | 6 | Wall-time budget is only in §8 Limits, not in §9 Deferred | **Fix**: add a Deferred row with a trigger |
-| 7 | Unverified whether hc passes `--agent` after `claude` through or parses it itself | **Fix**: fold into the open question 1 scratch test, or write `hc run ... -- claude ...` |
+| 7 | Unverified whether hc passes `--agent` after `claude` through or parses it itself | **Fix**: fold into the open question 1 scratch test, or write `hc run ... -- claude ...` (superseded: see PoC status, no `--` needed) |
 | 8 | The two `extract.py` changes (group by task id, drop `<hc from` per message) are code he builds, but §6 says "All files, no scripts" | **Fix**: add them to §6 |
 | 9 | Workflow for 4 researchers; 4 parallel Agent calls do the same more simply, and Workflow with custom `~/.claude/agents` types is unverified | **Fix**: use parallel Agent calls; keep Workflow for larger fan-outs once tested |
