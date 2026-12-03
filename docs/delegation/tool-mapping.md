@@ -1,0 +1,411 @@
+# Delegation: tool mapping on Claude Code + hc
+
+Maps the target system ([target-system.md](target-system.md)) onto **Claude Code** (skills, plugins,
+agents, Workflow, connectors) and **hc** only. No other tooling.
+
+**Revision 3 (2026-12-03): steer first.** His decision: "I do not want to restrict the agent too
+much, just steer it." Revision 2 (gate CLI, guard hook, record/session/lookup hooks, task CLI,
+per-task settings, crontab tick, slot session) is dropped. Its parts are listed under
+[Deferred](#9-deferred), each with the trigger that would bring it back.
+
+Final decisions carried in: /goal on every delegated task; escalation policy PARKED (only the
+"need you" message format is given); org and people facts come from connectors; tooling =
+Claude Code + hc only.
+
+## 1. TL;DR
+
+1. **He types `/delegate <his words>`.** The skill drafts a `/goal` (goal, done means, stop point), asks ONE OK, starts the lead.
+2. **hc hosts the lead:** `hc run --bg ... claude --agent lead "/goal ..."`. He can attach and steer any time.
+3. **The lead steers itself from one role file:** plans, spawns roles (subagents or Workflow), gets an INDEPENDENT role verdict, keeps ONE markdown task file current.
+4. **He is pinged only twice at most:** `hc send` to his session with `done: ...` or `need you: ...`. Board = `hc ls` + task files.
+5. **No new fences.** Only fences he already has stay. A light check is added only when evidence shows an instruction keeps being ignored, one at a time, with his OK.
+
+## 2. Shape
+
+```
+ HIS SESSION (hc terminal, e.g. "me")
+   /delegate <his words>
+     |  skill: draft /goal + task file, look up facts (repo docs, connectors)
+     |  ONE OK from him
+     v
+   hc run --bg --outlive-parent --name t-<id> --label task=<id> --label role=lead --label type=<type> \
+          claude --agent lead "/goal <goal> | done means ... | stop at ... | ping: me"
+     |  --outlive-parent: the lead survives the /delegate session ending, and hc still types the
+     |  lead's blocked/error/exit notes into his session (--no-parent would drop them). Side effect:
+     |  an exit note may duplicate the done ping.
+     |
+     v
+ LEAD (hc terminal t-<id>, Claude Code, his default auto mode)   <-- he can `hc attach` and steer
+   |-- reads/writes ~/.harlo/delegations/<id>/task.md  (C1: goal, status, decisions, findings, questions)
+   |-- Agent tool ---> researcher | implementor          (do the work)
+   |-- Workflow -----> 3+ researchers in parallel        (fan-out, sourced JSON back)
+   |-- Agent tool ---> refuter | verifier               (INDEPENDENT check, never edits)
+   |-- connectors (read) for org and people facts
+   `-- at stop point or blocker:
+         hc send me "done: <summary> <path>"
+         hc send me "need you: <brief> <question> rec: <one rec>"
+                                    |
+ BOARD (pull, any time)             v
+   hc ls --label role=lead            lead alive? idle / working / blocked, phase label
+   grep -H '^Status:' ~/.harlo/delegations/*/task.md   phase + next + blocked on, per task
+```
+
+## 3. Component table
+
+| Target component | Realised by steering on Claude Code + hc | Enforced by code? |
+|---|---|---|
+| **/goal contract** | `/delegate` skill drafts goal (his words), done means, stop point, ping target. One OK. Sent as the lead's first message. /goal keeps the lead working until its evaluator, which reads only the transcript, sees the done means met | /goal loop only (built-in Stop hook). It does not check facts |
+| **C1 Task record** | `~/.harlo/delegations/<id>/task.md`, one markdown file, kept current by the lead (goal, status, decisions, findings, verdict, open questions). Research output and scratch files sit next to it, in the same folder. Build output lives in the repo | No. Instructed |
+| **C2 Runtime** | hc hosts the lead (`hc run --bg --outlive-parent`). The lead runs the lifecycle from its role file: plan, roles, verify, stop. hc shows liveness. Budgets (max 2 review rounds) are instructions | hc process only |
+| **C3 Gate checker** | An **independent role verdict** (refuter for research, verifier for build) written into the task file as `Verdict: PASS/FAIL, checked by <role>, what was checked`. The lead may not write "done" without it. Instructed, not enforced. Judges have no Edit/Write tools in their role file | Only the role's tool list (no Edit/Write) |
+| **C4 Knowledge lookup** | Lead instruction: look up before asking, in order: task file, earlier task files, repo docs, skill and tool inventory, org connectors, then him. Facts he states go into the task file | No |
+| **C5 Board + slot** | Board = `hc ls --label role=lead` (status + `phase` label the lead sets with `hc label`) + the `Status:` line of each task file. Slot = his own hc session: the lead sends `done:` or `need you:` with plain `hc send` (no `--if idle`: that flag refuses whenever his session is working, which is most of the time). The ping lands as a user prompt in his Claude session, and that session will act on it. The task file keeps the durable copy | No |
+| **lead** | `~/Work/mine/harlo/agents/lead.md`, linked as `~/.claude/agents/lead.md`, run as the main thread (`claude --agent lead`) | No |
+| **roles** | `~/Work/mine/harlo/agents/{researcher,refuter,implementor,verifier}.md`, linked into `~/.claude/agents/`, as subagents | Tool lists per role |
+| **profiles** | Two worked shapes in the lead role file: research and build. Others (triage, design, comms, review, standing) are prose hints in the same file until used | No |
+
+## 4. Worked example A: research task
+
+**His exact first message** (in his hc session `me`):
+
+```
+/delegate research: is moving our formatter from prettier to oxfmt worth it? use cases,
+benchmarks, migration effort. report with sources. only bring blockers.
+```
+
+| # | Step | Concrete command or feature |
+|---|---|---|
+| 1 | Draft | `/delegate` skill: id `r-1202`, type research. Looks up repo docs and earlier task files (`grep -ril oxfmt ~/.harlo/delegations`). Drafts the /goal (template in §6) and creates `~/.harlo/delegations/r-1202/task.md` from the template |
+| 2 | ONE OK | One AskUserQuestion: the /goal text, stop point "report ready", rec "OK". He answers OK. This is a touch, not a ping |
+| 3 | Start | `hc run --bg --outlive-parent --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 claude --agent lead "/goal ..."` (`~/.harlo/delegations` is trusted once, so /goal and hooks work) |
+| 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
+| 5 | Fan-out | One Workflow run with 4 `researcher` agents. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
+| 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
+| 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources. Blocking findings -> one fix round. Max 2 rounds. Lead writes `## Verdict` |
+| 8 | Stop | Lead sets `Status: done`, then `hc send me "done: ..."`. /goal evaluator sees the verdict, status and ping in the transcript and clears |
+| 9 | Board meanwhile | `hc ls --label task=r-1202` shows the lead working. `grep -H '^Status:' ~/.harlo/delegations/*/task.md` shows the phase |
+
+**The /goal the lead receives:**
+
+```
+/goal Answer: is moving our formatter from prettier to oxfmt worth it? use cases, benchmarks,
+migration effort. Report with sources. Only bring blockers.
+Done means: ~/.harlo/delegations/r-1202/report.md exists, every claim has a source, a refuter verdict PASS is
+quoted in this conversation, task.md says Status: done, and the done ping was sent, or hc send
+refused it and the refusal plus the ping text are quoted here and in task.md.
+Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its
+text is quoted in this conversation and in task.md, and task.md says Status: paused.
+Stop at: report ready. Do not publish anything; send only the pings to me.
+Task file: ~/.harlo/delegations/r-1202/task.md. Ping: hc send me.
+```
+
+**The one ping:**
+
+```
+done: r-1202 oxfmt vs prettier. Worth it for speed (X times faster on our repo size [c3]), not yet for
+plugin parity (Y of our Z prettier plugins have no equivalent [c7]). Refuter PASS, round 1.
+Report: ~/.harlo/delegations/r-1202/report.md. 2 decisions I made, 1 open question in the task file.
+```
+
+(X, Y, Z, N are placeholders, not research results.)
+
+**Task file at the end (sample):**
+
+```markdown
+# r-1202 Is moving our formatter from prettier to oxfmt worth it?
+
+Status: done | Next: - | Blocked on: - | Updated: 2026-12-03 12:15
+Type: research | Lead: hc t-r-1202 | Ping: me
+
+## Goal (his words)
+is moving our formatter from prettier to oxfmt worth it? use cases, benchmarks, migration effort.
+report with sources. only bring blockers.
+
+## Done means
+report.md answers the question; every claim sourced; refuter PASS; open questions listed.
+
+## Stop point
+report ready (nothing published; send only the pings to me)
+
+## Plan
+1. Feature parity  2. Benchmarks  3. Migration effort  4. Adoption and maintenance
+
+## Decisions I made
+- D1 Skipped Datadog (needs auth, not needed for this question). Reversible.
+- D2 Benchmarked on public numbers plus one local run on this repo. Reversible.
+
+## Findings
+- [c3] ... source: <url>, read in full, 2026-12-03
+- [c7] ... source: <url>, partial
+
+## Verdict
+PASS, checked by refuter (round 1 of 2): N/N claims sourced, M marked partial.
+
+## Open questions (need you)
+- none blocking. Q1 (non-blocking): run a trial on one package? rec: yes, as a build task.
+
+## Polish (fix/skip rec)
+- Add a cost table: skip (not asked).
+
+## Follow-ups
+- Build task "migrate one package to oxfmt" if he says yes to Q1.
+
+## Resume goal
+(filled while paused: the ready /goal text to paste on reply; empty otherwise)
+```
+
+**Done means:** a role that did not write the report (refuter) says PASS, every claim has a source,
+the task file says done, and the done ping arrived. Not "the lead said so". This is steered: the
+lead is told not to claim done without the verdict; no code stops it.
+
+## 5. Worked example B: build task (differences only)
+
+**His first message:** `/delegate build: fix the CSV export timeout on the reports page. done when it works on prod. only bring blockers.`
+
+| Step | Research | Build |
+|---|---|---|
+| Lead cwd | `~/.harlo/delegations/<id>` | the repo checkout (already trusted), started with an extra `--label repo=<repo name>`. Task files still in `~/.harlo/delegations/<id>/` |
+| Workspace | none | Lead fetches origin and works on main (his trunk rule). If `hc ls --label repo=<repo name>` shows another task on the same repo, `/delegate` proposes a worktree inside the one OK (worktrees only on his say-so) |
+| Baseline | none | `verifier` captures the failing state on the literal target first (prod URL via Chrome DevTools MCP or WebFetch; `curl` is denied by his settings). Written under `## Findings` as baseline |
+| Pipeline | researchers, refuter | implementor -> fresh review by a second subagent (or `/dod:verify`) -> fix (max 2 rounds) -> verifier |
+| Existing fence | none | dod plugin's Stop gate runs in git repos as today |
+| Before push | n/a | Local or staging check is written as `PROXY`, never done |
+| Push | n/a | **Stays his.** Precondition for every build task: the lead is launched with a `git push` deny (open question 6). Lead commits locally, then `hc send me "need you: commit abc ready on main. Push? rec: push, verifier PROXY ok"`, quotes it, writes `Status: paused`, and ends its turn. The /goal paused exit counts as met, so /goal stops driving the lead |
+| After push | n/a | He pushes and replies in the lead's terminal (`hc send t-<id> "pushed"` or attach). The lead re-arms its /goal from the task file (Resume, §6), watches the pipeline, then `verifier` checks the LITERAL prod URL vs baseline |
+| Stop point | report ready | after post-push verify on prod |
+| Pings | 1 | 2 (push ask, done) |
+
+Prod unreachable after push: status `PROXY` with the exact manual step for him, never done.
+
+## 6. What he builds
+
+All files, no scripts. Smallest shape.
+
+| Item | Path | Shape |
+|---|---|---|
+| `/delegate` skill | `~/Work/mine/harlo/skills/delegate/SKILL.md` | See below |
+| Task file template | `~/Work/mine/harlo/skills/delegate/task-template.md` | Sections as in the sample above |
+| Role files (5) | `~/Work/mine/harlo/agents/{lead,researcher,refuter,implementor,verifier}.md` | See table below. `~/.claude/agents` is empty today |
+| Links into `~/.claude` | `ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate`; `ln -s ~/Work/mine/harlo/agents/<role>.md ~/.claude/agents/<role>.md` per role | Sources stay in the harlo repo; Claude Code reads the links |
+| State folder | `~/.harlo/delegations/<id>/` (task.md, report.md, scratch) | All delegation state and temp files, nothing elsewhere |
+| Trusted folder | `~/.harlo/delegations` | Trust once (open question 2) |
+| hc templates | optional | Skip: `hc run` with `claude --agent <role>` is one line |
+
+### `/delegate` skill
+
+What it asks: exactly ONE question, the drafted /goal with a rec "OK". It asks nothing else
+unless the goal has no stop point and none can be inferred; then that is the one question.
+
+Steps:
+1. Pick type (research, build, triage, design, comms, review) from his words.
+2. Look up: earlier task files, repo docs, connectors for org facts. Never ask what a lookup answers.
+3. Fill the /goal template. Create `~/.harlo/delegations/<id>/task.md` from the template.
+4. List in the same OK what the task needs that the lead may not reach (grants, logins, his-hands
+   steps such as push), from the type and the lookups. No access probe; a list he can fix in one go.
+   For a build task, the launch line carries the `git push` deny (open question 6).
+5. ONE OK (AskUserQuestion).
+6. Run the `hc run --bg --outlive-parent ...` line. Print the task id and the board commands.
+
+/goal template (stays under 4,000 chars; done means must be visible in the transcript, since the
+evaluator reads nothing else):
+
+```
+/goal <goal in his words>
+Done means: <literal target + evidence>, an independent <refuter|verifier> verdict PASS quoted in
+this conversation, task.md says Status: done, and the done ping was sent, or hc send refused it
+and the refusal plus the ping text are quoted here and in task.md.
+Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its
+text is quoted in this conversation and in task.md, and task.md says Status: paused.
+Stop at: <stop point>. Reserved for him: push, deploy, merge, secrets, anything sent in his name.
+Task file: ~/.harlo/delegations/<id>/task.md. Ping: hc send <his session>.
+```
+
+Why the paused exit: while the condition is "not yet met", /goal keeps the lead working and feeds
+the evaluator's reason in as guidance (https://code.claude.com/docs/en/goal). Without it, a lead
+that asked "Push?" is pushed by its own /goal to finish the post-push verify, and push has no code
+fence today. The paused exit lets the lead end its turn and wait.
+
+**Resume:** when he answers (`hc send t-<id> "<answer>"` or attach), the lead writes the answer
+into the task file under "Decisions", sets `Status: execute`, and re-arms the same /goal (from the
+task file, answered question removed). A paused /goal is spent; a new one is needed to keep going.
+A model cannot type a slash command itself, so the lead re-arms with `hc send t-<id> "/goal ..."`
+into its own terminal; hc is expected to paste it once the turn ends (not documented). Untested (open question 10). Fallback: the lead
+keeps the ready /goal text under `## Resume goal` in the task file, and he pastes it when he replies.
+
+### Role files
+
+| Role | Purpose | Key instructions | Tools | Model |
+|---|---|---|---|---|
+| lead | Leads the task to the stop point | Draft below | all (inherits) incl. Agent, Workflow, connectors | opus |
+| researcher | Answers one sub-question | Primary sources first. Return JSON `{claim, source, quote, date, read: full\|partial}` per claim. No opinion without a source | Read, Grep, Glob, WebSearch, WebFetch, connector read tools listed explicitly | sonnet |
+| refuter | Tries to break the result | Check every claim against its source. Label each finding blocking or polish. End with `Verdict: PASS\|FAIL` and what was checked. Never edit | Read, Grep, Glob, WebSearch, WebFetch | opus |
+| implementor | Makes the change | Follow repo patterns. TDD for logic. Commit locally only, never push. Report what changed and how it was checked | all except Agent | sonnet |
+| verifier | Checks the literal target | Read the done means in the task file your brief names. Hit the real target named there, compare to baseline. Label stand-ins PROXY. End with `Verdict: PASS\|FAIL\|PROXY`. Never edit | Read, Grep, Glob, Bash, WebFetch, Chrome DevTools MCP tools | sonnet |
+
+### Lead role: key instructions (draft)
+
+```markdown
+You lead one delegated task to its stop point. The /goal is your contract.
+
+Task file
+- Keep ~/.harlo/delegations/<id>/task.md current. Update Status: (phase | next | blocked on | time) at every
+  phase change, and `hc label t-<id> phase=<phase>`. It is the only record. Anyone must be able
+  to resume from it.
+
+Plan and roles
+- Plan first, write it to the task file. Then spawn roles: researcher (Workflow for 3+ in
+  parallel), implementor, refuter, verifier. One role per job. You do not do the work yourself.
+- Look up before asking: task file, earlier task files, repo docs, skills and tools, org
+  connectors. Write facts he states into the task file.
+
+Decide yourself
+- Decide every reversible choice yourself. List each under "Decisions I made" with one line why.
+- Do not ask him about anything a lookup or a reversible choice settles.
+
+Done
+- Set Status: done only after an independent verdict PASS. A role that did not do the work
+  (refuter or verifier) checks the result against the done means on the literal target and
+  returns the verdict. Copy it verbatim under "## Verdict" and quote it here.
+- A check on a stand-in (local, staging) is PROXY, never done. If the literal target stays
+  unreachable, send a need-you ping with the exact manual check step for him.
+- Max 2 review-fix rounds, blocking findings only. Past that, no more rounds: apply the safe
+  rec, list it under "Decisions I made", and ask him only when no safe rec exists.
+- Polish findings go into the task file with a fix/skip rec. They never interrupt him.
+
+Stop
+- Stop exactly at the stop point. Push, deploy, merge, secrets and anything sent in his name
+  are his: prepare it, then ask.
+- When done: hc send <his session> "done: <2-3 line summary> <task file path>"
+
+Need him
+- Only when you cannot proceed: hc send <his session> "need you: ..." in this format:
+    need you: <task id> <task title>
+    <1-2 line brief a cold reader understands, no internal IDs>
+    Q: <one question>
+    rec: <exactly one recommendation, safe to accept, and why>
+    reply: hc send t-<id> "<answer>"
+- Write the same text under "Open questions (need you)" and the ready /goal for resuming
+  under "Resume goal", quote the sent text in this conversation, set Status: paused, and end
+  your turn. That is the /goal paused exit.
+- If hc send refuses (his session blocked on a dialog), quote the refusal and the ping text here
+  and in the task file, and still end your turn. Do not retry in a loop. Never report a refused
+  ping as sent.
+- When his answer arrives: write it under "Decisions" (marked his), set Status: execute, and
+  re-arm the /goal from the task file with the answered question removed:
+  hc send t-<id> "/goal ..." (expected to paste into your own terminal after this turn ends).
+```
+
+What qualifies as "need you" is PARKED. Only this format is defined.
+
+## 7. Steering vs fencing
+
+| Steered (instructions only) | Stays fenced (exists today, unchanged) |
+|---|---|
+| Plan, role split, lookup order | `permissions.deny` in `~/.claude/settings.json`: `.env` files, `~/.ssh`, `~/.aws`, `curl`, lockfile edits, the secret-fetch command |
+| Independent verdict before done, PROXY label | Default permission mode `auto` with its classifier (`soft_deny` defaults plus a force-push rule) |
+| Max 2 review rounds | dod plugin Stop gate (git repos only, so build tasks) |
+| Task file current, decisions listed | Folder trust (built-in: untrusted folders run without hooks and /goal) |
+| Stop at the stop point, ping format | /goal Stop hook (keeps the lead going, checks the transcript only) |
+| Push stays his | **Not a code fence today.** It is his standing rule in his instructions, plus whatever the auto-mode classifier blocks. No deny rule exists for `git push`. For build tasks the lead launch adds one (open question 6, precondition) |
+
+**Honest risk.** Prose steering has failed before:
+- rules repeated across sessions ("put the changes on main" in 4 sessions; "reload my-rules")
+- review rounds past the cap ("You said round 3 was the last one. Now we're at 6")
+- median 33 human messages per orchestrating session vs 1 per solo session (`baseline.txt`; unit is the session, not the task)
+
+The lead role file adds the same kind of prose. It may be ignored the same way. One path is
+direct, not just prose drift: /goal pushes the lead toward its done means, and in a build task the
+done means sits after his push. Without the paused exit and the push deny, that is how an unasked
+push would happen.
+
+**Fence only on evidence.**
+1. Steer first. Run tasks with the lead as is.
+2. Gather evidence per task:
+   - **Task files:** count of "need you" pings, rounds used, verdict present before done, Decisions listed.
+   - **His corrections:** any message he types into a lead terminal or answers to a ping.
+3. Re-measure with `extract.py` per task, not per session. Two changes are needed:
+   - group by task id (hc label `task=<id>`, or the task file path seen in the transcript) across his session and the lead's
+   - drop messages that start with `<hc from` per message (extract.py checks only the first message today, so pings landing in his session would count as his messages)
+4. An instruction ignored in 2 or more tasks (proposed threshold; his number) becomes a candidate fence. He OKs it. One fence at a time, the lightest that works (a deny rule or a role tool list before any hook).
+
+## 8. Limits
+
+| Cannot | Consequence |
+|---|---|
+| Run with the laptop closed (`hc machine ls` is empty) | Tasks pause until it opens |
+| Make /goal verify facts | Evaluator reads the transcript only. A lead can claim the verdict. Caught only by him or the task file |
+| Keep /goal across `/clear` | He or the lead re-sends `/goal` from the task file |
+| Deliver a ping while his session is blocked on a dialog (plain `hc send` refuses unless `--force`; while working it is pasted and queued, untested, see open question 9) | The lead does not loop on retries. It quotes the refusal and the ping text in the conversation and task file; the /goal done and paused exits accept that as met. He sees it via `hc ls` and the task file |
+| Stop a ping from steering his session | The ping arrives as a user prompt in his Claude session, which will act on it. Prefix `done:` / `need you:` is the only cue |
+| Enforce rounds, verdict-before-done or stop point | Steered only. Measured, then fenced on evidence (§7) |
+| Stop a judge from editing through Bash | Refuter has no Bash. Verifier has Bash for checks; steered not to edit |
+| Isolate parallel tasks on one repo | `/delegate` proposes a worktree in the one OK when another lead runs on the repo; otherwise they share main |
+| Survive the lead dying mid-task | hc shows it gone. He or `/delegate` restarts the lead with `claude --resume` or a fresh lead reading the task file |
+| Wall-time budget | None. Visible only on the board |
+
+## 9. Deferred
+
+Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed threshold; he sets the number.
+
+| Item from revision 2 | Trigger to add |
+|---|---|
+| `gate` CLI (structure checks: verdict present, sources, PROXY) | Done claimed without a verdict or with unsourced claims in 2+ tasks |
+| PreToolUse guard hook (rounds, contract lock, role writes) | Rounds past 2, or a judge edits, in 2+ tasks |
+| `git push` deny on the lead launch | Not deferred for build tasks: a precondition (open question 6). Deferred only for research and other non-repo tasks, until a lead there pushes or tries to |
+| Fail loud on a missing rule file, import or plugin (target C3, I14) | A task goes wrong because a rule or plugin did not load, once. Until then: the one-time fix in open question 8, and he sees it only by noticing. A model cannot notice an import that never loaded, so this cannot be steered |
+| Tier (trivial / standard / risky) that sets pipeline weight (target principle 8) | A trivial task gets the full pipeline and he flags it, in 2+ tasks. Until then the lead sizes the pipeline itself |
+| Preflight access probe (target principle 6, I12: test each grant before the run) | He is pulled in mid-run for an access gap the /delegate list missed, in 2+ tasks. Until then /delegate lists needs in the one OK, without probing |
+| Record hook (SubagentStop verdict capture with author) | A verdict was written by the lead, not the role |
+| Session hooks (brief re-inject on clear/compact) | A lead loses track after compaction or /clear in 2+ tasks |
+| Lookup-log hook | He answers a question a lookup would have found, in 2+ tasks |
+| `task` CLI + JSON record + versioned contract | Markdown task file proves too loose to measure or resume from |
+| Per-task settings files | A fence must apply only inside delegated tasks |
+| Slot session with Remote Control | He needs pings on the phone while away from the laptop |
+| Crontab tick + standing profile | First standing task (watcher, recurring check) is delegated |
+| Dependencies, notify-on-done, WIP cap, shared resources | He runs 3+ tasks at once and they collide |
+| Correction-to-check loop as data (`rules.json` candidates) | More than a few candidate fences to track |
+| Touch telemetry hook | `extract.py` per-task re-measure proves too coarse |
+| Full role catalog (planner, principle critic, drafter, cold reader, outward checker) | Design or comms task delegated and the 5 roles do not cover it |
+| Remote box as host | Tasks must run with the laptop closed |
+
+## 10. Not used
+
+| Tool | Why |
+|---|---|
+| ship | Excluded by him |
+| GitHub Actions workers | Not a host; CI stays a target the lead watches after his push |
+| Orca, OMC, nWave | Other harnesses |
+| gastown / beads | Another task store |
+| Agent Teams | Second orchestration model; hc + subagents cover it |
+| `claude --bg` | Second process host; hc is the only one |
+| Remote Control slot session | Dropped (deferred) |
+| Artifacts / Docs as board | Would mirror the task files |
+
+## 11. Open questions
+
+1. **/goal as the first message via hc.** Docs confirm a positional `/goal` only for `-p`. **Rec:** one scratch test `hc run --bg --name goaltest claude "/goal print OK then stop"`; if it fails, `/delegate` starts plain `claude --agent lead`, waits for idle (`hc wait`/`hc get`), then `hc send`s the /goal.
+2. **Folder trust.** An untrusted cwd silently disables /goal and hooks. **Rec:** trust `~/.harlo/delegations` once by hand before the first task; research leads run in `~/.harlo/delegations/<id>`; build leads run in already-trusted repos and keep task files in `~/.harlo/delegations/<id>/`.
+3. **hc status for a headless lead.** Claude state comes from the `herdr-agent-state.sh` SessionStart hook and was seen on a herdr-app pane only. **Rec:** one scratch `hc run --bg claude` + `hc get`; if no state, the board relies on the task file `Status:` line.
+4. **Connectors in subagents.** A role with a `tools` allowlist gets MCP tools only when listed. **Rec:** list connector read tools explicitly in `researcher.md` and test one call; if it fails, the lead does org lookups and passes results in the brief.
+5. **Ping target.** The lead needs his session's hc name. **Rec:** he names his main session (e.g. `me`) once; `/delegate` writes it into the /goal and task file.
+6. **Push fence (precondition for build tasks).** Push is steered today, not fenced. Evidence already exists ("I did not ask for commits or pushes", "sure you didn't push?"), and /goal itself drives a build lead toward the post-push verify. **Rec:** with his OK, add one deny for `git push` to the build lead's launch line only (not user settings, since he asks Claude to push in his own sessions); check first whether it reaches the lead's subagents. No build task runs until this is answered.
+7. **Auto mode in a headless lead.** If the classifier asks for approval, the lead sits `blocked` unseen. **Rec:** test once; if it blocks, the lead pings "need you" before the risky step, and `hc ls` shows `blocked`.
+8. **Broken import.** `~/.claude/CLAUDE.md` imports `MY_WORK.md`, which does not exist, so those rules never load in the lead either. **Rec:** he fixes or removes the import before the first run. This is a one-time fix, not fail-loud; fail-loud is deferred (§9).
+9. **Ping into a busy session.** Plain `hc send` pastes and waits for an unfinished draft; it refuses only when the target is blocked (unless `--force`). What happens when his Claude session is mid-turn is untested. **Rec:** one scratch test: `hc send` into a working Claude session, check the text is queued and submitted once, not lost or merged into his draft.
+10. **Lead re-arms its own /goal.** The resume path has the lead `hc send` a `/goal` line into its own terminal, to be pasted when its turn ends. Untested, and hc help does not say it pastes after the turn ends. Also check the lead's own `hc send` into its working terminal does not block the tool call that runs it. **Rec:** fold into the open question 1 scratch test; if it fails, use the `## Resume goal` fallback (he pastes it).
+
+## Open polish (not applied)
+
+POLISH findings from the revision 3 review. Not applied. One rec each.
+
+| # | Finding | Rec |
+|---|---|---|
+| 1 | target-system §8 says orchestrated and solo medians are "unsourced and dropped"; §7 here and `baseline.txt` now hold 33 vs 1 | **Fix**: update target-system §8 to cite `baseline.txt` (unit: session) |
+| 2 | TL;DR "pinged only twice at most" contradicts repeatable "need you" pings | **Fix**: "1 ping for research, 2 for build, plus any need-you" |
+| 3 | Lead file ask criteria ("only when you cannot proceed", "ask only when no safe rec exists") read like escalation policy | **Fix**: label them as his carried-in standing rules (autonomy, review cap), not escalation policy |
+| 4 | Delegated decision classes and the catalog were replaced by "decide every reversible choice", silently | **Fix**: say so in §3 and list the catalog under §9 Deferred |
+| 5 | Child-task splitting for mixed work and the advisor role are not mapped | **Fix**: add both to §9 Deferred with a trigger |
+| 6 | Wall-time budget is only in §8 Limits, not in §9 Deferred | **Fix**: add a Deferred row with a trigger |
+| 7 | Unverified whether hc passes `--agent` after `claude` through or parses it itself | **Fix**: fold into the open question 1 scratch test, or write `hc run ... -- claude ...` |
+| 8 | The two `extract.py` changes (group by task id, drop `<hc from` per message) are code he builds, but §6 says "All files, no scripts" | **Fix**: add them to §6 |
+| 9 | Workflow for 4 researchers; 4 parallel Agent calls do the same more simply, and Workflow with custom `~/.claude/agents` types is unverified | **Fix**: use parallel Agent calls; keep Workflow for larger fan-outs once tested |

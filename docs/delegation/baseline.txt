@@ -1,0 +1,6 @@
+# Baseline: computed by extract.py -> rows.pkl from ~/.claude/projects/*/*.jsonl, run 2026-12-02. Unit = SESSION (not task).
+drivers {'human': 274, 'harness': 286} (driver=harness if path has ship-worktrees/scratchpad/var-folders/private-tmp; child-agent if first msg starts <hc from)
+concurrency (share of active time; session span capped 12h): {1: '37%', 2: '32%', 3: '20%', 4: '10%', 5: '2%', 6: '0%'} max 6
+orchestrating sessions (>=3 hc/Agent/Task/Workflow calls): 65, median human msgs 33
+solo sessions (0 such calls): 187, median human msgs 1
+human msgs total 3399 over days 30
