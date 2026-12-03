@@ -15,6 +15,7 @@ disagree, trust the code and re-sync the doc.
 ## Conventions
 
 - use conventional commits
+- dod contracts: do not run the global `run-tests.sh` for prompt- or doc-only changes (it is slow); run only the tests that cover the changed files.
 
 ## Principles
 
