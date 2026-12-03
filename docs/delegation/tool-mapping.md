@@ -14,9 +14,9 @@ Claude Code + hc only.
 
 ## 1. TL;DR
 
-1. **He types `/delegate <his words>`.** The skill drafts a `/goal` (goal, done means, stop point), asks ONE OK, starts the lead.
-2. **hc hosts the lead:** `hc run --bg ... claude --agent lead "/goal ..."`. He can attach and steer any time.
-3. **The lead steers itself from one role file:** plans, spawns roles (subagents or Workflow), gets an INDEPENDENT role verdict, keeps ONE markdown task file current.
+1. **He types `/delegate <his words>`.** **Answered 2026-12-03:** PASS. `hc run --bg --name goaltest --cwd <scratch> claude "/goal ..."` wrote the file, `hc get` showed `{app: claude-code, state: done}` in about 20s, no dialog.
+2. **hc hosts the lead:** **Answered 2026-12-03:** Trust on `~/.harlo/delegations` covers subfolders. Children in `~/.harlo/delegations/scratch` never showed blocked.
+3. **The lead steers itself from one role file:** **Answered 2026-12-03:** PASS. State of a headless claude is visible via `hc get`.
 4. **He is pinged only twice at most:** `hc send` to his session with `done: ...` or `need you: ...`. Board = `hc ls` + task files.
 5. **No new fences.** Only fences he already has stay. A light check is added only when evidence shows an instruction keeps being ignored, one at a time, with his OK.
 
@@ -59,7 +59,7 @@ Claude Code + hc only.
 | **C2 Runtime** | hc hosts the lead (`hc run --bg --outlive-parent`). The lead runs the lifecycle from its role file: plan, roles, verify, stop. hc shows liveness. Budgets (max 2 review rounds) are instructions | hc process only |
 | **C3 Gate checker** | An **independent role verdict** (refuter for research, verifier for build) written into the task file as `Verdict: PASS/FAIL, checked by <role>, what was checked`. The lead may not write "done" without it. Instructed, not enforced. Judges have no Edit/Write tools in their role file | Only the role's tool list (no Edit/Write) |
 | **C4 Knowledge lookup** | Lead instruction: look up before asking, in order: task file, earlier task files, repo docs, skill and tool inventory, org connectors, then him. Facts he states go into the task file | No |
-| **C5 Board + slot** | Board = `hc ls --label role=lead` (status + `phase` label the lead sets with `hc label`) + the `Status:` line of each task file. Slot = his own hc session: the lead sends `done:` or `need you:` with plain `hc send` (no `--if idle`: that flag refuses whenever his session is working, which is most of the time). The ping lands as a user prompt in his Claude session, and that session will act on it. The task file keeps the durable copy | No |
+| **C5 Board + slot** | Board = `hc ls --label role=lead` (status + `phase` label the lead sets with `hc label`) + the `Status:` line of each task file. Slot = his own hc session: the lead sends `done:` or `need you:` with plain `hc send` (no `--if idle`: that flag refuses whenever his session is working, which is most of the time). The ping lands as a user prompt in his Claude session, and that session will act on it. If his session is working, it arrives as a tagged message inserted mid-turn (not lost, not duplicated), and his session's Claude will see it. The task file keeps the durable copy | No |
 | **lead** | `~/Work/mine/harlo/agents/lead.md`, linked as `~/.claude/agents/lead.md`, run as the main thread (`claude --agent lead`) | No |
 | **roles** | `~/Work/mine/harlo/agents/{researcher,refuter,implementor,verifier}.md`, linked into `~/.claude/agents/`, as subagents | Tool lists per role |
 | **profiles** | Two worked shapes in the lead role file: research and build. Others (triage, design, comms, review, standing) are prose hints in the same file until used | No |
@@ -151,7 +151,7 @@ PASS, checked by refuter (round 1 of 2): N/N claims sourced, M marked partial.
 - Build task "migrate one package to oxfmt" if he says yes to Q1.
 
 ## Resume goal
-(filled while paused: the ready /goal text to paste on reply; empty otherwise)
+(record only: the /goal text the lead re-armed with on resume; empty otherwise)
 ```
 
 **Done means:** a role that did not write the report (refuter) says PASS, every claim has a source,
@@ -229,8 +229,8 @@ fence today. The paused exit lets the lead end its turn and wait.
 into the task file under "Decisions", sets `Status: execute`, and re-arms the same /goal (from the
 task file, answered question removed). A paused /goal is spent; a new one is needed to keep going.
 A model cannot type a slash command itself, so the lead re-arms with `hc send t-<id> "/goal ..."`
-into its own terminal; hc is expected to paste it once the turn ends (not documented). Untested (open question 10). Fallback: the lead
-keeps the ready /goal text under `## Resume goal` in the task file, and he pastes it when he replies.
+into its own terminal. The send returns immediately and sets the goal even mid-turn (tested, open question 10). The lead keeps the
+ready /goal text under `## Resume goal` in the task file as a record only; he does not paste it.
 
 ### Role files
 
@@ -285,14 +285,14 @@ Need him
     rec: <exactly one recommendation, safe to accept, and why>
     reply: hc send t-<id> "<answer>"
 - Write the same text under "Open questions (need you)" and the ready /goal for resuming
-  under "Resume goal", quote the sent text in this conversation, set Status: paused, and end
+  under "Resume goal" (record only), quote the sent text in this conversation, set Status: paused, and end
   your turn. That is the /goal paused exit.
 - If hc send refuses (his session blocked on a dialog), quote the refusal and the ping text here
   and in the task file, and still end your turn. Do not retry in a loop. Never report a refused
   ping as sent.
 - When his answer arrives: write it under "Decisions" (marked his), set Status: execute, and
   re-arm the /goal from the task file with the answered question removed:
-  hc send t-<id> "/goal ..." (expected to paste into your own terminal after this turn ends).
+  hc send t-<id> "/goal ..." (returns immediately and sets the goal even mid-turn; no need to end the turn first).
 ```
 
 What qualifies as "need you" is PARKED. Only this format is defined.
@@ -335,8 +335,8 @@ push would happen.
 | Run with the laptop closed (`hc machine ls` is empty) | Tasks pause until it opens |
 | Make /goal verify facts | Evaluator reads the transcript only. A lead can claim the verdict. Caught only by him or the task file |
 | Keep /goal across `/clear` | He or the lead re-sends `/goal` from the task file |
-| Deliver a ping while his session is blocked on a dialog (plain `hc send` refuses unless `--force`; while working it is pasted and queued, untested, see open question 9) | The lead does not loop on retries. It quotes the refusal and the ping text in the conversation and task file; the /goal done and paused exits accept that as met. He sees it via `hc ls` and the task file |
-| Stop a ping from steering his session | The ping arrives as a user prompt in his Claude session, which will act on it. Prefix `done:` / `need you:` is the only cue |
+| Deliver a ping while his session is blocked on a dialog (plain `hc send` refuses unless `--force`; while working it is inserted mid-turn, tested, see open question 9) | The lead does not loop on retries. It quotes the refusal and the ping text in the conversation and task file; the /goal done and paused exits accept that as met. He sees it via `hc ls` and the task file |
+| Stop a ping from steering his session | The ping arrives as a user prompt in his Claude session, which will act on it. If his session is working it lands as a tagged message inserted mid-turn (not lost, not duplicated); his session's Claude will see it. Prefix `done:` / `need you:` is the only cue |
 | Enforce rounds, verdict-before-done or stop point | Steered only. Measured, then fenced on evidence (§7) |
 | Stop a judge from editing through Bash | Refuter has no Bash. Verifier has Bash for checks; steered not to edit |
 | Isolate parallel tasks on one repo | `/delegate` proposes a worktree in the one OK when another lead runs on the repo; otherwise they share main |
@@ -391,8 +391,18 @@ Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed th
 6. **Push fence (precondition for build tasks).** Push is steered today, not fenced. Evidence already exists ("I did not ask for commits or pushes", "sure you didn't push?"), and /goal itself drives a build lead toward the post-push verify. **Rec:** with his OK, add one deny for `git push` to the build lead's launch line only (not user settings, since he asks Claude to push in his own sessions); check first whether it reaches the lead's subagents. No build task runs until this is answered.
 7. **Auto mode in a headless lead.** If the classifier asks for approval, the lead sits `blocked` unseen. **Rec:** test once; if it blocks, the lead pings "need you" before the risky step, and `hc ls` shows `blocked`.
 8. **Broken import.** `~/.claude/CLAUDE.md` imports `MY_WORK.md`, which does not exist, so those rules never load in the lead either. **Rec:** he fixes or removes the import before the first run. This is a one-time fix, not fail-loud; fail-loud is deferred (§9).
-9. **Ping into a busy session.** Plain `hc send` pastes and waits for an unfinished draft; it refuses only when the target is blocked (unless `--force`). What happens when his Claude session is mid-turn is untested. **Rec:** one scratch test: `hc send` into a working Claude session, check the text is queued and submitted once, not lost or merged into his draft.
-10. **Lead re-arms its own /goal.** The resume path has the lead `hc send` a `/goal` line into its own terminal, to be pasted when its turn ends. Untested, and hc help does not say it pastes after the turn ends. Also check the lead's own `hc send` into its working terminal does not block the tool call that runs it. **Rec:** fold into the open question 1 scratch test; if it fails, use the `## Resume goal` fallback (he pastes it).
+9. **Ping into a busy session.** **Answered 2026-12-03:** A ping arrives exactly once, inserted into the running turn after the current tool call (mid-turn message), not as a new turn.
+10. **Lead re-arms its own /goal.** **Answered 2026-12-03:** `hc send <own terminal> "/goal ..."` returns immediately (Accepted, started: true) and sets the /goal mid-turn in the same turn. Re-arm works without ending the turn.
+
+## Test results (2026-12-03)
+
+Scratch tests run by an agent inside hc-tui. All passed.
+
+| Test | Result | Evidence |
+|---|---|---|
+| T1 /goal as first message via `hc run --bg` (also folder trust, hc status) | PASS | File written, `hc get` state done in about 20s, no dialog, children in a trusted subfolder never blocked |
+| T2 ping into a busy session | PASS | `hc send $HC_TERMINAL_ID "PING-A"` mid-turn arrived once, inserted after the current tool call |
+| T3 lead re-arms its own /goal | PASS | `hc send rearm '/goal create b.txt'` returned immediately, goal set mid-turn, both files created. Ending the turn first was not exercised and is not needed |
 
 ## Open polish (not applied)
 
