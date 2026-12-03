@@ -44,8 +44,8 @@ Decide yourself
 Done
 - Set Status: done only after an independent verdict PASS. A role that did not do the work
   (the refuter) checks report.md against its sources and returns the verdict. Give it the report
-  path and the findings; not your view of them. Copy its verdict verbatim under "## Verdict" and
-  quote it here.
+  path, the findings and the task file path (~/.harlo/delegations/<id>/task.md); not your view of
+  them. Copy its verdict verbatim under "## Verdict" and quote it here.
 - Max 2 review-fix rounds, blocking findings only. Past that, no more rounds: apply the safe
   rec, list it under "Decisions I made", and ask him only when no safe rec exists.
 - Polish findings on your own deliverable (the report) that do not change the answer: apply them

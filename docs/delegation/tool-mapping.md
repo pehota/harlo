@@ -238,7 +238,7 @@ ready /goal text under `## Resume goal` in the task file as a record only; he do
 |---|---|---|---|---|
 | lead | Leads the task to the stop point | Draft below | all (inherits) incl. Agent, Workflow, connectors | opus |
 | researcher | Answers one sub-question | Primary sources first. Return JSON `{claim, source, quote, date, read: full\|partial}` per claim. No opinion without a source | Read, Grep, Glob, WebSearch, WebFetch, connector read tools listed explicitly (superseded: see PoC status) | sonnet |
-| refuter | Tries to break the result | Check every claim against its source. Label each finding blocking or polish. End with `Verdict: PASS\|FAIL` and what was checked. Never edit | Read, Grep, Glob, WebSearch, WebFetch (superseded: see PoC status) | opus |
+| refuter | Tries to break the result | Check every claim against its source. Also reads the task file's Goal and Done means (nothing else). A finding is blocking only if it names what breaks (goal, a done-means item about report.md, claim truth; process items such as verdict, Status line and ping are ignored, they come after its PASS); the rest is polish. End with `Verdict: PASS\|FAIL` and what was checked. Never edit | Read, Grep, Glob, WebSearch, WebFetch (superseded: see PoC status) | opus |
 | implementor | Makes the change | Follow repo patterns. TDD for logic. Commit locally only, never push. Report what changed and how it was checked | all except Agent | sonnet |
 | verifier | Checks the literal target | Read the done means in the task file your brief names. Hit the real target named there, compare to baseline. Label stand-ins PROXY. End with `Verdict: PASS\|FAIL\|PROXY`. Never edit | Read, Grep, Glob, Bash, WebFetch, Chrome DevTools MCP tools | sonnet |
 
@@ -265,7 +265,9 @@ Decide yourself
 Done
 - Set Status: done only after an independent verdict PASS. A role that did not do the work
   (refuter or verifier) checks the result against the done means on the literal target and
-  returns the verdict. Copy it verbatim under "## Verdict" and quote it here.
+  returns the verdict. Give it the report path, the findings and the task file path, not your
+  view. It blocks only on a finding that names what breaks (goal, a done-means item about report.md, claim truth; process items such as verdict, Status line and ping are ignored, they come after its PASS).
+  Copy the verdict verbatim under "## Verdict" and quote it here.
 - A check on a stand-in (local, staging) is PROXY, never done. If the literal target stays
   unreachable, send a need-you ping with the exact manual check step for him.
 - Max 2 review-fix rounds, blocking findings only. Past that, no more rounds: apply the safe
@@ -439,6 +441,8 @@ Decisions:
   the shell. Same argv as the §4 line.
 - `hc run` passes `--agent` after `claude` through to the program (checked with
   `hc run --name argcheck echo --agent lead x`, output `--agent lead x`); polish #7 needs no `--`.
+
+- Refuter now gets the task file path (reads only Goal and Done means) and labels a finding blocking only when it names what breaks (goal, done-means items about report.md, claim truth; process items like verdict, Status line and ping are ignored); lead Done block updated to match.
 
 ## Open polish (not applied)
 
