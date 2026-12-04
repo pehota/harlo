@@ -260,6 +260,14 @@ assert_eq "|yes" "$(cat "$HC_KILLS" 2>/dev/null)|$CLOSE_PENDING" "close_leads: d
 echo $(( $(date +%s) - 600 )) > "$WATCH_DIR/c.done"
 close_leads >/dev/null
 assert_eq "t-c-1 t-c-2|no" "$(cat "$HC_KILLS" | tr '\n' ' ' | sed 's/ $//')|$CLOSE_PENDING" "close_leads: done past grace -> kills all live leads, nothing pending"
+hc() {
+  case "$1" in
+    ls)   printf '{"terminals":[{"address":"t2","name":"t-c-1","state":"live"}]}\n' ;;
+    kill) return 1 ;;
+  esac
+}
+close_leads >/dev/null 2>&1
+assert_eq yes "$CLOSE_PENDING" "close_leads: done past grace, hc kill fails -> close stays pending (retry next check)"
 unset -f hc
 rm -rf "$WATCH_DIR"
 

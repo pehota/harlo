@@ -359,7 +359,8 @@ lead_terminals() {
 }
 
 # Applies the close rule to the task just read: hc kill each target, log it.
-# Sets CLOSE_PENDING=yes while a done task's leads wait out the grace, else no.
+# Sets CLOSE_PENDING=yes while a done task's leads wait out the grace or an
+# hc kill failed (the watcher stays alive and retries next check), else no.
 close_leads() {
   local names=() targets name done_min reason
   while IFS= read -r name; do [ -n "$name" ] && names+=("$name"); done < <(lead_terminals "$T_ID")
@@ -373,7 +374,8 @@ close_leads() {
     if hc kill "$name" >/dev/null 2>&1; then
       echo "$(date '+%F %T') $T_ID: closed $name ($reason)"
     else
-      echo "$(date '+%F %T') $T_ID: hc kill $name failed ($reason)" >&2
+      echo "$(date '+%F %T') $T_ID: hc kill $name failed ($reason), retrying next check" >&2
+      CLOSE_PENDING=yes
     fi
   done <<< "$targets"
 }
