@@ -203,6 +203,66 @@ assert_eq "dead: t-a, last Status: research | Now: x. Restart: no Restart line i
   "$(ping_text dead t-a "research | Now: x" "")" "ping_text dead without Restart line says so"
 assert_eq "blocked: t-a, last Status: research" "$(ping_text ping-blocked t-a research "hc run x")" "ping_text blocked has no Restart"
 
+# ---- close rule: only the current lead of an unfinished task stays alive ------
+# close_targets <status> <lead> <done_min> <name>... prints the names to close.
+targets() { close_targets "$@" | tr '\n' ' '; }
+CLOSE_AFTER_DONE_MIN=10
+assert_eq "t-a-3 t-a-4 " "$(targets done t-a-4 10 t-a-3 t-a-4)"  "close_targets: done past grace -> all"
+assert_eq "" "$(targets done t-a-4 3 t-a-4)"                     "close_targets: done within grace -> none"
+assert_eq "" "$(targets done t-a-4 "" t-a-4)"                    "close_targets: done, no done_min -> none"
+assert_eq "t-a-1 " "$(targets research t-a-2 "" t-a-1 t-a-2)"    "close_targets: unfinished, leftover + live lead -> leftover only"
+assert_eq "" "$(targets research t-a-2 "" t-a-1)"                "close_targets: unfinished, lead not live -> none"
+assert_eq "t-a-1 " "$(targets paused t-a-2 "" t-a-2 t-a-1)"      "close_targets: paused, leftover + live lead -> leftover"
+assert_eq "" "$(targets research "" "" t-a t-a-1)"               "close_targets: no Lead: -> none"
+assert_eq "" "$(targets research t-a-2 "" t-a-2)"                "close_targets: only the current lead -> none"
+assert_eq "" "$(targets done t-a-4 12)"                          "close_targets: done, no live terminals -> none"
+
+# close_pending <status> <done_min> <count>: a done lead is still up inside the grace
+assert_eq yes "$(close_pending done 3 1)"        "close_pending: done within grace, lead live -> yes"
+assert_eq yes "$(close_pending done "" 1)"       "close_pending: done, no done_min yet, lead live -> yes"
+assert_eq no  "$(close_pending done 10 1)"       "close_pending: done past grace (closed now) -> no"
+assert_eq no  "$(close_pending done 3 0)"        "close_pending: done, no live lead -> no"
+assert_eq no  "$(close_pending research 3 2)"    "close_pending: unfinished task -> no (active anyway)"
+
+# done stamp <id>.done: written once when first seen done, kept by skip, removed when not done
+WATCH_DIR="$(mktemp -d)" || exit 1
+T_ID=t-d
+T_STATUS=done; stamp_done
+assert_eq yes "$([ -f "$WATCH_DIR/t-d.done" ] && echo yes || echo no)" "stamp_done: done -> <id>.done written"
+assert_eq 0 "$(done_minutes)" "done_minutes: just stamped -> 0"
+echo $(( $(date +%s) - 900 )) > "$WATCH_DIR/t-d.done"
+stamp_done
+assert_eq 15 "$(done_minutes)" "stamp_done: existing stamp kept, grace not restarted"
+for f in nudged pinged idle dead lead; do echo 1 > "$WATCH_DIR/t-d.$f"; done
+act skip
+assert_eq "t-d.done " "$(ls "$WATCH_DIR" | tr '\n' ' ')" "act skip: clears episode files, keeps <id>.done"
+T_STATUS=research; stamp_done
+assert_eq no "$([ -f "$WATCH_DIR/t-d.done" ] && echo yes || echo no)" "stamp_done: not done -> <id>.done removed"
+assert_eq "" "$(done_minutes)" "done_minutes: no stamp -> empty"
+rm -rf "$WATCH_DIR"
+
+# close_leads glue, with a fake hc: lists canned terminals, records kills
+WATCH_DIR="$(mktemp -d)" || exit 1
+HC_KILLS="$WATCH_DIR/kills"
+hc() {
+  case "$1" in
+    ls)   printf '{"terminals":[{"address":"t1","name":"t-c","state":"finished"},{"address":"t2","name":"t-c-1","state":"live"},{"address":"t3","name":"t-c-2","state":"live"}]}\n' ;;
+    kill) echo "$2" >> "$HC_KILLS" ;;
+  esac
+}
+T_ID=c; T_LEAD=t-c-2; T_STATUS=research
+close_leads >/dev/null
+assert_eq "t-c-1|no" "$(cat "$HC_KILLS" | tr '\n' ' ' | sed 's/ $//')|$CLOSE_PENDING" "close_leads: unfinished -> kills the leftover only, nothing pending"
+rm -f "$HC_KILLS"
+T_STATUS=done; stamp_done
+close_leads >/dev/null
+assert_eq "|yes" "$(cat "$HC_KILLS" 2>/dev/null)|$CLOSE_PENDING" "close_leads: done within grace -> no kill, close pending"
+echo $(( $(date +%s) - 600 )) > "$WATCH_DIR/c.done"
+close_leads >/dev/null
+assert_eq "t-c-1 t-c-2|no" "$(cat "$HC_KILLS" | tr '\n' ' ' | sed 's/ $//')|$CLOSE_PENDING" "close_leads: done past grace -> kills all live leads, nothing pending"
+unset -f hc
+rm -rf "$WATCH_DIR"
+
 echo
 echo "test-delegation-watch: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -9,10 +9,13 @@
 # No parent: no hc note from it reaches anyone; a dead watcher is restarted by
 # the next /delegate or the next lead handoff.
 # Every CHECK_EVERY_MIN minutes it reads each task folder under DELEGATIONS_DIR
-# that holds a task.md, asks hc about the lead in `Lead:` (read-only: hc get),
-# and per task either does nothing, nudges the lead once, or pings the
-# `Ping:` terminal once per stall episode. It never kills anything. It exits
-# when no task is active (Lead: set, Status not done/paused).
+# that holds a task.md, asks hc about the lead in `Lead:` (hc get), and per
+# task either does nothing, nudges the lead once, or pings the `Ping:`
+# terminal once per stall episode. It kills only lead terminals (hc ls labels
+# task=<id> role=lead), by one close rule: only the current lead of an
+# unfinished task stays alive (handoff leftovers and duplicates close at once,
+# a done task's leads after CLOSE_AFTER_DONE_MIN). It exits when no task is
+# active (Lead: set, Status not done/paused) and no done lead waits to close.
 #
 # Shape: read_task (impure) -> classify (pure, one action word) -> act (impure).
 # Sourcing this file only defines the functions; main runs only when executed,
@@ -26,8 +29,9 @@ NUDGE_AFTER_CHECKS="${NUDGE_AFTER_CHECKS:-1}"      # idle checks before the nudg
 PING_AFTER_NUDGE_MIN="${PING_AFTER_NUDGE_MIN:-10}" # still stopped this long after the nudge => ping
 SPIN_MIN="${SPIN_MIN:-30}"                         # working, no file changed this long => ping
 DEFAULT_CAP="${DEFAULT_CAP:-8}"                    # cap when task.md has no Iteration: n/cap
+CLOSE_AFTER_DONE_MIN="${CLOSE_AFTER_DONE_MIN:-10}" # grace before a done task's lead terminals are closed: time to read the done ping or look at the terminal
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
-WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.nudged (epoch), .pinged, .idle, .dead, .lead
+WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.nudged (epoch), .pinged, .idle, .dead, .lead, .done (epoch)
 
 NUDGE_TEXT="Continue from task.md; if blocked, send need-you."
 
@@ -114,6 +118,37 @@ lead_changed() {
 # Args: <pinged yes|no> <action word>
 once_per_episode() {
   if [ "$1" = yes ]; then echo none; else echo "$2"; fi
+}
+
+# ---- close rule (pure): only the current lead of an unfinished task stays alive --
+# Prints the lead terminal names to close, one per line.
+# Args: <status word> <Lead: name or ""> <minutes since done or ""> <live lead terminal name>...
+#   done: all names once done_min >= CLOSE_AFTER_DONE_MIN, else none.
+#   otherwise: if Lead: is among the names, every other name (handoff leftovers,
+#   duplicates); if it is not live (not up yet, or dead), none: never close the
+#   last lead that might carry the task (handoff step 3 writes Lead: before the
+#   successor launches).
+close_targets() {
+  local status="$1" lead="$2" done_min="$3" name; shift 3
+  if [ "$status" = done ]; then
+    case "$done_min" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$done_min" -ge "$CLOSE_AFTER_DONE_MIN" ] || return 0
+    for name in "$@"; do printf '%s\n' "$name"; done
+    return 0
+  fi
+  [ -n "$lead" ] || return 0
+  case " $* " in *" $lead "*) ;; *) return 0 ;; esac
+  for name in "$@"; do [ "$name" = "$lead" ] || printf '%s\n' "$name"; done
+}
+
+# Prints yes while a done task's lead terminals are live inside the grace (the
+# watcher must stay alive to close them), else no.
+# Args: <status word> <minutes since done or ""> <live lead terminal count>
+close_pending() {
+  local status="$1" done_min="$2" count="$3"
+  if [ "$status" != done ] || [ "$count" -eq 0 ]; then echo no; return; fi
+  case "$done_min" in ''|*[!0-9]*) echo yes; return ;; esac
+  if [ "$done_min" -lt "$CLOSE_AFTER_DONE_MIN" ]; then echo yes; else echo no; fi
 }
 
 # ---- classify (pure) -------------------------------------------------------------
@@ -295,6 +330,54 @@ nudged_minutes() {
   echo $(( ($(date +%s) - at) / 60 ))
 }
 
+# <id>.done holds the epoch of the first check that saw the task done; written
+# once (so the grace does not restart), removed when the task is not done.
+# The skip action keeps it, so a watcher restart does not restart the grace.
+stamp_done() {
+  local file="$WATCH_DIR/$T_ID.done"
+  if [ "$T_STATUS" = done ]; then
+    [ -f "$file" ] || date +%s > "$file"
+  else
+    rm -f "$file"
+  fi
+}
+
+# Prints whole minutes since <id>.done, or nothing if not stamped.
+done_minutes() {
+  local file="$WATCH_DIR/$T_ID.done" at
+  [ -f "$file" ] || return 0
+  at="$(cat "$file")"
+  case "$at" in ''|*[!0-9]*) return 0 ;; esac
+  echo $(( ($(date +%s) - at) / 60 ))
+}
+
+# Prints the names of live terminals labelled task=<id> role=lead. The label
+# filter is the safety boundary: the watcher only closes harness-launched leads.
+lead_terminals() {
+  hc ls --json --label "task=$1" --label role=lead 2>/dev/null \
+    | jq -r '.terminals[] | select(.state=="live") | .name // empty' 2>/dev/null
+}
+
+# Applies the close rule to the task just read: hc kill each target, log it.
+# Sets CLOSE_PENDING=yes while a done task's leads wait out the grace, else no.
+close_leads() {
+  local names=() targets name done_min reason
+  while IFS= read -r name; do [ -n "$name" ] && names+=("$name"); done < <(lead_terminals "$T_ID")
+  done_min="$(done_minutes)"
+  CLOSE_PENDING="$(close_pending "$T_STATUS" "$done_min" "${#names[@]}")"
+  [ "${#names[@]}" -gt 0 ] || return 0
+  targets="$(close_targets "$T_STATUS" "$T_LEAD" "$done_min" "${names[@]}")"
+  if [ "$T_STATUS" = done ]; then reason="task done ${done_min} min ago"; else reason="not the current lead $T_LEAD"; fi
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    if hc kill "$name" >/dev/null 2>&1; then
+      echo "$(date '+%F %T') $T_ID: closed $name ($reason)"
+    else
+      echo "$(date '+%F %T') $T_ID: hc kill $name failed ($reason)" >&2
+    fi
+  done <<< "$targets"
+}
+
 # ---- main loop -----------------------------------------------------------------------
 # Waits first: /delegate starts the watcher just before it launches the lead.
 main() {
@@ -303,6 +386,7 @@ main() {
     || { echo "delegation-watch needs hc and jq on PATH" >&2; exit 1; }
   mkdir -p "$WATCH_DIR" || exit 1
   local dir action active idle nudged pinged deadc
+  CLOSE_PENDING=no
   echo "$(date '+%F %T') delegation-watch: checking $DELEGATIONS_DIR every $CHECK_EVERY_MIN min"
   while true; do
     wait_draining $((CHECK_EVERY_MIN * 60))
@@ -322,6 +406,9 @@ main() {
         recent="$T_RECENT" iter="$T_ITER" noprog="$T_NOPROG" idle="$idle" nudged="$nudged" pinged="$pinged" deadc="$deadc")"
       act "$action"
       [ "$action" = skip ] || active=1
+      stamp_done
+      close_leads
+      [ "$CLOSE_PENDING" = yes ] && active=1
     done
     if [ "$active" -eq 0 ]; then
       echo "$(date '+%F %T') delegation-watch: no active task, exiting"

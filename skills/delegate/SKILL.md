@@ -55,6 +55,8 @@ verdict PASS is quoted in this conversation, task.md says Status: done, and the 
 sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its
 text is quoted in this conversation and in task.md, and task.md says Status: paused.
+Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is
+quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
 Task file: ~/.harlo/delegations/<id>/task.md. Ping: hc send <target>.
 ```
@@ -104,9 +106,11 @@ Then run exactly this line (the /goal is read from goal.txt, so quotes or `$` in
 the shell):
 
 ```
-hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id> claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 
+- `env HARLO_LEAD=t-<id>`: the lead's own name, set for its process only (never exported), so
+  parallel leads never mix. The lead compares it with `Lead:` in task.md.
 - `--parent delegation-watch`: hc types a lead's blocked/error/exit notes into its parent. The lead
   hands off to a fresh copy of itself at each phase boundary, and each planned exit would otherwise
   land in this session. The watcher ignores them and reports real stalls itself.

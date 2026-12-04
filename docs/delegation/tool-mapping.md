@@ -29,11 +29,13 @@ Claude Code + hc only.
      |  ONE OK from him
      v
    hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=<type> \
-          claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal <goal> | done means ... | stop at ... | ping: me"
+          env HARLO_LEAD=t-<id> claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal <goal> | done means ... | stop at ... | ping: me"
      |  watcher first: hc run --bg --no-parent --name delegation-watch bash .../delegation-watch.sh
      |  --outlive-parent: the lead survives the /delegate session ending. --parent delegation-watch:
      |  hc's blocked/error/exit notes go to the watcher, not his session; his session gets only
-     |  done / need-you / stall pings (long-running.md D11).
+     |  done / need-you / stall pings (long-running.md D11). `env HARLO_LEAD=t-<id>`: the lead's own
+     |  name, per process (D13). The watcher closes every lead but the current one of an
+     |  unfinished task, and a done task's leads after a grace (D12).
      |
      v
  LEAD (hc terminal t-<id>, Claude Code, his default auto mode)   <-- he can `hc attach` and steer
@@ -78,7 +80,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 |---|---|---|
 | 1 | Draft | `/delegate` skill: id `r-1202`, type research. Looks up repo docs and earlier task files (`grep -ril oxfmt ~/.harlo/delegations`). Drafts the /goal (template in §6) and creates `~/.harlo/delegations/r-1202/task.md` from the template |
 | 2 | ONE OK | One AskUserQuestion: the /goal text, stop point "report ready", rec "OK". He answers OK. This is a touch, not a ping |
-| 3 | Start | `hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work) |
+| 3 | Start | `hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_LEAD=t-r-1202 claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work) |
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
 | 5 | Fan-out | One Workflow run with 4 `researcher` agents. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
@@ -96,6 +98,8 @@ quoted in this conversation, task.md says Status: done, and the done ping was se
 refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its
 text is quoted in this conversation and in task.md, and task.md says Status: paused.
+Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is
+quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
 Task file: ~/.harlo/delegations/r-1202/task.md. Ping: hc send me.
 ```
@@ -217,6 +221,8 @@ this conversation, task.md says Status: done, and the done ping was sent, or hc 
 and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its
 text is quoted in this conversation and in task.md, and task.md says Status: paused.
+Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is
+quoted in this conversation.
 Stop at: <stop point>. Reserved for him: push, deploy, merge, secrets, anything sent in his name.
 Task file: ~/.harlo/delegations/<id>/task.md. Ping: hc send <his session>.
 ```
@@ -225,6 +231,9 @@ Why the paused exit: while the condition is "not yet met", /goal keeps the lead 
 the evaluator's reason in as guidance (https://code.claude.com/docs/en/goal). Without it, a lead
 that asked "Push?" is pushed by its own /goal to finish the post-push verify, and push has no code
 fence today. The paused exit lets the lead end its turn and wait.
+The handed-off exit does the same for a lead whose successor (or another live lead named in
+`Lead:`) carries the task; without it the Stop hook keeps the old lead running until the watcher
+closes it (long-running.md D12).
 
 **Resume:** when he answers (`hc send t-<id> "<answer>"` or attach), the lead writes the answer
 into the task file under "Decisions", sets `Status: execute`, and re-arms the same /goal (from the
