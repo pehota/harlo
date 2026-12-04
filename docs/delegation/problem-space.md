@@ -373,7 +373,7 @@ Row counts show how many distinct patterns readers found, not how much time each
 
 **Sessions.** 17 unique. Strongest: d2b5314f, ac5a61a4, 64d837a3, da19f54b, 6a0ffc12, 951b442b; a37acbc0 (hunting for the Planner session); 8a813fa1 (herdr restart lost sessions).
 
-**Frequency.** TS: 8/8. Assigned: 9 rows, 7/8. Sessions run up to 13 days (9ec82156); 2 compactions in 951b442b; context exhausted in 6a0ffc12.
+**Frequency.** TS: 8/8. Assigned: 9 rows, 7/8. Sessions run up to 13 days (9ec82156); 2 compactions in 951b442b; a manual compaction at 506k tokens in 6a0ffc12; 6 hours of silently dead monitoring in a8a94999. Global `autoCompactEnabled: false` means an unattended session dies at the window instead of compacting (see long-running.md).
 
 **Root cause.** Task state, owner, workspace, decisions and follow-ups live in a transcript. Background work is tied to the session process. Handoffs are manual.
 
@@ -612,7 +612,7 @@ Row counts show how many distinct patterns readers found, not how much time each
 
 ### P10. Recurring and event-driven work runs inside long-lived chat sessions
 
-**Statement.** Watchers and crons live in sessions that stay open for days, die with them, have no pause or quiet hours, and poll expensively.
+**Statement.** Watchers and crons live in sessions that stay open for days, die with them, have no pause or quiet hours, and poll expensively. Evidence: monitoring in a8a94999 sat silently dead for 6 hours with nobody notified (see long-running.md).
 
 **Supporting rows.** A1#49, #93, #96.
 
@@ -823,7 +823,7 @@ From A5, grouped.
 | Notification floods | one notification per CI job; same subagent re-notified 5x and 8x; ~50 Monitor events; peers receive 35 and 22 notifications; results "not repeated here" | adcc5df7, 8e8ca550, 9a011019, da19f54b, 835a25cb, 145fdf8a, 7c0403e4, 8dc536bf, 3a25ac66 |
 | Watcher expiry | Monitors expire every 30 min (dozens of re-arms); PR watchers restarted ~7x and picked up bot and self comments; monitor filter missed some gate kinds | 2959ceee, cdea60ba, 8e8ca550 |
 | Session death and loss | subagent died on laptop sleep / ENOTFOUND; background work died with the session; herdr restart lost sessions; laptop offline mid-run; restarted sessions lose instructions | adcc5df7, 6f59825d, d2b5314f, 8e8ca550, 9a011019, 32352371, 8a813fa1, ac5a61a4, d19034a6 |
-| Context exhaustion | 2 /compact in 951b442b; 6a0ffc12 exhausted; 6% context used at session start in monitoring runs | 951b442b, 6a0ffc12, 728fc7e0 |
+| Context exhaustion | 2 /compact in 951b442b; manual compaction at 506k in 6a0ffc12; a8a94999 monitoring dead 6h unnoticed; 6% context used at session start in monitoring runs | 951b442b, 6a0ffc12, a8a94999, 728fc7e0 |
 | Slow tests and gates | `bun run check` 158 s to 17 min; Check steps up to 35 min; load ~200 on 10 cores; full gate ~5 min; GHA dry-run 4-7 min; suites > 180 s auto-backgrounded; pnpm test killed (exit 144); fast and full tiers diverge | 2959ceee, f5f07d77, cdea60ba, 3a25ac66, 6a0ffc12, b7ce5201, f602784c, 26eff9cc, 64d837a3 |
 | DoD process weight | advisories on small changes; stale contract from another ticket; scope-creep blocks on doc edits; reviewer baseline SHA covered the whole series | a37acbc0, adcc5df7, 9ec82156, f5f07d77, ac5a61a4, f602784c, 26eff9cc, 145fdf8a |
 | Shared working tree | DoD contracts clash; reviewers pick up others' changes; main checkout blocked; work location and push state unclear; untracked leftovers | 3a25ac66, 26eff9cc, 8e8ca550, 2959ceee, ac5a61a4, cdea60ba |
