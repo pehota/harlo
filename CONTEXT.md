@@ -12,10 +12,18 @@ One delegated piece of work with an id `r-<MMDD>-<slug>` and a folder
 sourced report.
 
 **/goal**:
-The lead's contract: the goal in the user's words, what done means, the stop
-point, the task file and the ping target. Kept in `goal.txt`, under 4,000
-characters. Its evaluator reads only the conversation, so everything to prove
-is quoted there.
+The lead's contract, one fixed text for every task: deliver the task in
+task.md (meet its Done when and every Done means row, refuter PASS), the done,
+paused, handed-off and stopped exits, the stop point and the ping target. Kept
+in `goal.txt`, under 4,000 characters. Its evaluator reads only the
+conversation, so the lead quotes Done when and the Done means rows there.
+
+**Done when / Done means**:
+Derived by `/delegate` from the user's words and kept in task.md next to them.
+Done when is one sentence: "It's done when you can <decision or action> from
+the report". Done means is a table of checkable properties of report.md, each
+with what it proves about Done when. Shown to the user after launch as
+information, not for approval.
 
 **task.md**:
 The task file and the lead's only memory: Status line, Iteration, Lead, Ping,
@@ -31,8 +39,9 @@ Answers one sub-question from primary sources and returns sourced claims as
 JSON. Read-only.
 
 **Refuter**:
-Judges the report independently against its sources, the goal and done means.
-Returns Verdict PASS or FAIL. The lead may set the task done only on a PASS.
+Judges the report independently against its sources, the goal, the Done when
+and each Done means row. Returns Verdict PASS or FAIL. The lead may set the
+task done only on a PASS, or when the user sends "stop".
 Never attends a meeting.
 
 **Meeting**:

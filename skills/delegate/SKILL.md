@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Hands one task to a background lead agent in its own hc terminal, after one OK from the user. Use when the user types /delegate, or asks to delegate, hand off, or offload a task to an agent ("delegate this", "hand this off to an agent", "let an agent research X in the background"). Research tasks only for now.
+description: Hands one task to a background lead agent in its own hc terminal, without an approval step. Use when the user types /delegate, or asks to delegate, hand off, or offload a task to an agent ("delegate this", "hand this off to an agent", "let an agent research X in the background"). Research tasks only for now.
 argument-hint: "research: <the task in your words>"
 ---
 
@@ -8,8 +8,8 @@ argument-hint: "research: <the task in your words>"
 
 His words: $ARGUMENTS
 
-You turn his words into a /goal contract, get one OK, and start a lead agent in a background hc
-terminal. The lead then works alone and pings him only when done or when it needs him. Your job
+You turn his words into a task with a Done when and a Done means table, and start a lead agent in
+a background hc terminal; you ask him only what only he can settle. The lead then works alone and pings him only when done or when it needs him. Your job
 ends once the lead is running.
 
 ## 1. Check the type and the ping target
@@ -40,50 +40,73 @@ Never ask him what a lookup answers. Check, in order:
 
 Note what you found; it goes into the task file under Findings as known context.
 
-## 4. Fill the /goal
+## 4. Derive Done when and Done means
 
-Write it to `~/.harlo/delegations/<id>/goal.txt` (create the folder first) with the Write tool,
-not a shell echo: a shell would expand `$` or backticks in his words before the `$(cat ...)` launch. Keep it under 4,000
-characters (`wc -c` the file): /goal rejects longer conditions. Everything the lead must prove
-goes into the text itself, because the /goal evaluator reads only the conversation.
+His words are the requirements. The outcome is a research report that meets them. Derive two
+things from his words (modelled on the dod plugin's `works_when` and `proves`):
+
+- **Done when**: one sentence, "It's done when you can <decision or action he can take> from the
+  report." The outcome for him, in plain words: no file names, roles, verdicts or other internals.
+  Example: "It's done when you can decide whether to move our formatter from prettier to oxfmt
+  from the report."
+- **Done means**: a table `| Done means | Proves |`. Each row is a checkable property of report.md
+  taken from his words: coverage (each topic he named), sources, comparisons, constraints on the
+  recommendation. `Proves` names the part of Done when the row proves. No process rows (refuter
+  verdict, Status line, ping): the /goal carries those for every task.
+
+Clarity test: could two careful researchers read his words and answer different questions? Only
+then is there something to ask him (step 6). Also note any blocker only he can fix: a login, a
+connector or access grant, a paid source. Derive both from his words and your lookups; do not probe
+access. Anything else you decide yourself, so the lead starts without waiting on him.
+
+## 5. Write the /goal and the task file
+
+Write `~/.harlo/delegations/<id>/goal.txt` (create the folder first) with the Write tool, as this
+fixed text with `<id>` and `<target>` filled in. `<target>` is the value of `$HC_TERMINAL_ID` from
+step 1.
 
 ```
-/goal <goal in his words>
-Start or continue from task.md: read it first; it is the only memory.
-Done means: ~/.harlo/delegations/<id>/report.md exists, every claim has a source, a refuter
-verdict PASS is quoted in this conversation, task.md says Status: done, and the done ping was
-sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
-Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its
-text is quoted in this conversation and in task.md, and task.md says Status: paused.
-Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is
-quoted in this conversation.
+/goal Deliver the research task in ~/.harlo/delegations/<id>/task.md.
+Start or continue from task.md: read it first; it is the only memory. Quote its Done when line and every Done means row in this conversation before any other step.
+Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
+Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
+Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
+Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
-Task file: ~/.harlo/delegations/<id>/task.md. Ping: hc send <target>.
+Ping: hc send <target>.
 ```
 
-`<target>` is the value of `$HC_TERMINAL_ID` from step 1. Keep his words as he wrote them; do not
-polish them into your own. The same goal.txt starts the first lead, every successor after a
-self-handoff and any restart, so it says "start or continue" and names no iteration.
+- The /goal is the same for every task and does not repeat his words: those live in task.md, and
+  the lead quotes Done when and the Done means rows into its conversation at start, because the
+  /goal evaluator reads only the conversation.
+- The same goal.txt starts the first lead, every successor after a self-handoff and any restart,
+  so it says "start or continue" and names no iteration.
+- Keep it under 4,000 characters (`wc -c` the file): /goal rejects longer conditions.
 
-## 5. Create the task file
-
-Copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-template.md`) to
+Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-template.md`) to
 `~/.harlo/delegations/<id>/task.md` and fill: title, Status line (`plan`), Type `research`,
-`Iteration: 0/8` (or the cap he set in his OK), `Lead: t-<id>`, `Ping: <target>` (only the
-`hc send` destination for done / need-you / stalled pings), Goal (his words, verbatim), Done means,
-Stop point `report ready (nothing published; send only the pings to me)`, the `## Restart` line
-with `<id>` filled in, and any lookup findings.
+`Iteration: 0/8` (or the cap his words name), `Lead: t-<id>`, `Ping: <target>` (only the
+`hc send` destination for done / need-you / stalled pings), Goal (his words, verbatim: do not
+polish them into your own), Done when, the Done means table, Stop point
+`report ready (nothing published; send only the pings to me)`, the `## Restart` line with `<id>`
+filled in, and any lookup findings.
 
-## 6. One OK
+## 6. Ask only what only he can settle
 
-Ask exactly one question with AskUserQuestion. Show the full /goal text, with the recommended
-option "OK". In the same question, list anything the task needs that the lead may not reach:
-logins, connector grants, paid sources, steps only his hands can do. Derive the list from the
-type and your lookups; do not probe access. He fixes them in one go.
+Ask nothing by default: he sees Done when and the Done means table in the info block (step 8) and
+stops the lead if they are wrong. Ask one AskUserQuestion only when step 4 found either:
 
-Ask nothing else. If he edits the goal, update goal.txt and task.md, then launch. If he declines or
-cancels, stop and do not launch; leave the task folder as a record, with the Status line set to
-`Status: done | Now: declined, never launched`, so the watcher does not report a dead lead for it.
+- two readings of his words that lead to different research, or
+- a blocker only he can fix (login, access grant, paid source).
+
+Shape: a 1-2 line brief with the context he needs, the question, and exactly one recommended
+option, safe to accept. Batch both kinds into that one question.
+
+Append his answer verbatim under `## Goal (his words)` (the refuter reads that section, not
+Decisions) and re-derive Done when and Done means in task.md; goal.txt stays as it is. If he
+declines or cancels, stop and do not launch; leave the task folder as a record, with the Status
+line set to `Status: done | Now: declined, never launched`, so the watcher does not report a dead
+lead for it.
 
 ## 7. Start the watcher, then launch
 
@@ -102,8 +125,8 @@ by the next /delegate or the next lead handoff.
 Then re-check `hc get delegation-watch --json` until `.state` is `live` (a few checks; do not use a
 bare sleep loop). If it does not come up, treat it as a failed launch (step 8).
 
-Then run exactly this line (the /goal is read from goal.txt, so quotes or `$` in his words survive
-the shell):
+Then run exactly this line (the /goal is read from goal.txt, so the launch line stays the same for
+every task):
 
 ```
 hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id> claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
@@ -120,14 +143,26 @@ hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label tas
 
 ## 8. Tell him
 
-**Launch succeeded** (hc returned without error and the lead is started): print exactly this one
-line and nothing else, with no paths, commands or terminal ids:
+**Launch succeeded** (hc returned without error and the lead is started): print exactly this info
+block and nothing else: no /goal, paths, internals or ids other than the task id. It is for him to
+judge, not to approve.
 
 ```
-Delegated <id>. I'll ping you when it's done or needs you.
+Delegated <id>: <short task title>
+Done when: <the Done when sentence>
+
+| Done means | Proves |
+|---|---|
+| <row> | <part of Done when it proves> |
+
+Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you.
 ```
 
-He wants context only when he has to act, and the "needs you" ping carries it.
+The table rows are the ones in task.md, word for word. `t-<id>` is the first lead, which plans the
+task, so it is the lead while he reads this block, the moment he is most likely to spot a wrong
+Done when. After its first handoff the lead is `t-<id>-<n>`; a "stop" sent to the old name then
+fails with an hc error instead of vanishing (the live name is in `hc ls --label task=<id>` and in
+any need-you `reply:` line).
 
 **Launch failed** (hc error, or the watcher or the lead did not start): this is a case where he
 must act. Show the hc error output and the exact lines from step 7 (with `<id>` and the skill

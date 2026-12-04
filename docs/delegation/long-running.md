@@ -107,7 +107,7 @@ Why a suffix, not reuse: `hc run --name` must be unique among *live* terminals, 
 
 Length: hc names are max 32 chars. `t-` (2) + `r-MMDD-` (7) + slug + collision `-N` (2) + handoff `-N` (2). **Slug max drops from 21 to 19.**
 
-**One goal text for every lead.** goal.txt is iteration-agnostic: it tells the lead to start or continue from task.md. The first launch, every handoff and every restart use the same file, so the /goal evaluator always gets the full done means (it reads only the conversation, never task.md).
+**One goal text for every lead.** goal.txt is a fixed text, the same for every task and iteration: it tells the lead to start or continue from task.md and to meet the task's Done when and every Done means row. The first launch, every handoff and every restart use the same file. The /goal evaluator reads only the conversation, never task.md, so every lead quotes Done when and the Done means rows into its conversation right after reading task.md (and again after a compaction re-read); the evaluator judges against those quotes.
 
 **Launch line** (first lead, handoff and restart differ only in the name, which appears in `--name` and in `HARLO_LEAD=`):
 
@@ -174,7 +174,7 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 
 | Rule | Text in lead.md (meaning) |
 |---|---|
-| Start | First step of every lead: read task.md fully. It is the only memory. Your name is `$HARLO_LEAD`; it must match `Lead:`. If `Lead:` names another live terminal, another lead owns the task: do not work, end the turn (the watcher closes this terminal) |
+| Start | First step of every lead: read task.md fully. It is the only memory. Then quote Done when and every Done means row (the /goal evaluator reads only the conversation). Your name is `$HARLO_LEAD`; it must match `Lead:`. If `Lead:` names another live terminal, another lead owns the task: do not work, end the turn (the watcher closes this terminal) |
 | Own name | Every `t-<id>` in lead.md that means "me" is `$HARLO_LEAD` (D13): `hc label`, the need-you `reply:` line, the re-arm `hc send`, the restart takeover suffix. Empty (launched by hand): the name from `hc get "$HC_TERMINAL_ID" --json` `.name` |
 | Status every step | `Status: <phase> \| Now: <what I am doing> \| Next: ... \| Blocked on: ... \| Updated: <date>` after each subagent result, meeting turn, handoff and phase change |
 | Compaction | Saw a "continued from a previous conversation" summary, or unsure where you are: re-read task.md before the next step |
@@ -185,12 +185,12 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 
 | Condition | Rule | Steer (lead.md) | Fence (watcher) |
 |---|---|---|---|
-| Iteration cap | `Iteration: n/cap`, cap default 8, raisable per task in the one OK. A lead with n == cap must not hand off | Need-you "continue / stop?" with what is stuck, Status: paused | n > cap ⇒ ping him |
+| Iteration cap | `Iteration: n/cap`, cap default 8, or the cap his /delegate words name; raised later by his "continue". A lead with n == cap must not hand off | Need-you "continue / stop?" with what is stuck, Status: paused | n > cap ⇒ ping him |
 | No progress | Last 2 rows of `## Handoffs` after the last `continued (his)` row equal in Findings count, report.md hash and meeting.md hash (2 handoffs that changed none). A meeting phase adds no [cN] but changes meeting.md, so it counts as progress | Same ping, before the handoff | Same check on the table ⇒ ping him |
 | Review rounds | Max 2 refuter review-fix rounds (existing) | Existing lead.md Done rule | n/a |
 | Stall | 1 nudge per stall episode, then ping (3.6) | n/a | Watcher |
 
-**"continue" from him** = he raises the cap (`Iteration: n/new cap`), clears the no-progress check by answering, or runs the Restart line for a lead that sat at the cap (the restarted lead's suffix k is above the cap, so it sets `Iteration: k/k` and appends a `continued (his)` row, so neither a cap nor a no-progress ping fires for his own restart); the lead re-arms per the existing "Need him" rule. After a no-progress ping the lead also appends `| - | <time> | continued (his) | - | - | - |` to `## Handoffs`. Both the lead and the watcher count only rows after the last such row, so the next equal row does not ping him again at once; it takes 2 more equal rows.
+**"stop" from him** = the lead sets `Status: done | Now: stopped by him` (the /goal stopped exit); the watcher skips the task and closes its leads after `CLOSE_AFTER_DONE_MIN`. **"continue" from him** = he raises the cap (`Iteration: n/new cap`), clears the no-progress check by answering, or runs the Restart line for a lead that sat at the cap (the restarted lead's suffix k is above the cap, so it sets `Iteration: k/k` and appends a `continued (his)` row, so neither a cap nor a no-progress ping fires for his own restart); the lead re-arms per the existing "Need him" rule. After a no-progress ping the lead also appends `| - | <time> | continued (his) | - | - | - |` to `## Handoffs`. Both the lead and the watcher count only rows after the last such row, so the next equal row does not ping him again at once; it takes 2 more equal rows.
 
 ### 3.6 Watcher `delegation-watch`
 

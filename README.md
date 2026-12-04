@@ -9,7 +9,7 @@ needs you. Research tasks only for now.
 
 | Part | Path | Job |
 |---|---|---|
-| `/delegate` skill | `skills/delegate/SKILL.md` | Turns your words into a `/goal`, gets one OK, launches the lead |
+| `/delegate` skill | `skills/delegate/SKILL.md` | Derives a Done when and Done means table from your words, launches the lead without an approval step, and shows you both |
 | Task file template | `skills/delegate/task-template.md` | The lead's only memory (`task.md`) |
 | `delegation-watch` | `skills/delegate/delegation-watch.sh` | Watcher: nudges a stopped lead once, then pings you; closes finished lead terminals |
 | lead | `agents/lead.md` | Runs one task to its stop point; never does the research or certifies its own result |

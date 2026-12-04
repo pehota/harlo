@@ -188,7 +188,7 @@ flowchart LR
 | # | Principle | Removes |
 |---|---|---|
 | 1 | **The record is the truth.** Sessions, chats and panes are views of it and can be thrown away. | P2, P15 |
-| 2 | **No contract, no run.** Every task starts from an agreed /goal. The agent drafts the missing fields. The lead is not started until he has OKed the contract (steered; no code refuses a run). | P1 |
+| 2 | **No contract, no run.** Every task starts from a /goal contract. The agent drafts the missing fields. He sees the contract (Done when, Done means) after launch and can stop the lead (steered; no code refuses a run). | P1 |
 | 3 | **Steer first: roles and instructions do the work and judge it; code fences only what already exists or what evidence shows steering fails at (added one at a time with his OK).** Every judgment (principles, voice, cold reader, fact refute, done) is made by an independent role and recorded as a verdict. | P4, P5, P12, P13 |
 | 4 | **Done is proven, not claimed.** It needs a check on the literal target, an independent checker, a source per claim, and a baseline when the profile defines one. A stand-in check is labelled PROXY and never counts as done. | P4 |
 | 5 | **Look up before asking.** Order: record, earlier tasks, repo docs, tool and skill inventory, org connectors, then him. Facts he states are saved. | P6 |
@@ -386,7 +386,7 @@ Answer: a choice plus free text. "per recs" accepts all.
 
 | # | Invariant | Held by |
 |---|---|---|
-| I1 | No run without an agreed contract on C1 (steered: the lead starts only after his OK) | C2 |
+| I1 | No run without a contract on C1 (steered: he sees Done when and Done means after launch and can stop the lead) | C2 |
 | I2 | No action outside allowed actions. Reserved actions always pause the run for him | C2 |
 | I3 | The run continues through reserved steps (pause and resume) and stops exactly at the stop point the contract sets. Pausing must release the run from its done-drive (realised as the /goal paused exit, tool-mapping §6) | C2 |
 | I4 | Task state lives only in C1. Losing a session loses nothing, and resuming needs no re-brief | C1, C2 |
@@ -452,7 +452,7 @@ Answer: a choice plus free text. "per recs" accepts all.
 
 | P | Removed by | Invariants |
 |---|---|---|
-| P1 Task contract | Contract fields on C1, agent-drafted and agreed once. "No contract, no run" in C2. Delegated decision classes from the catalog; lead decides them without asking | I1-I3, I19, I21 |
+| P1 Task contract | Contract fields on C1, agent-drafted (Done when, Done means) and shown to him after launch; he can stop the lead. "No contract, no run" in C2. Delegated decision classes from the catalog; lead decides them without asking | I1-I3, I19, I21 |
 | P2 Durable record | C1 as source of truth. Briefs rebuilt from C1. Handoff = view of C1. C2 survives restarts | I4 |
 | P3 Supervisor | C2 turns events into state. Board shows it silently. Finish summary at the stop point | I16, I17 |
 | P4 Grounded done | Baseline step (per profile), independent evidence verifier on the literal target, evidence ledger, PROXY label, source per claim | I5-I8 |

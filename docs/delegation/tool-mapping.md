@@ -25,18 +25,18 @@ Claude Code + hc only.
 ```
  HIS SESSION (hc terminal, e.g. "me")
    /delegate <his words>
-     |  skill: draft /goal + task file, look up facts (repo docs, connectors)
-     |  ONE OK from him
+     |  skill: look up facts (repo docs, connectors), derive Done when + Done means from his words,
+     |  write the fixed /goal + task file. Asks only on two readings or a blocker only he can fix
      v
    hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=<type> \
-          env HARLO_LEAD=t-<id> claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal <goal> | done means ... | stop at ... | ping: me"
+          env HARLO_LEAD=t-<id> claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal Deliver the research task in <id>/task.md ... | stop at ... | ping: me"
      |  watcher first: hc run --bg --no-parent --name delegation-watch bash .../delegation-watch.sh
      |  --outlive-parent: the lead survives the /delegate session ending. --parent delegation-watch:
      |  hc's blocked/error/exit notes go to the watcher, not his session; his session gets only
      |  done / need-you / stall pings (long-running.md D11). `env HARLO_LEAD=t-<id>`: the lead's own
      |  name, per process (D13). The watcher closes every lead but the current one of an
      |  unfinished task, and a done task's leads after a grace (D12).
-     |
+     |  he sees: "Delegated <id>: <title>", Done when, Done means table, how to stop it (info only)
      v
  LEAD (hc terminal t-<id>, Claude Code, his default auto mode)   <-- he can `hc attach` and steer
    |-- reads/writes ~/.harlo/delegations/<id>/task.md  (C1: goal, status, decisions, findings, questions)
@@ -57,7 +57,7 @@ Claude Code + hc only.
 
 | Target component | Realised by steering on Claude Code + hc | Enforced by code? |
 |---|---|---|
-| **/goal contract** | `/delegate` skill drafts goal (his words), done means, stop point, ping target. One OK. Sent as the lead's first message. /goal keeps the lead working until its evaluator, which reads only the transcript, sees the done means met | /goal loop only (built-in Stop hook). It does not check facts |
+| **/goal contract** | `/delegate` skill derives Done when and a Done means table from his words and writes them into task.md next to his words. The /goal is one fixed text that points at task.md (meet its Done when and every Done means row, refuter PASS, plus the done, paused, handed-off and stopped exits), the stop point and the ping target. No approval step: he sees Done when and the table after launch and stops the lead if they are wrong. Sent as the lead's first message; the lead quotes Done when and the rows into its conversation, and /goal keeps it working until its evaluator, which reads only the transcript, sees them met | /goal loop only (built-in Stop hook). It does not check facts |
 | **C1 Task record** | `~/.harlo/delegations/<id>/task.md`, one markdown file, kept current by the lead (goal, status, decisions, findings, verdict, open questions). Research output and scratch files sit next to it, in the same folder. Build output lives in the repo | No. Instructed |
 | **C2 Runtime** | hc hosts the lead (`hc run --bg --outlive-parent --parent delegation-watch`). The lead runs the lifecycle from its role file: plan, roles, verify, stop. hc shows liveness. Budgets (max 2 review rounds) are instructions | hc process only |
 | **C3 Gate checker** | An **independent role verdict** (refuter for research, verifier for build) written into the task file as `Verdict: PASS/FAIL, checked by <role>, what was checked`. The lead may not write "done" without it. Instructed, not enforced. Judges have no Edit/Write tools in their role file | Only the role's tool list (no Edit/Write) |
@@ -78,36 +78,51 @@ benchmarks, migration effort. report with sources. only bring blockers.
 
 | # | Step | Concrete command or feature |
 |---|---|---|
-| 1 | Draft | `/delegate` skill: id `r-1202`, type research. Looks up repo docs and earlier task files (`grep -ril oxfmt ~/.harlo/delegations`). Drafts the /goal (template in §6) and creates `~/.harlo/delegations/r-1202/task.md` from the template |
-| 2 | ONE OK | One AskUserQuestion: the /goal text, stop point "report ready", rec "OK". He answers OK. This is a touch, not a ping |
-| 3 | Start | `hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_LEAD=t-r-1202 claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work) |
+| 1 | Draft | `/delegate` skill: id `r-1202`, type research. Looks up repo docs and earlier task files (`grep -ril oxfmt ~/.harlo/delegations`). Derives Done when and the Done means table from his words, writes the fixed /goal (template in §6) and creates `~/.harlo/delegations/r-1202/task.md` from the template |
+| 2 | Ask only if needed | His words have one reading and no blocker only he can fix, so no question. (Two readings that lead to different research, or a login, grant or paid source only he can give, would be one AskUserQuestion: brief, question, one rec) |
+| 3 | Start, info | `hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_LEAD=t-r-1202 claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
 | 5 | Fan-out | One Workflow run with 4 `researcher` agents. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
-| 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources. Blocking findings -> one fix round. Max 2 rounds. Lead writes `## Verdict` |
+| 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources, Done when and each Done means row. Blocking findings -> one fix round. Max 2 rounds. Lead writes `## Verdict` |
 | 8 | Stop | Lead sets `Status: done`, then `hc send me "done: ..."`. /goal evaluator sees the verdict, status and ping in the transcript and clears |
 | 9 | Board meanwhile | `hc ls --label task=r-1202` shows the lead working. `grep -H '^Status:' ~/.harlo/delegations/*/task.md` shows the phase |
 
-**The /goal the lead receives:**
+**What he sees after launch** (info only, no approval):
 
 ```
-/goal Answer: is moving our formatter from prettier to oxfmt worth it? use cases, benchmarks,
-migration effort. Report with sources. Only bring blockers.
-Done means: ~/.harlo/delegations/r-1202/report.md exists, every claim has a source, a refuter verdict PASS is
-quoted in this conversation, task.md says Status: done, and the done ping was sent, or hc send
-refused it and the refusal plus the ping text are quoted here and in task.md.
-Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its
-text is quoted in this conversation and in task.md, and task.md says Status: paused.
-Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is
-quoted in this conversation.
+Delegated r-1202: oxfmt vs prettier
+Done when: It's done when you can decide whether to move our formatter from prettier to oxfmt from the report.
+
+| Done means | Proves |
+|---|---|
+| Covers the use cases we format (languages, editor and CI use) | the decision fits how we use the formatter |
+| Benchmarks prettier vs oxfmt, at least one at our repo size | the speed gain is real for us |
+| Estimates the migration effort (config, plugins, CI changes) | the cost side of the decision |
+| Ends with a recommendation and lists only blockers as open questions | he can decide without reading the details |
+| Every claim has a source | he can trust the decision basis |
+
+Wrong? Stop it: hc send t-r-1202 "stop". I'll ping you when it's done or needs you.
+```
+
+**The /goal the lead receives** (the same fixed text for every task):
+
+```
+/goal Deliver the research task in ~/.harlo/delegations/r-1202/task.md.
+Start or continue from task.md: read it first; it is the only memory. Quote its Done when line and every Done means row in this conversation before any other step.
+Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
+Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
+Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
+Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
-Task file: ~/.harlo/delegations/r-1202/task.md. Ping: hc send me.
+Ping: hc send me.
 ```
 
 **The one ping:**
 
 ```
-done: r-1202 oxfmt vs prettier. Worth it for speed (X times faster on our repo size [c3]), not yet for
+done: r-1202 oxfmt vs prettier. Done when: It's done when you can decide whether to move our formatter
+from prettier to oxfmt from the report. Worth it for speed (X times faster on our repo size [c3]), not yet for
 plugin parity (Y of our Z prettier plugins have no equivalent [c7]). Refuter PASS, round 1.
 Report: ~/.harlo/delegations/r-1202/report.md. 2 decisions I made, 1 open question in the task file.
 ```
@@ -126,8 +141,17 @@ Type: research | Lead: hc t-r-1202 | Ping: me
 is moving our formatter from prettier to oxfmt worth it? use cases, benchmarks, migration effort.
 report with sources. only bring blockers.
 
+## Done when
+It's done when you can decide whether to move our formatter from prettier to oxfmt from the report.
+
 ## Done means
-report.md answers the question; every claim sourced; refuter PASS; open questions listed.
+| Done means | Proves |
+|---|---|
+| Covers the use cases we format (languages, editor and CI use) | the decision fits how we use the formatter |
+| Benchmarks prettier vs oxfmt, at least one at our repo size | the speed gain is real for us |
+| Estimates the migration effort (config, plugins, CI changes) | the cost side of the decision |
+| Ends with a recommendation and lists only blockers as open questions | he can decide without reading the details |
+| Every claim has a source | he can trust the decision basis |
 
 ## Stop point
 report ready (nothing published; send only the pings to me)
@@ -144,7 +168,8 @@ report ready (nothing published; send only the pings to me)
 - [c7] ... source: <url>, partial
 
 ## Verdict
-PASS, checked by refuter (round 1 of 2): N/N claims sourced, M marked partial.
+PASS, checked by refuter (round 1 of 2): N/N claims sourced, M marked partial. Done when: met.
+Done means: use cases met; benchmarks met; migration effort met; recommendation met; sources met.
 
 ## Open questions (need you)
 - none blocking. Q1 (non-blocking): run a trial on one package? rec: yes, as a build task.
@@ -159,8 +184,8 @@ PASS, checked by refuter (round 1 of 2): N/N claims sourced, M marked partial.
 (record only: the /goal text the lead re-armed with on resume; empty otherwise)
 ```
 
-**Done means:** a role that did not write the report (refuter) says PASS, every claim has a source,
-the task file says done, and the done ping arrived. Not "the lead said so". This is steered: the
+**Done means:** a role that did not write the report (refuter) says PASS against Done when and every
+Done means row, every claim has a source, the task file says done, and the done ping arrived. Not "the lead said so". This is steered: the
 lead is told not to claim done without the verdict; no code stops it.
 
 ## 5. Worked example B: build task (differences only)
@@ -170,7 +195,7 @@ lead is told not to claim done without the verdict; no code stops it.
 | Step | Research | Build |
 |---|---|---|
 | Lead cwd | `~/.harlo/delegations/<id>` | the repo checkout (already trusted), started with an extra `--label repo=<repo name>`. Task files still in `~/.harlo/delegations/<id>/` |
-| Workspace | none | Lead fetches origin and works on main (his trunk rule). If `hc ls --label repo=<repo name>` shows another task on the same repo, `/delegate` proposes a worktree inside the one OK (worktrees only on his say-so) |
+| Workspace | none | Lead fetches origin and works on main (his trunk rule). If `hc ls --label repo=<repo name>` shows another task on the same repo, `/delegate` proposes a worktree in its one question (asked only for this or another his-call item; worktrees only on his say-so) |
 | Baseline | none | `verifier` captures the failing state on the literal target first (prod URL via Chrome DevTools MCP or WebFetch; `curl` is denied by his settings). Written under `## Findings` as baseline |
 | Pipeline | researchers, refuter | implementor -> fresh review by a second subagent (or `/dod:verify`) -> fix (max 2 rounds) -> verifier |
 | Existing fence | none | dod plugin's Stop gate runs in git repos as today |
@@ -198,34 +223,55 @@ All files, no scripts. Smallest shape.
 
 ### `/delegate` skill
 
-What it asks: exactly ONE question, the drafted /goal with a rec "OK". It asks nothing else
-unless the goal has no stop point and none can be inferred; then that is the one question.
+What it asks: nothing by default. One AskUserQuestion (1-2 line brief, the question, exactly one
+safe rec) only when his words have two readings that lead to different work (the clarity test from
+the dod plugin's define step), or a blocker only he can fix exists (login, grant, paid source,
+his-hands steps such as push). No approval step: he sees what "done" means after launch and stops
+the lead if it is wrong.
 
 Steps:
 1. Pick type (research, build, triage, design, comms, review) from his words.
 2. Look up: earlier task files, repo docs, connectors for org facts. Never ask what a lookup answers.
-3. Fill the /goal template. Create `~/.harlo/delegations/<id>/task.md` from the template.
-4. List in the same OK what the task needs that the lead may not reach (grants, logins, his-hands
-   steps such as push), from the type and the lookups. No access probe; a list he can fix in one go.
+3. Derive from his words (modelled on the dod plugin's `works_when` and `proves`):
+   - **Done when**: one sentence, "It's done when you can <decision or action he can take> from the
+     report", plain words, no internals.
+   - **Done means**: a table `| Done means | Proves |`; each row a checkable property of the result
+     (coverage, sources, comparison, recommendation constraints from his words), Proves names the
+     part of Done when it proves. No process rows (verdict, Status, ping): the /goal has them.
+4. Write the fixed /goal to goal.txt. Create `~/.harlo/delegations/<id>/task.md` from the template:
+   his words verbatim under `## Goal (his words)`, then `## Done when` and the `## Done means` table.
    For a build task, the launch line carries the `git push` deny (open question 6).
-5. ONE OK (AskUserQuestion).
-6. Start the watcher first if not live (`--no-parent`), then run the `hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print one line only: `Delegated <id>. I'll ping you when it's done or needs you.` On a failed launch show the hc error and the exact retry command (context only when he must act).
+5. Ask only if step 3 found two readings or a blocker only he can fix. His answer is appended to
+   `## Goal (his words)`; goal.txt does not change. Declined: `Status: done | Now: declined, never
+   launched`, no launch.
+6. Start the watcher first if not live (`--no-parent`), then run the `hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block only (§4: `Delegated <id>: <title>`, Done when, the Done means table, `Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act).
 
-/goal template (stays under 4,000 chars; done means must be visible in the transcript, since the
-evaluator reads nothing else):
+/goal template: one fixed text for every task, under 4,000 chars. It does not repeat his words; it
+points at task.md. Because the evaluator reads only the transcript, the lead quotes Done when and
+every Done means row into its conversation at start (and again after a compaction re-read).
 
 ```
-/goal <goal in his words>
-Done means: <literal target + evidence>, an independent <refuter|verifier> verdict PASS quoted in
-this conversation, task.md says Status: done, and the done ping was sent, or hc send refused it
-and the refusal plus the ping text are quoted here and in task.md.
-Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its
-text is quoted in this conversation and in task.md, and task.md says Status: paused.
-Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is
-quoted in this conversation.
-Stop at: <stop point>. Reserved for him: push, deploy, merge, secrets, anything sent in his name.
-Task file: ~/.harlo/delegations/<id>/task.md. Ping: hc send <his session>.
+/goal Deliver the research task in ~/.harlo/delegations/<id>/task.md.
+Start or continue from task.md: read it first; it is the only memory. Quote its Done when line and every Done means row in this conversation before any other step.
+Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
+Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
+Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
+Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
+Stop at: report ready. Do not publish anything; send only the pings to me.
+Ping: hc send <his session>.
 ```
+
+(Build tasks, deferred: "research task" and report.md become the build result on its literal target
+with an independent verifier verdict, and the stop point reserves push, deploy, merge, secrets and
+anything sent in his name.)
+
+**Stop command.** He sends `stop` to the lead (`hc send t-<id> "stop"`, as printed in the info
+block). A lead that is `Lead:` sets `Status: done | Now: stopped by him`, quotes it and ends its
+turn (the stopped exit); the watcher closes it after the done grace. A lead that already handed off
+forwards `stop` to the live lead named in `Lead:`. Limit: the info block names `t-<id>`, the first
+lead, which plans the task and is the lead while he reads the block. After its first handoff the
+lead is `t-<id>-<n>`, and a send to `t-<id>` fails with an hc error (loud, not lost); the live name
+is in `hc ls --label task=<id>` and in any need-you `reply:` line.
 
 Why the paused exit: while the condition is "not yet met", /goal keeps the lead working and feeds
 the evaluator's reason in as guidance (https://code.claude.com/docs/en/goal). Without it, a lead
@@ -248,7 +294,7 @@ ready /goal text under `## Resume goal` in the task file as a record only; he do
 |---|---|---|---|---|
 | lead | Leads the task to the stop point | Draft below | all (inherits) incl. Agent, Workflow, connectors | opus |
 | researcher | Answers one sub-question | Primary sources first. Return JSON `{claim, source, quote, date, read: full\|partial}` per claim. No opinion without a source | Read, Grep, Glob, WebSearch, WebFetch, connector read tools listed explicitly (superseded: see PoC status) | sonnet |
-| refuter | Tries to break the result | Check every claim against its source. Also reads the task file's Goal and Done means (nothing else). A finding is blocking only if it names what breaks (goal, a done-means item about report.md, claim truth; process items such as verdict, Status line and ping are ignored, they come after its PASS); the rest is polish. End with `Verdict: PASS\|FAIL` and what was checked. Never edit | Read, Grep, Glob, WebSearch, WebFetch (superseded: see PoC status) | opus |
+| refuter | Tries to break the result | Check every claim against its source. Also reads the task file's Goal, Done when and Done means (nothing else). A finding is blocking only if it names what breaks (goal, Done when, a Done means row, claim truth; process items such as verdict, Status line and ping are ignored, they come after its PASS); the rest is polish. End with `Verdict: PASS\|FAIL` and what was checked. Never edit | Read, Grep, Glob, WebSearch, WebFetch (superseded: see PoC status) | opus |
 | implementor | Makes the change | Follow repo patterns. TDD for logic. Commit locally only, never push. Report what changed and how it was checked | all except Agent | sonnet |
 | verifier | Checks the literal target | Read the done means in the task file your brief names. Hit the real target named there, compare to baseline. Label stand-ins PROXY. End with `Verdict: PASS\|FAIL\|PROXY`. Never edit | Read, Grep, Glob, Bash, WebFetch, Chrome DevTools MCP tools | sonnet |
 
@@ -273,10 +319,11 @@ Decide yourself
 - Do not ask him about anything a lookup or a reversible choice settles.
 
 Done
-- Set Status: done only after an independent verdict PASS. A role that did not do the work
-  (refuter or verifier) checks the result against the done means on the literal target and
-  returns the verdict. Give it the report path, the findings and the task file path, not your
-  view. It blocks only on a finding that names what breaks (goal, a done-means item about report.md, claim truth; process items such as verdict, Status line and ping are ignored, they come after its PASS).
+- Set Status: done only after an independent verdict PASS (the one exception is his "stop", under
+  Stop). A role that did not do the work (refuter or verifier) checks the result against its
+  sources, Done when and each Done means row on the literal target and returns the verdict. Give
+  it the report path, the findings and the task file path, not your view. It blocks only on a
+  finding that names what breaks (goal, Done when, a Done means row, claim truth; process items such as verdict, Status line and ping are ignored, they come after its PASS).
   Copy the verdict verbatim under "## Verdict" and quote it here.
 - A check on a stand-in (local, staging) is PROXY, never done. If the literal target stays
   unreachable, send a need-you ping with the exact manual check step for him.
@@ -287,7 +334,9 @@ Done
 Stop
 - Stop exactly at the stop point. Push, deploy, merge, secrets and anything sent in his name
   are his: prepare it, then ask.
-- When done: hc send <his session> "done: <2-3 line summary> <task file path>"
+- When done: hc send <his session> "done: <id> <title>. Done when: <sentence>. <2-3 line summary> <report path>"
+- His "stop": Status: done | Now: stopped by him, quote it, end the turn (no ping). Already handed
+  off: forward "stop" to the live lead in Lead:.
 
 Need him
 - Only when you cannot proceed: hc send <his session> "need you: ..." in this format:
@@ -377,7 +426,8 @@ push would happen.
 | Stop a ping from steering his session | The ping arrives as a user prompt in his Claude session, which will act on it. If his session is working it lands as a tagged message inserted mid-turn (not lost, not duplicated); his session's Claude will see it. Prefix `done:` / `need you:` is the only cue |
 | Enforce rounds, verdict-before-done or stop point | Steered only. Measured, then fenced on evidence (§7) |
 | Stop a judge from editing through Bash | Refuter has no Bash. Verifier has Bash for checks; steered not to edit |
-| Isolate parallel tasks on one repo | `/delegate` proposes a worktree in the one OK when another lead runs on the repo; otherwise they share main |
+| Isolate parallel tasks on one repo | `/delegate` proposes a worktree in its one question when another lead runs on the repo; otherwise they share main |
+| Stop a lead by a fixed name | The info block's stop line names `t-<id>`, the first lead. After its first handoff the lead is `t-<id>-<n>` and a send to `t-<id>` fails with an hc error; he finds the live name with `hc ls --label task=<id>` or in a need-you `reply:` line (§6 Stop command) |
 | Survive the lead dying mid-task | The `delegation-watch` watcher pings him once; he or `/delegate` restarts a fresh lead with the Restart line in the task file (no `--resume`). See [long-running.md](long-running.md) §3.3, §3.6 |
 | Wall-time budget | None. Visible only on the board |
 
@@ -392,7 +442,7 @@ Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed th
 | `git push` deny on the lead launch | Not deferred for build tasks: a precondition (open question 6). Deferred only for research and other non-repo tasks, until a lead there pushes or tries to |
 | Fail loud on a missing rule file, import or plugin (target C3, I14) | A task goes wrong because a rule or plugin did not load, once. Until then: the one-time fix in open question 8, and he sees it only by noticing. A model cannot notice an import that never loaded, so this cannot be steered |
 | Tier (trivial / standard / risky) that sets pipeline weight (target principle 8) | A trivial task gets the full pipeline and he flags it, in 2+ tasks. Until then the lead sizes the pipeline itself |
-| Preflight access probe (target principle 6, I12: test each grant before the run) | He is pulled in mid-run for an access gap the /delegate list missed, in 2+ tasks. Until then /delegate lists needs in the one OK, without probing |
+| Preflight access probe (target principle 6, I12: test each grant before the run) | He is pulled in mid-run for an access gap the /delegate list missed, in 2+ tasks. Until then /delegate asks for blockers only he can fix in its one question, without probing |
 | Record hook (SubagentStop verdict capture with author) | A verdict was written by the lead, not the role |
 | Session hooks (brief re-inject on clear/compact) | A lead loses track after compaction or /clear in 2+ tasks |
 | Lookup-log hook | He answers a question a lookup would have found, in 2+ tasks |
@@ -448,7 +498,7 @@ Research PoC built from §4 and §6.
 
 | File | Role |
 |---|---|
-| `skills/delegate/SKILL.md` | `/delegate`: research type only, id `r-<MMDD>-<slug>`, lookups, /goal into `goal.txt`, task.md, one OK, launch |
+| `skills/delegate/SKILL.md` | `/delegate`: research type only, id `r-<MMDD>-<slug>`, lookups, Done when + Done means from his words, fixed /goal into `goal.txt`, task.md, a question only on two readings or a his-only blocker, launch, info block |
 | `skills/delegate/task-template.md` | Task file sections as in the §4 sample |
 | `agents/lead.md` | Lead (opus), research shape, the §6 lead instructions |
 | `agents/researcher.md` | Researcher (sonnet), returns JSON claims |
@@ -473,8 +523,8 @@ Decisions:
 - **Researcher uses `disallowedTools: Edit, Write, NotebookEdit`, not a `tools` allowlist**, so it
   inherits connector (MCP) tools (answers open question 4). Its no-edit rule is prompt-level: it
   still has Bash. The refuter also withholds Bash.
-- The launch passes the /goal as `"$(cat <id>/goal.txt)"`, so quotes or `$` in his words survive
-  the shell. Same argv as the §4 line.
+- The launch passes the /goal as `"$(cat <id>/goal.txt)"`, so the launch line is the same for
+  every task. Same argv as the §4 line.
 - `hc run` passes `--agent` after `claude` through to the program (checked with
   `hc run --name argcheck echo --agent lead x`, output `--agent lead x`); polish #7 needs no `--`.
 
@@ -483,6 +533,14 @@ Decisions:
   smoke run on the consensus path; the stalemate/cap and need-you branches are not yet exercised.
 
 - Refuter now gets the task file path (reads only Goal and Done means) and labels a finding blocking only when it names what breaks (goal, done-means items about report.md, claim truth; process items like verdict, Status line and ping are ignored); lead Done block updated to match.
+
+- No approval step (2026-12-04, his decision): /delegate derives a Done when sentence and a
+  Done means table with a Proves column from his words (modelled on the dod plugin's `works_when`
+  and `proves`), writes them into task.md under his verbatim words, and launches without asking.
+  It asks one question only on two readings of his words or a blocker only he can fix. After launch
+  it prints an info block (title, Done when, the table, how to stop). The /goal is one fixed text
+  pointing at task.md, with a stopped exit; the lead quotes Done when and the rows into its
+  conversation; the refuter checks Done when and each row; the done ping opens with Done when.
 
 ## Open polish (not applied)
 

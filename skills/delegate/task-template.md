@@ -6,8 +6,13 @@ Type: research | Iteration: 0/8 | Lead: t-<id> | Ping: <target>
 ## Goal (his words)
 <his words, verbatim>
 
+## Done when
+It's done when you can <decision or action he can take> from the report.
+
 ## Done means
-report.md answers the question; every claim sourced; refuter PASS; open questions listed.
+| Done means | Proves |
+|---|---|
+| <checkable property of report.md, from his words> | <the part of Done when it proves> |
 
 ## Stop point
 report ready (nothing published; send only the pings to me)
