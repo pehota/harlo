@@ -28,11 +28,12 @@ Claude Code + hc only.
      |  skill: draft /goal + task file, look up facts (repo docs, connectors)
      |  ONE OK from him
      v
-   hc run --bg --outlive-parent --name t-<id> --label task=<id> --label role=lead --label type=<type> \
-          claude --agent lead "/goal <goal> | done means ... | stop at ... | ping: me"
-     |  --outlive-parent: the lead survives the /delegate session ending, and hc still types the
-     |  lead's blocked/error/exit notes into his session (--no-parent would drop them). Side effect:
-     |  an exit note may duplicate the done ping.
+   hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=<type> \
+          claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal <goal> | done means ... | stop at ... | ping: me"
+     |  watcher first: hc run --bg --no-parent --name delegation-watch bash .../delegation-watch.sh
+     |  --outlive-parent: the lead survives the /delegate session ending. --parent delegation-watch:
+     |  hc's blocked/error/exit notes go to the watcher, not his session; his session gets only
+     |  done / need-you / stall pings (long-running.md D11).
      |
      v
  LEAD (hc terminal t-<id>, Claude Code, his default auto mode)   <-- he can `hc attach` and steer
@@ -56,7 +57,7 @@ Claude Code + hc only.
 |---|---|---|
 | **/goal contract** | `/delegate` skill drafts goal (his words), done means, stop point, ping target. One OK. Sent as the lead's first message. /goal keeps the lead working until its evaluator, which reads only the transcript, sees the done means met | /goal loop only (built-in Stop hook). It does not check facts |
 | **C1 Task record** | `~/.harlo/delegations/<id>/task.md`, one markdown file, kept current by the lead (goal, status, decisions, findings, verdict, open questions). Research output and scratch files sit next to it, in the same folder. Build output lives in the repo | No. Instructed |
-| **C2 Runtime** | hc hosts the lead (`hc run --bg --outlive-parent`). The lead runs the lifecycle from its role file: plan, roles, verify, stop. hc shows liveness. Budgets (max 2 review rounds) are instructions | hc process only |
+| **C2 Runtime** | hc hosts the lead (`hc run --bg --outlive-parent --parent delegation-watch`). The lead runs the lifecycle from its role file: plan, roles, verify, stop. hc shows liveness. Budgets (max 2 review rounds) are instructions | hc process only |
 | **C3 Gate checker** | An **independent role verdict** (refuter for research, verifier for build) written into the task file as `Verdict: PASS/FAIL, checked by <role>, what was checked`. The lead may not write "done" without it. Instructed, not enforced. Judges have no Edit/Write tools in their role file | Only the role's tool list (no Edit/Write) |
 | **C4 Knowledge lookup** | Lead instruction: look up before asking, in order: task file, earlier task files, repo docs, skill and tool inventory, org connectors, then him. Facts he states go into the task file | No |
 | **C5 Board + slot** | Board = `hc ls --label role=lead` (status + `phase` label the lead sets with `hc label`) + the `Status:` line of each task file. Slot = his own hc session: the lead sends `done:` or `need you:` with plain `hc send` (no `--if idle`: that flag refuses whenever his session is working, which is most of the time). The ping lands as a user prompt in his Claude session, and that session will act on it. If his session is working, it arrives as a tagged message inserted mid-turn (not lost, not duplicated), and his session's Claude will see it. The task file keeps the durable copy | No |
@@ -77,7 +78,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 |---|---|---|
 | 1 | Draft | `/delegate` skill: id `r-1202`, type research. Looks up repo docs and earlier task files (`grep -ril oxfmt ~/.harlo/delegations`). Drafts the /goal (template in §6) and creates `~/.harlo/delegations/r-1202/task.md` from the template |
 | 2 | ONE OK | One AskUserQuestion: the /goal text, stop point "report ready", rec "OK". He answers OK. This is a touch, not a ping |
-| 3 | Start | `hc run --bg --outlive-parent --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 claude --agent lead "/goal ..."` (`~/.harlo/delegations` is trusted once, so /goal and hooks work) |
+| 3 | Start | `hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work) |
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
 | 5 | Fan-out | One Workflow run with 4 `researcher` agents. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
@@ -204,7 +205,7 @@ Steps:
    steps such as push), from the type and the lookups. No access probe; a list he can fix in one go.
    For a build task, the launch line carries the `git push` deny (open question 6).
 5. ONE OK (AskUserQuestion).
-6. Run the `hc run --bg --outlive-parent ...` line. On success print one line only: `Delegated <id>. I'll ping you when it's done or needs you.` On a failed launch show the hc error and the exact retry command (context only when he must act).
+6. Start the watcher first if not live (`--no-parent`), then run the `hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print one line only: `Delegated <id>. I'll ping you when it's done or needs you.` On a failed launch show the hc error and the exact retry command (context only when he must act).
 
 /goal template (stays under 4,000 chars; done means must be visible in the transcript, since the
 evaluator reads nothing else):
@@ -368,7 +369,7 @@ push would happen.
 | Enforce rounds, verdict-before-done or stop point | Steered only. Measured, then fenced on evidence (§7) |
 | Stop a judge from editing through Bash | Refuter has no Bash. Verifier has Bash for checks; steered not to edit |
 | Isolate parallel tasks on one repo | `/delegate` proposes a worktree in the one OK when another lead runs on the repo; otherwise they share main |
-| Survive the lead dying mid-task | hc shows it gone. He or `/delegate` restarts the lead with `claude --resume` or a fresh lead reading the task file |
+| Survive the lead dying mid-task | The `delegation-watch` watcher pings him once; he or `/delegate` restarts a fresh lead with the Restart line in the task file (no `--resume`). See [long-running.md](long-running.md) §3.3, §3.6 |
 | Wall-time budget | None. Visible only on the board |
 
 ## 9. Deferred
@@ -387,7 +388,7 @@ Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed th
 | Session hooks (brief re-inject on clear/compact) | A lead loses track after compaction or /clear in 2+ tasks |
 | Lookup-log hook | He answers a question a lookup would have found, in 2+ tasks |
 | `task` CLI + JSON record + versioned contract | Markdown task file proves too loose to measure or resume from |
-| Per-task settings files | A fence must apply only inside delegated tasks |
+| Per-task settings files | A fence must apply only inside delegated tasks. Not this: the lead's launch-line `--settings '{"autoCompactEnabled":true}'` is a launch default for every lead, not a per-task file ([long-running.md](long-running.md) D2) |
 | Slot session with Remote Control | He needs pings on the phone while away from the laptop |
 | Crontab tick + standing profile | First standing task (watcher, recurring check) is delegated |
 | Dependencies, notify-on-done, WIP cap, shared resources | He runs 3+ tasks at once and they collide |

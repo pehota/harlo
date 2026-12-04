@@ -1,7 +1,7 @@
 # <id> <task title>
 
-Status: plan | Next: <next step> | Blocked on: - | Updated: <YYYY-MM-DD HH:MM>
-Type: research | Lead: hc t-<id> | Ping: <target>
+Status: plan | Now: <what I am doing> | Next: <next step> | Blocked on: - | Updated: <YYYY-MM-DD HH:MM>
+Type: research | Iteration: 0/8 | Lead: t-<id> | Ping: <target>
 
 ## Goal (his words)
 <his words, verbatim>
@@ -26,6 +26,14 @@ report ready (nothing published; send only the pings to me)
 ## Polish skipped (why)
 
 ## Follow-ups
+
+## Handoffs
+| n | time | phase | findings | report hash | meeting hash |
+|---|---|---|---|---|---|
+
+## Restart
+(only if no lead of this task is live and delegation-watch is live; the name is the one in Lead: +1)
+hc run --bg --outlive-parent --parent delegation-watch --name t-<id>-1 --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 
 ## Resume goal
 (record only: the /goal text the lead re-armed with on resume; empty otherwise)

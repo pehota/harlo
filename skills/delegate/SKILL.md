@@ -24,8 +24,9 @@ ends once the lead is running.
 ## 2. Pick the task id
 
 `r-<MMDD>-<slug>`, e.g. `r-1203-oxfmt-vs-prettier`. The slug is a few lowercase words from his
-question, joined by `-`, at most 21 characters, so the hc name `t-<id>` stays within hc's 32
-character limit (`a-z 0-9 - _`) even with a collision suffix. If `~/.harlo/delegations/<id>` already
+question, joined by `-`, at most 19 characters, so the longest lead name `t-<id>-<n>` stays within
+hc's 32 character limit (`a-z 0-9 - _`) even with a collision suffix: each self-handoff starts a
+new lead terminal with a `-<n>` suffix (1-8). If `~/.harlo/delegations/<id>` already
 exists, add `-2`, `-3` (up to `-9`).
 
 ## 3. Look up before asking
@@ -48,6 +49,7 @@ goes into the text itself, because the /goal evaluator reads only the conversati
 
 ```
 /goal <goal in his words>
+Start or continue from task.md: read it first; it is the only memory.
 Done means: ~/.harlo/delegations/<id>/report.md exists, every claim has a source, a refuter
 verdict PASS is quoted in this conversation, task.md says Status: done, and the done ping was
 sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
@@ -58,14 +60,17 @@ Task file: ~/.harlo/delegations/<id>/task.md. Ping: hc send <target>.
 ```
 
 `<target>` is the value of `$HC_TERMINAL_ID` from step 1. Keep his words as he wrote them; do not
-polish them into your own.
+polish them into your own. The same goal.txt starts the first lead, every successor after a
+self-handoff and any restart, so it says "start or continue" and names no iteration.
 
 ## 5. Create the task file
 
 Copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-template.md`) to
 `~/.harlo/delegations/<id>/task.md` and fill: title, Status line (`plan`), Type `research`,
-Lead `hc t-<id>`, Ping `<target>`, Goal (his words, verbatim), Done means, Stop point
-`report ready (nothing published; send only the pings to me)`, and any lookup findings.
+`Iteration: 0/8` (or the cap he set in his OK), `Lead: t-<id>`, `Ping: <target>` (only the
+`hc send` destination for done / need-you / stalled pings), Goal (his words, verbatim), Done means,
+Stop point `report ready (nothing published; send only the pings to me)`, the `## Restart` line
+with `<id>` filled in, and any lookup findings.
 
 ## 6. One OK
 
@@ -75,19 +80,39 @@ logins, connector grants, paid sources, steps only his hands can do. Derive the 
 type and your lookups; do not probe access. He fixes them in one go.
 
 Ask nothing else. If he edits the goal, update goal.txt and task.md, then launch. If he declines or
-cancels, stop and do not launch; leave the task folder as a record.
+cancels, stop and do not launch; leave the task folder as a record, with the Status line set to
+`Status: done | Now: declined, never launched`, so the watcher does not report a dead lead for it.
 
-## 7. Launch
+## 7. Start the watcher, then launch
 
-Run exactly this line (the /goal is read from goal.txt, so quotes or `$` in his words survive the
-shell):
+The watcher `delegation-watch` notices a lead that stopped, spins or died, nudges it once and then
+pings him. Every lead is launched as its child, so it must be live first. Check it with
+`hc get delegation-watch --json`. If `.state` is not `live`, start it:
 
 ```
-hc run --bg --outlive-parent --name t-<id> --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> claude --agent lead "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+hc run --bg --no-parent --name delegation-watch bash ${CLAUDE_SKILL_DIR}/delegation-watch.sh
 ```
 
-`--outlive-parent` keeps the lead running if this session ends, and hc still types the lead's
-blocked/error/exit notes into this terminal.
+`--no-parent`: started from this session, the watcher would otherwise have it as parent, and its exit
+or crash note would land here. No hc note from the watcher reaches him; a dead watcher is restarted
+by the next /delegate or the next lead handoff.
+
+Then re-check `hc get delegation-watch --json` until `.state` is `live` (a few checks; do not use a
+bare sleep loop). If it does not come up, treat it as a failed launch (step 8).
+
+Then run exactly this line (the /goal is read from goal.txt, so quotes or `$` in his words survive
+the shell):
+
+```
+hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+```
+
+- `--parent delegation-watch`: hc types a lead's blocked/error/exit notes into its parent. The lead
+  hands off to a fresh copy of itself at each phase boundary, and each planned exit would otherwise
+  land in this session. The watcher ignores them and reports real stalls itself.
+- `--outlive-parent`: the lead keeps running if the watcher or this session ends.
+- `--settings '{"autoCompactEnabled":true}'`: auto-compact on for the lead only, as a safety net for
+  one huge phase; his own sessions keep it off.
 
 ## 8. Tell him
 
@@ -100,5 +125,6 @@ Delegated <id>. I'll ping you when it's done or needs you.
 
 He wants context only when he has to act, and the "needs you" ping carries it.
 
-**Launch failed** (hc error, or the lead did not start): this is a case where he must act. Show the
-hc error output and the exact launch line from step 7 (with `<id>` filled in) so he can retry it.
+**Launch failed** (hc error, or the watcher or the lead did not start): this is a case where he
+must act. Show the hc error output and the exact lines from step 7 (with `<id>` and the skill
+folder filled in) so he can retry them.

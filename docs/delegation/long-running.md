@@ -157,7 +157,7 @@ His terminal is not the parent of any lead. The ping target (`Ping:` in task.md,
 | Step | Action | On failure |
 |---|---|---|
 | 1 | Check exit conditions (3.5). If either fires: need-you ping "continue / stop?", Status: paused, end turn. No handoff | n/a |
-| 2 | Append a row to `## Handoffs`: n, time, phase done, Findings count ([cN] total), `shasum` of report.md (or `-`) | n/a |
+| 2 | Append a row to `## Handoffs`: n, time, phase done, Findings count ([cN] total), `shasum` of report.md (or `-`), `shasum` of meeting.md (or `-`) | n/a |
 | 3 | In task.md: `Iteration: n/cap`, `Lead: t-<id>-<n>`, `Status: <next phase> \| Now: handoff to t-<id>-<n> \| ...`, refresh the Restart line with the new name | n/a |
 | 4 | Run the launch line with `--name t-<id>-<n>` (`--parent delegation-watch`, `--outlive-parent`) | Revert Lead and Iteration, need-you ping with the hc error, Status: paused. **Do not exit** |
 | 5 | `hc get t-<id>-<n> --json`: `.state == "live"` | Same as step 4 |
@@ -182,18 +182,18 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 
 | Condition | Rule | Steer (lead.md) | Fence (watcher) |
 |---|---|---|---|
-| Iteration cap | `Iteration: n/cap`, cap default 8, raisable per task in the one OK. A lead with n == cap must not hand off | Need-you "continue / stop?" with what is stuck, Status: paused | n > cap, or a live lead with n == cap still working after a phase change ⇒ ping him |
-| No progress | Last 2 rows of `## Handoffs` equal in Findings count and report.md hash (2 handoffs that changed neither) | Same ping, before the handoff | Same check on the table ⇒ ping him |
+| Iteration cap | `Iteration: n/cap`, cap default 8, raisable per task in the one OK. A lead with n == cap must not hand off | Need-you "continue / stop?" with what is stuck, Status: paused | n > cap ⇒ ping him |
+| No progress | Last 2 rows of `## Handoffs` after the last `continued (his)` row equal in Findings count, report.md hash and meeting.md hash (2 handoffs that changed none). A meeting phase adds no [cN] but changes meeting.md, so it counts as progress | Same ping, before the handoff | Same check on the table ⇒ ping him |
 | Review rounds | Max 2 refuter review-fix rounds (existing) | Existing lead.md Done rule | n/a |
 | Stall | 1 nudge per stall episode, then ping (3.6) | n/a | Watcher |
 
-**"continue" from him** = he raises the cap (`Iteration: n/new cap`) or clears the no-progress check by answering; the lead re-arms per the existing "Need him" rule.
+**"continue" from him** = he raises the cap (`Iteration: n/new cap`), clears the no-progress check by answering, or runs the Restart line for a lead that sat at the cap (the restarted lead's suffix k is above the cap, so it sets `Iteration: k/k` and appends a `continued (his)` row, so neither a cap nor a no-progress ping fires for his own restart); the lead re-arms per the existing "Need him" rule. After a no-progress ping the lead also appends `| - | <time> | continued (his) | - | - | - |` to `## Handoffs`. Both the lead and the watcher count only rows after the last such row, so the next equal row does not ping him again at once; it takes 2 more equal rows.
 
 ### 3.6 Watcher `delegation-watch`
 
-**Lifecycle:** /delegate starts it **before launching the lead**, if `hc get delegation-watch --json` is not live, and waits until `.state` is `live`. It runs in its own hc terminal (`--outlive-parent`, parent = the terminal that started it, so a crash lands as one hc note there). It is the parent of every lead. Children end with their parent unless `--outlive-parent`; leads carry that flag, so a watcher crash does not kill them. The next /delegate restarts a dead watcher; until then leads run unwatched.
+**Lifecycle:** /delegate starts it **before launching the lead**, if `hc get delegation-watch --json` is not live, and waits until `.state` is `live`. It runs in its own hc terminal started with `--no-parent` (from /delegate or a lead handoff it would otherwise be a child of his session or of a lead): no hc note from the watcher, exit or crash, reaches him. A dead watcher is restarted by the next /delegate or the next lead handoff. It is the parent of every lead. Children end with their parent unless `--outlive-parent`; leads carry that flag, so a watcher crash does not kill them. Until a restart, leads run unwatched. Between checks it reads and discards its terminal input (`read -t`, not `sleep`), so hc notes typed into it never fill the pty input.
 
-**Exit-when-idle applies only when no task is active.** Active = a task folder with a `Lead:` and Status not done/paused. The watcher must not exit while any such lead is live. A done or paused lead still idle survives the watcher's exit through `--outlive-parent`.
+**Exit-when-idle applies only when no task is active.** Active = a task folder with a `Lead:` and Status not done/paused. The watcher must not exit while any such lead is live. A done or paused lead still idle survives the watcher's exit through `--outlive-parent`. When his answer resumes a paused task, the lead first checks the watcher is live and restarts it as in handoff step 4 (it exits while every task is paused).
 
 **Config block** (top of the script, one place):
 
@@ -215,18 +215,18 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 | Program state | same, `.status.state`: `idle` / `working` / `done` / `blocked` / `error` / null |
 | Recent progress | `find <folder> -type f -mmin -$SPIN_MIN` non-empty (macOS has no `stat -c`) |
 | Iteration, Handoffs | `Iteration:` line, last 2 rows of `## Handoffs` |
-| Nudged-at | `~/.harlo/delegations/.watch/<id>.nudged` (epoch), `.pinged` (episode marker) |
+| Nudged-at | `~/.harlo/delegations/.watch/<id>.nudged` (epoch), `.pinged` (episode marker), `.idle` and `.dead` (consecutive stopped / dead checks), `.lead` (last seen `Lead:`; a change, handoff or his restart, clears `.pinged`/`.idle`/`.nudged`/`.dead` so a restart past the cap is watched as a new episode) |
 
 **State table** (first matching row wins):
 
 | # | State | Condition | Action | Then |
 |---|---|---|---|---|
 | 1 | skip | Status `done` or `paused`, or no `Lead:` | nothing; clear `.watch/<id>.*` | not counted as "left to watch" |
-| 2 | dead | `.state` finished or missing, Status not done/paused | ping: `"dead: <id>, last Status: <line>. Restart: see task.md Restart line"` | once per episode (`.pinged`) |
+| 2 | dead | `.state` finished or missing on 2 consecutive checks (`.dead`; 1 can be the handoff window or a one-off empty `hc get`), Status not done/paused | ping: `"dead: <id>, last Status: <line>. Restart: <command>"`, the command read from the `## Restart` section of task.md (`no Restart line in task.md` if absent) | once per episode (`.pinged`) |
 | 3 | blocked / error | `.status.state` blocked or error | ping: `"blocked: <id>, last Status: <line>"`. hc's own note goes to the watcher terminal (the parent) and is ignored | once per episode |
 | 4 | stopped, first | `.status.state` idle, done or null, no `.nudged` | `hc send <lead> "Continue from task.md; if blocked, send need-you."`; write `.nudged` | nudge once per episode |
 | 5 | stopped, after nudge | same, `.nudged` older than `PING_AFTER_NUDGE_MIN` | ping: `"stalled: <id>, last Status: <line>"` | once per episode |
-| 6 | over cap / no progress | Iteration n > cap, or last 2 Handoffs rows equal, and Status not paused | ping: `"cap: <id> at <n>/<cap>"` or `"no progress: <id>, 2 handoffs without new findings"` | once per episode |
+| 6 | over cap / no progress | Iteration n > cap, or last 2 Handoffs rows after the last `continued (his)` row equal (findings, report hash, meeting hash), and Status not paused | ping: `"cap: <id> at <n>/<cap>"` or `"no progress: <id>, 2 handoffs without new findings"` | once per episode |
 | 7 | spinning | `.status.state` working, no file changed in `SPIN_MIN` | ping: `"no progress: <id>, last Status: <line>"` | once per episode |
 | 8 | healthy | `.status.state` working, recent file change | clear `.nudged`/`.pinged` (episode over) | n/a |
 
@@ -249,8 +249,8 @@ hc get --json                (no I/O; state table above)      hc send / .watch f
 | # | File | Change |
 |---|---|---|
 | 1 | `/Users/localadmin/Work/mine/harlo/agents/lead.md` | Task file block: Status at every step with `Now:` (D6); read task.md first; re-read after compaction (D5). Self-handoff block (3.3 steps 1-6). Exit conditions (3.5). Replace "me" `t-<id>` with `$HC_TERMINAL_ID` (lines 20-21 `hc label`, 109 `reply:`, 117-118 re-arm). Line 110-111 "Resume goal" record stays |
-| 2 | `/Users/localadmin/Work/mine/harlo/skills/delegate/SKILL.md` | Step 2: slug max 19 (was 21) and why. Step 4: goal.txt gets one line "Start or continue from task.md: read it first; it is the only memory." Step 5: fill `Iteration: 0/8` (or his cap), `Lead: t-<id>`, `Ping: <target>` (already there: the ping target record), Restart line. New step 6b, before the launch: start `delegation-watch` if not live (`hc run --bg --outlive-parent --name delegation-watch bash ${CLAUDE_SKILL_DIR}/delegation-watch.sh`) and wait until `hc get delegation-watch --json` shows `.state == "live"`. Step 7: launch line from 3.2 (`--parent delegation-watch`, `--outlive-parent`, `--settings`); the ping target stays in task.md as the `hc send` destination only |
-| 3 | `/Users/localadmin/Work/mine/harlo/skills/delegate/task-template.md` | Add `Iteration: 0/8` to line 4. Status line gets `Now:`. New sections `## Handoffs` (table: n, time, phase, findings count, report hash) and `## Restart` (the ready launch line, "only if no lead of this task is live"). `## Resume goal` stays |
+| 2 | `/Users/localadmin/Work/mine/harlo/skills/delegate/SKILL.md` | Step 2: slug max 19 (was 21) and why. Step 4: goal.txt gets one line "Start or continue from task.md: read it first; it is the only memory." Step 5: fill `Iteration: 0/8` (or his cap), `Lead: t-<id>`, `Ping: <target>` (already there: the ping target record), Restart line. New step 6b, before the launch: start `delegation-watch` if not live (`hc run --bg --no-parent --name delegation-watch bash ${CLAUDE_SKILL_DIR}/delegation-watch.sh`) and wait until `hc get delegation-watch --json` shows `.state == "live"`. Step 7: launch line from 3.2 (`--parent delegation-watch`, `--outlive-parent`, `--settings`); the ping target stays in task.md as the `hc send` destination only |
+| 3 | `/Users/localadmin/Work/mine/harlo/skills/delegate/task-template.md` | Add `Iteration: 0/8` to line 4. Status line gets `Now:`. New sections `## Handoffs` (table: n, time, phase, findings count, report hash, meeting hash) and `## Restart` (the ready launch line, "only if no lead of this task is live"). `## Resume goal` stays |
 | 4 | `/Users/localadmin/Work/mine/harlo/skills/delegate/delegation-watch.sh` (new) | Config block, `read_task`, pure `classify`, `act`, `main` loop; exits only when no task is active (3.6); `main` guarded so sourcing does not run it. Lives next to SKILL.md so /delegate resolves it via `${CLAUDE_SKILL_DIR}` (code and its contract together) instead of the proposed `scripts/` folder, which does not exist |
 | 5 | `/Users/localadmin/Work/mine/harlo/skills/delegate/test-delegation-watch.sh` (new) | Sources the script, asserts `classify` for every state-table row; ends with `[ "$FAIL" -eq 0 ]` like `test-version.sh` |
 | 6 | `/Users/localadmin/Work/mine/harlo/run-tests.sh` | Add `skills/delegate/test-*.sh` to the suite glob |
@@ -271,9 +271,9 @@ Order matters: V0 gates D2; V1 tells whether D10's hook trigger already fires. A
 | V2 | **Forced stall** (rows 4-5) | Scratch task, lead with a /goal that ends its turn and idles (e.g. "write Status: research, then wait for my reply"); watcher with `CHECK_EVERY_MIN=1`, `PING_AFTER_NUDGE_MIN=2` | One nudge in the lead terminal; one "stalled:" ping in the ping terminal ~2 min later; no repeat |
 | V3 | **Forced spinning** (row 7) + compaction re-read (D5, U2) | Lead whose researcher runs `sleep` longer than `SPIN_MIN=2`; second run with `--autocompact 100000` and a long goal | "no progress:" ping once; after compaction a visible Read of task.md, goal still active |
 | V4 | **Forced handoff** (3.3, U11) | Scratch task with two tiny phases | Exactly one live lead (`hc ls --label task=<id>`); old terminal finished; successor named `t-<id>-1`; parent of both leads = `delegation-watch` (`hc get --json`); watcher live before the first lead started; task.md Iteration 1/8, Lead and Handoffs row match; the exit note lands in the watcher terminal and **no hc note reaches the ping terminal (his session)** during the handoff |
-| V4b | Watcher crash (`--outlive-parent` on leads) | Scratch task with a live lead; `hc kill delegation-watch` | Lead stays live; one crash note in the terminal that started the watcher; the next /delegate restarts the watcher |
+| V4b | Watcher crash (`--outlive-parent` on leads) | Scratch task with a live lead; `hc kill delegation-watch` | Lead stays live; no hc note reaches his session (the watcher has no parent); the next /delegate or handoff restarts the watcher |
 | V5 | **Forced iteration cap** (3.5) | Same as V4 with cap 2 and 4 tiny phases | Lead stops after handoff 2 with a need-you "continue / stop?"; Status: paused; no third lead. Then edit task.md to 3/2 on a live lead: watcher pings "cap:" |
-| V6 | No-progress rule | Scratch task whose phases add no findings | Need-you after the 2nd unchanged handoff row |
+| V6 | No-progress rule | Scratch task whose phases add no findings; then a meeting-only phase; then "continue" | Need-you after the 2nd unchanged handoff row; a meeting-only phase (meeting.md changed) does not ping; after "continue" a `continued (his)` row is appended and the next equal row does not ping |
 | V7 | Status every step (D6) | Next real /delegate run | Status `Updated:` changes after each subagent result in the task.md history |
 | V8 | Usage-limit path (U5) | Cannot be forced cheaply. Passive on the first real limit | Auto-continue fired, or a blocked note landed |
 

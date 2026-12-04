@@ -26,8 +26,9 @@ unset $(git rev-parse --local-env-vars)
 fail=0
 total=0
 
-# Root-level version suite plus every self-contained plugin suite.
-for t in test-version.sh completion-harness/tests/test-*.sh; do
+# Root-level version suite, every self-contained plugin suite, and the
+# delegate skill suites.
+for t in test-version.sh completion-harness/tests/test-*.sh skills/delegate/test-*.sh; do
   [ -f "$t" ] || continue
   # test-helpers.sh is a sourced library, not a suite — it matches the glob
   # above by name but has no PASS/FAIL of its own to report.
