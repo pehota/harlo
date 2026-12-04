@@ -1,14 +1,5 @@
 # Machine-local Claude Code settings
 .claude/settings.local.json
 
-# Private grading rubrics for harness testing — never commit
-test-expectations/
-
-# Harness runtime state (plugin active — machine-local, seeded at runtime)
-.claude/.harness/
-
 # dod v2 runtime state (plugin active — machine-local, branch-keyed)
 .dod/
-
-# Task worktrees (new-worktree.sh / run-task.sh) — ephemeral, machine-local
-.worktrees/

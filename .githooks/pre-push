@@ -1,98 +1,40 @@
 #!/bin/bash
 #
-# pre-push hook — enforce semantic versioning, then run the test suites before
-# allowing a push. A non-zero exit aborts the push.
+# pre-push hook: run the test suites (run-tests.sh) against the commit being
+# pushed. A non-zero exit aborts the push.
 #
-# Order:
-#   1. Determine the pushed range from the hook's stdin.
-#   2. check-version.sh: if the range needs a higher version than plugin.json
-#      declares, AUTO-BUMP (bump-version.sh writes + commits the bump) and then
-#      ABORT so the release-bump commit gets included on the next push.
-#   3. run-tests.sh: run the harness test suites, against an isolated detached
-#      worktree of the pushed commit — never in-place in this checkout.
+# The suites run in an isolated detached worktree of the pushed commit, never
+# in-place in this checkout: a fixture bug that runs real git ops must hit a
+# throwaway worktree, not this repo's refs or remote.
 #
-# Tracked here (.githooks/) so it is shared and reviewable. It is NOT active
-# until installed into this clone's hook path. To enable (does not disturb the
-# repo's existing .git/hooks/* — installs alongside them):
+# Active once per clone via the tracked .gitconfig (sets core.hooksPath):
 #
-#     cp .githooks/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push
+#     git config --local include.path ../.gitconfig
 #
-# (core.hooksPath is intentionally NOT used, because it would override the
-# repo's other hooks such as pre-commit.)
-#
-# Bypass everything with `git push --no-verify`.
+# Bypass with `git push --no-verify`.
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 ZERO="0000000000000000000000000000000000000000"
 
-# --- 1. resolve the pushed range from stdin ---------------------------------
 # stdin lines: <local_ref> <local_sha> <remote_ref> <remote_sha>
-# Pick the first non-delete ref; for a new branch (remote all-zeros) base off
-# the merge-base with origin/main (fall back to the root commit).
-BASE=""
+# Test the first non-delete ref (a delete has an all-zeros local sha).
 HEAD=""
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "${local_sha:-}" ] && continue
-  # Skip branch deletions (local sha all zeros).
   [ "$local_sha" = "$ZERO" ] && continue
-
   HEAD="$local_sha"
-  if [ "$remote_sha" = "$ZERO" ] || [ -z "$remote_sha" ]; then
-    # New remote branch: base on divergence from origin/main.
-    if git rev-parse --verify origin/main >/dev/null 2>&1; then
-      BASE="$(git merge-base "$local_sha" origin/main 2>/dev/null)"
-    fi
-    [ -z "$BASE" ] && BASE="$(git rev-list --max-parents=0 "$local_sha" | tail -1)"
-  else
-    BASE="$remote_sha"
-  fi
   break
 done
 
-PLUGINS="completion-harness"
-
-if [ -z "$HEAD" ] || [ -z "$BASE" ]; then
-  # Nothing pushable determined (e.g. only deletes) — let git proceed.
-  echo "pre-push: no pushable range determined — skipping version check."
-else
-  # --- 2. version enforcement (each plugin independently) --------------------
-  # Each plugin has its own version, bumped only by commits that touched its
-  # own directory (check-version.sh / bump-version.sh path-scope the range).
-  for plugin in $PLUGINS; do
-    echo "pre-push: checking version for $plugin ($BASE..$HEAD) …"
-    bash check-version.sh "$plugin" "$BASE" "$HEAD"
-    rc=$?
-    if [ "$rc" -eq 3 ]; then
-      echo "pre-push: $plugin under-bumped — auto-bumping…" >&2
-      if ! bash bump-version.sh "$plugin" "$BASE" "$HEAD"; then
-        echo "pre-push: auto-bump FAILED for $plugin — push aborted." >&2
-        exit 1
-      fi
-      echo "pre-push: auto-bumped $plugin and committed — run your push again to include it." >&2
-      exit 1
-    elif [ "$rc" -ne 0 ]; then
-      echo "pre-push: version check errored for $plugin (rc=$rc) — push aborted. (bypass: git push --no-verify)" >&2
-      exit 1
-    fi
-    echo "pre-push: $plugin version OK."
-  done
-fi
-
-# --- 3. tests (run against an isolated worktree of the pushed commit) ------
-# Never run the suite in-place against this checkout: a bug in a test fixture
-# (e.g. one that resolves an empty/wrong path and then runs real git ops)
-# must corrupt a throwaway worktree, not this repo's refs or remote. This
-# guards against exactly that incident class, not just the one instance of it
-# already fixed in the fixtures themselves.
 if [ -z "$HEAD" ]; then
-  echo "pre-push: no HEAD to test — skipping test suite."
+  echo "pre-push: no ref to test, skipping."
   exit 0
 fi
 
-echo "pre-push: running harness test suites (isolated worktree @ $HEAD)…"
+echo "pre-push: running test suites (isolated worktree @ $HEAD)…"
 WT_DIR=$(mktemp -d) && [ -n "$WT_DIR" ] && [ -d "$WT_DIR" ] \
-  || { echo "pre-push: mktemp -d failed — cannot isolate the test run — push aborted." >&2; exit 1; }
+  || { echo "pre-push: mktemp -d failed, cannot isolate the test run. Push aborted." >&2; exit 1; }
 cleanup_wt() {
   git worktree remove --force "$WT_DIR" >/dev/null 2>&1
   rm -rf "$WT_DIR" 2>/dev/null
@@ -100,13 +42,13 @@ cleanup_wt() {
 trap cleanup_wt EXIT
 
 if ! git worktree add --detach --quiet "$WT_DIR" "$HEAD" >/dev/null 2>&1; then
-  echo "pre-push: could not create isolated worktree at $HEAD — push aborted." >&2
+  echo "pre-push: could not create isolated worktree at $HEAD. Push aborted." >&2
   exit 1
 fi
 
 if ! (cd "$WT_DIR" && bash run-tests.sh); then
-  echo "pre-push: tests FAILED — push aborted. (bypass with 'git push --no-verify' if you must.)" >&2
+  echo "pre-push: tests FAILED. Push aborted. (bypass: git push --no-verify)" >&2
   exit 1
 fi
-echo "pre-push: tests passed — allowing push."
+echo "pre-push: tests passed, allowing push."
 exit 0
