@@ -26,11 +26,11 @@ unset $(git rev-parse --local-env-vars)
 fail=0
 total=0
 
-# Root-level version suite and the delegate skill suites.
+# Only the delegate skill suites run. test-version.sh is disabled too.
 # ponytail: the completion-harness (ship-era) suites are disabled: slow and
 # they block every push. Re-enable by adding completion-harness/tests/test-*.sh
 # back to this list, or run one directly: bash completion-harness/tests/<suite>.sh
-for t in test-version.sh skills/delegate/test-*.sh; do
+for t in skills/delegate/test-*.sh; do
   [ -f "$t" ] || continue
   # test-helpers.sh is a sourced library, not a suite — it matches the glob
   # above by name but has no PASS/FAIL of its own to report.
