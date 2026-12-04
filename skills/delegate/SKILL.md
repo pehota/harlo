@@ -144,7 +144,7 @@ hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label tas
 ## 8. Tell him
 
 **Launch succeeded** (hc returned without error and the lead is started): print exactly this info
-block and nothing else: no /goal, paths, internals or ids other than the task id. It is for him to
+block and nothing else: no /goal, paths or internals; the only ids are the task id and the lead name in the stop line. It is for him to
 judge, not to approve.
 
 ```

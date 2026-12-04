@@ -282,11 +282,11 @@ The handed-off exit does the same for a lead whose successor (or another live le
 closes it (long-running.md D12).
 
 **Resume:** when he answers (`hc send t-<id> "<answer>"` or attach), the lead writes the answer
-into the task file under "Decisions", sets `Status: execute`, and re-arms the same /goal (from the
-task file, answered question removed). A paused /goal is spent; a new one is needed to keep going.
-A model cannot type a slash command itself, so the lead re-arms with `hc send t-<id> "/goal ..."`
+into the task file under "Decisions", sets `Status: execute`, and re-arms the same fixed /goal
+(goal.txt, unchanged: the answer lives in task.md). A paused /goal is spent; a new one is needed to keep going.
+A model cannot type a slash command itself, so the lead re-arms with `hc send "$HARLO_LEAD" "$(cat goal.txt)"`
 into its own terminal. The send returns immediately and sets the goal even mid-turn (tested, open question 10). The lead keeps the
-ready /goal text under `## Resume goal` in the task file as a record only; he does not paste it.
+ready /goal text (goal.txt, unchanged) under `## Resume goal` in the task file as a record only; he does not paste it.
 
 ### Role files
 
@@ -352,8 +352,8 @@ Need him
   and in the task file, and still end your turn. Do not retry in a loop. Never report a refused
   ping as sent.
 - When his answer arrives: write it under "Decisions" (marked his), set Status: execute, and
-  re-arm the /goal from the task file with the answered question removed:
-  hc send t-<id> "/goal ..." (returns immediately and sets the goal even mid-turn; no need to end the turn first).
+  re-arm the same fixed /goal, unchanged:
+  hc send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
 ```
 
 What qualifies as "need you" is PARKED. Only this format is defined.

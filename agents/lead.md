@@ -209,5 +209,6 @@ Need him
 - When his answer arrives: write it under "Decisions" (marked his). Before setting Status: execute,
   ensure the watcher is live, as in handoff step 4 (`hc get delegation-watch --json`; if not live,
   start it with the same `--no-parent` command), because the watcher exits while every task is
-  paused and the rest of the phase would run unwatched. Then set Status: execute and re-arm the /goal from the task file with the answered question removed:
-  hc send "$HARLO_LEAD" "/goal ..." (returns immediately and sets the goal even mid-turn; no need to end the turn first).
+  paused and the rest of the phase would run unwatched. Then set Status: execute and re-arm the same fixed /goal, unchanged (the answer lives in
+  task.md, so the goal text never needs editing):
+  hc send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
