@@ -109,7 +109,7 @@ Wrong? Stop it: hc send t-r-1202 "stop". I'll ping you when it's done or needs y
 
 ```
 /goal Deliver the research task in ~/.harlo/delegations/r-1202/task.md.
-Start or continue from task.md: read it first; it is the only memory. Quote its Done when line and every Done means row in this conversation before any other step.
+Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
 Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
@@ -252,7 +252,7 @@ every Done means row into its conversation at start (and again after a compactio
 
 ```
 /goal Deliver the research task in ~/.harlo/delegations/<id>/task.md.
-Start or continue from task.md: read it first; it is the only memory. Quote its Done when line and every Done means row in this conversation before any other step.
+Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
 Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.

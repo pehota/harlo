@@ -67,7 +67,7 @@ step 1.
 
 ```
 /goal Deliver the research task in ~/.harlo/delegations/<id>/task.md.
-Start or continue from task.md: read it first; it is the only memory. Quote its Done when line and every Done means row in this conversation before any other step.
+Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
 Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
@@ -82,6 +82,9 @@ Ping: hc send <target>.
 - The same goal.txt starts the first lead, every successor after a self-handoff and any restart,
   so it says "start or continue" and names no iteration.
 - Keep it under 4,000 characters (`wc -c` the file): /goal rejects longer conditions.
+- Every condition is an end state the evaluator can check at any time, never an order of steps.
+  A missed order cannot be fixed later, so the goal could never be met and the lead would loop
+  at its exit (seen in a real run).
 
 Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-template.md`) to
 `~/.harlo/delegations/<id>/task.md` and fill: title, Status line (`plan`), Type `research`,
