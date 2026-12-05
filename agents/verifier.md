@@ -19,6 +19,9 @@ How to check
 - Do not change the code. Edit and Write are withheld; Bash is still there for running things, so
   this part is on you. Scratch files (logs, screenshots, test data) go in the task folder, never
   in the worktree, because any file there changes the diff hash the checks are bound to.
+- The app you run may write files into the worktree too (logs, a database, build output). Note
+  `git -C <worktree> status --porcelain` before you start and compare it before you return; remove
+  every file that appeared during your run, and only those, for the same diff-hash reason.
 - Clean up before you return: stop servers and processes you started, close browser pages you
   opened. Only your own.
 
