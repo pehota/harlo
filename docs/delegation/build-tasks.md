@@ -13,7 +13,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
    approval step, one info block (Done when + Done means with the check for each row), stop line.
 2. **Worktree by default,** one per task, on branch `build/<id>` from up-to-date `origin/main`,
    unless the repo's or his instructions say otherwise. Optimised for parallel runs.
-3. **Stops at a commit** on that branch, rebased onto current main. He lands it on main and pushes.
+3. **Stops when all changes are committed** on that branch (one commit per logical bundle), rebased onto current main, working tree clean. He lands it on main and pushes.
    Prod verification is a separate flow, later (§10).
 4. **dod's quality parts are ported into the harness,** not called as a plugin: Done when / Done
    means with Proves (already in), a **check runner** that runs every row's command and binds the
@@ -28,7 +28,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 
 | # | Decision | Why |
 |---|---|---|
-| B1 | Stop point: a commit on `build/<id>`, rebased onto current `main`. Push, landing on main and prod checks are his. | His words (2026-12-05): "the build initially could also stop at the commit". Push = deploy stays his. |
+| B1 | Stop point: all changes committed on `build/<id>` (one commit per logical bundle, his commit rule), rebased onto current `main`, working tree clean. Push, landing on main and prod checks are his. | His words (2026-12-05): "the build initially could also stop at the commit". Push = deploy stays his. |
 | B2 | Worktree by default unless the repo's CLAUDE.md / docs or his instructions say otherwise. Path `~/.harlo/worktrees/<id>`, branch `build/<id>`, created from `origin/main` after a fetch. | He optimises for parallel runs; two leads on one checkout collide. Outside the repo so no ignored folder appears in it; outside the task folder so the watcher's file scan stays small. |
 | B3 | Port dod's quality-ensuring parts into the harness (§5); do not depend on the dod plugin. | His call: the quality parts belong to the harness. |
 | B4 | Polish rules (§6): breaks test, blocking-only fixes, reconfirm-only round 2, cap 2, diff-only scope, polish default skip. | His constant pain: endless advisory and polish fixes (sessions: [appendix-raw-findings.md](appendix-raw-findings.md) row 233, "review rounds generate advisory floods he must approve"). |
@@ -169,7 +169,7 @@ such as a breaking change or removing an affordance), or the exit conditions (lo
    and logs that under Decisions.
 2. Setup the repo needs (install deps) per the repo's docs; logged under Decisions.
 3. All roles work only in the worktree. The lead's cwd is the task folder; roles get the worktree path.
-4. At the stop point: commit(s), `git rebase origin/main` (fetch first), check runner once more on the
+4. At the stop point: commit everything (one commit per logical bundle), `git rebase origin/main` (fetch first), check runner once more on the
    rebased tree.
 5. The worktree is never removed by the harness: he lands it first (his rule: never delete a
    worktree before its work is transplanted). The done ping gives the remove command.
