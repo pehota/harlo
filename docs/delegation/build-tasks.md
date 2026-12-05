@@ -73,6 +73,27 @@ flowchart TD
 
 Phases for self-handoff (long-running.md D1): plan, implement, check, review, commit.
 
+| Phase | Runs (no handoff inside a phase, so loops use no iterations) |
+|---|---|
+| plan | worktree (§9), repo setup, plan steps covering every Done means row |
+| implement | one fresh implementor per plan step, one at a time |
+| check | check runner; a failing row → fresh implementor with that row → check runner again; verifier for `verifier:` rows; a row not met loops the same way |
+| review | reviewer round 1 (whole diff); blocking → fresh implementor (blocking list only) → check runner → reviewer round 2, given the round-1 blocking list and the fix implementor's Changed list as the fix |
+| commit | commit, fetch, rebase, check runner, `--hash`, `git status`, quote the verifier evidence and the reviewer PASS from task.md (an earlier lead ran them; the /goal evaluator reads only the current conversation), Status: done, done ping |
+
+**Task file fields (build).** A line below the `Type:` line, `Repo: <path> | Worktree: <path>`
+(`-` for research; `/delegate` fills Repo, the lead fills Worktree). Its own line, so the
+watcher's `header_field` (reads only the `Type:` line) is unaffected. The Done means table adds a
+`Check` column; research tables keep two columns.
+
+**Handoffs row (build).** Same six columns by position, since the watcher's no-progress check
+compares columns 4-6: count of `Verdict:` lines in task.md, the `run-checks.sh --hash` value, and
+`shasum checks.md` (or `-`). Each phase changes at least one: implement the diff hash, check
+checks.md, review the verdict count.
+
+**Launch label.** The handoff and Restart lines carry `--label type=<Type>` (`type=build` for a
+build).
+
 ---
 
 ## 5. Ported from dod
@@ -107,7 +128,8 @@ Example Done means for a build:
 | **Breaks test.** A finding is blocking only when the reviewer names what breaks: a Done-means row, a test, a bug, a security hole, a spec violation, scope creep. Everything else is polish. | Style, naming, "could be cleaner" posing as must-fix |
 | **Only blocking findings are fixed.** Polish is never applied during the task, also not "while in there". | Fix churn; polish edits that need their own re-review |
 | **Round 2 reconfirms only.** The round-2 reviewer gets the fix diff and the round-1 blocking list, confirms each fixed, and may add a blocking finding only if the fix caused it. No new polish. | Fresh nits every round, the main source of endless loops |
-| **Cap: 2 fix rounds.** Past that the lead applies its safe rec, logs it under Decisions, and reports it in the done ping. No round 3. | Reviewer-implementor ping-pong |
+| **Cap: 2 review rounds.** No round 3. Still blocking after round 2: the lead sends a need-you ping with its safe rec as `rec:` (done needs a reviewer PASS). | Reviewer-implementor ping-pong |
+| **Cap: 2 fix attempts per check row** (check phase, command or verifier row). Still failing: need-you ping with the row, its failing output from checks.md (or what blocked the verifier) and a safe rec, e.g. "looks pre-existing: fails on origin/main too". | A row that can never pass (pre-existing failure, app that will not start) spinning inside a phase, where the iteration cap does not reach |
 | **Scope: the diff only,** checked against Done when and the Done means. Issues in untouched code go under Follow-ups. | Review drift into old code |
 | **Polish is listed, default skip.** One line each under "Polish skipped (why)" in task.md. The done ping shows only the count. He can start a follow-up: `/delegate build: fix polish 2,4 from <id>`. | Per-item decisions for him |
 
@@ -154,23 +176,28 @@ Wrong? Stop it: hc send t-b-1205-csv-export "stop". I'll ping you when it's done
 done: b-1205-csv-export Fix the CSV export timeout. Done when: <sentence>.
 checks 4/4 pass (1 PROXY: local app), reviewer PASS round 1. 3 polish skipped (task file).
 Land: git -C <repo> rebase build/b-1205-csv-export && git -C <repo> push
-Worktree: ~/.harlo/worktrees/b-1205-csv-export (remove after landing: git worktree remove <path>)
+Worktree: ~/.harlo/worktrees/b-1205-csv-export (remove after landing: git -C <repo> worktree remove <path>)
 ```
 
 **Need-you pings** only for: a blocker only he can fix (credentials, access, a his-call decision
-such as a breaking change or removing an affordance), or the exit conditions (long-running.md).
+such as a breaking change or removing an affordance), a rebase conflict that is not mechanical,
+a check row still failing after 2 fix attempts, blocking findings left after review round 2, or
+the exit conditions (long-running.md).
 
 ---
 
 ## 9. Worktree lifecycle
 
-1. Lead: `git -C <repo> fetch origin`, `git -C <repo> worktree add -b build/<id> ~/.harlo/worktrees/<id> origin/main`.
+1. Lead: `git -C <repo> fetch origin`, `git -C <repo> worktree add -b build/<id> ~/.harlo/worktrees/<id> origin/main`,
+   and writes the path into `Worktree:`. A successor or restart whose `Worktree:` path exists reuses it.
    If the repo's CLAUDE.md, docs or his words say to work on main or another base, it follows them
    and logs that under Decisions.
 2. Setup the repo needs (install deps) per the repo's docs; logged under Decisions.
 3. All roles work only in the worktree. The lead's cwd is the task folder; roles get the worktree path.
 4. At the stop point: commit everything (one commit per logical bundle), `git rebase origin/main` (fetch first), check runner once more on the
-   rebased tree.
+   rebased tree. A rebase conflict: resolved if mechanical and reversible (logged), else `git rebase --abort`
+   and a need-you ping. A row failing after the rebase: fresh implementor with that row, reviewer
+   round-2 reconfirm of the fix (within the cap), commit, check runner again.
 5. The worktree is never removed by the harness: he lands it first (his rule: never delete a
    worktree before its work is transplanted). The done ping gives the remove command.
 
