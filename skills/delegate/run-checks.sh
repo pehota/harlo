@@ -38,7 +38,11 @@ parse_checks() {
       gsub(/\\[|]/, "\001", s)
       sub(/^\|/, "", s); sub(/\|$/, "", s)
       n = split(s, cell, "|")
-      for (i = 1; i <= n; i++) { gsub("\001", "|", cell[i]); cell[i] = trim(cell[i]) }
+      for (i = 1; i <= n; i++) {
+        gsub("\001", "|", cell[i])
+        gsub("\t", " ", cell[i])   # a tab would split the label<TAB>check output line
+        cell[i] = trim(cell[i])
+      }
       return n
     }
     /^## / { in_sec = ($0 ~ /^## Done means[ \t]*$/); next }
@@ -93,22 +97,28 @@ escape_cell() {
 # ---- impure ----------------------------------------------------------------------
 
 # Print the 12-char hash of the worktree's change against its merge-base with
-# origin/main: `git diff --binary <base>` (tracked changes, committed or not)
-# plus path and content hash of each untracked, non-ignored file. Content-based:
-# committing a change keeps the hash. Exit 2 when there is no merge-base.
+# origin/main: the base commit id (a rebase onto a newer main changes the hash),
+# `git diff --binary <base>` (tracked changes, committed or not), and path and
+# content hash of each untracked, non-ignored file. Committing a change keeps
+# the hash: the base does not move. Exit 2 when there is no merge-base.
 # Args: <worktree>
 diff_hash() {
-  local wt="$1" base f
+  local wt="$1" base f sum hash
   base="$(git -C "$wt" merge-base HEAD origin/main 2>/dev/null)" \
     || { echo "run-checks: no merge-base of HEAD and origin/main in $wt" >&2; return 2; }
-  ( set -o pipefail
-    { git -C "$wt" diff --binary --no-ext-diff --no-textconv --no-color "$base" &&
+  hash="$( set -o pipefail
+    { printf 'base %s\n' "$base" &&
+      git -C "$wt" diff --binary --no-ext-diff --no-textconv --no-color "$base" &&
       git -C "$wt" ls-files --others --exclude-standard -z | LC_ALL=C sort -z |
         while IFS= read -r -d '' f; do
-          printf 'untracked %s %s\n' "$f" "$(shasum < "$wt/$f" | cut -c1-40)" || exit 1
+          # A dir (nested repo) or an unreadable file must fail, not hash as empty.
+          [ -f "$wt/$f" ] && [ -r "$wt/$f" ] && sum="$(shasum < "$wt/$f")" && [ -n "$sum" ] \
+            || { echo "run-checks: cannot hash untracked $f in $wt (unreadable, or a nested repo)" >&2; exit 1; }
+          printf 'untracked %s %s\n' "$f" "${sum%% *}"
         done
     } | shasum | cut -c1-12
-  ) || { echo "run-checks: cannot hash the diff in $wt" >&2; return 2; }
+  )" || { echo "run-checks: cannot hash the diff in $wt" >&2; return 2; }
+  printf '%s\n' "$hash"
 }
 
 # Run each parsed row; fills R_RESULT/R_EXIT (one entry per row) and counts.

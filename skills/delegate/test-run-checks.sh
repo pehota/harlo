@@ -143,6 +143,13 @@ NOLABEL_FIXTURE='## Done means
 printf '%s' "$NOLABEL_FIXTURE" | parse_checks >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "parse_checks: empty Done means cell -> exit 2"
 
+TAB_FIXTURE="## Done means
+| Done means | Proves | Check |
+|---|---|---|
+| x${TAB}true # | a | \`false\` |
+"
+assert_eq "x true #${TAB}false" "$(printf '%s' "$TAB_FIXTURE" | parse_checks)" "parse_checks: tab inside a cell becomes a space"
+
 printf '# Task\n\nNo table here.\n' | parse_checks >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "parse_checks: no Done means table -> exit 2"
 
@@ -190,6 +197,41 @@ rm "$REPO/b.txt"
 echo 'ignored.log' > "$REPO/.git/info/exclude"
 echo x > "$REPO/ignored.log"
 assert_eq "$h1" "$(diff_hash "$REPO")" "diff_hash: ignored file does not count"
+
+echo secret > "$REPO/locked.txt"; chmod 000 "$REPO/locked.txt"
+out="$(bash "$RUNNER" --hash "$REPO" 2>"$TMP_ROOT/err")"; rc=$?
+assert_eq "2|" "$rc|$out" "--hash: unreadable untracked file -> exit 2, no hash"
+assert_contains "locked.txt" "$(cat "$TMP_ROOT/err")" "--hash: unreadable untracked file -> named on stderr"
+out="$(diff_hash "$REPO" 2>/dev/null)"; rc=$?
+assert_eq "2|" "$rc|$out" "diff_hash: unreadable untracked file -> return 2, prints no hash"
+chmod 600 "$REPO/locked.txt"; rm -f "$REPO/locked.txt"
+
+git init -q "$REPO/sub"
+echo x > "$REPO/sub/f.txt"
+out="$(bash "$RUNNER" --hash "$REPO" 2>"$TMP_ROOT/err")"; rc=$?
+assert_eq "2|" "$rc|$out" "--hash: untracked nested repo -> exit 2, no hash"
+assert_contains "sub" "$(cat "$TMP_ROOT/err")" "--hash: untracked nested repo -> named on stderr"
+rm -rf "$REPO/sub"
+assert_eq "$h1" "$(diff_hash "$REPO")" "diff_hash: back to the committed tree after cleanup"
+
+# Rebase onto a newer origin/main that touches other files: same diff text,
+# new base. A pass from before the rebase must not match the rebased tree.
+REBASED="$TMP_ROOT/rebased"
+make_repo "$REBASED"
+git -C "$REBASED" checkout -q -b work
+echo branch >> "$REBASED/a.txt"
+git -C "$REBASED" commit -q -am branch
+hpre="$(diff_hash "$REBASED")"
+git -C "$REBASED" checkout -q -b upstream refs/remotes/origin/main
+echo upstream > "$REBASED/b.txt"
+git -C "$REBASED" add b.txt
+git -C "$REBASED" commit -q -m upstream
+git -C "$REBASED" update-ref refs/remotes/origin/main HEAD
+git -C "$REBASED" checkout -q work
+git -C "$REBASED" rebase -q refs/remotes/origin/main
+hpost="$(diff_hash "$REBASED")"
+[ -n "$hpost" ] && [ "$hpost" != "$hpre" ] && ok "diff_hash: rebase onto newer origin/main changes hash" \
+  || bad "diff_hash: rebase onto newer origin/main kept hash $hpre -> $hpost"
 
 NOORIGIN="$TMP_ROOT/noorigin"
 make_repo "$NOORIGIN"
@@ -266,6 +308,11 @@ RUN_TMP="$TMP_ROOT/run"; mkdir -p "$RUN_TMP"
 printf 'Row A\t\n' > "$RUN_TMP/rows"
 run_rows "$WT" "$RUN_TMP/rows" 2>/dev/null; rc=$?
 assert_eq 2 "$rc" "run_rows: empty check -> exit 2"
+
+TASK="$TMP_ROOT/task-tab"
+write_task "$TASK" "| x${TAB}true # | a | \`false\` |"
+out="$(bash "$RUNNER" "$TASK" "$WT" 2>/dev/null)"; rc=$?
+assert_eq "1|checks: 0/1 pass, 0 verifier @ diff $hwt" "$rc|$out" "e2e: tab in label cannot smuggle a command, the real check (false) runs"
 
 bash "$RUNNER" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "usage: no args -> exit 2"
