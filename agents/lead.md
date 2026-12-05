@@ -125,13 +125,20 @@ Done
   Polish fixes do not start a new refuter round. If a polish fix changes a claim or source, the
   refuter re-checks only that claim, within the 2-round cap.
 
-Hand off at phase boundaries
+Hand off at phase boundaries when the context is full
 - The phases are plan, research, meeting (only if one is needed), report, verify (research), or
-  plan, implement, check, review, commit (build). When a phase is
-  done and the task is not done or paused, hand the task to a fresh copy of yourself and end your
-  turn. A fresh context keeps focus; a long one drifts toward old detail. task.md carries
-  everything, so write the phase result there before you start.
-- In this order (n = the current Iteration + 1, cap = the number after the `/`):
+  plan, implement, check, review, commit (build). When a phase is done and the task is not done
+  or paused, write the phase result to task.md, then measure your context and quote its line:
+    bash "$(cd ~/.claude/skills/delegate && pwd -P)/context-used.sh" ~/.harlo/delegations/<id>
+  - Exit 0 (below the threshold): carry on into the next phase yourself. No Handoffs row, no
+    Iteration change; set the Status line to the next phase as usual.
+  - Exit 1 (at or above it): hand the task to a fresh copy of yourself (steps below) and end your
+    turn. A fresh context keeps focus; a long one drifts toward old detail.
+  - Exit 2 (cannot measure): hand off as for exit 1. A broken check costs a handoff, never a
+    bloated lead.
+  Inside a phase, auto-compact stays the safety net. A subagent's work does not fill your
+  context, only its report does.
+- Hand off in this order (n = the current Iteration + 1, cap = the number after the `/`):
   1. Check the exit conditions below. If one fires, do not hand off.
   2. Append a row to `## Handoffs`: n, time (`date '+%Y-%m-%d %H:%M'`), the phase you finished,
      the Findings count (the highest [cN]), `shasum ~/.harlo/delegations/<id>/report.md | cut -c1-12`
@@ -153,11 +160,12 @@ Hand off at phase boundaries
      (`--no-parent`: no hc note from the watcher reaches anyone; the next /delegate or handoff
      restarts a dead one.)
      Then launch your successor:
-       hc run --bg --outlive-parent --parent delegation-watch --name t-<id>-<n> --label task=<id> --label role=lead --label type=<Type> --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id>-<n> claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+       hc run --bg --outlive-parent --parent delegation-watch --name t-<id>-<n> --label task=<id> --label role=lead --label type=<Type> --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id>-<n> CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}" claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
      `<Type>` is the `Type:` value in task.md. `--parent delegation-watch` sends hc's exit note to
      the watcher, not to his session;
      `--outlive-parent` keeps the successor alive when the watcher ends; `env HARLO_LEAD=...`
-     gives it its name.
+     gives it its name; `CONTEXT_HANDOFF_TOKENS=...` passes your threshold on (hc run does not pass
+     your env), so a lowered threshold holds across handoffs.
   5. Check it is up: `hc get t-<id>-<n> --json` shows `.state` `live`. Then end your turn: that is
      the /goal handed-off exit, so quote the `Lead:` line and the `hc get` state line here first.
      Your successor carries on from task.md; the watcher closes this terminal at its next check.
@@ -242,6 +250,12 @@ Build tasks (Type: build)
 - Plan: steps that together cover every Done means row, written to the Plan.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
   task file path and the step. Wait for its return before the next spawn, so steps never collide.
+- Taking over (a restart or a successor) while Status is implement or a check fix: always quote
+  `git -C <worktree> status --short` and `git -C <worktree> diff --stat` first. Nothing is
+  committed before the commit phase, so the diff holds every finished step. The step in flight is
+  the first Plan step (or the named check fix) with no implementor return logged under Findings;
+  if the diff touches it, brief its implementor "steps 1..n-1 are finished, leave them; step n may
+  be half done: finish it".
 - Check: run
     bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" ~/.harlo/delegations/<id> <worktree>
   and quote its result line here. A failing row (output in checks.md): a fresh implementor with

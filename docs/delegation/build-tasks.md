@@ -71,7 +71,7 @@ flowchart TD
   K --> L["done ping"]
 ```
 
-Phases for self-handoff (long-running.md D1): plan, implement, check, review, commit.
+Phases for self-handoff (long-running.md D1, D14): plan, implement, check, review, commit. At each phase boundary the lead runs `context-used.sh` and hands off only when its context is at or above the threshold or the check fails; otherwise it carries on into the next phase itself.
 
 | Phase | Runs (no handoff inside a phase, so loops use no iterations) |
 |---|---|
@@ -190,6 +190,11 @@ the exit conditions (long-running.md).
 
 1. Lead: `git -C <repo> fetch origin`, `git -C <repo> worktree add -b build/<id> ~/.harlo/worktrees/<id> origin/main`,
    and writes the path into `Worktree:`. A successor or restart whose `Worktree:` path exists reuses it.
+   Taking over while Status is implement or a check fix, it always quotes `git -C <worktree> status --short`
+   and `git -C <worktree> diff --stat` first. Nothing is committed before the commit phase, so the diff
+   holds every finished step. The step in flight is the first Plan step (or the named check fix) with no
+   implementor return logged under Findings; if the diff touches it, its implementor is briefed "steps
+   1..n-1 are finished, leave them; step n may be half done: finish it".
    If the repo's CLAUDE.md, docs or his words say to work on main or another base, it follows them
    and logs that under Decisions.
 2. Setup the repo needs (install deps) per the repo's docs; logged under Decisions.

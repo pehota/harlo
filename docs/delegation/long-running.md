@@ -1,12 +1,12 @@
 # Long-running delegated tasks: context freshness, stalls, exit conditions
 
-Design doc. **Decided 2026-12-03/04, final.** Scope: Claude Code + hc only. The lead runs in its own hc terminal on the laptop (sleep disabled, no remote box). Steer first (lead.md), fence only where evidence exists (the watcher, from a8a94999).
+Design doc. **Decided 2026-12-03/04, final; D14 (handoff only when the context is full) added 2026-12-05.** Scope: Claude Code + hc only. The lead runs in its own hc terminal on the laptop (sleep disabled, no remote box). Steer first (lead.md), fence only where evidence exists (the watcher, from a8a94999).
 
 ---
 
 ## 1. TL;DR
 
-1. **Fresh context = Ralph loop by self-handoff.** At each phase boundary the lead updates task.md, launches a fresh copy of itself in a new hc terminal, and ends its turn; the watcher closes the old terminal. task.md is the only memory. No wrapper script; every lead stays interactive and steerable in hc.
+1. **Fresh context = Ralph loop by self-handoff when the context is full.** At each phase boundary the lead updates task.md and measures its context (`context-used.sh`). Below the threshold (150k tokens) it carries on into the next phase; at or above it, or when the check fails, it launches a fresh copy of itself in a new hc terminal and ends its turn; the watcher closes the old terminal. task.md is the only memory. No wrapper script; every lead stays interactive and steerable in hc.
 2. **Auto-compact ON for leads only** (launch-line `--settings`), as a safety net for one huge phase. His own sessions keep it off.
 3. **Status at every step.** The lead rewrites `Status:` after each subagent result, meeting turn and handoff, so the board shows what it is doing now.
 4. **One small bash watcher** (`delegation-watch`, the first code in the harness) catches silent stalls: nudge once, then ping him. It also pings on "working but no file changed for 30 min". It is the parent of every lead (`--parent delegation-watch`), so hc's per-handoff exit notes land in its terminal, not his session. His session gets only done / need-you / stalled pings. It also owns lead lifecycle: only the current lead of an unfinished task stays alive (D12).
@@ -16,8 +16,9 @@ Design doc. **Decided 2026-12-03/04, final.** Scope: Claude Code + hc only. The 
 ```
  plan ──► research ──► meeting ──► report ──► verify ──► done ping
   │  ▲      │  ▲         │  ▲        │  ▲       │
-  └──┘      └──┘         └──┘        └──┘       └─ each arrow = new lead, fresh context
- lead 0   lead 1       lead 2      lead 3    lead 4      (task.md carries everything)
+  └──┘      └──┘         └──┘        └──┘       └─ an arrow = new lead, fresh context,
+ lead 0   lead 1       lead 2      lead 3    lead 4      when context-used.sh says full (or fails);
+                                                         else the same lead goes on (task.md carries everything)
 
  delegation-watch (every 5 min) ──► stopped? nudge, then ping │ spinning? ping │ over cap? ping
  delegation-watch = parent of every lead: hc exit/blocked/error notes ──► watcher terminal (ignored)
@@ -70,12 +71,11 @@ long run ──► context grows ──► (A1) window full ──► stops / go
 | U5 | Does the hc pty count as interactive for usage-limit auto-continue? Inferred yes (no `--bg`/`-p` on claude) | Passive, first real limit |
 | U6 | Do subagents auto-compact when the user setting is off? | Passive |
 | U7 | Does `--settings '{"autoCompactEnabled":true}'` beat the user setting and the `~/.claude.json:7` copy? Docs precedence says CLI beats user; untested | **V0, gates decision 2** |
-| U8 | Can a lead see its own context size? Not established, so no token thresholds anywhere | n/a (design avoids it) |
 | U10 | How a lead behaves past 1h: no delegated run has lasted more than 10 min | First long real run |
 | U11 | Moot (D12): the lead no longer kills itself; the watcher closes leftover leads with `hc kill <name>` | n/a |
 | U12 | What `.status.state` hc shows for a lead whose /goal paused (A4): `idle`, `done`, or null | V1 |
 
-U9 (1M window) is settled: model-config.md, Opus 4.7+ runs 1M by default.
+U9 (1M window) is settled: model-config.md, Opus 4.7+ runs 1M by default. U8 (can a lead see its own context size) is settled: yes, from its own transcript (D14).
 
 ---
 
@@ -85,7 +85,7 @@ U9 (1M window) is settled: model-config.md, Opus 4.7+ runs 1M by default.
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | Context freshness = **Ralph loop by self-handoff at phase boundaries** (plan → research → meeting → report → verify) | Only a fresh context fixes rot (A2). Phase boundaries are where task.md is complete anyway |
+| D1 | Context freshness = **Ralph loop by self-handoff at phase boundaries** (plan → research → meeting → report → verify), only when the context is full (D14) | Only a fresh context fixes rot (A2). Phase boundaries are where task.md is complete anyway |
 | D2 | **Auto-compact ON for leads only**, via the launch line `--settings '{"autoCompactEnabled":true}'`. His sessions keep global off (deliberate) | Safety net for one huge phase; stops the a8a94999 death |
 | D3 | **`--resume` dropped.** task.md keeps a ready restart line instead | Resuming a full or dead context buys nothing; task.md is the record |
 | D4 | **Time budget dropped** | An arbitrary block, not visibility or control |
@@ -98,6 +98,7 @@ U9 (1M window) is settled: model-config.md, Opus 4.7+ runs 1M by default.
 | D11 | **Every lead is launched with `--parent delegation-watch`** (first lead, each successor, any restart); `--outlive-parent` stays on every lead | hc types blocked/error/exit notes into the parent. With his session as parent, each planned handoff exit (up to 8 per task) would land in his conversation, mid-turn. With the watcher as parent they go to the watcher terminal and are ignored. The watcher already detects dead/stuck leads by polling `hc get` and pings him once with the Restart line. His session receives only done / need-you / stalled pings (sent by the lead or watcher via `hc send` to the `Ping:` terminal) |
 | D12 | **Close rule: only the current lead of an unfinished task stays alive.** The watcher closes (`hc kill`) every other live terminal labelled `task=<id> role=lead` (handoff leftovers, duplicates) at its next check, and all of a done task's leads `CLOSE_AFTER_DONE_MIN` (10) after it first saw `Status: done`. If the lead named in `Lead:` is not live, it closes nothing. The lead no longer kills itself: after the handoff (or the done ping) it ends its turn | A real run left done and handed-off lead terminals open. The watcher is the parent of every lead, so it owns their lifecycle with one rule. Never closing while `Lead:` is not live keeps the last lead that might carry the task and the handoff window (Lead: written before the successor launches) safe. The label filter limits kills to harness-launched leads |
 | D13 | **Lead identity = `HARLO_LEAD`**, set on the launch command only (`env HARLO_LEAD=<name> claude ...`, never exported). The lead compares it with `Lead:` and uses it wherever it means "me" | `$HC_TERMINAL_ID` is an hc address (e.g. `t39`), not the name in `Lead:`, so the identity check never matched cleanly. Several leads run in parallel, so identity must be per process, not per shell. hc accepts a name wherever it takes an address |
+| D14 | **Handoff only when the context is full.** At a phase boundary the lead runs `context-used.sh <task dir>`: exit 0 (below `CONTEXT_HANDOFF_TOKENS`, default 150000) carries on into the next phase in the same lead, with no Handoffs row and no Iteration change; exit 1 (at or above) or 2 (cannot measure) hands off. Auto-compact (D2) stays the net inside a phase | A handoff at every boundary cost a new lead per phase even for small tasks (runs peaked at 60k-203k tokens). The lead's own transcript shows its context size (U8). A failed measurement hands off: it costs one handoff, never a bloated lead. Subagent work does not fill the lead's context, only their reports do |
 
 ### 3.2 Names and the launch line
 
@@ -109,7 +110,7 @@ Length: hc names are max 32 chars. `t-` (2) + `r-MMDD-` (7) + slug + collision `
 
 **One goal text for every lead.** goal.txt is a fixed text, the same for every task and iteration: it tells the lead to start or continue from task.md and to meet the task's Done when and every Done means row. The first launch, every handoff and every restart use the same file. The /goal evaluator reads only the conversation, never task.md, so every lead quotes Done when and the Done means rows into its conversation right after reading task.md (and again after a compaction re-read); the evaluator judges against those quotes.
 
-**Launch line** (first lead, handoff and restart differ only in the name, which appears in `--name` and in `HARLO_LEAD=`):
+**Launch line** (first lead, handoff and restart differ only in the name, which appears in `--name` and in `HARLO_LEAD=`; the handoff line also passes the threshold on, below):
 
 ```
 hc run --bg --outlive-parent --parent delegation-watch \
@@ -127,6 +128,7 @@ hc run --bg --outlive-parent --parent delegation-watch \
 | `--outlive-parent` | Children end with their parent unless this is set. Keep it on every lead: it survives his session ending **and a watcher crash** |
 | `--label task=<id>` | Every lead of a task carries it; `hc ls --label task=<id>` lists the chain |
 | `--settings ...` | D2. Leads only |
+| `CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}"` | Handoff line only, in the same `env`. hc run does not pass the caller's env, so this carries a lowered threshold (D14, scratch tests) from lead to successor; unset, it stays 150000. The first launch and the Restart line leave it out (default) |
 | `env HARLO_LEAD=<name>` | D13. The lead's own name, for its process only (not exported), so parallel leads never mix |
 
 His terminal is not the parent of any lead. The ping target (`Ping:` in task.md, `$HC_TERMINAL_ID` of the session that ran /delegate) is only the `hc send` destination for done / need-you / stalled pings.
@@ -142,24 +144,36 @@ His terminal is not the parent of any lead. The ping target (`Ping:` in task.md,
  ┌─ lead t-<id> ─────────────────────────┐
  │ read task.md                          │
  │ work phase "plan"; Status: every step │
- │ phase done ─► self-handoff (below)    │
+ │ phase done ─► context-used.sh         │
+ │   below threshold ─► next phase, same │
+ │   lead; full or failed ─► self-handoff│
  └───────────────────────────────────────┘
    ▼
  ┌─ lead t-<id>-1 (fresh context) ───────┐
  │ read task.md ─► phase "research" ...  │   compaction inside a phase?
- │ phase done ─► self-handoff            │   ─► auto-compact ─► re-read task.md ─► go on
+ │ phase done, full ─► self-handoff      │   ─► auto-compact ─► re-read task.md ─► go on
  └───────────────────────────────────────┘
-   ▼   ... one lead per phase ...
+   ▼   ... a new lead only when context-used.sh says full (or fails) ...
  ┌─ lead t-<id>-4 ───────────────────────┐
  │ verify ─► refuter PASS ─► Status: done│
  │ done ping ─► idle; closed after grace │
  └───────────────────────────────────────┘
 ```
 
-**Self-handoff, in order** (lead.md):
+**Handoff trigger** (`skills/delegate/context-used.sh <task dir>`). Claude Code writes each session's transcript to `~/.claude/projects/<slug>/<session id>.jsonl`, slug = the session's cwd with every `/` and `.` (any non-alphanumeric char) replaced by `-`. A lead's cwd is its task dir and each lead is a new session, so the newest top-level `*.jsonl` there is the current lead; subagents write into per-session subdirs. Context = `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` of the last assistant line with a `message.usage` block (missing keys count 0). The script needs only the path, not the folder. It prints `context: <n> tokens (threshold <t>)` and exits 0 when n < t, 1 when n >= t, 2 when the project dir, a jsonl or a usage number is missing (reason on stderr). The lead quotes the line.
+
+| Config | Default | Meaning |
+|---|---|---|
+| `CONTEXT_HANDOFF_TOKENS` | 150000 | Hand off at or above this; must be a number (else exit 2) |
+| `CLAUDE_PROJECTS_DIR` | `~/.claude/projects` | Where the transcripts are (tests point it at fixtures) |
+
+Fewer handoffs mean fewer Handoffs rows, so the no-progress check (3.5) fires less; it still runs whenever a handoff happens, and the iteration cap is unchanged.
+
+**Self-handoff, in order** (lead.md), when the trigger says full or fails:
 
 | Step | Action | On failure |
 |---|---|---|
+| 0 | Phase done: write the phase result to task.md, run `context-used.sh`, quote its line. Exit 0: go on into the next phase, no handoff, no Handoffs row | Exit 2: hand off (steps 1-5) |
 | 1 | Check exit conditions (3.5). If either fires: need-you ping "continue / stop?", Status: paused, end turn. No handoff | n/a |
 | 2 | Append a row to `## Handoffs`: n, time, phase done, Findings count ([cN] total), `shasum` of report.md (or `-`), `shasum` of meeting.md (or `-`) | n/a |
 | 3 | In task.md: `Iteration: n/cap`, `Lead: t-<id>-<n>`, `Status: <next phase> \| Now: handoff to t-<id>-<n> \| ...`, refresh the Restart line with the new name (in `--name` and `HARLO_LEAD=`) | n/a |
@@ -178,7 +192,7 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 | Own name | Every `t-<id>` in lead.md that means "me" is `$HARLO_LEAD` (D13): `hc label`, the need-you `reply:` line, the re-arm `hc send`, the restart takeover suffix. Empty (launched by hand): the name from `hc get "$HC_TERMINAL_ID" --json` `.name` |
 | Status every step | `Status: <phase> \| Now: <what I am doing> \| Next: ... \| Blocked on: ... \| Updated: <date>` after each subagent result, meeting turn, handoff and phase change |
 | Compaction | Saw a "continued from a previous conversation" summary, or unsure where you are: re-read task.md before the next step |
-| Handoff | At each phase boundary: self-handoff (3.3). Not after done or paused |
+| Handoff | At each phase boundary: `context-used.sh`; self-handoff (3.3) on exit 1 or 2, else carry on. Not after done or paused |
 | Exit conditions | 3.5, checked before every handoff |
 
 ### 3.5 Exit conditions
@@ -277,7 +291,7 @@ hc ls --json ──► names ──► close_targets (pure) ──► names ─�
 
 ## 5. Verification plan
 
-Order matters: V0 gates D2; V1 tells whether D10's hook trigger already fires. All scratch runs from a scratch hc terminal with a scratch task folder; `hc kill` / `hc rm` every terminal started and remove the scratch folder after each test.
+Order matters: V0 gates D2; V1 tells whether D10's hook trigger already fires. V4, V5 and V6 need a handoff at every boundary: launch the first scratch lead with `CONTEXT_HANDOFF_TOKENS=1` in its `env` (next to `HARLO_LEAD=`), so `context-used.sh` always says full (D14); successors inherit the value through the handoff launch line. All scratch runs from a scratch hc terminal with a scratch task folder; `hc kill` / `hc rm` every terminal started and remove the scratch folder after each test.
 
 | # | Proves | How | Pass when |
 |---|---|---|---|
@@ -302,7 +316,6 @@ Order matters: V0 gates D2; V1 tells whether D10's hook trigger already fires. A
 | StopFailure ping hook (`agent_type=lead`, hc send + Status sed) | The watcher misses a stall once |
 | SessionStart `compact\|clear` re-inject hook | A lead loses track after compaction in 2+ tasks |
 | Usage-limit handling (weekly reset) | A limit is hit at all |
-| Token-threshold handoff | Only if U8 shows a lead can read its own context size |
 
 ---
 
