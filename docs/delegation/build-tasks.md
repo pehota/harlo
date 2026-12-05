@@ -39,12 +39,12 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 
 ## 3. Roles
 
-| Role | File (to build) | Does | Never |
+| Role | File | Does | Never |
 |---|---|---|---|
 | lead | `agents/lead.md` (build section) | Plans, creates the worktree, spawns roles, runs the check runner, commits, rebases, pings | Writes code itself; pushes; touches his main checkout |
-| implementor | `agents/implementor.md` | Edits code in the worktree for one plan step or one blocking finding; runs the row commands it needs while working | Commits, pushes, reviews its own work, applies polish |
-| reviewer | `agents/reviewer.md` | Fresh context, reads the diff against Done when and the Done means; labels findings blocking (names what breaks) or polish; flags scope creep and gaps | Edits, runs fixes, reviews code outside the diff |
-| verifier | `agents/verifier.md` | Checks a Done-means row that has no command by exercising the behaviour on the local target (app, CLI, browser via Chrome DevTools MCP) and returns observed evidence | Edits; reports a local check as more than `PROXY` |
+| implementor | [`agents/implementor.md`](../../agents/implementor.md), sonnet, no `disallowedTools` (a specifier entry such as `Bash(git push:*)` removes the whole Bash tool from a subagent); never committing or pushing is steered in its prompt, the hard push fence is the build launch line's deny rule (§11 q1) | Edits code in the worktree for one plan step or one blocking-findings list; follows the repo's conventions, test-first for logic; runs the row commands (or `run-checks.sh`) it needs while working; returns files changed, what it ran, what it could not do | Commits, pushes, reviews its own work, applies polish, edits outside the worktree |
+| reviewer | [`agents/reviewer.md`](../../agents/reviewer.md), opus, `disallowedTools: Edit, Write, NotebookEdit` | Fresh context; reads only Goal (his words), Done when and Done means from task.md; reviews the diff from `merge-base HEAD origin/main` plus untracked files; labels findings blocking (names what breaks; scope creep and gaps are blocking), polish, or follow-up (untouched code); round 2 reconfirms the round-1 blocking list only; returns `Verdict: PASS\|FAIL` | Edits, runs fixes, reviews code outside the diff |
+| verifier | [`agents/verifier.md`](../../agents/verifier.md), sonnet, `disallowedTools: Edit, Write, NotebookEdit` | Checks the `verifier:` Done-means rows the lead names by exercising the behaviour on the local target (app, CLI, browser via Chrome DevTools MCP); returns per row what it did, what it observed and met/not met (PROXY); cleans up what it started; scratch files go in the task folder, not the worktree (they would change the diff hash) | Edits; reports a local check as more than `PROXY` |
 
 The implementor is killed (its turn ends) before the reviewer runs, as in his rules ("kill finished
 implementors before verifying"). A fix round uses a fresh implementor with the blocking list.

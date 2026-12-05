@@ -15,6 +15,9 @@ needs you. Research tasks only for now.
 | lead | `agents/lead.md` | Runs one task to its stop point; never does the research or certifies its own result |
 | researcher | `agents/researcher.md` | Answers one sub-question with sourced claims (read-only) |
 | refuter | `agents/refuter.md` | Judges the report independently: Verdict PASS or FAIL |
+| implementor | `agents/implementor.md` | Build tasks: makes the code change for one plan step or one blocking-findings list in the task worktree; never commits |
+| reviewer | `agents/reviewer.md` | Build tasks: reviews the diff independently against the Done means: Verdict PASS or FAIL (read-only) |
+| verifier | `agents/verifier.md` | Build tasks: checks the `verifier:` Done means rows by using the change locally, labelled PROXY (read-only) |
 
 Runtime state lives in `~/.harlo/delegations/<task id>/` (task.md, goal.txt,
 report.md, meeting.md).
@@ -28,6 +31,9 @@ ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate
 ln -s ~/Work/mine/harlo/agents/lead.md ~/.claude/agents/lead.md
 ln -s ~/Work/mine/harlo/agents/researcher.md ~/.claude/agents/researcher.md
 ln -s ~/Work/mine/harlo/agents/refuter.md ~/.claude/agents/refuter.md
+ln -s ~/Work/mine/harlo/agents/implementor.md ~/.claude/agents/implementor.md
+ln -s ~/Work/mine/harlo/agents/reviewer.md ~/.claude/agents/reviewer.md
+ln -s ~/Work/mine/harlo/agents/verifier.md ~/.claude/agents/verifier.md
 ```
 
 Run `/delegate` from inside an hc terminal: the lead pings that terminal.
