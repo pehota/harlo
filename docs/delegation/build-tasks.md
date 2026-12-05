@@ -81,8 +81,8 @@ Phases for self-handoff (long-running.md D1): plan, implement, check, review, co
 |---|---|---|
 | `works_when` + requirements with `proves` | Done when + Done means table with Proves (in since `d5fcf92`) | Build rows add a **Check** column (below) |
 | Check commands with expected exit | **Check column** per Done-means row: a shell command (pass = exit 0) or `verifier: <what to observe>` | `/delegate` derives commands from the repo (package.json scripts, Makefile, test runner, CLAUDE.md); a row it cannot derive is a verifier row |
-| Check runner (`dod.sh` cache-get/set, result-write) | `skills/delegate/run-checks.sh <task dir> <worktree>`: parses the Check column, runs each command in the worktree, writes `checks.md` in the task folder, prints one line `checks: <n>/<m> pass @ diff <hash12>` | Bash, pure parsing functions, TDD like the watcher. No cache |
-| Diff-hash binding (`dod_diff_hash` vs baseline) | The result line carries a hash of `git diff <base>` (tracked changes, committed or not, plus untracked files) in the worktree; `run-checks.sh --hash` prints the current one | A pass whose hash differs from the current hash is stale. The /goal requires the last quoted result line and a current hash line to match |
+| Check runner (`dod.sh` cache-get/set, result-write) | `skills/delegate/run-checks.sh <task dir> <worktree>`: reads the first table under `## Done means` in task.md, finds the `Check` and `Done means` columns by header name (case-insensitive), unescapes `\|`, strips surrounding backticks. Runs each command row with `bash -c` in the worktree (pass = exit 0), all rows even after a failure; a `verifier:` row is not run. Writes `checks.md` in the task folder (time, `diff <hash12>`, table `Done means \| Check \| Result \| Exit`, last 20 output lines of each failed row). Prints one line `checks: <passed>/<command rows> pass, <v> verifier @ diff <hash12>` | Exit 0 all command rows pass, 1 any fails, 2 usage, parse or git error. No table, no Check column, no rows, or an empty Check or Done means cell is exit 2: a build task must have checks. Bash, pure parsing functions, TDD (`test-run-checks.sh`). No cache |
+| Diff-hash binding (`dod_diff_hash` vs baseline) | The result line carries the first 12 hex chars of a sha1 over `git diff --binary <base>` (base = `git merge-base HEAD origin/main`; tracked changes, committed or not) plus path and content hash of each untracked, non-ignored file. `run-checks.sh --hash <worktree>` prints the current one as `diff <hash12>` | Content-based: committing a change keeps the hash; any edit or new untracked file changes it. No `origin/main`: exit 2. The hash is taken before and after the checks; if they differ (a check changed the tree) the line ends `(changed during checks)` with the after hash, and the exit is 1. A pass whose hash differs from the current hash is stale. The /goal requires the last quoted result line and a current hash line to match |
 | `dod-reviewer` (fresh, lenses: scope creep/gap, spec, correctness) | `reviewer` role (§3), polish rules (§6) | Scope lens: a change outside the Done means is creep, a row not attempted is a gap |
 | `delta_reconfirm` round | Round 2 gets the fix diff + round-1 blocking list only | The loop breaker (§6) |
 | Baseline worktree (pre-existing failures) | **Deferred** (§10) | Add when a real run trips on it |
@@ -122,7 +122,7 @@ Example Done means for a build:
 /goal Deliver the build task in ~/.harlo/delegations/<id>/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every
 Done means row are quoted in this conversation (at any point).
-Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass @ diff <h>"
+Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed)
 and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every
 verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or
 more commits on build/<id>, rebased onto current main, and git status there is clean; task.md says
@@ -207,7 +207,7 @@ never share a checkout. The watcher needs no change (it watches task folders).
 
 | # | Piece | Proof |
 |---|---|---|
-| 1 | `skills/delegate/run-checks.sh` + `test-run-checks.sh` (TDD: table parsing, hash, result line) | Tests green; a scratch repo run |
+| 1 | `skills/delegate/run-checks.sh` + `test-run-checks.sh` (TDD: table parsing, hash, result line) | Tests green; a scratch repo run. **Built** |
 | 2 | `agents/implementor.md`, `agents/reviewer.md`, `agents/verifier.md` (+ `~/.claude/agents` links) | Prompt audit; one scratch build |
 | 3 | `agents/lead.md` build section (worktree, phases, polish rules, commit/rebase) | Scratch build end to end |
 | 4 | `/delegate`: `build:` type, Check column, build /goal, info block, push fence on the launch line | Headless dry run like `dryrun-delegate.sh` |

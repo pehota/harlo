@@ -1,0 +1,196 @@
+#!/bin/bash
+#
+# run-checks.sh — check runner for delegated build tasks.
+# Design: docs/delegation/build-tasks.md §5 (check runner, diff-hash binding).
+#
+# Usage:
+#   run-checks.sh <task dir> <worktree>   run the checks of <task dir>/task.md
+#   run-checks.sh --hash <worktree>       print `diff <hash12>` for the current tree
+#
+# Reads the Check column of the `## Done means` table in task.md. Runs every
+# command row with `bash -c` in the worktree (pass = exit 0); a `verifier:` row
+# is not run. Writes <task dir>/checks.md and prints one line:
+#   checks: <passed>/<command rows> pass, <v> verifier @ diff <hash12>
+# Exit 0 all command rows passed, 1 any failed (or the tree changed during the
+# checks), 2 usage, parse or git error.
+#
+# Shape: parse_checks, summary_line, escape_cell (pure) -> diff_hash, run_rows,
+# write_checks (impure). Sourcing this file only defines the functions; main
+# runs only when executed, so test-run-checks.sh can drive the pure parts.
+
+set -u
+
+# ---- pure (stdin = task.md, or args) --------------------------------------------
+
+# Print one `label<TAB>check` line per data row of the `## Done means` table.
+# The Check column and the `Done means` label column are found by header name
+# (case-insensitive; label falls back to column 1). `\|` in a cell is a literal
+# `|`; surrounding backticks of the Check cell are stripped.
+# Exit 2 with a message on stderr when there is no table, no Check column, no
+# rows, or an empty Check or Done means cell: a build task must have checks.
+parse_checks() {
+  awk '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function fail(msg) { print "run-checks: " msg > "/dev/stderr"; failed = 1; exit 2 }
+    # Split a table row into cell[1..n]; returns n. \| stays a literal |.
+    function cells(line,   n, i, s) {
+      s = trim(line)
+      gsub(/\\[|]/, "\001", s)
+      sub(/^\|/, "", s); sub(/\|$/, "", s)
+      n = split(s, cell, "|")
+      for (i = 1; i <= n; i++) { gsub("\001", "|", cell[i]); cell[i] = trim(cell[i]) }
+      return n
+    }
+    /^## / { in_sec = ($0 ~ /^## Done means[ \t]*$/); next }
+    !in_sec { next }
+    !/^[ \t]*\|/ { if (header_seen) in_sec = 0; next }  # only the first table counts
+    /^[ \t]*\|[-| :]*$/ { next }                    # |---|---| separator
+    !header_seen {
+      header_seen = 1
+      n = cells($0); check_col = 0; label_col = 1
+      for (i = 1; i <= n; i++) {
+        h = tolower(cell[i])
+        if (h == "check") check_col = i
+        if (h == "done means") label_col = i
+      }
+      if (!check_col) fail("task.md: the Done means table has no Check column")
+      next
+    }
+    {
+      cells($0)
+      label = cell[label_col]; check = cell[check_col]
+      if (check ~ /^`.*`$/) check = substr(check, 2, length(check) - 2)
+      check = trim(check)
+      if (check == "") fail("task.md: empty Check cell in row \"" label "\"")
+      # An empty label would let read (tab is IFS whitespace) shift the command
+      # into the label field: reject it here.
+      if (label == "") fail("task.md: empty Done means cell in a row with Check \"" check "\"")
+      out[++rows] = label "\t" check
+    }
+    END {
+      if (failed) exit 2
+      if (!header_seen) fail("task.md: no table under ## Done means")
+      if (!rows) fail("task.md: the Done means table has no rows")
+      for (i = 1; i <= rows; i++) print out[i]
+    }'
+}
+
+# Print the one-line result.
+# Args: <passed> <command rows> <verifier rows> <hash12> [yes = changed during checks]
+summary_line() {
+  local passed="$1" total="$2" verifiers="$3" hash="$4" changed="${5:-}"
+  local line="checks: $passed/$total pass, $verifiers verifier @ diff $hash"
+  [ "$changed" = yes ] && line="$line (changed during checks)"
+  printf '%s\n' "$line"
+}
+
+# Print a value made safe for a markdown table cell (| escaped).
+# Args: <text>
+escape_cell() {
+  printf '%s\n' "$1" | sed 's/|/\\|/g'
+}
+
+# ---- impure ----------------------------------------------------------------------
+
+# Print the 12-char hash of the worktree's change against its merge-base with
+# origin/main: `git diff --binary <base>` (tracked changes, committed or not)
+# plus path and content hash of each untracked, non-ignored file. Content-based:
+# committing a change keeps the hash. Exit 2 when there is no merge-base.
+# Args: <worktree>
+diff_hash() {
+  local wt="$1" base f
+  base="$(git -C "$wt" merge-base HEAD origin/main 2>/dev/null)" \
+    || { echo "run-checks: no merge-base of HEAD and origin/main in $wt" >&2; return 2; }
+  ( set -o pipefail
+    { git -C "$wt" diff --binary --no-ext-diff --no-textconv --no-color "$base" &&
+      git -C "$wt" ls-files --others --exclude-standard -z | LC_ALL=C sort -z |
+        while IFS= read -r -d '' f; do
+          printf 'untracked %s %s\n' "$f" "$(shasum < "$wt/$f" | cut -c1-40)" || exit 1
+        done
+    } | shasum | cut -c1-12
+  ) || { echo "run-checks: cannot hash the diff in $wt" >&2; return 2; }
+}
+
+# Run each parsed row; fills R_RESULT/R_EXIT (one entry per row) and counts.
+# Output of row i goes to $RUN_TMP/out.<i>. Returns 2 on a row without a
+# command: `bash -c ""` exits 0, so it must never be run as a pass.
+# Args: <worktree> <parsed rows file>
+run_rows() {
+  local wt="$1" rows="$2" label check rc i=0
+  N_PASS=0; N_CMD=0; N_VERIFIER=0; R_RESULT=(); R_EXIT=(); R_LABEL=(); R_CHECK=()
+  while IFS="$(printf '\t')" read -r label check; do
+    i=$((i + 1))
+    R_LABEL[i]="$label"; R_CHECK[i]="$check"
+    [ -n "$check" ] || { echo "run-checks: row $i (\"$label\") has no command" >&2; return 2; }
+    case "$check" in
+      verifier:*) R_RESULT[i]=verifier; R_EXIT[i]=""; N_VERIFIER=$((N_VERIFIER + 1)); continue ;;
+    esac
+    N_CMD=$((N_CMD + 1))
+    (cd "$wt" && bash -c "$check") < /dev/null > "$RUN_TMP/out.$i" 2>&1
+    rc=$?
+    R_EXIT[i]="$rc"
+    if [ "$rc" -eq 0 ]; then R_RESULT[i]=pass; N_PASS=$((N_PASS + 1)); else R_RESULT[i]=fail; fi
+  done < "$rows"
+  N_ROWS=$i
+}
+
+# Write checks.md from the run_rows results.
+# Args: <checks.md path> <hash12 after> <hash12 before>
+write_checks() {
+  local file="$1" after="$2" before="$3" i note=""
+  [ "$after" = "$before" ] || note=" (changed during checks, was diff $before)"
+  {
+    printf '# Checks %s @ diff %s%s\n\n' "$(date '+%Y-%m-%d %H:%M')" "$after" "$note"
+    printf '| Done means | Check | Result | Exit |\n|---|---|---|---|\n'
+    for ((i = 1; i <= N_ROWS; i++)); do
+      printf '| %s | `%s` | %s | %s |\n' "$(escape_cell "${R_LABEL[$i]}")" \
+        "$(escape_cell "${R_CHECK[$i]}")" "${R_RESULT[$i]}" "${R_EXIT[$i]}"
+    done
+    for ((i = 1; i <= N_ROWS; i++)); do
+      [ "${R_RESULT[$i]}" = fail ] || continue
+      printf '\n## Failed: %s\n\n`%s` exit %s, last 20 lines:\n\n```text\n' \
+        "${R_LABEL[$i]}" "${R_CHECK[$i]}" "${R_EXIT[$i]}"
+      tail -n 20 "$RUN_TMP/out.$i" | awk 1   # awk 1: last line always ends in a newline
+      printf '```\n'
+    done
+  } > "$file"
+}
+
+usage() {
+  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --hash <worktree>" >&2
+  exit 2
+}
+
+main() {
+  local task_dir wt before after changed=""
+  if [ "${1:-}" = --hash ]; then
+    [ $# -eq 2 ] || usage
+    after="$(diff_hash "$2")" || exit 2
+    echo "diff $after"
+    exit 0
+  fi
+  [ $# -eq 2 ] || usage
+  task_dir="$1"; wt="$2"
+  [ -f "$task_dir/task.md" ] || { echo "run-checks: no task.md in $task_dir" >&2; exit 2; }
+  [ -d "$wt" ] || { echo "run-checks: no worktree at $wt" >&2; exit 2; }
+
+  RUN_TMP="$(mktemp -d)" || exit 2   # global: the EXIT trap runs after locals are gone
+  trap 'rm -rf "$RUN_TMP"' EXIT
+  parse_checks < "$task_dir/task.md" > "$RUN_TMP/rows" || exit 2
+
+  # Hash before and after: a check may edit files, and a pass belongs to one
+  # tree only. The line carries the after hash; a difference fails the run.
+  before="$(diff_hash "$wt")" || exit 2
+  run_rows "$wt" "$RUN_TMP/rows" || exit 2
+  after="$(diff_hash "$wt")" || exit 2
+  [ "$after" = "$before" ] || changed=yes
+
+  write_checks "$task_dir/checks.md" "$after" "$before" || exit 2
+  summary_line "$N_PASS" "$N_CMD" "$N_VERIFIER" "$after" "$changed"
+  [ "$N_PASS" -eq "$N_CMD" ] && [ -z "$changed" ] || exit 1
+  exit 0
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

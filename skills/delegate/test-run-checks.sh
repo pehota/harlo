@@ -1,0 +1,277 @@
+#!/bin/bash
+#
+# test-run-checks.sh — tests for run-checks.sh (no network).
+# Sources the runner (main does not run when sourced) for the pure parts
+# (parse_checks, summary_line), then drives diff_hash and the whole script
+# against throwaway git repos under one temp dir, removed on exit.
+# Exits non-zero on any failure.
+
+set -u
+cd "$(dirname "$0")" || exit 1
+
+# Fixtures must never touch the host repo or pick up his git config (hooks,
+# signing, excludes, diff settings), so the hash is the same on any machine.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+. ./run-checks.sh || { echo "cannot source run-checks.sh" >&2; exit 1; }
+RUNNER="$PWD/run-checks.sh"
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "ok   - $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
+
+assert_eq() {
+  local expected="$1" got="$2" desc="$3"
+  if [ "$got" = "$expected" ]; then ok "$desc (=$got)"; else bad "$desc: expected '$expected' got '$got'"; fi
+}
+
+# Args: <needle> <haystack> <desc>
+assert_contains() {
+  local needle="$1" hay="$2" desc="$3"
+  case "$hay" in *"$needle"*) ok "$desc" ;; *) bad "$desc: '$needle' not in: $hay" ;; esac
+}
+
+TMP_ROOT="$(mktemp -d)" || exit 1
+trap 'rm -rf "$TMP_ROOT"' EXIT
+TAB="$(printf '\t')"
+
+# ---- parse_checks -------------------------------------------------------------
+
+NORMAL_FIXTURE='# Task
+
+## Done means
+
+| Done means | Proves | Check |
+|---|---|---|
+| Tests pass | nothing broke | `bun test` |
+| Lint clean | it builds | bun run lint |
+
+## Status
+'
+assert_eq "Tests pass${TAB}bun test
+Lint clean${TAB}bun run lint" "$(printf '%s' "$NORMAL_FIXTURE" | parse_checks)" "parse_checks: normal table, backticks stripped"
+
+MIDDLE_FIXTURE='## Done means
+| Check | Done means | Proves |
+|:--|:--|:--|
+| `true` | Row A | a |
+'
+assert_eq "Row A${TAB}true" "$(printf '%s' "$MIDDLE_FIXTURE" | parse_checks)" "parse_checks: Check column not last, found by header name"
+
+CASE_FIXTURE='## Done means
+| done MEANS | proves | CHECK |
+|---|---|---|
+| Row A | a | `make test` |
+'
+assert_eq "Row A${TAB}make test" "$(printf '%s' "$CASE_FIXTURE" | parse_checks)" "parse_checks: header names case-insensitive"
+
+PIPE_FIXTURE='## Done means
+| Done means | Proves | Check |
+|---|---|---|
+| Grep \| count | a | `grep -c x f \| wc -l` |
+'
+assert_eq "Grep | count${TAB}grep -c x f | wc -l" "$(printf '%s' "$PIPE_FIXTURE" | parse_checks)" "parse_checks: escaped \\| unescaped in label and command"
+
+VERIFIER_FIXTURE='## Done means
+| Done means | Proves | Check |
+|---|---|---|
+| Button works | for him | `verifier: click Export (PROXY)` |
+'
+assert_eq "Button works${TAB}verifier: click Export (PROXY)" "$(printf '%s' "$VERIFIER_FIXTURE" | parse_checks)" "parse_checks: verifier row kept as verifier: text"
+
+SECTIONS_FIXTURE='## Context
+
+| Done means | Check |
+|---|---|
+| Outside before | `echo before` |
+
+## Done means
+
+| Done means | Check |
+|---|---|
+| Inside | `echo in` |
+
+## Next
+
+| Done means | Check |
+|---|---|
+| Outside after | `echo after` |
+'
+assert_eq "Inside${TAB}echo in" "$(printf '%s' "$SECTIONS_FIXTURE" | parse_checks)" "parse_checks: tables outside the section ignored, section ends at next ## "
+
+SECOND_TABLE_FIXTURE='## Done means
+
+| Done means | Check |
+|---|---|
+| First | `echo 1` |
+
+### Notes
+
+| Other | Check |
+|---|---|
+| Second | `echo 2` |
+'
+assert_eq "First${TAB}echo 1" "$(printf '%s' "$SECOND_TABLE_FIXTURE" | parse_checks)" "parse_checks: only the first table in the section counts"
+
+NOCHECK_FIXTURE='## Done means
+| Done means | Proves |
+|---|---|
+| Row A | a |
+'
+out="$(printf '%s' "$NOCHECK_FIXTURE" | parse_checks 2>"$TMP_ROOT/err")"; rc=$?
+assert_eq "2|" "$rc|$out" "parse_checks: no Check column -> exit 2, no rows"
+assert_contains "Check" "$(cat "$TMP_ROOT/err")" "parse_checks: no Check column -> says so on stderr"
+
+EMPTY_FIXTURE='## Done means
+| Done means | Proves | Check |
+|---|---|---|
+| Row A | a | `true` |
+| Row B | b |  |
+'
+printf '%s' "$EMPTY_FIXTURE" | parse_checks >/dev/null 2>"$TMP_ROOT/err"; rc=$?
+assert_eq 2 "$rc" "parse_checks: empty Check cell -> exit 2"
+assert_contains "Row B" "$(cat "$TMP_ROOT/err")" "parse_checks: empty Check cell -> names the row on stderr"
+
+NOLABEL_FIXTURE='## Done means
+| Done means | Proves | Check |
+|---|---|---|
+|  | a | `false` |
+'
+printf '%s' "$NOLABEL_FIXTURE" | parse_checks >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "parse_checks: empty Done means cell -> exit 2"
+
+printf '# Task\n\nNo table here.\n' | parse_checks >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "parse_checks: no Done means table -> exit 2"
+
+# ---- summary_line ---------------------------------------------------------------
+
+assert_eq "checks: 1/2 pass, 1 verifier @ diff abc123def456" "$(summary_line 1 2 1 abc123def456)" "summary_line: plain"
+assert_eq "checks: 3/3 pass, 0 verifier @ diff abc123def456" "$(summary_line 3 3 0 abc123def456)" "summary_line: all pass, no verifier"
+assert_eq "checks: 2/2 pass, 0 verifier @ diff 111111111111 (changed during checks)" "$(summary_line 2 2 0 111111111111 yes)" "summary_line: changed during checks"
+
+# ---- diff_hash (temp git repo) ----------------------------------------------------
+
+# Make a repo with one commit and origin/main at it.
+# Args: <dir>
+make_repo() {
+  local dir="$1"
+  git init -q "$dir"
+  git -C "$dir" config user.email t@t
+  git -C "$dir" config user.name t
+  echo one > "$dir/a.txt"
+  git -C "$dir" add a.txt
+  git -C "$dir" commit -q -m init
+  git -C "$dir" update-ref refs/remotes/origin/main HEAD
+}
+
+REPO="$TMP_ROOT/repo"
+make_repo "$REPO"
+h0="$(diff_hash "$REPO")"
+assert_eq 12 "${#h0}" "diff_hash: 12 chars"
+assert_eq "$h0" "$(diff_hash "$REPO")" "diff_hash: stable on rerun"
+
+echo two > "$REPO/a.txt"
+h1="$(diff_hash "$REPO")"
+[ "$h1" != "$h0" ] && ok "diff_hash: tracked edit changes hash" || bad "diff_hash: tracked edit kept hash $h1"
+
+git -C "$REPO" commit -q -am edit
+assert_eq "$h1" "$(diff_hash "$REPO")" "diff_hash: committing the same edit keeps hash"
+
+echo new > "$REPO/b.txt"
+h2="$(diff_hash "$REPO")"
+[ "$h2" != "$h1" ] && ok "diff_hash: new untracked file changes hash" || bad "diff_hash: untracked file kept hash $h2"
+echo newer > "$REPO/b.txt"
+[ "$(diff_hash "$REPO")" != "$h2" ] && ok "diff_hash: untracked file content counts" || bad "diff_hash: untracked content ignored"
+rm "$REPO/b.txt"
+
+echo 'ignored.log' > "$REPO/.git/info/exclude"
+echo x > "$REPO/ignored.log"
+assert_eq "$h1" "$(diff_hash "$REPO")" "diff_hash: ignored file does not count"
+
+NOORIGIN="$TMP_ROOT/noorigin"
+make_repo "$NOORIGIN"
+git -C "$NOORIGIN" update-ref -d refs/remotes/origin/main
+diff_hash "$NOORIGIN" >/dev/null 2>"$TMP_ROOT/err"; rc=$?
+assert_eq 2 "$rc" "diff_hash: no origin/main -> exit 2"
+assert_contains "origin/main" "$(cat "$TMP_ROOT/err")" "diff_hash: no origin/main -> says so on stderr"
+
+out="$(bash "$RUNNER" --hash "$REPO")"; rc=$?
+assert_eq "0|diff $h1" "$rc|$out" "--hash: prints diff <hash12>, exit 0"
+bash "$RUNNER" --hash "$NOORIGIN" >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "--hash: no origin/main -> exit 2"
+
+# ---- end to end --------------------------------------------------------------------
+
+# Write a task.md whose Done means table has the given rows.
+# Args: <task dir> <row>...  (each row a full `| ... |` line)
+write_task() {
+  local dir="$1" row; shift
+  mkdir -p "$dir"
+  { printf '# Task\n\n## Done means\n\n| Done means | Proves | Check |\n|---|---|---|\n'
+    for row in "$@"; do printf '%s\n' "$row"; done
+    printf '\n## Status\n'
+  } > "$dir/task.md"
+}
+
+WT="$TMP_ROOT/wt"
+make_repo "$WT"
+echo change >> "$WT/a.txt"
+
+# Task dirs live outside the worktree: checks.md must not count as a change.
+TASK="$TMP_ROOT/task-mixed"
+write_task "$TASK" \
+  '| Passes | a | `true` |' \
+  '| Fails | b | `echo boom >&2; exit 3` |' \
+  '| Looks right | c | `verifier: open the page (PROXY)` |'
+out="$(bash "$RUNNER" "$TASK" "$WT")"; rc=$?
+hwt="$(diff_hash "$WT")"
+assert_eq "1|checks: 1/2 pass, 1 verifier @ diff $hwt" "$rc|$out" "e2e: pass + fail + verifier -> one line, exit 1"
+CHECKS="$(cat "$TASK/checks.md" 2>/dev/null)"
+assert_contains "diff $hwt" "$CHECKS" "e2e: checks.md header has the hash"
+assert_contains '| Passes | `true` | pass | 0 |' "$CHECKS" "e2e: checks.md pass row"
+assert_contains '| Fails | `echo boom >&2; exit 3` | fail | 3 |' "$CHECKS" "e2e: checks.md fail row with exit code"
+assert_contains '| Looks right | `verifier: open the page (PROXY)` | verifier |' "$CHECKS" "e2e: checks.md verifier row"
+assert_contains "boom" "$CHECKS" "e2e: checks.md has the failing row's output (stderr captured)"
+assert_eq "diff $hwt" "$(bash "$RUNNER" --hash "$WT")" "e2e: --hash after the run matches the result line"
+
+TASK="$TMP_ROOT/task-cwd"
+write_task "$TASK" '| Runs in worktree | a | `test -f a.txt` |' '| Pipe \| in cmd | b | `printf x \| grep -q x` |'
+out="$(bash "$RUNNER" "$TASK" "$WT")"; rc=$?
+assert_eq "0|checks: 2/2 pass, 0 verifier @ diff $hwt" "$rc|$out" "e2e: all pass (cwd is the worktree, escaped pipe runs) -> exit 0"
+
+TASK="$TMP_ROOT/task-nocheck"
+mkdir -p "$TASK"
+printf '## Done means\n\n| Done means | Proves |\n|---|---|\n| A | a |\n' > "$TASK/task.md"
+out="$(bash "$RUNNER" "$TASK" "$WT" 2>/dev/null)"; rc=$?
+assert_eq "2|" "$rc|$out" "e2e: no Check column -> exit 2, no summary line"
+
+TASK="$TMP_ROOT/task-writes"
+write_task "$TASK" '| Writes a file | a | `echo x > made.txt` |'
+out="$(bash "$RUNNER" "$TASK" "$WT")"; rc=$?
+hafter="$(diff_hash "$WT")"
+assert_eq "1|checks: 1/1 pass, 0 verifier @ diff $hafter (changed during checks)" "$rc|$out" "e2e: check that writes a file -> changed during checks, exit 1"
+assert_contains "changed during checks" "$(cat "$TASK/checks.md" 2>/dev/null)" "e2e: checks.md reports changed during checks"
+rm -f "$WT/made.txt"
+
+TASK="$TMP_ROOT/task-nolabel"
+write_task "$TASK" '|  | a | `false` |'
+out="$(bash "$RUNNER" "$TASK" "$WT" 2>/dev/null)"; rc=$?
+assert_eq "2|" "$rc|$out" "e2e: empty label with failing check -> exit 2, never a pass"
+
+# Defence in depth: a row with no command is an error, never a pass.
+RUN_TMP="$TMP_ROOT/run"; mkdir -p "$RUN_TMP"
+printf 'Row A\t\n' > "$RUN_TMP/rows"
+run_rows "$WT" "$RUN_TMP/rows" 2>/dev/null; rc=$?
+assert_eq 2 "$rc" "run_rows: empty check -> exit 2"
+
+bash "$RUNNER" >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "usage: no args -> exit 2"
+bash "$RUNNER" "$TMP_ROOT/missing" "$WT" >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "usage: no task.md -> exit 2"
+
+echo
+echo "test-run-checks: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
