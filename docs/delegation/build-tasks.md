@@ -1,0 +1,214 @@
+# Build tasks: a lead that changes code in a repo
+
+Design doc. **Decided 2026-12-05, design only, not built.** Scope: Claude Code + hc only. Builds on
+the research harness (`/delegate`, `agents/lead.md`, `delegation-watch.sh`) and on the
+research report `~/.harlo/delegations/r-1204-build-task-roles-2/report.md`.
+Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they differ.
+
+---
+
+## 1. TL;DR
+
+1. **`/delegate build: <his words>`** starts a build lead the same way as a research lead: no
+   approval step, one info block (Done when + Done means with the check for each row), stop line.
+2. **Worktree by default,** one per task, on branch `build/<id>` from up-to-date `origin/main`,
+   unless the repo's or his instructions say otherwise. Optimised for parallel runs.
+3. **Stops at a commit** on that branch, rebased onto current main. He lands it on main and pushes.
+   Prod verification is a separate flow, later (§10).
+4. **dod's quality parts are ported into the harness,** not called as a plugin: Done when / Done
+   means with Proves (already in), a **check runner** that runs every row's command and binds the
+   result to the diff hash, and a fresh **reviewer** role. The rest of dod is not ported (§5).
+5. **No endless polish.** Only a finding that names what breaks causes work. Round 2 re-checks
+   only round 1's blocking findings. Max 2 fix rounds. Polish is listed in task.md, default skip,
+   and the done ping shows only its count (§6).
+
+---
+
+## 2. Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| B1 | Stop point: a commit on `build/<id>`, rebased onto current `main`. Push, landing on main and prod checks are his. | His words (2026-12-05): "the build initially could also stop at the commit". Push = deploy stays his. |
+| B2 | Worktree by default unless the repo's CLAUDE.md / docs or his instructions say otherwise. Path `~/.harlo/worktrees/<id>`, branch `build/<id>`, created from `origin/main` after a fetch. | He optimises for parallel runs; two leads on one checkout collide. Outside the repo so no ignored folder appears in it; outside the task folder so the watcher's file scan stays small. |
+| B3 | Port dod's quality-ensuring parts into the harness (§5); do not depend on the dod plugin. | His call: the quality parts belong to the harness. |
+| B4 | Polish rules (§6): breaks test, blocking-only fixes, reconfirm-only round 2, cap 2, diff-only scope, polish default skip. | His constant pain: endless advisory and polish fixes (sessions: [appendix-raw-findings.md](appendix-raw-findings.md) row 233, "review rounds generate advisory floods he must approve"). |
+| B5 | The /goal stays the outer loop. Its Done means requires the check runner's result line with the current diff hash and a reviewer PASS, both quoted. | /goal keeps the lead going; code proves what code can (his "determinism first"). |
+| B6 | Every /goal condition is an end state, never an order of steps. | A real run looped at its exit on an ordering clause (fixed in `2a23811`). |
+
+---
+
+## 3. Roles
+
+| Role | File (to build) | Does | Never |
+|---|---|---|---|
+| lead | `agents/lead.md` (build section) | Plans, creates the worktree, spawns roles, runs the check runner, commits, rebases, pings | Writes code itself; pushes; touches his main checkout |
+| implementor | `agents/implementor.md` | Edits code in the worktree for one plan step or one blocking finding; runs the row commands it needs while working | Commits, pushes, reviews its own work, applies polish |
+| reviewer | `agents/reviewer.md` | Fresh context, reads the diff against Done when and the Done means; labels findings blocking (names what breaks) or polish; flags scope creep and gaps | Edits, runs fixes, reviews code outside the diff |
+| verifier | `agents/verifier.md` | Checks a Done-means row that has no command by exercising the behaviour on the local target (app, CLI, browser via Chrome DevTools MCP) and returns observed evidence | Edits; reports a local check as more than `PROXY` |
+
+The implementor is killed (its turn ends) before the reviewer runs, as in his rules ("kill finished
+implementors before verifying"). A fix round uses a fresh implementor with the blocking list.
+
+---
+
+## 4. Flow
+
+```mermaid
+flowchart TD
+  A["/delegate build: his words"] --> B["skill: Done when + Done means<br/>(Proves + Check per row), worktree plan"]
+  B --> C["launch lead, print info block"]
+  C --> D["lead: fetch, worktree build/id from origin/main"]
+  D --> E["implementor: change code"]
+  E --> F["check runner: every row command, result + diff hash"]
+  F -->|a row fails| E
+  F --> G["verifier: rows without a command (PROXY)"]
+  G --> H["reviewer (fresh): diff vs Done when / Done means"]
+  H -->|blocking, round < 2| I["fresh implementor: blocking list only"]
+  I --> F2["check runner again"]
+  F2 --> J["reviewer round 2: reconfirm round-1 blocking only"]
+  J --> K
+  H -->|no blocking| K["lead: commit, rebase onto main, check runner once more"]
+  K --> L["done ping"]
+```
+
+Phases for self-handoff (long-running.md D1): plan, implement, check, review, commit.
+
+---
+
+## 5. Ported from dod
+
+| dod part | Ported as | Notes |
+|---|---|---|
+| `works_when` + requirements with `proves` | Done when + Done means table with Proves (in since `d5fcf92`) | Build rows add a **Check** column (below) |
+| Check commands with expected exit | **Check column** per Done-means row: a shell command (pass = exit 0) or `verifier: <what to observe>` | `/delegate` derives commands from the repo (package.json scripts, Makefile, test runner, CLAUDE.md); a row it cannot derive is a verifier row |
+| Check runner (`dod.sh` cache-get/set, result-write) | `skills/delegate/run-checks.sh <task dir> <worktree>`: parses the Check column, runs each command in the worktree, writes `checks.md` in the task folder, prints one line `checks: <n>/<m> pass @ diff <hash12>` | Bash, pure parsing functions, TDD like the watcher. No cache |
+| Diff-hash binding (`dod_diff_hash` vs baseline) | The result line carries a hash of `git diff <base>` (tracked changes, committed or not, plus untracked files) in the worktree; `run-checks.sh --hash` prints the current one | A pass whose hash differs from the current hash is stale. The /goal requires the last quoted result line and a current hash line to match |
+| `dod-reviewer` (fresh, lenses: scope creep/gap, spec, correctness) | `reviewer` role (§3), polish rules (§6) | Scope lens: a change outside the Done means is creep, a row not attempted is a gap |
+| `delta_reconfirm` round | Round 2 gets the fix diff + round-1 blocking list only | The loop breaker (§6) |
+| Baseline worktree (pre-existing failures) | **Deferred** (§10) | Add when a real run trips on it |
+| Stop gate, contract CLI, cache, claim latch, state machine | **Not ported** | The /goal is the gate; the rest is bookkeeping |
+| Confirmation table, advisory fix/skip prompt | **Not ported** | He sees Done means after launch (info block) and stops the lead if wrong; polish is default skip |
+
+Example Done means for a build:
+
+| Done means | Proves | Check |
+|---|---|---|
+| The CSV export of a 50k-row report finishes | the timeout is gone | `pnpm test -- export.spec.ts` |
+| Existing export tests still pass | nothing else broke | `pnpm test` |
+| Types and lint are clean | the change builds | `pnpm typecheck && pnpm lint` |
+| Export button on the reports page downloads the file | it works for him | `verifier: run the app locally, click Export on /reports, file downloads (PROXY)` |
+
+---
+
+## 6. Polish: what causes work and what does not
+
+| Rule | Stops |
+|---|---|
+| **Breaks test.** A finding is blocking only when the reviewer names what breaks: a Done-means row, a test, a bug, a security hole, a spec violation, scope creep. Everything else is polish. | Style, naming, "could be cleaner" posing as must-fix |
+| **Only blocking findings are fixed.** Polish is never applied during the task, also not "while in there". | Fix churn; polish edits that need their own re-review |
+| **Round 2 reconfirms only.** The round-2 reviewer gets the fix diff and the round-1 blocking list, confirms each fixed, and may add a blocking finding only if the fix caused it. No new polish. | Fresh nits every round, the main source of endless loops |
+| **Cap: 2 fix rounds.** Past that the lead applies its safe rec, logs it under Decisions, and reports it in the done ping. No round 3. | Reviewer-implementor ping-pong |
+| **Scope: the diff only,** checked against Done when and the Done means. Issues in untouched code go under Follow-ups. | Review drift into old code |
+| **Polish is listed, default skip.** One line each under "Polish skipped (why)" in task.md. The done ping shows only the count. He can start a follow-up: `/delegate build: fix polish 2,4 from <id>`. | Per-item decisions for him |
+
+**Proposed line for MY_RULES.md** (his file; he edits it), DoD item 3:
+> Delegated tasks: non-blocking findings are listed in the task file, default skip; I start a follow-up for the ones I want.
+
+---
+
+## 7. The build /goal (fixed template)
+
+```
+/goal Deliver the build task in ~/.harlo/delegations/<id>/task.md.
+Start or continue from task.md: read it first; it is the only memory. Its Done when line and every
+Done means row are quoted in this conversation (at any point).
+Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass @ diff <h>"
+and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every
+verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or
+more commits on build/<id>, rebased onto current main, and git status there is clean; task.md says
+Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text
+are quoted here and in task.md.
+Paused exit, Handed-off exit, Stopped exit: as in the research /goal.
+Stop at: the commit. Never push, never touch the main checkout.
+Ping: hc send <target>.
+```
+
+---
+
+## 8. What he sees
+
+**Info block (after launch, no question):**
+```
+Delegated b-1205-csv-export: Fix the CSV export timeout on the reports page
+Done when: you can export a 50k-row report without a timeout, with nothing else broken.
+
+| Done means | Proves | Check |
+|---|---|---|
+| ... | ... | ... |
+
+Wrong? Stop it: hc send t-b-1205-csv-export "stop". I'll ping you when it's done or needs you.
+```
+
+**Done ping:**
+```
+done: b-1205-csv-export Fix the CSV export timeout. Done when: <sentence>.
+checks 4/4 pass (1 PROXY: local app), reviewer PASS round 1. 3 polish skipped (task file).
+Land: git -C <repo> rebase build/b-1205-csv-export && git -C <repo> push
+Worktree: ~/.harlo/worktrees/b-1205-csv-export (remove after landing: git worktree remove <path>)
+```
+
+**Need-you pings** only for: a blocker only he can fix (credentials, access, a his-call decision
+such as a breaking change or removing an affordance), or the exit conditions (long-running.md).
+
+---
+
+## 9. Worktree lifecycle
+
+1. Lead: `git -C <repo> fetch origin`, `git -C <repo> worktree add -b build/<id> ~/.harlo/worktrees/<id> origin/main`.
+   If the repo's CLAUDE.md, docs or his words say to work on main or another base, it follows them
+   and logs that under Decisions.
+2. Setup the repo needs (install deps) per the repo's docs; logged under Decisions.
+3. All roles work only in the worktree. The lead's cwd is the task folder; roles get the worktree path.
+4. At the stop point: commit(s), `git rebase origin/main` (fetch first), check runner once more on the
+   rebased tree.
+5. The worktree is never removed by the harness: he lands it first (his rule: never delete a
+   worktree before its work is transplanted). The done ping gives the remove command.
+
+Parallel safety: one worktree and one branch per task; task ids are unique; two leads on one repo
+never share a checkout. The watcher needs no change (it watches task folders).
+
+---
+
+## 10. Deferred
+
+| Item | Trigger to build it |
+|---|---|
+| Prod verification flow (after his push: watch the pipeline, verifier on the literal target vs a baseline) | He asks for it; tool-mapping §5 has the sketch |
+| Pre-existing failure check (run a failing check at the base in a temp worktree) | A real run blames a change for an old failure |
+| **Good-enough bar** (a per-task quality level: e.g. prototype vs production, setting which rows and which reviewer lenses apply) | He decides to explore it ("for later", 2026-12-05) |
+| Landing automation (fast-forward main from the branch, remove the worktree) | He finds the land step tedious |
+| Push fence (deny `git push` for build leads, tool-mapping open question 6) | Before the first real build run: the /goal drives a lead toward "done", and push is steered only |
+
+---
+
+## 11. Open questions
+
+1. **Push fence before the first build run** (tool-mapping open question 6). Rec: `--settings` on the
+   build launch line with `permissions.deny: ["Bash(git push:*)"]`; one scratch test that a lead and
+   its subagents cannot push.
+2. **Folder trust for `~/.harlo/worktrees`.** An untrusted cwd disables hooks and /goal for roles run
+   there. Rec: trust it once by hand, test with one scratch worktree.
+3. **Check derivation quality.** `/delegate` must find real commands per repo. Rec: dry run on two of
+   his repos before the first real build.
+
+---
+
+## 12. What to build (in order)
+
+| # | Piece | Proof |
+|---|---|---|
+| 1 | `skills/delegate/run-checks.sh` + `test-run-checks.sh` (TDD: table parsing, hash, result line) | Tests green; a scratch repo run |
+| 2 | `agents/implementor.md`, `agents/reviewer.md`, `agents/verifier.md` (+ `~/.claude/agents` links) | Prompt audit; one scratch build |
+| 3 | `agents/lead.md` build section (worktree, phases, polish rules, commit/rebase) | Scratch build end to end |
+| 4 | `/delegate`: `build:` type, Check column, build /goal, info block, push fence on the launch line | Headless dry run like `dryrun-delegate.sh` |
+| 5 | Docs: tool-mapping §5 points here; README parts table | Review |

@@ -190,6 +190,8 @@ lead is told not to claim done without the verdict; no code stops it.
 
 ## 5. Worked example B: build task (differences only)
 
+> Superseded where they differ by [build-tasks.md](build-tasks.md) (worktree by default, stop at a commit, ported checks and reviewer, polish rules).
+
 **His first message:** `/delegate build: fix the CSV export timeout on the reports page. done when it works on prod. only bring blockers.`
 
 | Step | Research | Build |
