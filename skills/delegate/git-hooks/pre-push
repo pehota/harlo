@@ -1,0 +1,12 @@
+#!/bin/bash
+#
+# The git push fence of a delegated lead: refuses every push.
+# Design: docs/delegation/build-tasks.md §11 q1.
+#
+# Active when the lead's launch env sets core.hooksPath to this folder:
+#   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<this folder>
+# git runs pre-push for every push, whatever the remote, URL or command form. Known bypasses:
+# `git push --no-verify` and unsetting the env; it stops accidents, not a lead that means to push.
+
+echo "push is his: delegated leads never push" >&2
+exit 1

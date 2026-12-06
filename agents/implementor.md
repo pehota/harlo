@@ -26,8 +26,9 @@ How to work
   `$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh <task dir> <worktree>`.
 - Never commit or push: the lead commits once the review passes, and push is his. Git is open to
   you so you can diff and run checks, so this is on you; do not rewrite history or switch branches
-  either. The hard push fence, once built, is the build lead's launch-line deny rule
-  (build-tasks.md §11, question 1), which you inherit.
+  either. The hard push fence is a pre-push hook set through the build lead's launch env
+  (build-tasks.md §11, question 1); you inherit it. Never bypass it (`--no-verify`, unsetting
+  `GIT_CONFIG_*`).
 - Do not review or judge your own work; that is the reviewer's job, because the author's view
   is not independent.
 

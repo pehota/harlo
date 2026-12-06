@@ -160,12 +160,15 @@ Hand off at phase boundaries when the context is full
      (`--no-parent`: no hc note from the watcher reaches anyone; the next /delegate or handoff
      restarts a dead one.)
      Then launch your successor:
-       hc run --bg --outlive-parent --parent delegation-watch --name t-<id>-<n> --label task=<id> --label role=lead --label type=<Type> --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id>-<n> CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}" claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+       hc run --bg --outlive-parent --parent delegation-watch --name t-<id>-<n> --label task=<id> --label role=lead --label type=<Type> --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id>-<n> CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
      `<Type>` is the `Type:` value in task.md. `--parent delegation-watch` sends hc's exit note to
      the watcher, not to his session;
      `--outlive-parent` keeps the successor alive when the watcher ends; `env HARLO_LEAD=...`
      gives it its name; `CONTEXT_HANDOFF_TOKENS=...` passes your threshold on (hc run does not pass
-     your env), so a lowered threshold holds across handoffs.
+     your env), so a lowered threshold holds across handoffs. The three `GIT_CONFIG_*` vars are
+     the git push fence of a build launch (its pre-push hook refuses every push; the repo's other
+     hooks still run); they go on every successor, because hc run does not pass your env and a lead
+     never pushes, research or build.
   5. Check it is up: `hc get t-<id>-<n> --json` shows `.state` `live`. Then end your turn: that is
      the /goal handed-off exit, so quote the `Lead:` line and the `hc get` state line here first.
      Your successor carries on from task.md; the watcher closes this terminal at its next check.

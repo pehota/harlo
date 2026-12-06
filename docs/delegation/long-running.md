@@ -110,7 +110,7 @@ Length: hc names are max 32 chars. `t-` (2) + `r-MMDD-` (7) + slug + collision `
 
 **One goal text for every lead.** goal.txt is a fixed text, the same for every task and iteration: it tells the lead to start or continue from task.md and to meet the task's Done when and every Done means row. The first launch, every handoff and every restart use the same file. The /goal evaluator reads only the conversation, never task.md, so every lead quotes Done when and the Done means rows into its conversation right after reading task.md (and again after a compaction re-read); the evaluator judges against those quotes.
 
-**Launch line** (first lead, handoff and restart differ only in the name, which appears in `--name` and in `HARLO_LEAD=`; the handoff line also passes the threshold on, below):
+**Launch line** (first lead, handoff and restart differ only in the name, which appears in `--name` and in `HARLO_LEAD=`; the handoff line also passes the threshold on, below; a build launch, its Restart line and every handoff line also carry the git push fence in `env`: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<skill dir>/git-hooks`, [build-tasks.md §11 q1](build-tasks.md)):
 
 ```
 hc run --bg --outlive-parent --parent delegation-watch \

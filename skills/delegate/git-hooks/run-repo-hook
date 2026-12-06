@@ -1,0 +1,40 @@
+#!/bin/bash
+#
+# Runs the repo's own git hook of the same name, so the push fence (pre-push in this folder,
+# active through core.hooksPath in the lead's env) does not switch off the repo's hooks.
+# Design: docs/delegation/build-tasks.md §11 q1.
+#
+# Every client hook name except pre-push in this folder is a symlink to this script. It finds the
+# repo's hooks folder as git would without the fence: core.hooksPath read without the env
+# override (relative to the working tree top, where git runs hooks), else
+# <git common dir>/hooks. It execs the hook there with the same args and stdin if it is
+# executable, else exits 0 (no hook).
+
+set -u
+
+name="$(basename "$0")"
+
+repo_hooks_dir() {
+  local path
+  path="$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 \
+    git config --type=path --get core.hooksPath)"
+  if [ -n "$path" ]; then
+    case "$path" in
+      /*) echo "$path" ;;
+      *) echo "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/$path" ;;
+    esac
+    return
+  fi
+  path="$(git rev-parse --git-common-dir)" || return 1
+  case "$path" in
+    /*) echo "$path/hooks" ;;
+    *) echo "$PWD/$path/hooks" ;;
+  esac
+}
+
+dir="$(repo_hooks_dir)" || exit 0
+hook="$dir/$name"
+# Never re-enter the fence itself (a repo whose core.hooksPath is this folder).
+[ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$(cd "$(dirname "$0")" && pwd -P)" ] && exit 0
+[ -x "$hook" ] && [ -f "$hook" ] && exec "$hook" "$@"
+exit 0

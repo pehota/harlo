@@ -202,7 +202,7 @@ lead is told not to claim done without the verdict; no code stops it.
 | Pipeline | researchers, refuter | implementor -> fresh review by a second subagent (or `/dod:verify`) -> fix (max 2 rounds) -> verifier |
 | Existing fence | none | dod plugin's Stop gate runs in git repos as today |
 | Before push | n/a | Local or staging check is written as `PROXY`, never done |
-| Push | n/a | **Stays his.** Precondition for every build task: the lead is launched with a `git push` deny (open question 6). Lead commits locally, then `hc send me "need you: commit abc ready on main. Push? rec: push, verifier PROXY ok"`, quotes it, writes `Status: paused`, and ends its turn. The /goal paused exit counts as met, so /goal stops driving the lead |
+| Push | n/a | **Stays his.** Precondition for every build task: the lead is launched with the git push fence (open question 6). Lead commits locally, then `hc send me "need you: commit abc ready on main. Push? rec: push, verifier PROXY ok"`, quotes it, writes `Status: paused`, and ends its turn. The /goal paused exit counts as met, so /goal stops driving the lead |
 | After push | n/a | He pushes and replies in the lead's terminal (`hc send t-<id> "pushed"` or attach). The lead re-arms its /goal from the task file (Resume, §6), watches the pipeline, then `verifier` checks the LITERAL prod URL vs baseline |
 | Stop point | report ready | after post-push verify on prod |
 | Pings | 1 | 2 (push ask, done) |
@@ -232,21 +232,35 @@ his-hands steps such as push). No approval step: he sees what "done" means after
 the lead if it is wrong.
 
 Steps:
-1. Pick type (research, build, triage, design, comms, review) from his words.
+1. Pick type from his words: research, or build (his words start with `build:` or clearly ask to
+   change code in a repo). Anything else (triage, design, comms, review): "not supported yet", stop.
+   Id `r-<MMDD>-<slug>` (research) or `b-<MMDD>-<slug>` (build).
 2. Look up: earlier task files, repo docs, connectors for org facts. Never ask what a lookup answers.
+   Build: the repo his words name, else the current folder's git top-level (absolute path); its
+   CLAUDE.md, README, package.json scripts, Makefile and test config give the Check commands. No
+   repo: a blocker to ask about.
 3. Derive from his words (modelled on the dod plugin's `works_when` and `proves`):
    - **Done when**: one sentence, "It's done when you can <decision or action he can take> from the
      report", plain words, no internals.
    - **Done means**: a table `| Done means | Proves |`; each row a checkable property of the result
      (coverage, sources, comparison, recommendation constraints from his words), Proves names the
      part of Done when it proves. No process rows (verdict, Status, ping): the /goal has them.
-4. Write the fixed /goal to goal.txt. Create `~/.harlo/delegations/<id>/task.md` from the template:
+   - **Build**: Done when names what he can do once the change lands. Done means is
+     `| Done means | Proves | Check |`, rows are properties of the change, and each Check is a real
+     repo command (pass = exit 0) or `verifier: <what to observe>`. At least one command row (tests
+     or build); a repo with none says so in a verifier row. Details: [build-tasks.md §5](build-tasks.md).
+4. Write the fixed /goal of the type to goal.txt (build: [build-tasks.md §7](build-tasks.md)). Create `~/.harlo/delegations/<id>/task.md` from the template:
    his words verbatim under `## Goal (his words)`, then `## Done when` and the `## Done means` table.
-   For a build task, the launch line carries the `git push` deny (open question 6).
+   Build: Type `build`, `Repo: <abs path> | Worktree: -`, the Check column, Stop point
+   `all changes committed on build/<id>, rebased onto origin/main (nothing pushed)`, and a Restart
+   line with `--label type=build` and the git push fence. The build launch line carries
+   `env ... GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<skill dir>/git-hooks`
+   (its pre-push hook refuses every push; the repo's own other hooks still run)
+   (open question 6).
 5. Ask only if step 3 found two readings or a blocker only he can fix. His answer is appended to
    `## Goal (his words)`; goal.txt does not change. Declined: `Status: done | Now: declined, never
    launched`, no launch.
-6. Start the watcher first if not live (`--no-parent`), then run the `hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block only (§4: `Delegated <id>: <title>`, Done when, the Done means table, `Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act).
+6. Start the watcher first if not live (`--no-parent`), then run the `hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block only (§4: `Delegated <id>: <title>`, Done when, the Done means table (build: with the Check column), `Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act).
 
 /goal template: one fixed text for every task, under 4,000 chars. It does not repeat his words; it
 points at task.md. Because the evaluator reads only the transcript, the lead quotes Done when and
@@ -395,7 +409,7 @@ stay out: a judge who debates starts agreeing, and its later verdict is no longe
 | Max 2 review rounds | dod plugin Stop gate (git repos only, so build tasks) |
 | Task file current, decisions listed | Folder trust (built-in: untrusted folders run without hooks and /goal) |
 | Stop at the stop point, ping format | /goal Stop hook (keeps the lead going, checks the transcript only) |
-| Push stays his | **Not a code fence today.** It is his standing rule in his instructions, plus whatever the auto-mode classifier blocks. No deny rule exists for `git push`. For build tasks the lead launch adds one (open question 6, precondition) |
+| Push stays his | Steered by his standing rule in his instructions and the auto-mode classifier. Build leads also get a git-level fence: the launch line's env sets `core.hooksPath` to `skills/delegate/git-hooks`, whose pre-push hook refuses every push; `--no-verify` or unsetting the env bypasses it, so it stops accidents, not intent (open question 6, [build-tasks.md §11 q1](build-tasks.md)). A `permissions.deny` rule for `git push` and a `pushInsteadOf` rewrite were tried and do not fence it |
 
 **Honest risk.** Prose steering has failed before:
 - rules repeated across sessions ("put the changes on main" in 4 sessions; "reload my-rules")
@@ -404,7 +418,7 @@ stay out: a judge who debates starts agreeing, and its later verdict is no longe
 
 The lead role file adds the same kind of prose. It may be ignored the same way. One path is
 direct, not just prose drift: /goal pushes the lead toward its done means, and in a build task the
-done means sits after his push. Without the paused exit and the push deny, that is how an unasked
+done means sits after his push. Without the paused exit and the push fence, that is how an unasked
 push would happen.
 
 **Fence only on evidence.**
@@ -441,7 +455,7 @@ Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed th
 |---|---|
 | `gate` CLI (structure checks: verdict present, sources, PROXY) | Done claimed without a verdict or with unsourced claims in 2+ tasks |
 | PreToolUse guard hook (rounds, contract lock, role writes) | Rounds past 2, or a judge edits, in 2+ tasks |
-| `git push` deny on the lead launch | Not deferred for build tasks: a precondition (open question 6). Deferred only for research and other non-repo tasks, until a lead there pushes or tries to |
+| Git push fence on the lead launch | Built for build tasks (open question 6); successors of any lead carry it too. Not on the first research launch, since a research lead has no repo |
 | Fail loud on a missing rule file, import or plugin (target C3, I14) | A task goes wrong because a rule or plugin did not load, once. Until then: the one-time fix in open question 8, and he sees it only by noticing. A model cannot notice an import that never loaded, so this cannot be steered |
 | Tier (trivial / standard / risky) that sets pipeline weight (target principle 8) | A trivial task gets the full pipeline and he flags it, in 2+ tasks. Until then the lead sizes the pipeline itself |
 | Preflight access probe (target principle 6, I12: test each grant before the run) | He is pulled in mid-run for an access gap the /delegate list missed, in 2+ tasks. Until then /delegate asks for blockers only he can fix in its one question, without probing |
@@ -478,7 +492,7 @@ Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed th
 3. **hc status for a headless lead.** Claude state comes from the `herdr-agent-state.sh` SessionStart hook and was seen on a herdr-app pane only. **Rec:** one scratch `hc run --bg claude` + `hc get`; if no state, the board relies on the task file `Status:` line.
 4. **Connectors in subagents.** A role with a `tools` allowlist gets MCP tools only when listed. **Rec:** list connector read tools explicitly in `researcher.md` and test one call; if it fails, the lead does org lookups and passes results in the brief.
 5. **Ping target.** The lead needs his session's hc name. **Rec:** he names his main session (e.g. `me`) once; `/delegate` writes it into the /goal and task file. (Superseded: see PoC status; `/delegate` uses `$HC_TERMINAL_ID`.)
-6. **Push fence (precondition for build tasks).** Push is steered today, not fenced. Evidence already exists ("I did not ask for commits or pushes", "sure you didn't push?"), and /goal itself drives a build lead toward the post-push verify. **Rec:** with his OK, add one deny for `git push` to the build lead's launch line only (not user settings, since he asks Claude to push in his own sessions); check first whether it reaches the lead's subagents. No build task runs until this is answered.
+6. **Push fence (precondition for build tasks).** Push is steered today, not fenced. Evidence already exists ("I did not ask for commits or pushes", "sure you didn't push?"), and /goal itself drives a build lead toward the post-push verify. **Rec:** with his OK, add one deny for `git push` to the build lead's launch line only (not user settings, since he asks Claude to push in his own sessions); check first whether it reaches the lead's subagents. No build task runs until this is answered. **Answered 2026-12-06** ([build-tasks.md §11 q1](build-tasks.md)): a `permissions.deny` rule and a `pushInsteadOf` rewrite failed; the fence is a pre-push hook set through `core.hooksPath` in the launch env.
 7. **Auto mode in a headless lead.** If the classifier asks for approval, the lead sits `blocked` unseen. **Rec:** test once; if it blocks, the lead pings "need you" before the risky step, and `hc ls` shows `blocked`.
 8. **Broken import.** `~/.claude/CLAUDE.md` imports `MY_WORK.md`, which does not exist, so those rules never load in the lead either. **Rec:** he fixes or removes the import before the first run. This is a one-time fix, not fail-loud; fail-loud is deferred (§9).
 9. **Ping into a busy session.** **Answered 2026-12-03:** A ping arrives exactly once, inserted into the running turn after the current tool call (mid-turn message), not as a new turn.
@@ -500,7 +514,7 @@ Research PoC built from §4 and §6.
 
 | File | Role |
 |---|---|
-| `skills/delegate/SKILL.md` | `/delegate`: research type only, id `r-<MMDD>-<slug>`, lookups, Done when + Done means from his words, fixed /goal into `goal.txt`, task.md, a question only on two readings or a his-only blocker, launch, info block |
+| `skills/delegate/SKILL.md` | `/delegate`: research and build types, ids `r-<MMDD>-<slug>` / `b-<MMDD>-<slug>`, lookups, Done when + Done means from his words, fixed /goal into `goal.txt`, task.md, a question only on two readings or a his-only blocker, launch, info block |
 | `skills/delegate/task-template.md` | Task file sections as in the §4 sample |
 | `agents/lead.md` | Lead (opus), research shape, the §6 lead instructions |
 | `agents/researcher.md` | Researcher (sonnet), returns JSON claims |
@@ -516,8 +530,9 @@ ln -s ~/Work/mine/harlo/agents/refuter.md ~/.claude/agents/refuter.md
 mkdir -p ~/.harlo/delegations
 ```
 
-In scope: research tasks. Out of scope (deferred): implementor, verifier, build tasks and the
-`git push` deny on the build lead launch.
+In scope: research tasks, and build tasks being built from [build-tasks.md](build-tasks.md):
+roles implementor, reviewer and verifier, `run-checks.sh`, the lead's build section, and the
+`/delegate` build type with the git push fence on the build launch line (`probe-push-deny.sh`).
 
 Decisions:
 - **Ping target** = `$HC_TERMINAL_ID` of the session that ran `/delegate` (answers open question 5

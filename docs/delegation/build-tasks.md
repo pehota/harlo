@@ -1,6 +1,6 @@
 # Build tasks: a lead that changes code in a repo
 
-Design doc. **Decided 2026-12-05, design only, not built.** Scope: Claude Code + hc only. Builds on
+Design doc. **Decided 2026-12-05, being built (§12).** Scope: Claude Code + hc only. Builds on
 the research harness (`/delegate`, `agents/lead.md`, `delegation-watch.sh`) and on the
 research report `~/.harlo/delegations/r-1204-build-task-roles-2/report.md`.
 Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they differ.
@@ -42,7 +42,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 | Role | File | Does | Never |
 |---|---|---|---|
 | lead | `agents/lead.md` (build section) | Plans, creates the worktree, spawns roles, runs the check runner, commits, rebases, pings | Writes code itself; pushes; touches his main checkout |
-| implementor | [`agents/implementor.md`](../../agents/implementor.md), sonnet, no `disallowedTools` (a specifier entry such as `Bash(git push:*)` removes the whole Bash tool from a subagent); never committing or pushing is steered in its prompt, the hard push fence is the build launch line's deny rule (§11 q1) | Edits code in the worktree for one plan step or one blocking-findings list; follows the repo's conventions, test-first for logic; runs the row commands (or `run-checks.sh`) it needs while working; returns files changed, what it ran, what it could not do | Commits, pushes, reviews its own work, applies polish, edits outside the worktree |
+| implementor | [`agents/implementor.md`](../../agents/implementor.md), sonnet, no `disallowedTools` (a specifier entry such as `Bash(git push:*)` removes the whole Bash tool from a subagent); never committing or pushing is steered in its prompt, the hard push fence is the git push fence in the build launch line's env (§11 q1) | Edits code in the worktree for one plan step or one blocking-findings list; follows the repo's conventions, test-first for logic; runs the row commands (or `run-checks.sh`) it needs while working; returns files changed, what it ran, what it could not do | Commits, pushes, reviews its own work, applies polish, edits outside the worktree |
 | reviewer | [`agents/reviewer.md`](../../agents/reviewer.md), opus, `disallowedTools: Edit, Write, NotebookEdit` | Fresh context; reads only Goal (his words), Done when and Done means from task.md; reviews the diff from `merge-base HEAD origin/main` plus untracked files; labels findings blocking (names what breaks; scope creep and gaps are blocking), polish, or follow-up (untouched code); round 2 reconfirms the round-1 blocking list only; returns `Verdict: PASS\|FAIL` | Edits, runs fixes, reviews code outside the diff |
 | verifier | [`agents/verifier.md`](../../agents/verifier.md), sonnet, `disallowedTools: Edit, Write, NotebookEdit` | Checks the `verifier:` Done-means rows the lead names by exercising the behaviour on the local target (app, CLI, browser via Chrome DevTools MCP); returns per row what it did, what it observed and met/not met (PROXY); cleans up what it started; scratch files go in the task folder, not the worktree (they would change the diff hash) | Edits; reports a local check as more than `PROXY` |
 
@@ -150,9 +150,20 @@ verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; t
 more commits on build/<id>, rebased onto current main, and git status there is clean; task.md says
 Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text
 are quoted here and in task.md.
-Paused exit, Handed-off exit, Stopped exit: as in the research /goal.
+Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
+Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
+Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
 Stop at: the commit. Never push, never touch the main checkout.
 Ping: hc send <target>.
+```
+
+The three exits are written out in full, word for word as in the research /goal: the evaluator
+sees only goal.txt. `/delegate` writes this text to goal.txt (SKILL.md step 5).
+
+**Launch line (build).** Same as research, plus `--label type=build` and the git push fence in
+`env` (§11 q1). The task.md `## Restart` line is the same with `t-<id>-1`:
+```
+hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 
 ---
@@ -219,15 +230,51 @@ never share a checkout. The watcher needs no change (it watches task folders).
 | Pre-existing failure check (run a failing check at the base in a temp worktree) | A real run blames a change for an old failure |
 | **Good-enough bar** (a per-task quality level: e.g. prototype vs production, setting which rows and which reviewer lenses apply) | He decides to explore it ("for later", 2026-12-05) |
 | Landing automation (fast-forward main from the branch, remove the worktree) | He finds the land step tedious |
-| Push fence (deny `git push` for build leads, tool-mapping open question 6) | Before the first real build run: the /goal drives a lead toward "done", and push is steered only |
 
 ---
 
 ## 11. Open questions
 
-1. **Push fence before the first build run** (tool-mapping open question 6). Rec: `--settings` on the
-   build launch line with `permissions.deny: ["Bash(git push:*)"]`; one scratch test that a lead and
-   its subagents cannot push.
+1. **Push fence before the first build run** (tool-mapping open question 6). **Answered 2026-12-06.**
+   - A `permissions.deny: ["Bash(git push:*)"]` in the launch `--settings` does not fence push:
+     his `rtk hook claude` PreToolUse hook rewrites `git push ...` to `rtk git push ...` (seen as
+     `"updatedInput":{"command":"rtk git push origin main"}`), which no longer matches the prefix,
+     and `git -C <path> push` (the form lead.md uses) never matches it. The probe saw the lead, a
+     subagent and the `git -C` form all push.
+   - A `url.<x>.pushInsteadOf` rewrite in the env does not fence push either: git ignores
+     pushInsteadOf for a remote with its own `remote.<name>.pushurl`, and a longer-prefix
+     pushInsteadOf in the repo's config wins (found in review, reproduced).
+   - **The fence** is a pre-push hook, set through git config in the launch `env`, next to
+     `HARLO_LEAD`:
+     `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks"`.
+     - `skills/delegate/git-hooks/pre-push` prints `push is his: delegated leads never push` and
+       exits 1. git runs it for every push, whatever the remote, URL, pushurl, pushInsteadOf or
+       command form (rtk, `git -C`).
+     - Every other client hook name there is a symlink to `run-repo-hook`, which runs the repo's
+       own hook of that name with the same args and stdin: from `core.hooksPath` read without the
+       env override (relative to the working tree top), else `<git common dir>/hooks` (also right
+       in a linked worktree). So the repo's pre-commit and commit-msg still run on the lead's
+       commits. No hook there: exit 0.
+     - The lead's Bash and its subagents inherit the env; successors get it from the handoff line
+       in lead.md, since hc run does not pass env.
+     - Known bypasses: `git push --no-verify` and unsetting the env. It stops accidents, not a lead
+       that means to push.
+     - Known limit: a repo whose own tests push (e.g. to a local fixture origin) fails those check
+       rows under the fence; the lead sees `push is his` in the failing output.
+     - No pushInsteadOf second layer: it would only add a bypassable rule and more env for the
+       dispatcher to strip.
+   - Proof:
+     - `skills/delegate/test-git-hooks.sh` (in `run-tests.sh`, no claude): under the fence env a
+       plain push, a `git -C` push, a direct URL push, a push via a remote pushurl and via a repo
+       pushInsteadOf all fail with origin unchanged; fetch and commit work; a repo pre-commit (in
+       `.git/hooks`, in a linked worktree, and in a relative `core.hooksPath` like `.githooks`) and a
+       commit-msg still run and can block a commit; `--no-verify` is asserted as the known bypass.
+     - `skills/delegate/probe-push-deny.sh` (by hand, calls claude) reads the fence from SKILL.md's
+       build launch line; the fixture's origin has a pushurl. A control run without the fence must
+       push (it did); with it, (a) the lead's `git push origin main`, (b) a general-purpose
+       subagent's `git push origin HEAD:refs/heads/probe-b` and (c) the lead's
+       `git -C <clone> push origin HEAD:refs/heads/probe-c` all failed with
+       `push is his: delegated leads never push` and origin was unchanged (exit 0, 2026-12-06).
 2. **Folder trust for `~/.harlo/worktrees`.** An untrusted cwd disables hooks and /goal for roles run
    there. Rec: trust it once by hand, test with one scratch worktree.
 3. **Check derivation quality.** `/delegate` must find real commands per repo. Rec: dry run on two of
@@ -242,5 +289,5 @@ never share a checkout. The watcher needs no change (it watches task folders).
 | 1 | `skills/delegate/run-checks.sh` + `test-run-checks.sh` (TDD: table parsing, hash, result line) | Tests green; a scratch repo run |
 | 2 | `agents/implementor.md`, `agents/reviewer.md`, `agents/verifier.md` (+ `~/.claude/agents` links) | Prompt audit; one scratch build |
 | 3 | `agents/lead.md` build section (worktree, phases, polish rules, commit/rebase) | Scratch build end to end |
-| 4 | `/delegate`: `build:` type, Check column, build /goal, info block, push fence on the launch line | Headless dry run like `dryrun-delegate.sh` |
+| 4 | `/delegate`: `build:` type, Check column, build /goal, info block, push fence on the launch line | `skills/delegate/probe-push-deny.sh` (exit 0 = no push landed; run by hand, it calls `claude`; §11 q1) |
 | 5 | Docs: tool-mapping §5 points here; README parts table | Review |
