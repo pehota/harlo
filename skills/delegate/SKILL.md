@@ -38,8 +38,9 @@ exists, add `-2`, `-3` (up to `-9`).
 
 Never ask him what a lookup answers. Check, in order:
 
-- Earlier task files: `grep -ril --exclude-dir=.dod '<keyword>' ~/.harlo/delegations` for related
-  goals, findings and decisions. Reuse what is there.
+- Earlier task files: `grep -il '<keyword>' ~/.harlo/delegations/*/task.md ~/.harlo/delegations/*/report.md` for related
+  goals, findings and decisions. Reuse what is there. Search `~/.harlo/delegations/*/task.md` and
+  `report.md` only, never the whole tree: a task folder holds a worktree.
 - Repo docs, when his words name a repo or the current folder is one.
 - Connectors (Jira, Confluence, Microsoft 365, ...) for org and people facts.
 - Build: the repo. The one his words name, else the current folder's git top-level
@@ -131,18 +132,19 @@ Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-templa
 `hc send` destination for done / need-you / stalled pings), Goal (his words, verbatim: do not
 polish them into your own), Done when, the Done means table, Stop point
 `report ready (nothing published; send only the pings to me)`, the `## Restart` line with `<id>`
-filled in, and any lookup findings.
+filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line), and any lookup findings.
 
 For a build, fill the same and change four things: Type `build`; the line below it
-`Repo: <abs path of the repo> | Worktree: -` (the lead fills Worktree); the Done means table with
+`Repo: <abs path of the repo> | Worktree: <abs path of ~/.harlo/delegations/<id>/worktree>` (step 7
+creates it); the Done means table with
 its Check column (step 4); Stop point
 `all changes committed on build/<id>, rebased onto origin/main (nothing pushed)`; and the
-`## Restart` line replaced by the build launch line from step 7 with `t-<id>` changed to `t-<id>-1`
-(both in `--name` and `HARLO_LEAD=`).
+`## Restart` line: delete the research Restart line and the `(build: ...)` note line, keep the build one (its `--cwd` and
+`--add-dir`), so task.md has exactly one, with `<id>` filled in.
 
 ## 6. Ask only what only he can settle
 
-Ask nothing by default: he sees Done when and the Done means table in the info block (step 8) and
+Ask nothing by default: he sees Done when and the Done means table in the info block (step 9) and
 stops the lead if they are wrong. Ask one AskUserQuestion only when step 4 found either:
 
 - two readings of his words that lead to different research, or
@@ -157,7 +159,26 @@ declines or cancels, stop and do not launch; leave the task folder as a record, 
 line set to `Status: done | Now: declined, never launched`, so the watcher does not report a dead
 lead for it.
 
-## 7. Start the watcher, then launch
+## 7. Build: trust, worktree, repo scan (research skips this)
+
+Before the watcher and the launch. The lead runs with its cwd in the repo's worktree, so the repo's
+own settings, hooks, skills, agents and CLAUDE.md load natively.
+
+- **Trust**: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
+  Not `true`: stop and ask him to open `claude` in the repo once and accept trust (and approve the
+  repo's `.mcp.json` servers, if it has one). Trust and that approval are read from the main
+  checkout and carry over to the worktree.
+- **Worktree**: `git -C <repo> fetch origin`, then
+  `git -C <repo> worktree add -b build/<id> ~/.harlo/delegations/<id>/worktree origin/main`, unless
+  the repo's CLAUDE.md or docs, or his words, name another base. Run the setup the repo docs name
+  (install deps) in it. `Worktree:` in task.md is already filled (step 5).
+- **Repo scan**: read `<repo>/.claude/settings.json`, `settings.local.json` and `.claude/agents/`.
+  Warn him in the info block (step 9); do not block on: `permissions` deny or ask rules, or `Stop`
+  hooks, that could block `hc`, writes under `~/.harlo`, or git; repo agents named like a harlo role
+  (lead, implementor, verifier, reviewer, refuter, researcher): the repo agent shadows harlo's.
+  E.g. `jq '{deny:.permissions.deny,ask:.permissions.ask,stop:.hooks.Stop}' <file>`.
+
+## 8. Start the watcher, then launch
 
 The watcher `delegation-watch` notices a lead that stopped, spins or died, nudges it once and then
 pings him. Every lead is launched as its child, so it must be live first. Check it with
@@ -172,7 +193,7 @@ or crash note would land here. No hc note from the watcher reaches him; a dead w
 by the next /delegate or the next lead handoff.
 
 Then re-check `hc get delegation-watch --json` until `.state` is `live` (a few checks; do not use a
-bare sleep loop). If it does not come up, treat it as a failed launch (step 8).
+bare sleep loop). If it does not come up, treat it as a failed launch (step 9).
 
 Then run exactly this line (the /goal is read from goal.txt, so the launch line stays the same for
 every task):
@@ -191,11 +212,17 @@ hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label tas
 - `--settings '{"autoCompactEnabled":true}'`: auto-compact on for the lead only, as a safety net for
   one huge phase; his own sessions keep it off.
 
-For a build, run this line instead (same as above but `type=build` and a git push fence in `env`):
+For a build, run this line instead (same as above but `type=build`, `--cwd` the worktree,
+`--add-dir` the task folder and a git push fence in `env`):
 
 ```
-hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings '{"autoCompactEnabled":true}' --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
+
+- `--cwd <worktree>`: the repo's `.claude/` settings and hooks load only from the cwd; subagents
+  start in it too.
+- `--add-dir=$HOME/.harlo/delegations/<id>`: task.md and the reports stay writable. Keep the `=`
+  form and an absolute path: `--add-dir <dir> "<goal>"` reads the goal as a second dir.
 
 - `GIT_CONFIG_*=... core.hooksPath ... git-hooks`: push is his. The env points git's hooks at
   [git-hooks/](git-hooks/), whose `pre-push` refuses every push, whatever the command form (an rtk
@@ -205,10 +232,10 @@ hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label tas
   repo whose own tests push (to a local fixture) fails those checks under the fence.
   `probe-push-deny.sh` in this folder checks it in the lead and in a subagent.
 
-## 8. Tell him
+## 9. Tell him
 
 **Launch succeeded** (hc returned without error and the lead is started): print exactly this info
-block and nothing else: no /goal, paths or internals; the only ids are the task id and the lead name in the stop line. It is for him to
+block, plus for a build the repo-scan warnings from step 7 as a short list under it, and nothing else: no /goal, paths or internals; the only ids are the task id and the lead name in the stop line. It is for him to
 judge, not to approve.
 
 ```
@@ -230,5 +257,5 @@ fails with an hc error instead of vanishing (the live name is in `hc ls --label 
 any need-you `reply:` line).
 
 **Launch failed** (hc error, or the watcher or the lead did not start): this is a case where he
-must act. Show the hc error output and the exact lines from step 7 (with `<id>` and the skill
+must act. Show the hc error output and the exact lines from step 8 (with `<id>` and the skill
 folder filled in) so he can retry them.

@@ -122,6 +122,16 @@ write_transcript "$REAL_PROJ/s.jsonl" 3
 out="$(cd "$TMP_ROOT" && env -u CONTEXT_HANDOFF_TOKENS bash "$SCRIPT" delegations/r-0101-real/ 2>/dev/null)"; rc=$?
 assert_eq "0|context: 3 tokens (threshold 150000)" "$rc|$out" "e2e: relative task dir with trailing slash resolved"
 
+# A build lead's cwd is the worktree inside the task folder: it gets its own project dir, never the task dir's.
+WT_TASK=/Users/nobody/.harlo/delegations/b-0102-build
+WT_PROJ="$CLAUDE_PROJECTS_DIR/$(slug_for "$WT_TASK/worktree")"
+TASK_PROJ="$CLAUDE_PROJECTS_DIR/$(slug_for "$WT_TASK")"
+mkdir -p "$WT_PROJ" "$TASK_PROJ"
+write_transcript "$WT_PROJ/s.jsonl" 7
+write_transcript "$TASK_PROJ/s.jsonl" 999
+out="$(env -u CONTEXT_HANDOFF_TOKENS bash "$SCRIPT" "$WT_TASK/worktree" 2>/dev/null)"; rc=$?
+assert_eq "0|context: 7 tokens (threshold 150000)" "$rc|$out" "e2e: worktree under a task folder -> its own transcript, not the task dir's"
+
 bash "$SCRIPT" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "usage: no args -> exit 2"
 

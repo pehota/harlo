@@ -271,6 +271,21 @@ assert_eq yes "$CLOSE_PENDING" "close_leads: done past grace, hc kill fails -> c
 unset -f hc
 rm -rf "$WATCH_DIR"
 
+# read_task spin check: a fresh file only under worktree/ is not progress, a fresh file in the task folder is
+SPIN_DIR="$(mktemp -d)" || exit 1
+mkdir -p "$SPIN_DIR/t-s/worktree/node_modules"
+printf 'Status: build\nType: build | Lead: t-s\n' > "$SPIN_DIR/t-s/task.md"
+touch -t 202601010000 "$SPIN_DIR/t-s/task.md"
+touch "$SPIN_DIR/t-s/worktree/node_modules/fresh.js"
+hc() { printf '{"state":"live","status":{"state":"working"}}\n'; }
+read_task "$SPIN_DIR/t-s"
+assert_eq no "$T_RECENT" "read_task: fresh file only under worktree/ -> not recent"
+touch "$SPIN_DIR/t-s/checks.md"
+read_task "$SPIN_DIR/t-s"
+assert_eq yes "$T_RECENT" "read_task: fresh file in the task folder -> recent"
+unset -f hc
+rm -rf "$SPIN_DIR"
+
 echo
 echo "test-delegation-watch: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

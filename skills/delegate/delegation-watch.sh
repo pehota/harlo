@@ -235,7 +235,8 @@ read_task() {
   T_TERM="$(printf '%s' "$json" | jq -r '.state // "missing"' 2>/dev/null)"
   T_PROG="$(printf '%s' "$json" | jq -r '.status.state // ""' 2>/dev/null)"
   [ -n "$T_TERM" ] || T_TERM="missing"
-  [ -n "$(find "$dir" -type f -mmin -"$SPIN_MIN" 2>/dev/null | head -n 1)" ] && T_RECENT="yes"
+  # skip the build worktree (node_modules, implementor edits): the lead's own files are the signal
+  [ -n "$(find "$dir" -path "$dir/worktree" -prune -o -type f -mmin -"$SPIN_MIN" -print 2>/dev/null | head -n 1)" ] && T_RECENT="yes"
   return 0
 }
 

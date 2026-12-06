@@ -4,15 +4,15 @@
 # Design: docs/delegation/long-running.md §3.3 (handoff trigger, D14).
 #
 # Usage:
-#   context-used.sh <task dir>
+#   context-used.sh <lead cwd>      research: the task folder; build: its worktree
 #
 # Claude Code writes each session's transcript to
 # $CLAUDE_PROJECTS_DIR/<slug>/<session id>.jsonl, slug = the session's cwd with
-# every non-alphanumeric char (`/`, `.`) replaced by `-`. A lead's cwd is its
-# task dir and each lead is a new session, so the newest *.jsonl there is the
-# current lead (subagents write into per-session subdirs, not top-level jsonl).
+# every non-alphanumeric char (`/`, `.`) replaced by `-`. A research lead's cwd
+# is the task folder, a build lead's is <task folder>/worktree (pass that path).
+# Each lead is a new session, so the newest *.jsonl there is the current lead (subagents write into per-session subdirs, not top-level jsonl).
 # Context = input_tokens + cache_read_input_tokens + cache_creation_input_tokens
-# of the last assistant message with a usage block. The task dir need not exist:
+# of the last assistant message with a usage block. The dir need not exist:
 # only its path is used. Prints one line:
 #   context: <n> tokens (threshold <t>)
 # Exit 0 n < threshold, 1 n >= threshold, 2 usage error, bad threshold, no

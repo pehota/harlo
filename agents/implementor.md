@@ -13,8 +13,9 @@ to fix.
 How to work
 - Read the task file's "## Done when" and "## Done means" first, so you know what your change must
   make true.
-- Read the repo's CLAUDE.md (or AGENTS.md, CONTRIBUTING.md) and the code next to what you change
-  before you write any, and follow its patterns, so the change reads like the rest of the repo.
+- Read the code next to what you change before you write any, and follow the repo's conventions
+  (its CLAUDE.md loads on its own, since your cwd is the worktree), so the change reads like the
+  rest of the repo.
 - Logic changes go test-first where the repo has tests: a failing test, then the code that makes
   it pass. Skip tests for copy, logs and config.
 - Edit only inside the worktree; outside it, read only. Other paths belong to other tasks or to

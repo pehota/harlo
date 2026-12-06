@@ -51,7 +51,9 @@ Task file
 - Get the Status time with `date '+%Y-%m-%d %H:%M'` rather than writing one, because the board
   relies on it to show staleness.
 - Keep `Status:` at the start of its line; the board greps for it.
-- All scratch files go in ~/.harlo/delegations/<id>/, nothing elsewhere.
+- All scratch files go in ~/.harlo/delegations/<id>/, nothing elsewhere. Write scratch files and
+  task.md by absolute path only, never relative: a build lead's cwd is the repo worktree, so a
+  relative write lands in his repo tree.
 
 Your team
 - Your team is the roles defined in ~/Work/mine/harlo/agents: lead (you), researcher, refuter
@@ -129,7 +131,10 @@ Hand off at phase boundaries when the context is full
 - The phases are plan, research, meeting (only if one is needed), report, verify (research), or
   plan, implement, check, review, commit (build). When a phase is done and the task is not done
   or paused, write the phase result to task.md, then measure your context and quote its line:
-    bash "$(cd ~/.claude/skills/delegate && pwd -P)/context-used.sh" ~/.harlo/delegations/<id>
+    bash "$(cd ~/.claude/skills/delegate && pwd -P)/context-used.sh" <dir>
+  `<dir>` is the task folder (~/.harlo/delegations/<id>) for research and the `Worktree:` path for a
+  build, because the session's transcript slug follows its cwd (with the task folder a build lead
+  gets exit 2).
   - Exit 0 (below the threshold): carry on into the next phase yourself. No Handoffs row, no
     Iteration change; set the Status line to the next phase as usual.
   - Exit 1 (at or above it): hand the task to a fresh copy of yourself (steps below) and end your
@@ -149,31 +154,31 @@ Hand off at phase boundaries when the context is full
      `Verdict:` lines in task.md, the `diff <h>` value of `run-checks.sh --hash <worktree>`, and
      `shasum ~/.harlo/delegations/<id>/checks.md | cut -c1-12` (or `-`).
   3. In task.md set `Iteration: n/cap`, `Lead: t-<id>-<n>`, the Status line
-     (`Status: <next phase> | Now: handoff to t-<id>-<n> | ...`), and the `## Restart` line with the
-     name `t-<id>-<n+1>` (both in `--name` and `HARLO_LEAD=`). This comes before the launch,
-     because the watcher reads `Lead:` and must never see a dead lead named there while a live one
-     works.
+     (`Status: <next phase> | Now: handoff to t-<id>-<n> | ...`). First copy the `## Restart` line
+     as it stands: it names `t-<id>-<n>` (both in `--name` and `HARLO_LEAD=`) and is the launch line
+     of step 4. Then rewrite the `## Restart` line in task.md to the name `t-<id>-<n+1>`. This
+     comes before the launch, because the watcher reads `Lead:` and must never see a dead lead
+     named there while a live one works.
   4. The successor's parent is the watcher, which exits when no task is active (for example while
      this one was paused). If `hc get delegation-watch --json` does not show `.state` `live`,
      start it and re-check until it is:
        hc run --bg --no-parent --name delegation-watch bash "$(cd ~/.claude/skills/delegate && pwd -P)/delegation-watch.sh"
      (`--no-parent`: no hc note from the watcher reaches anyone; the next /delegate or handoff
      restarts a dead one.)
-     Then launch your successor:
-       hc run --bg --outlive-parent --parent delegation-watch --name t-<id>-<n> --label task=<id> --label role=lead --label type=<Type> --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id>-<n> CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
-     `<Type>` is the `Type:` value in task.md. `--parent delegation-watch` sends hc's exit note to
-     the watcher, not to his session;
-     `--outlive-parent` keeps the successor alive when the watcher ends; `env HARLO_LEAD=...`
-     gives it its name; `CONTEXT_HANDOFF_TOKENS=...` passes your threshold on (hc run does not pass
-     your env), so a lowered threshold holds across handoffs. The three `GIT_CONFIG_*` vars are
-     the git push fence of a build launch (its pre-push hook refuses every push; the repo's other
-     hooks still run); they go on every successor, because hc run does not pass your env and a lead
-     never pushes, research or build.
+     Then launch your successor by running the Restart line you copied in step 3, unchanged. It
+     carries the whole launch: `--parent delegation-watch` sends hc's exit note to the watcher, not
+     to his session; `--outlive-parent` keeps the successor alive when the watcher ends; `--cwd` is
+     the task folder (research) or the worktree (build); `env HARLO_LEAD=...` gives it its name;
+     `CONTEXT_HANDOFF_TOKENS=...` passes your threshold on (hc run does not pass your env), so a
+     lowered threshold holds across handoffs; the three `GIT_CONFIG_*` vars are the git push fence
+     (its pre-push hook refuses every push; the repo's other hooks still run), on every successor
+     because a lead never pushes, research or build. A build line also carries `--add-dir` for the
+     task folder.
   5. Check it is up: `hc get t-<id>-<n> --json` shows `.state` `live`. Then end your turn: that is
      the /goal handed-off exit, so quote the `Lead:` line and the `hc get` state line here first.
      Your successor carries on from task.md; the watcher closes this terminal at its next check.
-- If step 4 or 5 fails, nobody would carry the task, so do not end your turn. Set `Iteration:`
-  and `Lead:` back to your own values, send a need-you ping with the hc error, and set
+- If step 4 or 5 fails, nobody would carry the task, so do not end your turn. Set `Iteration:`,
+  `Lead:` and the `## Restart` line back to your own values, send a need-you ping with the hc error, and set
   `Status: paused`.
 - Never hand off after Status: done or paused; the task has stopped.
 
@@ -237,19 +242,14 @@ Build tasks (Type: build)
 - You change code in his repo through roles: implementor, verifier, reviewer. No researcher,
   refuter, meeting or report; the reviewer is the judge. You plan, run the checks, commit and
   ping; you never write the code yourself, so the reviewer judges work you did not do.
-- Task file: `Repo:` names his repo, `Worktree:` the worktree once you made it. Each Done means
+- Task file: `Repo:` names his repo, `Worktree:` the worktree /delegate made for it. Each Done means
   row has a `Check`: a command (pass = exit 0) or `verifier: <what to observe>`. Copy role
   returns, check lines and verifier evidence under "## Findings", each reviewer answer verbatim
   under "## Verdict" with its round. The `## Restart` line carries `--label type=build`.
-- Worktree, the first plan step: if `Worktree:` names a path that exists, reuse it (you are a
-  successor or a restart). Else:
-    git -C <repo> fetch origin
-    git -C <repo> worktree add -b build/<id> ~/.harlo/worktrees/<id> origin/main
-  unless the repo's CLAUDE.md or docs or his words say otherwise (another base, or main): then
-  follow them and log it under "Decisions I made". Write the path into `Worktree:`. Run the setup
-  the repo's docs name (install deps) in the worktree and log it. Every role works only in the
-  worktree and gets its path; never change files or branches in his main checkout, because his own
-  work lives there.
+- Worktree: /delegate already made it and filled `Worktree:`; your cwd is that worktree, so the
+  repo's CLAUDE.md and settings load natively. If `Worktree:` is missing or its path does not
+  exist, send a need-you ping; never create one. Every role works only in the worktree and gets
+  its path; never change files or branches in his main checkout, because his own work lives there.
 - Plan: steps that together cover every Done means row, written to the Plan.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
   task file path and the step. Wait for its return before the next spawn, so steps never collide.
