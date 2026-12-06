@@ -163,6 +163,12 @@ assert_eq "${ESC}[1;1Ha${ESC}[K${ESC}[2;1Hb${ESC}[K${ESC}[3;1H${ESC}[J" "$(paint
 assert_eq "${ESC}[2;1Hc${ESC}[K" "$(paint_frame $'a\nb' $'a\nc' no)" "paint_frame: diff writes changed rows only"
 assert_lacks "${ESC}[2J" "$(paint_frame $'a' $'a' yes)" "paint_frame: full never clears the screen"
 
+# ---- build_frame footer -----------------------------------------------------------------
+board_frame() { printf 'board\n'; }   # stub: no hc in unit tests
+footer="$(build_frame 80 24 | tail -n 1)"
+if [[ "$footer" =~ ^q\ quits\.\ Updated\ at\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]]; then ok "build_frame: footer is 'q quits. Updated at HH:MM:SS'"; else bad "build_frame: footer was '$footer'"; fi
+assert_eq 7 "$(build_frame 6 24 | tail -n 1 | wc -c | tr -d ' ')" "build_frame: footer truncated to width (6 chars + newline)"
+
 echo "---"
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

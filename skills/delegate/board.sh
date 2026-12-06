@@ -347,7 +347,7 @@ build_frame() {
   local width="$1" height="$2" footer
   # Reserve 3 lines: blank, footer, and one spare row so the last row never scrolls the pane.
   fit_height $((height - 3)) "$width" "$(board_frame "$width")"
-  footer="q quits, redraws every ${REFRESH_SEC}s, drawn $(date +%T)"
+  footer="q quits. Updated at $(date +%T)"
   printf '\n%s\n' "${footer:0:$width}"
 }
 
