@@ -1,0 +1,149 @@
+#!/bin/bash
+#
+# test-board.sh — pure unit tests for board.sh (no hc, no task files needed).
+# Sources the board (main does not run when sourced) and asserts the column
+# mapping, the warning rules, the age text, the wrapping, one card and the
+# whole board at a given width. Exits non-zero on any failure.
+
+set -u
+cd "$(dirname "$0")" || exit 1
+. ./board.sh || { echo "cannot source board.sh" >&2; exit 1; }
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "ok   - $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
+
+assert_eq() {
+  local expected="$1" got="$2" desc="$3"
+  if [ "$got" = "$expected" ]; then ok "$desc (=$got)"; else bad "$desc: expected '$expected' got '$got'"; fi
+}
+
+# Assert no line of <text> is visibly wider than <width>. Args: <width> <text> <desc>
+assert_fits() {
+  local width="$1" text="$2" desc="$3" line widest=0 n
+  while IFS= read -r line; do
+    n="$(vis_len "$line")"
+    [ "$n" -le "$widest" ] || widest="$n"
+  done <<< "$text"
+  if [ "$widest" -le "$width" ]; then ok "$desc (widest $widest <= $width)"; else bad "$desc: widest line $widest > $width"; fi
+}
+
+assert_has() {
+  local needle="$1" text="$2" desc="$3"
+  case "$text" in *"$needle"*) ok "$desc" ;; *) bad "$desc: '$needle' not in output" ;; esac
+}
+
+assert_lacks() {
+  local needle="$1" text="$2" desc="$3"
+  case "$text" in *"$needle"*) bad "$desc: '$needle' found in output" ;; *) ok "$desc" ;; esac
+}
+
+# ---- column_of: phase word (+ minutes since Updated) -> column --------------------
+assert_eq plan     "$(column_of plan 5)"      "plan -> Plan"
+for w in research meeting report implement execute commit; do
+  assert_eq doing "$(column_of "$w" 5)" "$w -> Doing"
+done
+for w in verify check review; do
+  assert_eq checking "$(column_of "$w" 5)" "$w -> Checking"
+done
+assert_eq needs  "$(column_of paused 5)"       "paused -> Needs you"
+assert_eq doing  "$(column_of whatever 5)"     "unknown word -> Doing"
+assert_eq doing  "$(column_of '' '')"          "no Status -> Doing"
+assert_eq done   "$(column_of done 5)"         "done just now -> Done"
+assert_eq done   "$(column_of done 4319)"      "done 3 days minus 1 min ago -> Done"
+assert_eq hidden "$(column_of done 4320)"      "done 3 days ago -> hidden"
+assert_eq hidden "$(column_of done 20000)"     "done older -> hidden"
+assert_eq hidden "$(column_of done '')"        "done, no Updated -> hidden"
+
+# ---- warn_of: <phase> <lead live|gone> <age minutes or ""> -> yes|no --------------
+assert_eq no  "$(warn_of implement live 5)"   "live + fresh -> no warning"
+assert_eq yes "$(warn_of implement gone 5)"   "lead gone, unfinished -> warning"
+assert_eq yes "$(warn_of implement live 31)"  "Updated 31 min ago, unfinished -> warning"
+assert_eq no  "$(warn_of implement live 30)"  "Updated exactly 30 min ago -> no warning"
+assert_eq no  "$(warn_of done gone 9000)"     "done never warns (gone, old)"
+assert_eq yes "$(warn_of '' gone '')"         "no Status, lead gone -> warning"
+assert_eq no  "$(warn_of implement live '')"  "no Updated, lead live -> no warning"
+
+# ---- fmt_age -----------------------------------------------------------------------
+assert_eq 12m "$(fmt_age 12)"    "age 12 min"
+assert_eq 59m "$(fmt_age 59)"    "age 59 min"
+assert_eq 3h  "$(fmt_age 200)"   "age 200 min -> 3h"
+assert_eq 2d  "$(fmt_age 3000)"  "age 3000 min -> 2d"
+assert_eq '?' "$(fmt_age '')"    "no Updated -> ?"
+
+# ---- wrap_text ----------------------------------------------------------------------
+wrapped="$(wrap_text 10 'one two three four five six')"
+assert_eq "one two" "$(printf '%s\n' "$wrapped" | sed -n 1p)" "wrap: first line"
+assert_fits 10 "$wrapped" "wrap: no line wider than 10"
+wrapped="$(wrap_text 5 'abcdefghijklmnop xy')"
+assert_fits 5 "$wrapped" "wrap: a word longer than the width is split"
+assert_eq 4 "$(printf '%s\n' "$wrapped" | wc -l | tr -d ' ')" "wrap: long word split into 3 + 1 line"
+assert_eq '' "$(wrap_text 10 '')" "wrap: empty text -> nothing"
+
+# ---- task.md parsers ----------------------------------------------------------------
+TASK_FIXTURE='# b-1206-kanban-board Kanban board for delegated tasks
+
+Status: paused | Now: waiting on his call | Next: x | Blocked on: - | Updated: 2026-12-06 14:51
+Type: build | Iteration: 0/8 | Lead: t-b-1206-kanban-board | Ping: t4q
+
+## Open questions (need you)
+1. Q: Ship the board as default? rec: yes, it is small.
+
+## Polish skipped (why)
+Q: not this one rec: nope'
+assert_eq "Kanban board for delegated tasks" "$(printf '%s\n' "$TASK_FIXTURE" | title_of)" "title_of drops # and the id"
+assert_eq "waiting on his call" "$(printf '%s\n' "$TASK_FIXTURE" | status_line | status_value Now)" "status_value Now"
+assert_eq "2026-12-06 14:51" "$(printf '%s\n' "$TASK_FIXTURE" | status_line | status_value Updated)" "status_value Updated"
+assert_eq "Ship the board as default?" "$(printf '%s\n' "$TASK_FIXTURE" | open_question)" "open_question stays inside its section"
+assert_eq "yes, it is small." "$(printf '%s\n' "$TASK_FIXTURE" | open_rec)" "open_rec"
+assert_eq "" "$(printf '# x y\n' | open_question)" "no open questions section -> empty"
+
+# ---- render_card --------------------------------------------------------------------
+card="$(render_card width=14 title='Kanban board for delegated tasks' type=build lead=live age=12m now='waiting for the reviewer' id=b-1206-kanban-board warn=no)"
+assert_fits 14 "$card" "card fits the column width 14"
+assert_eq "Kanban board" "$(printf '%s\n' "$card" | sed -n 1p)" "card: title first, wrapped"
+assert_has "build live 12m" "$card" "card: type, lead and age"
+assert_has "waiting for" "$card" "card: Now text"
+assert_has $'\033[2m' "$card" "card: id line has SGR 2 (dim)"
+last="$(printf '%s\n' "$card" | grep -v '^ *$' | tail -n 1)"
+assert_has $'\033[2m' "$last" "card: id is the last line"
+assert_lacks "⚠" "$card" "card: no warning when warn=no"
+card="$(render_card width=30 title='Short' type=build lead=gone age=2d now=x id=a-1 warn=yes)"
+assert_eq "⚠ Short" "$(printf '%s\n' "$card" | sed -n 1p)" "card: warning prefix on the title"
+card="$(render_card width=30 title='Short' type=build lead=live age=1m now=x id=a-1 warn=no q='Which option?' rec='option A' )"
+assert_lacks "Which option?" "$card" "card: Q hidden unless paused (no needs flag)"
+card="$(render_card width=30 title='Short' type=build lead=gone age=1m now=x id=a-1 warn=yes q='Which option?' rec='option A' paused=yes)"
+assert_has "Q: Which option?" "$card" "paused card shows the question"
+assert_has "rec: option A" "$card" "paused card shows the rec"
+assert_fits 30 "$card" "paused card fits"
+
+card="$(render_card width=40 title='Short' type=build lead=gone age=2d now='finished the work' id=a-1 warn=no)"
+assert_eq "build gone 2d" "$(printf '%s\n' "$card" | sed -n 2p)" "done card: type, lead gone, age"
+assert_has "finished the work" "$card" "done card: Now line"
+
+# ---- layout_board -------------------------------------------------------------------
+for width in 80 200 40; do
+  colw="$(column_width "$width")"
+  c="$(render_card width="$colw" title='A rather long task title that wraps a lot' type=build lead=gone age=3h now='doing a very long thing right now' id=b-9999-some-long-identifier warn=yes)"
+  p="$(render_card width="$colw" title='Paused one' type=research lead=gone age=1d now='waiting' id=r-1-x warn=yes q='A long question that must wrap in the column' rec='a long recommendation that must wrap too' paused=yes)"
+  board="$(layout_board width="$width" plan="$c" doing="$c" checking="$c" needs="$p" done="$c")"
+  assert_fits "$width" "$board" "board at width $width fits"
+  [ "$width" -lt 80 ] || assert_has "Needs you" "$board" "board at width $width has the Needs you header"
+done
+assert_has "Plan" "$(layout_board width=80)" "empty board still has headers"
+
+# ---- fit_height ---------------------------------------------------------------------
+tall="$(layout_board width=80 plan="$(printf 'card line %s\n' 1 2 3 4 5 6 7 8 9 10)")"
+cut="$(fit_height 6 80 "$tall")"
+assert_eq 6 "$(printf '%s\n' "$cut" | wc -l | tr -d ' ')" "fit_height: cut to 6 lines"
+assert_eq "$(printf '%s\n' "$tall" | sed -n 1,2p)" "$(printf '%s\n' "$cut" | sed -n 1,2p)" "fit_height: header and rule kept"
+assert_eq "… 7 more lines, enlarge the terminal" "$(printf '%s\n' "$cut" | tail -n 1)" "fit_height: marker counts hidden lines"
+assert_fits 20 "$(fit_height 6 20 "$tall" | tail -n 1)" "fit_height: marker fits a narrow width"
+fits="$(fit_height 50 80 "$tall")"
+assert_lacks "more lines" "$fits" "fit_height: no marker when it fits"
+assert_eq "$(printf '%s\n' "$tall" | sed '/^ *$/d' | wc -l | tr -d ' ')" "$(printf '%s\n' "$fits" | wc -l | tr -d ' ')" "fit_height: nothing cut when it fits"
+
+echo "---"
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
