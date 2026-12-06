@@ -13,7 +13,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   checks), `context-used.sh` (handoff trigger), `board.sh` (kanban board of
   the tasks in the terminal: `bash skills/delegate/board.sh`; redraws every 10 s,
   `q` quits, `DELEGATIONS_DIR` overrides the task folder; columns Plan | Doing |
-  Checking | Needs you | Done (last 3 days); an unfinished task gets a ⚠ when its
+  Checking | Needs you | Done (last 3 days); a task that is neither done nor paused gets a ⚠ when its
   lead is gone or Status is older than 30 min), `git-hooks/` (the push fence: `pre-push` refuses every push) and
   their tests. Symlinked as `~/.claude/skills/delegate`.
 - `agents/{lead,researcher,refuter,implementor,verifier,reviewer}.md` — the

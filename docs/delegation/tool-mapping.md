@@ -516,7 +516,7 @@ Research PoC built from §4 and §6.
 |---|---|
 | `skills/delegate/SKILL.md` | `/delegate`: research and build types, ids `r-<MMDD>-<slug>` / `b-<MMDD>-<slug>`, lookups, Done when + Done means from his words, fixed /goal into `goal.txt`, task.md, a question only on two readings or a his-only blocker, launch, info block |
 | `skills/delegate/task-template.md` | Task file sections as in the §4 sample |
-| `skills/delegate/board.sh` | Terminal kanban board of the task files (`bash board.sh`, `q` quits): one card per task in the column of its `Status:` phase: Plan, Doing, Checking, Needs you, Done (last 3 days). Redraws every 10 s; `DELEGATIONS_DIR` overrides the folder. An unfinished task gets a ⚠ when its lead is gone or `Status:` is older than 30 min. Read-only; reuses `delegation-watch.sh`'s parsers |
+| `skills/delegate/board.sh` | Terminal kanban board of the task files (`bash board.sh`, `q` quits): one card per task in the column of its `Status:` phase: Plan, Doing, Checking, Needs you, Done (last 3 days). Redraws every 10 s; `DELEGATIONS_DIR` overrides the folder. A task that is neither done nor paused gets a ⚠ when its lead is gone or `Status:` is older than 30 min. Read-only; reuses `delegation-watch.sh`'s parsers |
 | `agents/lead.md` | Lead (opus), research shape, the §6 lead instructions |
 | `agents/researcher.md` | Researcher (sonnet), returns JSON claims |
 | `agents/refuter.md` | Refuter (opus), returns findings and `Verdict: PASS\|FAIL`, writes nothing |

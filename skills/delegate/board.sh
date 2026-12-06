@@ -21,7 +21,7 @@ set -u
 # DELEGATIONS_DIR comes from delegation-watch.sh (same env override).
 REFRESH_SEC="${REFRESH_SEC:-10}"   # redraw interval
 DONE_DAYS="${DONE_DAYS:-3}"        # done tasks stay on the board this long
-STALE_MIN="${STALE_MIN:-30}"       # unfinished and Status not updated this long => warning
+STALE_MIN="${STALE_MIN:-30}"       # not done or paused and Status not updated this long => warning
 COLUMN_SEP=" | "                   # plain width, 3 chars; column_width and layout_board agree on it
 
 # The ⚠ sign and the width maths need a UTF-8 locale (${#s} counts characters).
@@ -45,12 +45,12 @@ column_of() {
   esac
 }
 
-# Print yes when a card gets the ⚠ sign: the task is unfinished (phase not
-# done) and either its lead is gone or Status Updated is older than STALE_MIN.
+# Print yes when a card gets the ⚠ sign: the task is neither done nor paused
+# (a paused lead always exits after its need-you ping) and either its lead is gone or Status Updated is older than STALE_MIN.
 # Args: <phase word> <lead live|gone> <minutes since Status Updated or "">
 warn_of() {
   local phase="$1" lead="$2" age="$3"
-  [ "$phase" != done ] || { echo no; return; }
+  case "$phase" in done|paused) echo no; return ;; esac
   [ "$lead" = live ] || { echo yes; return; }
   case "$age" in ''|*[!0-9]*) echo no; return ;; esac
   if [ "$age" -gt "$STALE_MIN" ]; then echo yes; else echo no; fi

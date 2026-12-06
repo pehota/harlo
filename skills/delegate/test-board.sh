@@ -62,6 +62,7 @@ assert_eq yes "$(warn_of implement gone 5)"   "lead gone, unfinished -> warning"
 assert_eq yes "$(warn_of implement live 31)"  "Updated 31 min ago, unfinished -> warning"
 assert_eq no  "$(warn_of implement live 30)"  "Updated exactly 30 min ago -> no warning"
 assert_eq no  "$(warn_of done gone 9000)"     "done never warns (gone, old)"
+assert_eq no  "$(warn_of paused gone 9000)"   "paused never warns (gone, old)"
 assert_eq yes "$(warn_of '' gone '')"         "no Status, lead gone -> warning"
 assert_eq no  "$(warn_of implement live '')"  "no Updated, lead live -> no warning"
 
