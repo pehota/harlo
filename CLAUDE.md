@@ -11,7 +11,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
 - `skills/delegate/` — the `/delegate` skill, the task file template, the
   `delegation-watch.sh` watcher, `run-checks.sh` (runs a build task's Done means
   checks), `context-used.sh` (handoff trigger), `board.sh` (kanban board of
-  the tasks in the terminal: `bash skills/delegate/board.sh`; redraws every 10 s,
+  the tasks in the terminal: `bash skills/delegate/board.sh`; redraws every 10 s in place (changed lines only; full repaint on the first frame and after a resize; no screen clear),
   `q` quits, `DELEGATIONS_DIR` overrides the task folder; columns Plan | Doing |
   Checking | Needs you | Done (last 3 days); a task that is neither done nor paused gets a ⚠ when its
   lead is gone or Status is older than 30 min), `git-hooks/` (the push fence: `pre-push` refuses every push) and
