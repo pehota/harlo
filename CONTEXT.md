@@ -7,13 +7,14 @@ Sources: `skills/delegate/`, `agents/`, `docs/delegation/`.
 ## Language
 
 **Task**:
-One delegated piece of work with an id `r-<MMDD>-<slug>` and a folder
-`~/.harlo/delegations/<id>/`. Research only for now: answer a question with a
-sourced report.
+One delegated piece of work with an id and a folder
+`~/.harlo/delegations/<id>/`. Research (`r-<MMDD>-<slug>`): answer a question
+with a sourced report. Build (`b-<MMDD>-<slug>`): change code in his repo in a
+worktree, committed on `build/<id>`, never pushed.
 
 **/goal**:
 The lead's contract, one fixed text for every task: deliver the task in
-task.md (meet its Done when and every Done means row, refuter PASS), the done,
+task.md (meet its Done when and every Done means row, refuter PASS for research, reviewer PASS for build), the done,
 paused, handed-off and stopped exits, the stop point and the ping target. Kept
 in `goal.txt`, under 4,000 characters. Its evaluator reads only the
 conversation, so the lead quotes Done when and the Done means rows there.
@@ -21,8 +22,9 @@ conversation, so the lead quotes Done when and the Done means rows there.
 **Done when / Done means**:
 Derived by `/delegate` from the user's words and kept in task.md next to them.
 Done when is one sentence: "It's done when you can <decision or action> from
-the report". Done means is a table of checkable properties of report.md, each
-with what it proves about Done when. Shown to the user after launch as
+the report" (a build: "It's done when you can <what he can do once the change lands>"). Done means is a table of checkable
+properties of report.md (a build: of the change, each with a Check: a command or
+`verifier:`), each with what it proves about Done when. Shown to the user after launch as
 information, not for approval.
 
 **task.md**:
@@ -33,6 +35,31 @@ plan, findings, decisions, verdict, handoffs and the Restart line.
 The main thread of the task's background hc terminal (`t-<id>`, later
 `t-<id>-<n>`). Plans, picks roles, chairs meetings, keeps task.md current and
 sends the pings. Does not do the research and never certifies its own result.
+
+**Implementor**:
+Build tasks. Makes the code change for one plan step or one blocking-findings
+list in the worktree. Never commits.
+
+**Verifier**:
+Build tasks. Checks the `verifier:` Done means rows by using the change locally.
+Evidence is labelled PROXY. Read-only.
+
+**Reviewer**:
+Build tasks. The build's refuter: judges the diff independently against the Done
+means and returns Verdict PASS or FAIL. The lead commits only on PASS. Read-only.
+
+**Worktree**:
+A build task's checkout of his repo on branch `build/<id>`, at
+`~/.harlo/worktrees/<id>`. The lead commits there and never pushes.
+
+**run-checks.sh / checks.md**:
+`skills/delegate/run-checks.sh` runs the command rows of Done means in the
+worktree and writes `checks.md` in the task folder. Its summary line binds the
+result to a diff hash.
+
+**Push fence**:
+`skills/delegate/git-hooks/`, set as `core.hooksPath` in a build lead's launch
+env. Its `pre-push` refuses every push. Stops accidents, not a deliberate bypass.
 
 **Researcher**:
 Answers one sub-question from primary sources and returns sourced claims as
@@ -49,12 +76,15 @@ Convened by the lead when no single role can reach a conclusion alone. The lead
 chairs it in `meeting.md`, at most 3 rounds, and decides the outcome.
 
 **Phase**:
-One step of a research task: plan, research, meeting (only if needed), report,
-verify.
+One step of a task. Research: plan, research, meeting (only if needed), report,
+verify. Build: plan, implement, check, review, commit.
 
 **Handoff**:
-At each phase boundary the lead hands the task to a fresh copy of itself
-(`t-<id>-<n>`), which carries on from task.md. Logged in `## Handoffs`.
+At a phase boundary the lead hands the task to a fresh copy of itself
+(`t-<id>-<n>`), which carries on from task.md, only when its context is full:
+`skills/delegate/context-used.sh` exits 1 (at or above `CONTEXT_HANDOFF_TOKENS`,
+default 150000) or 2 (cannot measure). Below the threshold (exit 0) the same lead
+carries on. Logged in `## Handoffs`.
 
 **Iteration / cap**:
 `Iteration: n/cap` in task.md counts handoffs. At the cap (default 8) the lead

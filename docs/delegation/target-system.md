@@ -138,7 +138,7 @@ Strategies stack. Each layer runs inside the one above.
 OUTER LOOP (/goal) — keeps going until done is visible
  └─ PLAN-AND-EXECUTE (lead) — plan → critic → execute → independent verify
      └─ ReAct (each role) — Claude Code's native loop
-RALPH-style fresh context — the lead self-hands off to a fresh copy at each phase boundary, task file = memory (long-running.md)
+RALPH-style fresh context — the lead self-hands off to a fresh copy at a phase boundary when its context is full (`context-used.sh`, `CONTEXT_HANDOFF_TOKENS`, default 150000), task file = memory (long-running.md)
 HUMAN-ON-THE-LOOP — he pulls the board; pinged only when needed
 REFLEXION across tasks only — corrections become candidate fences with his OK
 ```
@@ -148,7 +148,7 @@ REFLEXION across tasks only — corrections become candidate fences with his OK
 | Outer Loop | 11 re-prompt patterns ("continue", "keep going"), 10 status-check patterns; he used /goal ad hoc in 6 sessions | Strong: /goal |
 | Plan-and-Execute | He works plan-then-go; plans over-build (P13); criteria not fixed upfront (P5) | Strong, with a principle critic before execute |
 | HITL | Today's problem: "per recs" in 60 lines, approve in 8/8 shards, median 33 msgs per orchestrating session | Move to human-on-the-loop |
-| Ralph Loop | Context dies on /clear, compaction, 13-day sessions (64d837a3); scheduled monitor 75 cycles / 2 human msgs (48f8728e) | Good for long builds and standing tasks; task file = progress file. Built as lead self-handoff at phase boundaries, not a wrapper script: [long-running.md](long-running.md) §3.3 |
+| Ralph Loop | Context dies on /clear, compaction, 13-day sessions (64d837a3); scheduled monitor 75 cycles / 2 human msgs (48f8728e) | Good for long builds and standing tasks; task file = progress file. Built as lead self-handoff at phase boundaries when the context is full (`context-used.sh`, default 150000 tokens), not a wrapper script: [long-running.md](long-running.md) §3.3 |
 | ReAct | Default inner loop of every Claude Code agent | Implicit, nothing to design |
 | Reflexion | Self-grading is a failure (P4); corrections never become lessons (P12, retrospect 0 uses) | Not within a task (independent refuter replaces self-critique); yes across tasks, human-approved |
 

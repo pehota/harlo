@@ -184,8 +184,9 @@ hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label tas
 - `env HARLO_LEAD=t-<id>`: the lead's own name, set for its process only (never exported), so
   parallel leads never mix. The lead compares it with `Lead:` in task.md.
 - `--parent delegation-watch`: hc types a lead's blocked/error/exit notes into its parent. The lead
-  hands off to a fresh copy of itself at each phase boundary, and each planned exit would otherwise
-  land in this session. The watcher ignores them and reports real stalls itself.
+  hands off to a fresh copy of itself at a phase boundary when its context is full
+  (`context-used.sh`, threshold `CONTEXT_HANDOFF_TOKENS`, default 150000), and each planned exit
+  would otherwise land in this session. The watcher ignores them and reports real stalls itself.
 - `--outlive-parent`: the lead keeps running if the watcher or this session ends.
 - `--settings '{"autoCompactEnabled":true}'`: auto-compact on for the lead only, as a safety net for
   one huge phase; his own sessions keep it off.

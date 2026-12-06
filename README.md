@@ -3,7 +3,9 @@
 A delegation harness for Claude Code. `/delegate` hands one task to a lead agent
 in a background hc terminal. The lead plans, runs researcher agents, gets the
 report judged by an independent refuter, and pings you only when it is done or
-needs you. Research tasks only for now.
+needs you. Tasks are research (a sourced report) or build (a code change in
+your repo, done in a worktree and committed on `build/<id>`, never pushed:
+push stays yours).
 
 ## Parts
 
@@ -12,6 +14,9 @@ needs you. Research tasks only for now.
 | `/delegate` skill | `skills/delegate/SKILL.md` | Derives a Done when and Done means table from your words, launches the lead without an approval step, and shows you both |
 | Task file template | `skills/delegate/task-template.md` | The lead's only memory (`task.md`) |
 | `delegation-watch` | `skills/delegate/delegation-watch.sh` | Watcher: nudges a stopped lead once, then pings you; closes finished lead terminals |
+| `run-checks.sh` | `skills/delegate/run-checks.sh` | Build tasks: runs the command rows of the Done means table in the worktree, writes `checks.md` and prints one summary line with the diff hash |
+| `context-used.sh` | `skills/delegate/context-used.sh` | Measures the lead's context; exit 1 or 2 triggers a self-handoff |
+| `git-hooks/` (push fence) | `skills/delegate/git-hooks/` | Set as `core.hooksPath` in a build lead's launch env; `pre-push` refuses every push |
 | lead | `agents/lead.md` | Runs one task to its stop point; never does the research or certifies its own result |
 | researcher | `agents/researcher.md` | Answers one sub-question with sourced claims (read-only) |
 | refuter | `agents/refuter.md` | Judges the report independently: Verdict PASS or FAIL |
@@ -62,7 +67,8 @@ any other code. Bypass with `git push --no-verify`.
 Design and rationale: [`docs/delegation/`](docs/delegation/). Start with
 [`target-system.md`](docs/delegation/target-system.md), then
 [`tool-mapping.md`](docs/delegation/tool-mapping.md) and
-[`long-running.md`](docs/delegation/long-running.md).
+[`long-running.md`](docs/delegation/long-running.md). Build tasks:
+[`build-tasks.md`](docs/delegation/build-tasks.md).
 
 ## History
 
