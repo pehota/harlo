@@ -22,6 +22,11 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   these paths, or the symlinks break.
 - Runtime state (task files, reports, watcher state) lives outside the repo in
   `~/.harlo/delegations/`.
+- A build lead's cwd is its task's worktree, `~/.harlo/delegations/<id>/worktree`
+  (the repo's linked worktree on `build/<id>`, made by `/delegate`), so the
+  repo's own settings, hooks, skills, agents and CLAUDE.md load natively for the
+  lead and its subagents; `--add-dir=$HOME/.harlo/delegations/<id>` gives it the
+  task folder. Research leads run in the task folder.
 
 ## Documentation
 

@@ -29,7 +29,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 | # | Decision | Why |
 |---|---|---|
 | B1 | Stop point: all changes committed on `build/<id>` (one commit per logical bundle, his commit rule), rebased onto current `main`, working tree clean. Push, landing on main and prod checks are his. | His words (2026-12-05): "the build initially could also stop at the commit". Push = deploy stays his. |
-| B2 | Worktree by default unless the repo's CLAUDE.md / docs or his instructions say otherwise. Path `~/.harlo/worktrees/<id>`, branch `build/<id>`, created from `origin/main` after a fetch. | He optimises for parallel runs; two leads on one checkout collide. Outside the repo so no ignored folder appears in it; outside the task folder so the watcher's file scan stays small. |
+| B2 | Worktree by default unless the repo's CLAUDE.md / docs or his instructions say otherwise. Path `~/.harlo/delegations/<id>/worktree`, branch `build/<id>`, created by `/delegate` before the launch from `origin/main` after a fetch. The lead's cwd is this worktree (§9). | He optimises for parallel runs; two leads on one checkout collide. Outside the repo so no ignored folder appears in it. Nested in the task folder so one path holds a task's state; the watcher's spin check skips it, so its file scan stays small. As the cwd, the repo's own settings, hooks, skills, agents and CLAUDE.md load natively for the lead and every subagent. |
 | B3 | Port dod's quality-ensuring parts into the harness (§5); do not depend on the dod plugin. | His call: the quality parts belong to the harness. |
 | B4 | Polish rules (§6): breaks test, blocking-only fixes, reconfirm-only round 2, cap 2, diff-only scope, polish default skip. | His constant pain: endless advisory and polish fixes (sessions: [appendix-raw-findings.md](appendix-raw-findings.md) row 233, "review rounds generate advisory floods he must approve"). |
 | B5 | The /goal stays the outer loop. Its Done means requires the check runner's result line with the current diff hash and a reviewer PASS, both quoted. | /goal keeps the lead going; code proves what code can (his "determinism first"). |
@@ -41,7 +41,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 
 | Role | File | Does | Never |
 |---|---|---|---|
-| lead | `agents/lead.md` (build section) | Plans, creates the worktree, spawns roles, runs the check runner, commits, rebases, pings | Writes code itself; pushes; touches his main checkout |
+| lead | `agents/lead.md` (build section) | Plans, spawns roles, runs the check runner, commits, rebases, pings | Writes code itself; pushes; touches his main checkout |
 | implementor | [`agents/implementor.md`](../../agents/implementor.md), sonnet, no `disallowedTools` (a specifier entry such as `Bash(git push:*)` removes the whole Bash tool from a subagent); never committing or pushing is steered in its prompt, the hard push fence is the git push fence in the build launch line's env (§11 q1) | Edits code in the worktree for one plan step or one blocking-findings list; follows the repo's conventions, test-first for logic; runs the row commands (or `run-checks.sh`) it needs while working; returns files changed, what it ran, what it could not do | Commits, pushes, reviews its own work, applies polish, edits outside the worktree |
 | reviewer | [`agents/reviewer.md`](../../agents/reviewer.md), opus, `disallowedTools: Edit, Write, NotebookEdit` | Fresh context; reads only Goal (his words), Done when and Done means from task.md; reviews the diff from `merge-base HEAD origin/main` plus untracked files; labels findings blocking (names what breaks; scope creep and gaps are blocking), polish, or follow-up (untouched code); round 2 reconfirms the round-1 blocking list only; returns `Verdict: PASS\|FAIL` | Edits, runs fixes, reviews code outside the diff |
 | verifier | [`agents/verifier.md`](../../agents/verifier.md), sonnet, `disallowedTools: Edit, Write, NotebookEdit` | Checks the `verifier:` Done-means rows the lead names by exercising the behaviour on the local target (app, CLI, browser via Chrome DevTools MCP); returns per row what it did, what it observed and met/not met (PROXY); cleans up what it started; scratch files go in the task folder, not the worktree (they would change the diff hash) | Edits; reports a local check as more than `PROXY` |
@@ -56,9 +56,9 @@ implementors before verifying"). A fix round uses a fresh implementor with the b
 ```mermaid
 flowchart TD
   A["/delegate build: his words"] --> B["skill: Done when + Done means<br/>(Proves + Check per row), worktree plan"]
-  B --> C["launch lead, print info block"]
-  C --> D["lead: fetch, worktree build/id from origin/main"]
-  D --> E["implementor: change code"]
+  B --> W["skill: trust check, fetch, worktree build/id from origin/main, repo scan"]
+  W --> C["launch lead in the worktree, print info block"]
+  C --> E["implementor: change code"]
   E --> F["check runner: every row command, result + diff hash"]
   F -->|a row fails| E
   F --> G["verifier: rows without a command (PROXY)"]
@@ -75,14 +75,14 @@ Phases for self-handoff (long-running.md D1, D14): plan, implement, check, revie
 
 | Phase | Runs (no handoff inside a phase, so loops use no iterations) |
 |---|---|
-| plan | worktree (§9), repo setup, plan steps covering every Done means row |
+| plan | plan steps covering every Done means row (the worktree and repo setup exist already, §9) |
 | implement | one fresh implementor per plan step, one at a time |
 | check | check runner; a failing row → fresh implementor with that row → check runner again; verifier for `verifier:` rows; a row not met loops the same way |
 | review | reviewer round 1 (whole diff); blocking → fresh implementor (blocking list only) → check runner → reviewer round 2, given the round-1 blocking list and the fix implementor's Changed list as the fix |
 | commit | commit, fetch, rebase, check runner, `--hash`, `git status`, quote the verifier evidence and the reviewer PASS from task.md (an earlier lead ran them; the /goal evaluator reads only the current conversation), Status: done, done ping |
 
 **Task file fields (build).** A line below the `Type:` line, `Repo: <path> | Worktree: <path>`
-(`-` for research; `/delegate` fills Repo, the lead fills Worktree). Its own line, so the
+(`-` for research; `/delegate` fills both for a build). Its own line, so the
 watcher's `header_field` (reads only the `Type:` line) is unaffected. The Done means table adds a
 `Check` column; research tables keep two columns.
 
@@ -160,11 +160,19 @@ Ping: hc send <target>.
 The three exits are written out in full, word for word as in the research /goal: the evaluator
 sees only goal.txt. `/delegate` writes this text to goal.txt (SKILL.md step 5).
 
-**Launch line (build).** Same as research, plus `--label type=build` and the git push fence in
-`env` (§11 q1). The task.md `## Restart` line is the same with `t-<id>-1`:
+**Launch line (build).** Same as research, plus `--label type=build`, `--cwd` the worktree,
+`--add-dir=$HOME/.harlo/delegations/<id>` and the git push fence in `env` (§11 q1). The task.md
+`## Restart` line is the same with `t-<id>-1`, plus `CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}"` in `env` (a lowered threshold passes on to every successor; the first launch leaves it out), and it is the one source of a successor's launch
+(lead.md runs it as written):
 ```
-hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings '{"autoCompactEnabled":true}' --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
+- `--cwd` the worktree: Claude Code loads project settings (`.claude/settings.json` hooks,
+  permissions, env; `settings.local.json`), project skills and agents, CLAUDE.md and `.mcp.json`
+  from the cwd, so the lead and every subagent get the repo's own setup. Research leads keep the
+  task folder as cwd.
+- `--add-dir=...`: gives access to task.md and the scratch files in the task folder. Use the `=`
+  form: after `--add-dir <dir>` a prompt is read as a second dir and swallowed (probe finding).
 
 ---
 
@@ -187,7 +195,7 @@ Wrong? Stop it: hc send t-b-1205-csv-export "stop". I'll ping you when it's done
 done: b-1205-csv-export Fix the CSV export timeout. Done when: <sentence>.
 checks 4/4 pass (1 PROXY: local app), reviewer PASS round 1. 3 polish skipped (task file).
 Land: git -C <repo> rebase build/b-1205-csv-export && git -C <repo> push
-Worktree: ~/.harlo/worktrees/b-1205-csv-export (remove after landing: git -C <repo> worktree remove <path>)
+Worktree: ~/.harlo/delegations/b-1205-csv-export/worktree (remove after landing: git -C <repo> worktree remove <path>)
 ```
 
 **Need-you pings** only for: a blocker only he can fix (credentials, access, a his-call decision
@@ -199,26 +207,50 @@ the exit conditions (long-running.md).
 
 ## 9. Worktree lifecycle
 
-1. Lead: `git -C <repo> fetch origin`, `git -C <repo> worktree add -b build/<id> ~/.harlo/worktrees/<id> origin/main`,
-   and writes the path into `Worktree:`. A successor or restart whose `Worktree:` path exists reuses it.
+1. `/delegate`, before the launch (SKILL.md step 7):
+   - Trust precheck: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
+     Not `true`: he opens `claude` in the repo once and accepts (and approves the repo's `.mcp.json`
+     servers, if any). Trust and that approval are keyed on the main checkout and carry over to
+     linked worktrees (probes 1-2).
+   - `git -C <repo> fetch origin`, then
+     `git -C <repo> worktree add -b build/<id> ~/.harlo/delegations/<id>/worktree origin/main`,
+     unless the repo's CLAUDE.md, docs or his words say to work on another base: it follows them.
+   - Writes the path into `Worktree:` and puts it in the Restart line's `--cwd`.
+   - Repo scan, reported as warnings in the info block, never blocking: `permissions` deny or ask
+     rules, or `Stop` hooks, in the repo's `settings.json` / `settings.local.json` that touch `hc`,
+     `~/.harlo` or git; repo agents named like a harlo role (lead, implementor, verifier,
+     reviewer, refuter, researcher) shadow harlo's (the probe showed this).
+   The lead never creates a worktree: if `Worktree:` is missing or its path does not exist it sends
+   a need-you ping. A successor or restart reuses the path.
    Taking over while Status is implement or a check fix, it always quotes `git -C <worktree> status --short`
    and `git -C <worktree> diff --stat` first. Nothing is committed before the commit phase, so the diff
    holds every finished step. The step in flight is the first Plan step (or the named check fix) with no
    implementor return logged under Findings; if the diff touches it, its implementor is briefed "steps
    1..n-1 are finished, leave them; step n may be half done: finish it".
-   If the repo's CLAUDE.md, docs or his words say to work on main or another base, it follows them
-   and logs that under Decisions.
-2. Setup the repo needs (install deps) per the repo's docs; logged under Decisions.
-3. All roles work only in the worktree. The lead's cwd is the task folder; roles get the worktree path.
+2. `/delegate` runs the setup the repo's docs name (install deps) in the worktree.
+3. All roles work only in the worktree. The lead's cwd is the worktree, so every subagent starts there too; the lead writes task.md and scratch files by absolute path only, because a relative write lands in the repo tree (the clean-status check catches it). `context-used.sh` gets the worktree path for a build, because the session transcript slug follows the cwd.
 4. At the stop point: commit everything (one commit per logical bundle), `git rebase origin/main` (fetch first), check runner once more on the
    rebased tree. A rebase conflict: resolved if mechanical and reversible (logged), else `git rebase --abort`
    and a need-you ping. A row failing after the rebase: fresh implementor with that row, reviewer
    round-2 reconfirm of the fix (within the cap), commit, check runner again.
 5. The worktree is never removed by the harness: he lands it first (his rule: never delete a
-   worktree before its work is transplanted). The done ping gives the remove command.
+   worktree before its work is transplanted), then removes it with
+   `git -C <repo> worktree remove <path>`; the done ping gives the command.
+6. The watcher's spin check and `/delegate`'s earlier-task lookup skip `worktree/`, so repo files
+   (`node_modules`, implementor edits) are neither progress nor search hits.
 
 Parallel safety: one worktree and one branch per task; task ids are unique; two leads on one repo
-never share a checkout. The watcher needs no change (it watches task folders).
+never share a checkout.
+
+**Accepted risks of the repo cwd** (he accepted them 2026-12-06):
+
+- The repo's deny rules and hooks govern the lead and cannot be overridden from `--settings`.
+- His user plugins act on the worktree, including dod's `.dod/` marker and its hooks. The marker
+  is hidden by his global gitignore and stays untracked.
+- An "always allow" answer writes `<main checkout>/.claude/settings.local.json`.
+- Stray relative writes land in the repo tree. The clean-status check catches them; the lead rule
+  is absolute paths only.
+- The repo's CLAUDE.md and listings add context to the lead and every subagent.
 
 ---
 
@@ -275,8 +307,9 @@ never share a checkout. The watcher needs no change (it watches task folders).
        subagent's `git push origin HEAD:refs/heads/probe-b` and (c) the lead's
        `git -C <clone> push origin HEAD:refs/heads/probe-c` all failed with
        `push is his: delegated leads never push` and origin was unchanged (exit 0, 2026-12-06).
-2. **Folder trust for `~/.harlo/worktrees`.** An untrusted cwd disables hooks and /goal for roles run
-   there. Rec: trust it once by hand, test with one scratch worktree.
+2. **Folder trust for the worktree.** **Answered 2026-12-06.** An untrusted cwd disables hooks and
+   /goal. Trust and `.mcp.json` approval are read from the main checkout and carry over to linked
+   worktrees (probes 1-2), so `/delegate` only checks `hasTrustDialogAccepted` for the repo (§9).
 3. **Check derivation quality.** `/delegate` must find real commands per repo. Rec: dry run on two of
    his repos before the first real build.
 

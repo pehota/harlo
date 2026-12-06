@@ -50,7 +50,9 @@ means and returns Verdict PASS or FAIL. The lead commits only on PASS. Read-only
 
 **Worktree**:
 A build task's checkout of his repo on branch `build/<id>`, at
-`~/.harlo/worktrees/<id>`. The lead commits there and never pushes.
+`~/.harlo/delegations/<id>/worktree`, made by `/delegate` before the launch. It is
+the build lead's cwd, so the repo's own settings, hooks, skills, agents and CLAUDE.md
+load natively. The lead commits there and never pushes.
 
 **run-checks.sh / checks.md**:
 `skills/delegate/run-checks.sh` runs the command rows of Done means in the

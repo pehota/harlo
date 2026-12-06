@@ -196,8 +196,8 @@ lead is told not to claim done without the verdict; no code stops it.
 
 | Step | Research | Build |
 |---|---|---|
-| Lead cwd | `~/.harlo/delegations/<id>` | the repo checkout (already trusted), started with an extra `--label repo=<repo name>`. Task files still in `~/.harlo/delegations/<id>/` |
-| Workspace | none | Lead fetches origin and works on main (his trunk rule). If `hc ls --label repo=<repo name>` shows another task on the same repo, `/delegate` proposes a worktree in its one question (asked only for this or another his-call item; worktrees only on his say-so) |
+| Lead cwd | `~/.harlo/delegations/<id>` | `~/.harlo/delegations/<id>/worktree`, the repo's linked worktree on `build/<id>`: Claude Code loads the repo's settings, hooks, permissions, env, project skills, agents, CLAUDE.md and `.mcp.json` for the lead and every subagent. `--add-dir=$HOME/.harlo/delegations/<id>` gives access to task.md and scratch files. Trust is the repo's (carries over from the main checkout) |
+| Workspace | none | A worktree per task on `build/<id>`, made by `/delegate` before the launch from `origin/main`, unless the repo's docs or his words say otherwise ([build-tasks.md §9](build-tasks.md)) |
 | Baseline | none | `verifier` captures the failing state on the literal target first (prod URL via Chrome DevTools MCP or WebFetch; `curl` is denied by his settings). Written under `## Findings` as baseline |
 | Pipeline | researchers, refuter | implementor -> fresh review by a second subagent (or `/dod:verify`) -> fix (max 2 rounds) -> verifier |
 | Existing fence | none | dod plugin's Stop gate runs in git repos as today |
@@ -251,7 +251,7 @@ Steps:
      or build); a repo with none says so in a verifier row. Details: [build-tasks.md §5](build-tasks.md).
 4. Write the fixed /goal of the type to goal.txt (build: [build-tasks.md §7](build-tasks.md)). Create `~/.harlo/delegations/<id>/task.md` from the template:
    his words verbatim under `## Goal (his words)`, then `## Done when` and the `## Done means` table.
-   Build: Type `build`, `Repo: <abs path> | Worktree: -`, the Check column, Stop point
+   Build: Type `build`, `Repo: <abs path> | Worktree: <task folder>/worktree`, the Check column, Stop point
    `all changes committed on build/<id>, rebased onto origin/main (nothing pushed)`, and a Restart
    line with `--label type=build` and the git push fence. The build launch line carries
    `env ... GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<skill dir>/git-hooks`
@@ -407,7 +407,7 @@ stay out: a judge who debates starts agreeing, and its later verdict is no longe
 | Plan, role split, lookup order | `permissions.deny` in `~/.claude/settings.json`: `.env` files, `~/.ssh`, `~/.aws`, `curl`, lockfile edits, the secret-fetch command |
 | Independent verdict before done, PROXY label | Default permission mode `auto` with its classifier (`soft_deny` defaults plus a force-push rule) |
 | Max 2 review rounds | dod plugin Stop gate (git repos only, so build tasks) |
-| Task file current, decisions listed | Folder trust (built-in: untrusted folders run without hooks and /goal) |
+| Task file current, decisions listed | Folder trust (built-in: untrusted folders run without hooks and /goal); a build checks the repo's trust before launch |
 | Stop at the stop point, ping format | /goal Stop hook (keeps the lead going, checks the transcript only) |
 | Push stays his | Steered by his standing rule in his instructions and the auto-mode classifier. Build leads also get a git-level fence: the launch line's env sets `core.hooksPath` to `skills/delegate/git-hooks`, whose pre-push hook refuses every push; `--no-verify` or unsetting the env bypasses it, so it stops accidents, not intent (open question 6, [build-tasks.md §11 q1](build-tasks.md)). A `permissions.deny` rule for `git push` and a `pushInsteadOf` rewrite were tried and do not fence it |
 
@@ -442,7 +442,7 @@ push would happen.
 | Stop a ping from steering his session | The ping arrives as a user prompt in his Claude session, which will act on it. If his session is working it lands as a tagged message inserted mid-turn (not lost, not duplicated); his session's Claude will see it. Prefix `done:` / `need you:` is the only cue |
 | Enforce rounds, verdict-before-done or stop point | Steered only. Measured, then fenced on evidence (§7) |
 | Stop a judge from editing through Bash | Refuter has no Bash. Verifier has Bash for checks; steered not to edit |
-| Isolate parallel tasks on one repo | `/delegate` proposes a worktree in its one question when another lead runs on the repo; otherwise they share main |
+| Isolate parallel tasks on one repo | One worktree per build task ([build-tasks.md §9](build-tasks.md)); research tasks share nothing |
 | Stop a lead by a fixed name | The info block's stop line names `t-<id>`, the first lead. After its first handoff the lead is `t-<id>-<n>` and a send to `t-<id>` fails with an hc error; he finds the live name with `hc ls --label task=<id>` or in a need-you `reply:` line (§6 Stop command) |
 | Survive the lead dying mid-task | The `delegation-watch` watcher pings him once; he or `/delegate` restarts a fresh lead with the Restart line in the task file (no `--resume`). See [long-running.md](long-running.md) §3.3, §3.6 |
 | Wall-time budget | None. Visible only on the board |
@@ -488,7 +488,7 @@ Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed th
 ## 11. Open questions
 
 1. **/goal as the first message via hc.** Docs confirm a positional `/goal` only for `-p`. **Rec:** one scratch test `hc run --bg --name goaltest claude "/goal print OK then stop"`; if it fails, `/delegate` starts plain `claude --agent lead`, waits for idle (`hc wait`/`hc get`), then `hc send`s the /goal.
-2. **Folder trust.** An untrusted cwd silently disables /goal and hooks. **Rec:** trust `~/.harlo/delegations` once by hand before the first task; research leads run in `~/.harlo/delegations/<id>`; build leads run in already-trusted repos and keep task files in `~/.harlo/delegations/<id>/`.
+2. **Folder trust.** An untrusted cwd silently disables /goal and hooks. **Rec:** trust `~/.harlo/delegations` once by hand before the first task; research leads run in `~/.harlo/delegations/<id>`; build leads run in `~/.harlo/delegations/<id>/worktree`, whose trust is the repo's (`~/.claude.json` `.projects[<repo>].hasTrustDialogAccepted`, carried over from the main checkout to linked worktrees). `/delegate` checks it before a build launch; if unset he opens `claude` in the repo once.
 3. **hc status for a headless lead.** Claude state comes from the `herdr-agent-state.sh` SessionStart hook and was seen on a herdr-app pane only. **Rec:** one scratch `hc run --bg claude` + `hc get`; if no state, the board relies on the task file `Status:` line.
 4. **Connectors in subagents.** A role with a `tools` allowlist gets MCP tools only when listed. **Rec:** list connector read tools explicitly in `researcher.md` and test one call; if it fails, the lead does org lookups and passes results in the brief.
 5. **Ping target.** The lead needs his session's hc name. **Rec:** he names his main session (e.g. `me`) once; `/delegate` writes it into the /goal and task file. (Superseded: see PoC status; `/delegate` uses `$HC_TERMINAL_ID`.)
