@@ -145,6 +145,24 @@ fits="$(fit_height 50 80 "$tall")"
 assert_lacks "more lines" "$fits" "fit_height: no marker when it fits"
 assert_eq "$(printf '%s\n' "$tall" | sed '/^ *$/d' | wc -l | tr -d ' ')" "$(printf '%s\n' "$fits" | wc -l | tr -d ' ')" "fit_height: nothing cut when it fits"
 
+# ---- frame_diff ---------------------------------------------------------------------
+ESC=$'\033'
+assert_eq "" "$(frame_diff $'a\nb\nc' $'a\nb\nc')" "frame_diff: identical frames give no output"
+assert_eq "${ESC}[2;1HB2${ESC}[K" "$(frame_diff $'a\nb\nc' $'a\nB2\nc')" "frame_diff: one changed middle row"
+assert_eq "${ESC}[3;1H${ESC}[K${ESC}[4;1H${ESC}[K" "$(frame_diff $'a\nb\nc\nd' $'a\nb')" "frame_diff: shorter next clears only leftover rows"
+assert_eq "${ESC}[3;1Hc${ESC}[K" "$(frame_diff $'a\n\nx' $'a\n\nc')" "frame_diff: blank row keeps numbering"
+assert_eq "${ESC}[2;1H${ESC}[K" "$(frame_diff $'a\nb' $'a\n')" "frame_diff: row turned blank is cleared in place"
+assert_eq "${ESC}[1;1Ha${ESC}[K${ESC}[2;1Hb${ESC}[K" "$(frame_diff '' $'a\nb')" "frame_diff: empty prev draws every row"
+assert_eq "${ESC}[3;1Hc${ESC}[K" "$(frame_diff $'a\nb' $'a\nb\nc')" "frame_diff: longer next writes new row"
+assert_lacks "${ESC}[2J" "$(frame_diff '' $'a\nb')$(frame_diff $'a\nb\nc' $'x')" "frame_diff: never clears the screen"
+out="$(frame_diff $'a\nb' $'a\nc'; echo END)"
+assert_eq "${ESC}[2;1Hc${ESC}[KEND" "$(printf '%s' "$out" | tr -d '\n')" "frame_diff: no newlines emitted"
+
+# ---- paint_frame ----------------------------------------------------------------------
+assert_eq "${ESC}[1;1Ha${ESC}[K${ESC}[2;1Hb${ESC}[K${ESC}[3;1H${ESC}[J" "$(paint_frame $'a\nb' $'a\nb' yes)" "paint_frame: full repaints every row, wipes below"
+assert_eq "${ESC}[2;1Hc${ESC}[K" "$(paint_frame $'a\nb' $'a\nc' no)" "paint_frame: diff writes changed rows only"
+assert_lacks "${ESC}[2J" "$(paint_frame $'a' $'a' yes)" "paint_frame: full never clears the screen"
+
 echo "---"
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

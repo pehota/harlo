@@ -257,6 +257,29 @@ minutes_since() {
   echo $(((${2} - at) / 60))
 }
 
+# Print only the escape bytes that turn the screen showing <prev> into <next>
+# (each a newline-separated frame). Cursor addressing only: no screen clear and
+# no newline, so the last row cannot scroll the pane. Empty <prev> = full draw.
+# Args: <prev> <next>
+frame_diff() {
+  local line n=0 m=0 r
+  local -a old=() new=()
+  if [ -n "$1" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do old[n]="$line"; n=$((n + 1)); done <<< "$1"
+  fi
+  if [ -n "$2" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do new[m]="$line"; m=$((m + 1)); done <<< "$2"
+  fi
+  for ((r = 0; r < m; r++)); do
+    if [ "$r" -ge "$n" ] || [ "${old[r]}" != "${new[r]}" ]; then
+      printf '\033[%d;1H%s\033[K' $((r + 1)) "${new[r]}"
+    fi
+  done
+  for ((r = m; r < n; r++)); do
+    printf '\033[%d;1H\033[K' $((r + 1))
+  done
+}
+
 # Print the whole board for a terminal of <width> characters: one card per
 # task.md under DELEGATIONS_DIR, in its column. Args: <width>
 board_frame() {
@@ -316,31 +339,64 @@ term_height() {
   case "$h" in ''|*[!0-9]*) echo 24 ;; *) echo "$h" ;; esac
 }
 
-draw_board() {
-  local width height footer
-  width="$(term_width)"
-  height="$(term_height)"
-  # Reserve 3 lines: blank, footer, and the newline after it (a full pane scrolls).
+# Print the whole frame (board, blank line, footer) for a terminal of <width>
+# x <height>, without writing to the terminal. Slow (hc per task), so callers
+# build it first and only then paint. Never taller than height - 1 rows.
+# Args: <width> <height>
+build_frame() {
+  local width="$1" height="$2" footer
+  # Reserve 3 lines: blank, footer, and one spare row so the last row never scrolls the pane.
   fit_height $((height - 3)) "$width" "$(board_frame "$width")"
   footer="q quits, redraws every ${REFRESH_SEC}s, drawn $(date +%T)"
   printf '\n%s\n' "${footer:0:$width}"
 }
 
+# Print the bytes that put <next> on a screen showing <prev>. <full> = yes (first
+# frame or a resized terminal) repaints every row, then wipes everything below
+# the frame; no => only the changed rows. Never clears the whole screen.
+# Args: <prev> <next> <full yes|no>
+paint_frame() {
+  local prev="$1" next="$2" full="$3" rows
+  if [ "$full" = yes ]; then
+    rows="$(printf '%s\n' "$next" | wc -l | tr -d ' ')"
+    frame_diff "" "$next"
+    printf '\033[%d;1H\033[J' $((rows + 1))
+  else
+    frame_diff "$prev" "$next"
+  fi
+}
+
+# Draw once, to stdout (not a terminal on stdin).
+draw_board() {
+  local width height
+  width="$(term_width)"
+  height="$(term_height)"
+  printf '%s\n' "$(build_frame "$width" "$height")"
+}
+
 # ---- main loop ------------------------------------------------------------------------------
 # Not a terminal on stdin (a pipe, a test): draw once and exit.
 board_main() {
-  local key
+  local key width height next prev="" prev_w="" prev_h="" full
   command -v hc >/dev/null && command -v jq >/dev/null \
     || { echo "board needs hc and jq on PATH" >&2; exit 1; }
   if [ ! -t 0 ]; then draw_board; return 0; fi
-  SAVED_STTY="$(stty -g)"   # global: the EXIT trap runs after this function returns
-  trap 'tput cnorm; stty "$SAVED_STTY"; echo' EXIT
+  SAVED_STTY="$(stty -g)"   # globals: the EXIT trap runs after this function returns
+  LAST_ROW=""
+  # Park the cursor on the last row and step below it, so the prompt lands under the board.
+  trap 'tput cnorm; stty "$SAVED_STTY"; [ -z "$LAST_ROW" ] || printf "\033[%d;1H\n" "$LAST_ROW"' EXIT
   trap 'exit 0' INT TERM
   tput civis
   stty -echo
   while true; do
-    tput clear
-    draw_board
+    width="$(term_width)"
+    height="$(term_height)"
+    # One column spare: a full-width row leaves the cursor at the edge, where \033[K would erase its last character.
+    next="$(build_frame $((width - 1)) "$height")"
+    full=no
+    if [ "$width" != "$prev_w" ] || [ "$height" != "$prev_h" ]; then full=yes; fi
+    paint_frame "$prev" "$next" "$full"
+    prev="$next"; prev_w="$width"; prev_h="$height"; LAST_ROW="$height"
     if read -rsn1 -t "$REFRESH_SEC" key; then
       case "$key" in q|Q) break ;; esac
     fi
