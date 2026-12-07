@@ -7,6 +7,8 @@
 # Draws one card per task folder under DELEGATIONS_DIR that holds a task.md, in
 # the column of its Status phase word: Plan | Doing | Checking | Needs you |
 # Done (last DONE_DAYS days). Redraws itself every REFRESH_SEC seconds until q.
+# A card has 4 rows: step (sign and Now, or → next action, age right-aligned), title,
+# type, <machine>/<lead> (render_card_into).
 # The status and header parsers live in handoff-gate.sh (sourced through
 # delegation-watch.sh). A frame costs a fixed number of process starts, however
 # many task folders pile up: one awk pass over every task.md (task_rows, which
@@ -150,6 +152,24 @@ fmt_age_into() {
   else printf -v "$1" '%sd' $(($2 / 1440)); fi
 }
 
+# Set the variable named <var> to the row 1 time "<age> (<total>)", both in
+# fmt_age_into's format, e.g. "12m (2h)"; just the age when <total> is unknown. No fork.
+# Args: <var> <age minutes> <total minutes or "">
+fmt_time_into() {
+  local __age __total
+  fmt_age_into __age "$2"
+  case "$3" in ''|*[!0-9]*) printf -v "$1" '%s' "$__age"; return ;; esac
+  fmt_age_into __total "$3"
+  printf -v "$1" '%s (%s)' "$__age" "$__total"
+}
+
+# Set the variable named <var> to whole minutes from <start epoch> to <end epoch>,
+# "" when the start is unknown or after the end. No fork. Args: <var> <start> <end>
+minutes_between_into() {
+  case "$2$3" in *[!0-9]*|'') printf -v "$1" '%s' ''; return ;; esac
+  if [ -z "$2" ] || [ "$3" -lt "$2" ]; then printf -v "$1" '%s' ''; else printf -v "$1" '%s' $((($3 - $2) / 60)); fi
+}
+
 # Print minutes as 12m, 3h or 2d ("?" when unknown). Args: <minutes or "">
 fmt_age() {
   local text
@@ -281,47 +301,59 @@ triage_missing_files() {
 
 # ---- pure: card and board layout -----------------------------------------------------
 
-# Set the variable named <var> to one card, wrapped to a column width, one line
-# per row. No fork. Args: <var> then key=value:
-#   width title type lead(live|gone) age(12m) now path state paused(yes|no) q rec
-#   state is state_of's "<rank>US<sign>US<text>"; q and rec show only on paused cards
-#   notriage=yes adds the line "⚠ no triage" (yellow) under the status line
-# Order: title, status line (sign, text, coloured by urgency), triage flag, type/lead/age, Now,
-# Q and rec, path last in dim. USE_COLOR=no drops every colour code.
+# Set the variable named <var> to one card of exactly 4 rows (a long title or path
+# wraps onto more), wrapped to a column width, one line per row. No fork.
+# Args: <var> then key=value:
+#   width title type(build|research) age(12m, empty = none) now path(<machine>/<lead>) state notriage
+#   state is state_of's "<rank>US<sign>US<text>"
+#   notriage=yes shows "⚠ no triage" (yellow) in row 1 unless the state is rank 0 or 1
+# Rows: 1 "<sign> <text>" in the urgency colour with the time (age text, e.g. "12m (2h)") right-aligned (text is the
+# Now text for working, stopped, no-progress and queued cards, "→ <next action>" for dead,
+# crashed, paused, prompt and done cards; an empty Now falls back to the state text
+# (queued: "starts after <pred>", no →); a text too long for the line is cut and ends in …), 2 title, 3 type in grey 244,
+# 4 path in dim. USE_COLOR=no drops every colour code and cuts nothing: row 1 wraps
+# instead, the age after the text.
 render_card_into() {
-  local __var="$1" __card="" __paths="" __status="" line rank sign text color end=""
-  local width=20 title="" type="" lead="" age="" now="" path="" state="" paused=no q="" rec="" notriage=no kv
+  local __var="$1" __card="" __paths="" __wrapped="" line rank="" sign="" text="" color="" end="" gap avail
+  local width=20 title="" type="" age="" now="" path="" state="" notriage=no kv
   shift
   for kv in "$@"; do
     case "$kv" in
       width=*) width="${kv#*=}" ;;   title=*)  title="${kv#*=}" ;;
-      type=*)  type="${kv#*=}" ;;    lead=*)   lead="${kv#*=}" ;;
-      age=*)   age="${kv#*=}" ;;     now=*)    now="${kv#*=}" ;;
-      path=*)  path="${kv#*=}" ;;    state=*)  state="${kv#*=}" ;;
-      paused=*) paused="${kv#*=}" ;; q=*)      q="${kv#*=}" ;;
-      rec=*)   rec="${kv#*=}" ;;     notriage=*) notriage="${kv#*=}" ;;
+      type=*)  type="${kv#*=}" ;;    age=*)    age="${kv#*=}" ;;
+      now=*)   now="${kv#*=}" ;;     path=*)   path="${kv#*=}" ;;
+      state=*) state="${kv#*=}" ;;   notriage=*) notriage="${kv#*=}" ;;
     esac
   done
+  [ -z "$state" ] || IFS="$FIELD_SEP" read -r rank sign text <<< "$state"
+  # Row 1: the text. Signs ? ! ⊘ ✖ ✓ say what I must do (the part from → on); ▶ ■ ⧗ say what the lead is doing.
+  case "$sign" in
+    '?'|'!'|⊘|✖|✓) text="${text#*→ }"; text="→ $text" ;;
+    ·) if [ -n "$now" ]; then text="$now"; else text="${text#*→ }"; fi ;;   # queued: its Now, else "starts after <pred>"
+    *) [ -z "$now" ] || text="$now" ;;
+  esac
+  if [ "$notriage" = yes ] && { [ -z "$rank" ] || [ "$rank" -ge 2 ]; }; then rank=2; sign="⚠"; text="no triage"; fi
+  if [ -n "$sign" ]; then
+    if [ "$USE_COLOR" != no ]; then
+      color_of_into color "$rank"; end=$'\033[0m'
+      avail=$width; gap=""
+      if [ -n "$age" ]; then
+        avail=$((width - ${#age} - 1)); gap=" "
+        if [ "$avail" -lt 2 ]; then avail=$width; age=""; gap=""; fi   # too narrow for the age
+      fi
+      line="$sign $text"
+      [ "${#line}" -le "$avail" ] || line="${line:0:$((avail - 1))}…"
+      [ -z "$age" ] || pad_into line "$line" "$avail"
+      __card="$color$line$gap$age$end"$'\n'
+    else
+      wrap_text_into __card "$width" "$sign $text $age"
+    fi
+  fi
   wrap_text_into __card "$width" "$title"
-  if [ -n "$state" ]; then
-    IFS="$FIELD_SEP" read -r rank sign text <<< "$state"
-    wrap_text_into __status "$width" "$sign $text"
-    color=""
-    if [ "$USE_COLOR" != no ]; then color_of_into color "$rank"; end=$'\033[0m'; fi
-    while IFS= read -r line; do __card="$__card$color$line$end"$'\n'; done <<< "${__status%$'\n'}"
-  fi
-  if [ "$notriage" = yes ]; then
-    __status=""
-    wrap_text_into __status "$width" "⚠ no triage"
+  if [ -n "$type" ]; then
     color=""; end=""
-    if [ "$USE_COLOR" != no ]; then color_of_into color 2; end=$'\033[0m'; fi
-    while IFS= read -r line; do __card="$__card$color$line$end"$'\n'; done <<< "${__status%$'\n'}"
-  fi
-  wrap_text_into __card "$width" "$type $lead $age"
-  [ -z "$now" ] || wrap_text_into __card "$width" "$now"
-  if [ "$paused" = yes ]; then
-    [ -z "$q" ] || wrap_text_into __card "$width" "Q: $q"
-    [ -z "$rec" ] || wrap_text_into __card "$width" "rec: $rec"
+    if [ "$USE_COLOR" != no ]; then color=$'\033[38;5;244m'; end=$'\033[0m'; fi
+    __card="$__card$color${type:0:$width}$end"$'\n'
   fi
   wrap_text_into __paths "$width" "$path"
   if [ -n "$__paths" ]; then
@@ -537,9 +569,9 @@ sort_rows() {
 # first. Extra key=value args go to layout_board_into (maxrows, offsets, pick,
 # clamped). Args: <var> <width> [key=value...]
 board_frame_into() {
-  local __frame_var="$1" width="$2" colw now_epoch cutoff live_info rows host leads_tasks nl=$'\n'
-  local id title type lead_name phase updated now_text q rec
-  local age lead col card age_text paused info session hc_status machine path_lead pred state rank ci i notriage no_triage_tasks
+  local __frame_var="$1" width="$2" colw now_epoch cutoff live_info rows host nl=$'\n'
+  local id title type lead_name phase updated now_text q rec   # q and rec are read, not shown
+  local age lead col card age_text end_epoch total info session hc_status machine pred state rank ci i notriage no_triage_tasks
   local -a bucket=()
   shift 2
   local c_plan="" c_doing="" c_checking="" c_needs="" c_done=""
@@ -550,8 +582,6 @@ board_frame_into() {
   cutoff="$(stamp_of_epoch $((now_epoch - DONE_DAYS * 86400)))"
   live_info="$(live_lead_info)"
   host="$(hostname -s)"
-  # Tasks launched into the leads session carry Ping-session:; one grep names them all.
-  leads_tasks="$nl$(grep -l '^Type:.*Ping-session: *[^ |]' "$DELEGATIONS_DIR"/*/task.md 2>/dev/null)$nl"
   # Task files with a Triage heading and no Verdict under it; one awk names them all.
   no_triage_tasks="$nl$(triage_missing_files "$DELEGATIONS_DIR"/*/task.md 2>/dev/null)$nl"
   rows="$(task_rows "$cutoff" "$DELEGATIONS_DIR"/*/task.md | sort_rows)"
@@ -562,31 +592,33 @@ board_frame_into() {
     [ "$col" != hidden ] || continue
     lead_info_into info "$live_info" "$lead_name"
     if [ -n "$info" ]; then
-      IFS=$'\x1f' read -r session hc_status machine <<< "$info"
-      lead=live; path_lead="$lead_name"
+      IFS=$'\x1f' read -r session hc_status machine <<< "$info"   # session unused: the card drops it
+      lead=live
     else
-      lead=gone; hc_status=""; machine=""; path_lead="${lead_name:-$id}"
-      case "$leads_tasks" in
-        *"$nl$DELEGATIONS_DIR/$id/task.md$nl"*) session="$HARLO_LEADS_SESSION" ;;
-        *) session=default ;;
-      esac
+      lead=gone; hc_status=""; machine=""
     fi
     pred=""
     [ "$phase" != queued ] || pred="$(task_field "$DELEGATIONS_DIR/$id/task.md" After)"
     state_of_into state phase="$phase" lead="$lead" hc="$hc_status" age="$age" type="$type" pred="$pred"
     rank="${state%%"$FIELD_SEP"*}"
-    paused=no
-    if [ "$phase" = paused ]; then paused=yes; else q=""; rec=""; fi
     # The flag shows once the task is past plan (plan, queued and no Status never flag).
     notriage=no
     case "$phase" in
       ''|plan|queued) ;;
       *) case "$no_triage_tasks" in *"$nl$DELEGATIONS_DIR/$id/task.md$nl"*) notriage=yes ;; esac ;;
     esac
-    fmt_age_into age_text "$age"
+    # A queued task shows no time; a card with no lead shows – for it. The total runs from
+    # the Created field to now, or to Updated once the task is done.
+    age_text=""
+    if [ "$phase" != queued ]; then
+      end_epoch="$now_epoch"
+      [ "$phase" != done ] || end_epoch="$(epoch_of_stamp "$updated")"
+      minutes_between_into total "$(epoch_of_stamp "$(task_field "$DELEGATIONS_DIR/$id/task.md" Created)")" "$end_epoch"
+      fmt_time_into age_text "$age" "$total"
+    fi
     render_card_into card width="$colw" title="${title:-$id}" type="$type" \
-      lead="$lead" age="$age_text" now="$now_text" path="${machine:-$host}/$session/$path_lead" \
-      state="$state" paused="$paused" q="$q" rec="$rec" notriage="$notriage"
+      age="$age_text" now="$now_text" path="${machine:-$host}/${lead_name:-–}" \
+      state="$state" notriage="$notriage"
     card="${card%$'\n'}"$'\n'    # a card ends in one newline; add the blank line between cards
     case "$col" in plan) ci=0 ;; doing) ci=1 ;; checking) ci=2 ;; needs) ci=3 ;; *) ci=4 ;; esac
     bucket[ci * 5 + rank]="${bucket[ci * 5 + rank]:-}$card"$'\n'
