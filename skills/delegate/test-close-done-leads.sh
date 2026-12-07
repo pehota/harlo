@@ -2,9 +2,9 @@
 #
 # test-close-done-leads.sh — unit tests for close-done-leads.sh (no real hc needed).
 # Sources the script (main does not run when sourced) and asserts the pure
-# done-kill guard and prompt parser, then runs the UserPromptSubmit and
-# SessionEnd paths as a script against fixture task folders with a fake `hc`
-# on PATH that logs its calls. Exits non-zero on any failure.
+# done-kill guard and the terminal-name -> task mapper, then runs the
+# UserPromptSubmit sweep as a script against fixture task folders with a fake
+# `hc` on PATH that logs its calls. Exits non-zero on any failure.
 
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -27,35 +27,31 @@ assert_eq no "$(done_kill implement)" "unfinished build -> no kill"
 assert_eq no "$(done_kill research)" "unfinished research -> no kill"
 assert_eq no "$(done_kill "")" "empty status -> no kill"
 
-# ---- prompt parser (pure) ----------------------------------------------------
-assert_eq b-1206-x "$(done_id "done: b-1206-x")" "done: <id> -> id"
-assert_eq r-1204-y "$(done_id "done: r-1204-y report at ~/x/report.md")" "done: <id> with trailing text -> id"
-assert_eq "" "$(done_id "need you: b-1206-x")" "need you: -> nothing"
-assert_eq "" "$(done_id "done:b-1206-x")" "done:<id> without space -> nothing"
-assert_eq "" "$(done_id "  done: b-1206-x")" "done: not at the start -> nothing"
-assert_eq "" "$(done_id "done: ")" "done: without id -> nothing"
-assert_eq "" "$(done_id "")" "empty prompt -> nothing"
+# ---- terminal name -> task (pure) --------------------------------------------
+assert_eq b-1-x "$(lead_task t-b-1-x b-1-x b-2-y)" "t-<id> -> id"
+assert_eq b-1-x "$(lead_task t-b-1-x-3 b-1-x b-2-y)" "t-<id>-<n> -> id"
+assert_eq b-1 "$(lead_task t-b-1 b-1 b-1-2)" "exact id wins over a digit-suffixed id"
+assert_eq "" "$(lead_task t-b-1-2 b-1 b-1-2)" "name matching two task ids (t-b-1-2 = b-1-2 or b-1 handoff 2) -> ambiguous, nothing"
+assert_eq b-1-2 "$(lead_task t-b-1-2 b-1-2 b-5)" "unambiguous digit-ending id -> id"
+assert_eq b-1 "$(lead_task t-b-1-3 b-1 b-1-2)" "t-<id>-<n> with a sibling id ending in digits"
+assert_eq "" "$(lead_task t-b-1-x-y b-1-x)" "non-digit suffix -> nothing"
+assert_eq "" "$(lead_task t-b-9-z b-1-x)" "unknown task -> nothing"
+assert_eq "" "$(lead_task b-1-x b-1-x)" "name without t- prefix -> nothing"
+assert_eq "" "$(lead_task t-b-1-x)" "no task ids -> nothing"
 
 # ---- hook paths, run as a script with a fake hc ------------------------------
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
 HC_LOG="$TMP/hc.log"
-# Fake hc mirroring the real shape: `ls --json` terminals carry no labels, and
-# `--label k=v` filters server-side; kill logs.
+# Fake hc mirroring the real shape: `ls --json` terminals carry no labels;
+# `--label role=lead` filters server-side; kill logs.
 cat > "$TMP/bin/hc" <<'EOF'
 #!/bin/bash
 echo "$*" >> "$HC_LOG"
 case "$1" in
   ls)
-    task=""
-    for a in "$@"; do case "$a" in task=*) task="${a#task=}";; esac; done
-    case "$task" in
-      b-1-done) echo '{"terminals":[{"name":"t-b-1-done","state":"live","status":"working"},{"name":"t-b-1-done-1","state":"exited","status":"idle"}]}' ;;
-      b-2-open) echo '{"terminals":[{"name":"t-b-2-open","state":"live","status":"working"}]}' ;;
-      b-3-paused) echo '{"terminals":[{"name":"t-b-3-paused","state":"live","status":"working"}]}' ;;
-      *) echo '{"terminals":[]}' ;;
-    esac
+    echo '{"terminals":[{"name":"t-b-1-done","state":"live"},{"name":"t-b-1-done-1","state":"exited"},{"name":"t-b-2-open","state":"live"},{"name":"t-b-3-paused","state":"live"},{"name":"t-b-4-done-2","state":"live"},{"name":"t-b-9-missing","state":"live"},{"name":"t-b-7-amb-2","state":"live"}]}'
   ;;
 esac
 exit 0
@@ -70,6 +66,9 @@ task_md() {  # args: <id> <status word>
 task_md b-1-done "done"
 task_md b-2-open implement
 task_md b-3-paused paused
+task_md b-4-done-2 "done"
+task_md b-7-amb implement
+task_md b-7-amb-2 "done"
 
 run_hook() {  # args: <hook JSON>; prints exit code, hc calls go to HC_LOG
   : > "$HC_LOG"
@@ -79,25 +78,17 @@ run_hook() {  # args: <hook JSON>; prints exit code, hc calls go to HC_LOG
 }
 kills() { grep '^kill' "$HC_LOG" | sort | tr '\n' ' '; }
 
-assert_eq 0 "$(run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"done: b-1-done"}')" "prompt for a done task exits 0"
-assert_eq "kill t-b-1-done " "$(kills)" "prompt for a done task kills its live lead only"
-assert_eq "" "$(cat "$TMP/out")" "prompt path prints nothing on stdout"
+assert_eq 0 "$(run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"anything"}')" "prompt exits 0"
+assert_eq "kill t-b-1-done kill t-b-4-done-2 " "$(kills)" "sweep kills live leads of done tasks only"
+assert_eq 1 "$(grep -c '^ls' "$HC_LOG")" "sweep lists leads once"
+assert_eq "ls --json --label role=lead" "$(grep '^ls' "$HC_LOG")" "sweep asks hc for role=lead terminals"
+assert_eq "" "$(cat "$TMP/out")" "sweep prints nothing on stdout"
 
-assert_eq 0 "$(run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"done: b-2-open"}')" "prompt for an unfinished task exits 0"
-assert_eq "" "$(kills)" "prompt for an unfinished task kills nothing"
-
-run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"done: b-3-paused"}' >/dev/null
-assert_eq "" "$(kills)" "prompt for a paused task kills nothing"
-
-run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"done: b-9-missing"}' >/dev/null
-assert_eq "" "$(kills)" "prompt for a missing task kills nothing"
-
-run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"need you: b-1-done"}' >/dev/null
-assert_eq "" "$(cat "$HC_LOG")" "non-matching prompt calls no hc"
+run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"done: b-1-done"}' >/dev/null
+assert_eq 1 "$(grep -c '^ls' "$HC_LOG")" "done ping sweeps with one hc ls"
 
 assert_eq 0 "$(run_hook '{"hook_event_name":"SessionEnd","reason":"other"}')" "SessionEnd exits 0"
-assert_eq "kill t-b-1-done " "$(kills)" "SessionEnd kills live leads of done tasks only"
-assert_eq 1 "$(grep -c '^ls.*task=' "$HC_LOG")" "SessionEnd lists leads once per done task"
+assert_eq "" "$(cat "$HC_LOG")" "SessionEnd calls no hc"
 
 assert_eq 0 "$(run_hook 'not json')" "bad JSON exits 0"
 assert_eq "" "$(cat "$HC_LOG")" "bad JSON calls no hc"

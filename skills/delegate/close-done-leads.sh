@@ -2,19 +2,20 @@
 #
 # close-done-leads.sh — the delegating session's hook that closes the lead
 # terminals of done tasks. Design: docs/delegation/long-running.md §3.6.
+# Runs as the `delegate` skill's UserPromptSubmit hook (skill frontmatter), so
+# it is live in his session once /delegate has been used in it.
 #
-# Stdin is the hook JSON; `.hook_event_name` picks the path:
-#   UserPromptSubmit  on a prompt `done: <id>` (the lead's done ping), kill that
-#                     task's live role=lead terminals if its Status: is done.
-#   SessionEnd        kill the live role=lead terminals of every done task
-#                     (covers "stop"-ed tasks, which send no done ping). One
-#                     `hc ls` per done task.
+# On every prompt (so also on a lead's `done: <id>` ping) it sweeps: ONE
+# `hc ls --json --label role=lead` call, maps each live lead terminal to its
+# task by name (`t-<id>` or `t-<id>-<n>`; `hc ls --json` terminals carry no
+# labels), reads Status: only for those tasks, and kills the live leads of
+# done tasks (covers "stop"-ed tasks too, which send no done ping).
 # Never kills leads of unfinished or paused tasks: they outlive his session.
 # Never prints to stdout (UserPromptSubmit stdout joins his context); logs go
 # to stderr; always exits 0, so it never blocks his prompt.
 # Env: DELEGATIONS_DIR (default ~/.harlo/delegations).
 # Sourcing this file only defines the functions; main runs only when executed,
-# so test-close-done-leads.sh can drive done_kill and done_id directly.
+# so test-close-done-leads.sh can drive done_kill and lead_task directly.
 
 set -u
 
@@ -31,10 +32,31 @@ done_kill() {
   if [ "$1" = "done" ]; then echo yes; else echo no; fi
 }
 
-# Print the task id of a `done: <id>` prompt, or nothing.
-# Args: <prompt>
-done_id() {
-  printf '%s\n' "$1" | sed -n '1s/^done: \([^[:space:]][^[:space:]]*\).*/\1/p'
+# Print the task id a lead terminal name belongs to, or nothing. A name is
+# `t-<id>` or `t-<id>-<n>` (n digits). A name that fits more than one task id
+# is ambiguous (task `b-1` at handoff 2 is `t-b-1-2`, the same name as task
+# `b-1-2`) and maps to nothing, so the sweep never kills it.
+# Args: <terminal name> <task id>...
+lead_task() {
+  local name="$1" id found=""
+  shift
+  for id in "$@"; do
+    if [ "$name" = "t-$id" ]; then
+      :
+    else
+      case "$name" in
+        "t-$id-"*)
+          case "${name#"t-$id-"}" in
+            ''|*[!0-9]*) continue ;;
+          esac
+          ;;
+        *) continue ;;
+      esac
+    fi
+    [ -z "$found" ] || return 0
+    found="$id"
+  done
+  [ -z "$found" ] || echo "$found"
 }
 
 # ---- impure ----------------------------------------------------------------------
@@ -47,43 +69,33 @@ task_done() {
   done_kill "$(status_word "$(status_line < "$file")")"
 }
 
-# Kill the live role=lead terminals of the given task ids. One server-side
-# label-filtered `hc ls` per id (`hc ls --json` terminals carry no labels).
-# Args: <task id>...
-kill_leads() {
-  local id name
-  for id in "$@"; do
-    while IFS= read -r name; do
-      [ -n "$name" ] || continue
-      if hc kill "$name" >/dev/null 2>&1; then
-        echo "close-done-leads: closed lead $name (task done)" >&2
-      else
-        echo "close-done-leads: hc kill $name failed" >&2
-      fi
-    done <<< "$(hc ls --json --label role=lead --label "task=$id" 2>/dev/null \
-      | jq -r '.terminals[] | select(.state=="live") | .name // empty' 2>/dev/null)"
+# Close the live lead terminals of done tasks: one `hc ls`, then a kill per
+# live lead whose task is done. Folders without a task.md are not tasks.
+sweep() {
+  local file ids=() name id
+  for file in "$DELEGATIONS_DIR"/*/task.md; do
+    [ -f "$file" ] && ids+=("$(basename "$(dirname "$file")")")
   done
+  [ ${#ids[@]} -gt 0 ] || return 0
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    id="$(lead_task "$name" "${ids[@]}")"
+    { [ -n "$id" ] && [ "$(task_done "$id")" = yes ]; } || continue
+    if hc kill "$name" >/dev/null 2>&1; then
+      echo "close-done-leads: closed lead $name (task done)" >&2
+    else
+      echo "close-done-leads: hc kill $name failed" >&2
+    fi
+  done <<< "$(hc ls --json --label role=lead 2>/dev/null \
+    | jq -r '.terminals[] | select(.state=="live") | .name // empty' 2>/dev/null)"
 }
 
 main() {
-  local json event id file ids=()
+  local json event
   command -v jq >/dev/null || { echo "close-done-leads: jq not on PATH" >&2; exit 0; }
   json="$(cat)"
   event="$(printf '%s\n' "$json" | jq -r '.hook_event_name // empty' 2>/dev/null)"
-  case "$event" in
-    UserPromptSubmit)
-      id="$(done_id "$(printf '%s\n' "$json" | jq -r '.prompt // empty' 2>/dev/null)")"
-      [ -n "$id" ] && [ "$(task_done "$id")" = yes ] && kill_leads "$id"
-      ;;
-    SessionEnd)
-      for file in "$DELEGATIONS_DIR"/*/task.md; do
-        [ -f "$file" ] || continue
-        id="$(basename "$(dirname "$file")")"
-        [ "$(task_done "$id")" = yes ] && ids+=("$id")
-      done
-      kill_leads ${ids[@]+"${ids[@]}"}
-      ;;
-  esac
+  [ "$event" = UserPromptSubmit ] && sweep
   exit 0
 }
 

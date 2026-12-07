@@ -2,6 +2,11 @@
 name: delegate
 description: Hands one task to a background lead agent in its own hc terminal, without an approval step. Use when the user types /delegate, or asks to delegate, hand off, or offload a task to an agent ("delegate this", "hand this off to an agent", "let an agent research X in the background", "build: ..."). Research and build tasks.
 argument-hint: "research: <the task in your words> | build: <the change in your words>"
+hooks:
+  UserPromptSubmit:
+    - hooks:
+        - type: command
+          command: bash "$HOME/.claude/skills/delegate/close-done-leads.sh"
 ---
 
 # /delegate
@@ -183,9 +188,9 @@ own settings, hooks, skills, agents and CLAUDE.md load natively.
 The watcher `delegation-watch` notices a lead that died or hangs (works, but no task file changes)
 and pings him; it does nothing else and never kills a terminal. Every other check runs from a hook
 at its event: the lead's own hooks come with its `--settings` file (below), and his session closes
-done tasks' leads through `close-done-leads.sh`, which he installs once in his
-`~/.claude/settings.json` (UserPromptSubmit and SessionEnd; snippet in
-docs/delegation/tool-mapping.md, Install). Every lead is launched as the watcher's child, so it must be live first. Check it with
+done tasks' leads through `close-done-leads.sh`, this skill's UserPromptSubmit hook (frontmatter;
+nothing to install; it runs on his prompts after this one, limits in
+docs/delegation/tool-mapping.md, Hooks). Every lead is launched as the watcher's child, so it must be live first. Check it with
 `hc get delegation-watch --json`. If `.state` is not `live`, start it:
 
 ```
