@@ -29,13 +29,13 @@ Claude Code + hc only.
      |  write the fixed /goal + task file. Asks only on two readings or a blocker only he can fix
      v
    hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=<type> \
-          env HARLO_LEAD=t-<id> claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal Deliver the research task in <id>/task.md ... | stop at ... | ping: me"
+          env HARLO_LEAD=t-<id> claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "/goal Deliver the research task in <id>/task.md ... | stop at ... | ping: me"
      |  watcher first: hc run --bg --no-parent --name delegation-watch bash .../delegation-watch.sh
      |  --outlive-parent: the lead survives the /delegate session ending. --parent delegation-watch:
      |  hc's blocked/error/exit notes go to the watcher, not his session; his session gets only
-     |  done / need-you / stall pings (long-running.md D11). `env HARLO_LEAD=t-<id>`: the lead's own
-     |  name, per process (D13). The watcher closes every lead but the current one of an
-     |  unfinished task, and a done task's leads after a grace (D12).
+     |  done / need-you / blocked / dead / no-progress pings (long-running.md D11). `env HARLO_LEAD=t-<id>`:
+     |  the lead's own name, per process (D13). `--settings .../lead-settings.json`: the lead's hooks (§6 Hooks).
+     |  The watcher only pings dead, hung or stalled leads; hooks close leftover and done leads (D12).
      |  he sees: "Delegated <id>: <title>", Done when, Done means table, how to stop it (info only)
      v
  LEAD (hc terminal t-<id>, Claude Code, his default auto mode)   <-- he can `hc attach` and steer
@@ -80,7 +80,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 |---|---|---|
 | 1 | Draft | `/delegate` skill: id `r-1202`, type research. Looks up repo docs and earlier task files (`grep -ril oxfmt ~/.harlo/delegations`). Derives Done when and the Done means table from his words, writes the fixed /goal (template in §6) and creates `~/.harlo/delegations/r-1202/task.md` from the template |
 | 2 | Ask only if needed | His words have one reading and no blocker only he can fix, so no question. (Two readings that lead to different research, or a login, grant or paid source only he can give, would be one AskUserQuestion: brief, question, one rec) |
-| 3 | Start, info | `hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_LEAD=t-r-1202 claude --agent lead --settings '{"autoCompactEnabled":true}' "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
+| 3 | Start, info | `hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_LEAD=t-r-1202 claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
 | 5 | Fan-out | One Workflow run with 4 `researcher` agents. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
@@ -283,7 +283,7 @@ anything sent in his name.)
 
 **Stop command.** He sends `stop` to the lead (`hc send t-<id> "stop"`, as printed in the info
 block). A lead that is `Lead:` sets `Status: done | Now: stopped by him`, quotes it and ends its
-turn (the stopped exit); the watcher closes it after the done grace. A lead that already handed off
+turn (the stopped exit); his session's SessionEnd hook closes it (§6 Hooks). A lead that already handed off
 forwards `stop` to the live lead named in `Lead:`. Limit: the info block names `t-<id>`, the first
 lead, which plans the task and is the lead while he reads the block. After its first handoff the
 lead is `t-<id>-<n>`, and a send to `t-<id>` fails with an hc error (loud, not lost); the live name
@@ -294,8 +294,8 @@ the evaluator's reason in as guidance (https://code.claude.com/docs/en/goal). Wi
 that asked "Push?" is pushed by its own /goal to finish the post-push verify, and push has no code
 fence today. The paused exit lets the lead end its turn and wait.
 The handed-off exit does the same for a lead whose successor (or another live lead named in
-`Lead:`) carries the task; without it the Stop hook keeps the old lead running until the watcher
-closes it (long-running.md D12).
+`Lead:`) carries the task; without it the Stop hook keeps the old lead running until the
+successor's SessionStart hook closes it (long-running.md D12).
 
 **Resume:** when he answers (`hc send t-<id> "<answer>"` or attach), the lead writes the answer
 into the task file under "Decisions", sets `Status: execute`, and re-arms the same fixed /goal
@@ -400,6 +400,25 @@ Why the lead decides: it holds the goal and the done means and argues no positio
 autonomy on reversible choices with the dissent kept visible so he can overturn it. Why judges
 stay out: a judge who debates starts agreeing, and its later verdict is no longer independent.
 
+### Hooks
+
+Every check with an event runs from a hook at that event; the watcher only pings dead, hung or
+stalled leads. What each script enforces: [long-running.md](long-running.md) §3.6 (checks at their event)
+and §3.5 (the gate). All commands go through `$HOME/.claude/skills/delegate/`, the symlink to
+`skills/delegate/` in this repo.
+
+| Session | Wired in | Event | Matcher | Command |
+|---|---|---|---|---|
+| lead | `skills/delegate/lead-settings.json` (`--settings` on every lead launch line) | PreToolUse | `Bash` | `bash "$HOME/.claude/skills/delegate/handoff-gate.sh"` |
+| lead | same | SessionStart | `startup` | `bash "$HOME/.claude/skills/delegate/lead-hooks.sh" start` |
+| lead | same | Notification | `permission_prompt` | `bash "$HOME/.claude/skills/delegate/lead-hooks.sh" blocked` |
+| his (the session that runs /delegate; also any session using his user settings) | his `~/.claude/settings.json`, installed once (Install, below) | UserPromptSubmit | none | `bash "$HOME/.claude/skills/delegate/close-done-leads.sh"` |
+| his | same | SessionEnd | none (`"timeout": 10`) | `bash "$HOME/.claude/skills/delegate/close-done-leads.sh"` |
+
+`lead-settings.json` also holds `autoCompactEnabled: true` (long-running.md D2). No Stop hook:
+/goal keeps a stopped lead going; the watcher pings it only when it is also stalled. Until the two delegating-session hooks are installed, done leads
+stay open until he closes them (`hc kill <name>`).
+
 ## 7. Steering vs fencing
 
 | Steered (instructions only) | Stays fenced (exists today, unchanged) |
@@ -409,6 +428,7 @@ stay out: a judge who debates starts agreeing, and its later verdict is no longe
 | Max 2 review rounds | dod plugin Stop gate (git repos only, so build tasks) |
 | Task file current, decisions listed | Folder trust (built-in: untrusted folders run without hooks and /goal); a build checks the repo's trust before launch |
 | Stop at the stop point, ping format | /goal Stop hook (keeps the lead going, checks the transcript only) |
+| Iteration cap and no progress (lead.md exit conditions) | `handoff-gate.sh`, a PreToolUse hook in `lead-settings.json`, blocks the successor launch (exit 2) past the cap or after 2 handoffs without progress ([long-running.md](long-running.md) §3.5) |
 | Push stays his | Steered by his standing rule in his instructions and the auto-mode classifier. Build leads also get a git-level fence: the launch line's env sets `core.hooksPath` to `skills/delegate/git-hooks`, whose pre-push hook refuses every push; `--no-verify` or unsetting the env bypasses it, so it stops accidents, not intent (open question 6, [build-tasks.md §11 q1](build-tasks.md)). A `permissions.deny` rule for `git push` and a `pushInsteadOf` rewrite were tried and do not fence it |
 
 **Honest risk.** Prose steering has failed before:
@@ -463,7 +483,7 @@ Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed th
 | Session hooks (brief re-inject on clear/compact) | A lead loses track after compaction or /clear in 2+ tasks |
 | Lookup-log hook | He answers a question a lookup would have found, in 2+ tasks |
 | `task` CLI + JSON record + versioned contract | Markdown task file proves too loose to measure or resume from |
-| Per-task settings files | A fence must apply only inside delegated tasks. Not this: the lead's launch-line `--settings '{"autoCompactEnabled":true}'` is a launch default for every lead, not a per-task file ([long-running.md](long-running.md) D2) |
+| Per-task settings files | A fence must apply only inside delegated tasks. Not this: the lead's launch-line `--settings "$HOME/.claude/skills/delegate/lead-settings.json"` is a launch default for every lead, not a per-task file ([long-running.md](long-running.md) D2) |
 | Slot session with Remote Control | He needs pings on the phone while away from the laptop |
 | Crontab tick + standing profile | First standing task (watcher, recurring check) is delegated |
 | Dependencies, notify-on-done, WIP cap, shared resources | He runs 3+ tasks at once and they collide |
@@ -530,6 +550,40 @@ ln -s ~/Work/mine/harlo/agents/researcher.md ~/.claude/agents/researcher.md
 ln -s ~/Work/mine/harlo/agents/refuter.md ~/.claude/agents/refuter.md
 mkdir -p ~/.harlo/delegations
 ```
+
+**Install: delegating-session hooks** (once, by him, after this lands; [§6 Hooks](#hooks)). Merge
+these two entries into the existing `"hooks"` object of `~/.claude/settings.json`: add each whole
+group (`{ "hooks": [ ... ] }`, no matcher) as a new element of the `UserPromptSubmit` and
+`SessionEnd` arrays that are already there, or add the array if the event has none. Do not put the
+command into an existing group (a group's matcher would limit it) and do not replace entries.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/close-done-leads.sh\"" }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/close-done-leads.sh\"", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The SessionEnd `timeout` is needed: "SessionEnd hooks share a 1.5-second budget; if your settings
+set a longer per-hook `timeout`, Claude Code raises the budget to match, up to 60 seconds"
+([hooks](https://code.claude.com/docs/en/hooks.md)). The script runs one `hc ls` per done task and an `hc kill`
+per done lead. The lead's own hooks need no install: they ship in `lead-settings.json`.
+User settings load in every Claude Code session, leads included, so these two hooks run there too;
+that is harmless, because the script only ever kills leads of done tasks.
 
 In scope: research tasks, and build tasks being built from [build-tasks.md](build-tasks.md):
 roles implementor, reviewer and verifier, `run-checks.sh`, the lead's build section, and the

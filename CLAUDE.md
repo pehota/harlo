@@ -9,7 +9,14 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
 ## Layout
 
 - `skills/delegate/` — the `/delegate` skill, the task file template, the
-  `delegation-watch.sh` watcher, `run-checks.sh` (runs a build task's Done means
+  `delegation-watch.sh` watcher (pings dead, hung or stalled leads only), the hook scripts
+  `handoff-gate.sh` (lead PreToolUse: cap and no-progress gate on the handoff
+  launch; also holds the task.md parsers), `lead-hooks.sh` (lead SessionStart
+  leftover kill, Notification blocked ping), `close-done-leads.sh` (his
+  session's UserPromptSubmit/SessionEnd: closes done tasks' leads; installed
+  once in his `~/.claude/settings.json`, snippet in tool-mapping.md),
+  `lead-settings.json` (the lead's `--settings`: auto-compact plus the lead
+  hooks), `run-checks.sh` (runs a build task's Done means
   checks), `context-used.sh` (handoff trigger), `board.sh` (kanban board of
   the tasks in the terminal: `bash skills/delegate/board.sh`; redraws every 10 s in place (changed lines only; full repaint on the first frame and after a resize; no screen clear),
   `q` quits, `DELEGATIONS_DIR` overrides the task folder; columns Plan | Doing |

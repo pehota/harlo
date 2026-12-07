@@ -82,11 +82,12 @@ Phases for self-handoff (long-running.md D1, D14): plan, implement, check, revie
 | commit | commit, fetch, rebase, check runner, `--hash`, `git status`, quote the verifier evidence and the reviewer PASS from task.md (an earlier lead ran them; the /goal evaluator reads only the current conversation), Status: done, done ping |
 
 **Task file fields (build).** A line below the `Type:` line, `Repo: <path> | Worktree: <path>`
-(`-` for research; `/delegate` fills both for a build). Its own line, so the
-watcher's `header_field` (reads only the `Type:` line) is unaffected. The Done means table adds a
+(`-` for research; `/delegate` fills both for a build). Its own line, so
+`header_field` (in `handoff-gate.sh`, used by the watcher and the hooks; reads only the `Type:` line) is unaffected. The Done means table adds a
 `Check` column; research tables keep two columns.
 
-**Handoffs row (build).** Same six columns by position, since the watcher's no-progress check
+**Handoffs row (build).** Same six columns by position, since the no-progress check (the lead's,
+and `handoff-gate.sh` at the successor launch, [long-running.md](long-running.md) §3.5)
 compares columns 4-6: count of `Verdict:` lines in task.md, the `run-checks.sh --hash` value, and
 `shasum checks.md` (or `-`). Each phase changes at least one: implement the diff hash, check
 checks.md, review the verdict count.
@@ -165,7 +166,7 @@ sees only goal.txt. `/delegate` writes this text to goal.txt (SKILL.md step 5).
 `## Restart` line is the same with `t-<id>-1`, plus `CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}"` in `env` (a lowered threshold passes on to every successor; the first launch leaves it out), and it is the one source of a successor's launch
 (lead.md runs it as written):
 ```
-hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings '{"autoCompactEnabled":true}' --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 - `--cwd` the worktree: Claude Code loads project settings (`.claude/settings.json` hooks,
   permissions, env; `settings.local.json`), project skills and agents, CLAUDE.md and `.mcp.json`
@@ -233,7 +234,9 @@ the exit conditions (long-running.md).
    rebased tree. A rebase conflict: resolved if mechanical and reversible (logged), else `git rebase --abort`
    and a need-you ping. A row failing after the rebase: fresh implementor with that row, reviewer
    round-2 reconfirm of the fix (within the cap), commit, check runner again.
-5. The worktree is never removed by the harness: he lands it first (his rule: never delete a
+5. The worktree is never removed by the harness: closing a lead terminal (the successor's
+   SessionStart hook for handoff leftovers, his session's done-lead hook for a done task,
+   [long-running.md](long-running.md) §3.6) leaves the worktree and `build/<id>` as they are. He lands it first (his rule: never delete a
    worktree before its work is transplanted), then removes it with
    `git -C <repo> worktree remove <path>`; the done ping gives the command.
 6. The watcher's spin check and `/delegate`'s earlier-task lookup skip `worktree/`, so repo files

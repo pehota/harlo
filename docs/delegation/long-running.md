@@ -1,17 +1,18 @@
 # Long-running delegated tasks: context freshness, stalls, exit conditions
 
-Design doc. **Decided 2026-12-03/04, final; D14 (handoff only when the context is full) added 2026-12-05.** Scope: Claude Code + hc only. The lead runs in its own hc terminal on the laptop (sleep disabled, no remote box). Steer first (lead.md), fence only where evidence exists (the watcher, from a8a94999).
+Design doc. **Decided 2026-12-03/04, final; D14 (handoff only when the context is full) added 2026-12-05; D12 rewritten 2026-12-06 (the watcher keeps only liveness, every other check runs from a hook at its event).** Scope: Claude Code + hc only. The lead runs in its own hc terminal on the laptop (sleep disabled, no remote box). Steer first (lead.md), fence only where evidence exists (the watcher, from a8a94999).
 
 ---
 
 ## 1. TL;DR
 
-1. **Fresh context = Ralph loop by self-handoff when the context is full.** At each phase boundary the lead updates task.md and measures its context (`context-used.sh`). Below the threshold (150k tokens) it carries on into the next phase; at or above it, or when the check fails, it launches a fresh copy of itself in a new hc terminal and ends its turn; the watcher closes the old terminal. task.md is the only memory. No wrapper script; every lead stays interactive and steerable in hc.
-2. **Auto-compact ON for leads only** (launch-line `--settings`), as a safety net for one huge phase. His own sessions keep it off.
+1. **Fresh context = Ralph loop by self-handoff when the context is full.** At each phase boundary the lead updates task.md and measures its context (`context-used.sh`). Below the threshold (150k tokens) it carries on into the next phase; at or above it, or when the check fails, it launches a fresh copy of itself in a new hc terminal and ends its turn; the successor's SessionStart hook closes the old terminal. task.md is the only memory. No wrapper script; every lead stays interactive and steerable in hc.
+2. **Auto-compact ON for leads only** (launch-line `--settings` with `lead-settings.json`), as a safety net for one huge phase. His own sessions keep it off.
 3. **Status at every step.** The lead rewrites `Status:` after each subagent result, meeting turn and handoff, so the board shows what it is doing now.
-4. **One small bash watcher** (`delegation-watch`, the first code in the harness) catches silent stalls: nudge once, then ping him. It also pings on "working but no file changed for 30 min". It is the parent of every lead (`--parent delegation-watch`), so hc's per-handoff exit notes land in its terminal, not his session. His session gets only done / need-you / stalled pings. It also owns lead lifecycle: only the current lead of an unfinished task stays alive (D12).
-5. **Exit conditions:** 8 handoffs per task, or 2 handoffs in a row with no progress, then a need-you ping "continue / stop?".
-6. **Dropped:** `--resume`, time budget. **Not built:** anything for usage limits (0 hits in 571 transcripts).
+4. **One small bash watcher** (`delegation-watch`) catches only the cases that send no event: a dead lead (terminal gone on 2 checks in a row), a hung lead (working, but no task file changed for 30 min) and a stalled lead (idle or done, no task file changed for 30 min). It pings him once per episode. It is the parent of every lead (`--parent delegation-watch`), so hc's per-handoff exit notes land in its terminal, not his session. It never kills a terminal.
+5. **Every other check runs from a hook at its event** (D12, 3.6): cap and no progress at the handoff launch, leftover leads at the successor's start, a permission prompt, done leads at his done prompt and at his session end. A stopped lead is kept going by /goal; one that stays idle with no file change is pinged as stalled.
+6. **Exit conditions:** 8 handoffs per task, or 2 handoffs in a row with no progress, then a need-you ping "continue / stop?". A hook blocks the handoff launch if the lead misses one.
+7. **Dropped:** `--resume`, time budget. **Not built:** anything for usage limits (0 hits in 571 transcripts).
 
 ```
  plan ──► research ──► meeting ──► report ──► verify ──► done ping
@@ -20,9 +21,11 @@ Design doc. **Decided 2026-12-03/04, final; D14 (handoff only when the context i
  lead 0   lead 1       lead 2      lead 3    lead 4      when context-used.sh says full (or fails);
                                                          else the same lead goes on (task.md carries everything)
 
- delegation-watch (every 5 min) ──► stopped? nudge, then ping │ spinning? ping │ over cap? ping
+ delegation-watch (every 5 min) ──► dead (2 checks)? ping with Restart line │ hung (working, no file change 30 min)? ping │ stalled (idle, no file change 30 min)? ping
+ hooks at their event ──► handoff launch: cap / no progress block │ lead start: kill leftovers │
+                          permission prompt: blocked ping │ his done prompt / session end: close done leads
  delegation-watch = parent of every lead: hc exit/blocked/error notes ──► watcher terminal (ignored)
- his session receives only: done / need-you / stalled pings (hc send to the Ping target)
+ his session receives only: done / need-you / blocked / dead / no-progress pings (hc send to the Ping target)
 ```
 
 ---
@@ -48,7 +51,7 @@ long run ──► context grows ──► (A1) window full ──► stops / go
 | A3 State lives in the transcript | 14 handoff requests in 13 sessions; 9 sessions opened with a pasted handoff; chains 2959ceee→cdea60ba and 9ec82156→49bb1377→5b56ec1a | Main survival mechanism | He is the continuity layer |
 | A3 Re-briefing after loss | Agents: "I cleared the context of the implementor session. You need to remind it how to work" (64d837a3 U29), "I had to restart the test session. Instruct it again" (ac5a61a4 U87). Himself: 17 "where are we / remind me" messages in 11 sessions | Frequent | His time and attention |
 | A3 Sleep or network kills work in flight | 9 "computer went to sleep mid-response" errors; 951b442b watcher hit ENOTFOUND 11 times overnight; 12 bare "resume" messages in 11 sessions, at least 3 directly after a sleep error | Common in his sessions | Mostly fixed for leads (sleep disabled); network loss remains and ends in A4 |
-| A4 Silent stall, goal still set | goal.md documents states where the goal stays set, nothing errors or exits, and the lead sits idle: (a) pause after 3 automatic retries (the overnight network loss above); (b) "Goal paused" on an API rate limit or a hook that ended the turn; (c) "no tool use for several turns in a row": the loop returns control with the goal still set. Idle check-ins for background subagents are capped at 3 per goal between prompts, then pause | Not yet observed in a lead | Same outcome as a8a94999: idle, nobody knows. Only an outside observer (the watcher) catches it, because the lead takes no turn |
+| A4 Silent stall, goal still set | goal.md documents states where the goal stays set, nothing errors or exits, and the lead sits idle: (a) pause after 3 automatic retries (the overnight network loss above); (b) "Goal paused" on an API rate limit or a hook that ended the turn; (c) "no tool use for several turns in a row": the loop returns control with the goal still set. Idle check-ins for background subagents are capped at 3 per goal between prompts, then pause | Not yet observed in a lead | Same outcome as a8a94999: idle, nobody knows. Only an outside observer catches it, because the lead takes no turn. The watcher catches a dead lead, a hung (working) lead and a stalled (idle, no file change) lead (3.6) |
 | No restore on hooks | SessionStart runs herdr-agent-state.sh, the claude-weekly headline.sh and the Orca hook; PostCompact runs only the Orca hook. Nothing re-injects a brief (`settings.json:76-95, 197-207`) | n/a | After /clear or compaction, nothing brings task state back |
 
 **Long sessions are the norm:** 33 of 205 sessions lasted 24h or more and 6 lasted 7 days or more. Wall-clock span is not active time: 2cbbb722 had 5 messages over 13.6 days. Delegated lead runs so far: 1-10 min, peak 60k-203k tokens.
@@ -60,19 +63,19 @@ long run ──► context grows ──► (A1) window full ──► stops / go
 | 5h or weekly usage limit hit mid-run | **None.** 0 usage-limit, 429 or overloaded errors in 571 main transcripts. A grep for "You've hit your limit" or "usage limit reached" matched nothing | 0 | Not a pain point |
 | Limit is account-wide | Docs: session and weekly limits are shared across models and with subagents | n/a | If a lead hits a limit, his own session hits it too, so he sees the banner himself |
 | 5h limit | Docs: an interactive session auto-continues at reset (max 3 continuations); /goal pauses, not clears | n/a | Covered natively |
-| Weekly limit (reset more than 24h away) | Docs: auto-continue does not start; the usage-limit options menu opens | 0 | Lead sits blocked; the watcher's "stopped" rule catches it |
+| Weekly limit (reset more than 24h away) | Docs: auto-continue does not start; the usage-limit options menu opens | 0 | Lead sits blocked. Nothing catches it today: the watcher pings only dead, hung or stalled leads (3.6). He sees it on the board |
 
 ### Unknowns still open
 
 | # | Unknown | Settled by |
 |---|---|---|
-| U1 | Does Claude Code report OSC 7501 `error`/`blocked` on "Prompt is too long", a usage limit or a paused goal? If yes, hc's note lands in the watcher terminal (the lead's parent) and is ignored; the watcher catches it by polling `hc get` (state row 3) | V1 |
+| U1 | Does Claude Code report OSC 7501 `error`/`blocked` on "Prompt is too long", a usage limit or a paused goal? If yes, hc's note lands in the watcher terminal (the lead's parent) and is ignored; the watcher does not act on `blocked`/`error` (3.6); a permission prompt is pinged by the lead's Notification hook | V1 |
 | U2 | Does /goal survive a *successful* auto-compaction? Docs: cleared only when auto-compaction could not clear the overflow, so probably yes | V3 |
 | U5 | Does the hc pty count as interactive for usage-limit auto-continue? Inferred yes (no `--bg`/`-p` on claude) | Passive, first real limit |
 | U6 | Do subagents auto-compact when the user setting is off? | Passive |
 | U7 | Does `--settings '{"autoCompactEnabled":true}'` beat the user setting and the `~/.claude.json:7` copy? Docs precedence says CLI beats user; untested | **V0, gates decision 2** |
 | U10 | How a lead behaves past 1h: no delegated run has lasted more than 10 min | First long real run |
-| U11 | Moot (D12): the lead no longer kills itself; the watcher closes leftover leads with `hc kill <name>` | n/a |
+| U11 | Moot (D12): the lead no longer kills itself; the successor's SessionStart hook closes leftover leads with `hc kill <name>` | n/a |
 | U12 | What `.status.state` hc shows for a lead whose /goal paused (A4): `idle`, `done`, or null | V1 |
 
 U9 (1M window) is settled: model-config.md, Opus 4.7+ runs 1M by default. U8 (can a lead see its own context size) is settled: yes, from its own transcript (D14).
@@ -86,17 +89,17 @@ U9 (1M window) is settled: model-config.md, Opus 4.7+ runs 1M by default. U8 (ca
 | # | Decision | Why |
 |---|---|---|
 | D1 | Context freshness = **Ralph loop by self-handoff at phase boundaries** (plan → research → meeting → report → verify), only when the context is full (D14) | Only a fresh context fixes rot (A2). Phase boundaries are where task.md is complete anyway |
-| D2 | **Auto-compact ON for leads only**, via the launch line `--settings '{"autoCompactEnabled":true}'`. His sessions keep global off (deliberate) | Safety net for one huge phase; stops the a8a94999 death |
+| D2 | **Auto-compact ON for leads only**, via the launch line `--settings "$HOME/.claude/skills/delegate/lead-settings.json"`; the file holds `autoCompactEnabled: true` and the lead hooks (3.6). `--settings` takes "Path to a settings JSON file or an inline JSON string" ([CLI](https://code.claude.com/docs/en/cli-reference.md)). His sessions keep global off (deliberate) | Safety net for one huge phase; stops the a8a94999 death. One file keeps the lead's settings and hooks together, the same on every launch line |
 | D3 | **`--resume` dropped.** task.md keeps a ready restart line instead | Resuming a full or dead context buys nothing; task.md is the record |
 | D4 | **Time budget dropped** | An arbitrary block, not visibility or control |
 | D5 | Lead **re-reads task.md after any compaction** before continuing | Compaction summary may drop task state |
 | D6 | Lead updates **`Status:` at every step** (each subagent result, meeting turn, handoff). Time from `date` | Board shows what it does now, not only the phase |
-| D7 | **Stall watcher**: one bash script in its own hc terminal `delegation-watch` | Evidence a8a94999 (6h silent). A stalled lead takes no turn, so only an outside observer catches it |
-| D8 | **Exit conditions**: cap 8 handoffs, no-progress = 2 handoffs in a row; then need-you "continue / stop?". Lead.md steers, watcher fences | Ralph loops need a stop; no runaway |
+| D7 | **Liveness watcher**: one bash script in its own hc terminal `delegation-watch`; it catches only dead, hung and stalled leads (D12) | Evidence a8a94999 (6h silent). A dead, hung or stalled lead sends no event, so only an outside observer catches it |
+| D8 | **Exit conditions**: cap 8 handoffs, no-progress = 2 handoffs in a row; then need-you "continue / stop?". Lead.md steers; `handoff-gate.sh`, a PreToolUse hook, fences at the handoff launch (3.5) | Ralph loops need a stop; no runaway. Prose alone can be skipped by the model |
 | D9 | **Usage limits: build nothing** | 0 hits in 571 transcripts; native auto-continue at the 5h reset |
 | D10 | **Deferred with triggers**: StopFailure ping hook, SessionStart re-inject hook | No evidence yet |
-| D11 | **Every lead is launched with `--parent delegation-watch`** (first lead, each successor, any restart); `--outlive-parent` stays on every lead | hc types blocked/error/exit notes into the parent. With his session as parent, each planned handoff exit (up to 8 per task) would land in his conversation, mid-turn. With the watcher as parent they go to the watcher terminal and are ignored. The watcher already detects dead/stuck leads by polling `hc get` and pings him once with the Restart line. His session receives only done / need-you / stalled pings (sent by the lead or watcher via `hc send` to the `Ping:` terminal) |
-| D12 | **Close rule: only the current lead of an unfinished task stays alive.** The watcher closes (`hc kill`) every other live terminal labelled `task=<id> role=lead` (handoff leftovers, duplicates) at its next check, and all of a done task's leads `CLOSE_AFTER_DONE_MIN` (10) after it first saw `Status: done`. If the lead named in `Lead:` is not live, it closes nothing. The lead no longer kills itself: after the handoff (or the done ping) it ends its turn | A real run left done and handed-off lead terminals open. The watcher is the parent of every lead, so it owns their lifecycle with one rule. Never closing while `Lead:` is not live keeps the last lead that might carry the task and the handoff window (Lead: written before the successor launches) safe. The label filter limits kills to harness-launched leads |
+| D11 | **Every lead is launched with `--parent delegation-watch`** (first lead, each successor, any restart); `--outlive-parent` stays on every lead. His session is never a lead's parent. The watcher is parent only: it does not close lead terminals (D12) | hc types blocked/error/exit notes into the parent. With his session as parent, each planned handoff exit (up to 8 per task) would land in his conversation, mid-turn. With the watcher as parent they go to the watcher terminal and are ignored. The watcher detects dead, hung and stalled leads by polling `hc get` and pings him once (a dead ping carries the Restart line). His session receives only done / need-you / blocked / dead / no-progress / stalled pings (sent by the lead, a lead hook or the watcher via `hc send` to the `Ping:` terminal) |
+| D12 | **Each check runs from a hook at its event; the watcher keeps only liveness** (3.6). Cap and no progress: `handoff-gate.sh` (PreToolUse on the lead's Bash) blocks the successor launch. Handoff leftovers: the successor's SessionStart hook (`lead-hooks.sh start`) kills every other live terminal labelled `task=<id> role=lead`, only when task.md's `Lead:` equals its own `$HARLO_LEAD`. Permission prompt: the lead's Notification hook (`lead-hooks.sh blocked`) pings him. Done leads: his session's UserPromptSubmit hook (`close-done-leads.sh`) kills a task's live leads when its `done: <id>` ping arrives and its Status is done, and his SessionEnd hook (same script) kills the live leads of every done task. Leads of unfinished or paused tasks are never killed: they outlive his session. A stopped lead gets no Stop hook: /goal keeps it going, and the watcher pings it as stalled only when it stays idle with no file change. The watcher pings dead, hung and stalled leads only and never kills. The lead never kills itself: after the handoff (or the done ping) it ends its turn | In 11 real tasks the 5-min watcher sent 0 pings, and its 2 nudges were in watcher test runs: it polled for things that already send an event, and cap and no progress were prose the model could skip. Only a dead, hung or stalled lead sends no event. The `Lead:` guard is the earlier close rule's safety: never kill the last lead that might carry the task (Lead: is written before the successor launches). `done` only, so a "stop"-ed task (Status done, no done ping) is closed at his session end. The label filter limits kills to harness-launched leads |
 | D13 | **Lead identity = `HARLO_LEAD`**, set on the launch command only (`env HARLO_LEAD=<name> claude ...`, never exported). The lead compares it with `Lead:` and uses it wherever it means "me" | `$HC_TERMINAL_ID` is an hc address (e.g. `t39`), not the name in `Lead:`, so the identity check never matched cleanly. Several leads run in parallel, so identity must be per process, not per shell. hc accepts a name wherever it takes an address |
 | D14 | **Handoff only when the context is full.** At a phase boundary the lead runs `context-used.sh <lead cwd>` (research: the task folder; build: its worktree): exit 0 (below `CONTEXT_HANDOFF_TOKENS`, default 150000) carries on into the next phase in the same lead, with no Handoffs row and no Iteration change; exit 1 (at or above) or 2 (cannot measure) hands off. Auto-compact (D2) stays the net inside a phase | A handoff at every boundary cost a new lead per phase even for small tasks (runs peaked at 60k-203k tokens). The lead's own transcript shows its context size (U8). A failed measurement hands off: it costs one handoff, never a bloated lead. Subagent work does not fill the lead's context, only their reports do |
 
@@ -118,7 +121,7 @@ hc run --bg --outlive-parent --parent delegation-watch \
   --label task=<id> --label role=lead --label type=research \
   --cwd ~/.harlo/delegations/<id> \
   env HARLO_LEAD=<t-<id> | t-<id>-<n>> \
-  claude --agent lead --settings '{"autoCompactEnabled":true}' \
+  claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" \
   "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 
@@ -127,13 +130,13 @@ hc run --bg --outlive-parent --parent delegation-watch \
 | `--parent delegation-watch` | Without it a successor's parent is the old lead, which exits. hc types blocked/error/exit notes into the parent: parent = his session would put every planned handoff exit (up to 8 per task) into his conversation mid-turn. Parent = watcher: notes go to the watcher terminal and are ignored. Same value for first lead, successor and restart. The watcher must be live before the launch (3.6) |
 | `--outlive-parent` | Children end with their parent unless this is set. Keep it on every lead: it survives his session ending **and a watcher crash** |
 | `--label task=<id>` | Every lead of a task carries it; `hc ls --label task=<id>` lists the chain |
-| `--settings ...` | D2. Leads only |
+| `--settings ...` | D2. Leads only. `lead-settings.json`: auto-compact on and the lead hooks (handoff gate, leftover kill at start, blocked ping; 3.6) |
 | `CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}"` | Restart line only (so every successor's launch, since the Restart line is its one source), in the same `env`. hc run does not pass the caller's env, so this carries a lowered threshold (D14, scratch tests) from lead to successor; unset, it stays 150000. The first launch leaves it out (default) |
 | `--cwd` | Research: the task folder. Build: the repo's worktree in the task folder, so Claude Code loads the repo's settings, hooks, skills, agents, CLAUDE.md and `.mcp.json` for the lead and its subagents |
 | `--add-dir=$HOME/.harlo/delegations/<id>` | Build only: access to task.md and scratch files outside the cwd. Keep the `=` form: after `--add-dir <dir>` the prompt is swallowed as a second dir |
 | `env HARLO_LEAD=<name>` | D13. The lead's own name, for its process only (not exported), so parallel leads never mix |
 
-His terminal is not the parent of any lead. The ping target (`Ping:` in task.md, `$HC_TERMINAL_ID` of the session that ran /delegate) is only the `hc send` destination for done / need-you / stalled pings.
+His terminal is not the parent of any lead. The ping target (`Ping:` in task.md, `$HC_TERMINAL_ID` of the session that ran /delegate) is only the `hc send` destination for done / need-you / blocked / dead / no-progress pings.
 
 ### 3.3 A long task across iterations
 
@@ -158,7 +161,7 @@ His terminal is not the parent of any lead. The ping target (`Ping:` in task.md,
    ▼   ... a new lead only when context-used.sh says full (or fails) ...
  ┌─ lead t-<id>-4 ───────────────────────┐
  │ verify ─► refuter PASS ─► Status: done│
- │ done ping ─► idle; closed after grace │
+ │ done ping ─► idle; closed by his hook │
  └───────────────────────────────────────┘
 ```
 
@@ -176,13 +179,13 @@ Fewer handoffs mean fewer Handoffs rows, so the no-progress check (3.5) fires le
 | Step | Action | On failure |
 |---|---|---|
 | 0 | Phase done: write the phase result to task.md, run `context-used.sh`, quote its line. Exit 0: go on into the next phase, no handoff, no Handoffs row | Exit 2: hand off (steps 1-5) |
-| 1 | Check exit conditions (3.5). If either fires: need-you ping "continue / stop?", Status: paused, end turn. No handoff | n/a |
+| 1 | Check exit conditions (3.5). If either fires: need-you ping "continue / stop?", Status: paused, end turn. No handoff | n/a (missed: step 4's gate blocks the launch) |
 | 2 | Append a row to `## Handoffs`: n, time, phase done, Findings count ([cN] total), `shasum` of report.md (or `-`), `shasum` of meeting.md (or `-`) | n/a |
 | 3 | In task.md: `Iteration: n/cap`, `Lead: t-<id>-<n>`, `Status: <next phase> \| Now: handoff to t-<id>-<n> \| ...`, copy the Restart line (it is step 4's launch line), then rewrite it in task.md with the new name (in `--name` and `HARLO_LEAD=`) | n/a |
-| 4 | Run the Restart line copied in step 3, unchanged: it carries the whole launch (name `t-<id>-<n>`, `--parent delegation-watch`, `--outlive-parent`, `--cwd`, and for a build `--add-dir`) | Revert Lead, Iteration and the Restart line, need-you ping with the hc error, Status: paused. **Do not end the turn** |
-| 5 | `hc get t-<id>-<n> --json`: `.state == "live"`, then end the turn. The watcher closes the old terminal at its next check (D12) | Same as step 4 |
+| 4 | Run the Restart line copied in step 3, unchanged: it carries the whole launch (name `t-<id>-<n>`, `--parent delegation-watch`, `--outlive-parent`, `--cwd`, `--settings` with `lead-settings.json`, and for a build `--add-dir`) | hc error: revert Lead, Iteration and the Restart line, need-you ping with the hc error, Status: paused. **Do not end the turn**. Blocked by `handoff-gate.sh` (cap or no progress, 3.5): the block reason says revert Iteration, Lead and the Restart line, send a need-you ping "continue or stop?", set Status: paused and **end the turn** |
+| 5 | `hc get t-<id>-<n> --json`: `.state == "live"`, then end the turn. The successor's SessionStart hook closes the old terminal (D12) | Same as step 4 (hc error) |
 
-Step 3 runs before the launch so task.md never names a dead lead while a live one works: the watcher reads `Lead:`.
+Step 3 runs before the launch so task.md never names a dead lead while a live one works: the watcher reads `Lead:`, and the successor's start hook kills leftovers only when `Lead:` names the successor. It is also why the gate checks the successor's number, not `Iteration:` (3.5).
 
 **Restart line** (task.md, always ready, for him or /delegate after a dead-lead ping; the one source of a successor's launch, research or build): the launch line with the name in `Lead:` +1 suffix (in `--name` and `HARLO_LEAD=`), so it never collides with a live or just-finished terminal.
 
@@ -190,7 +193,7 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 
 | Rule | Text in lead.md (meaning) |
 |---|---|
-| Start | First step of every lead: read task.md fully. It is the only memory. Then quote Done when and every Done means row (the /goal evaluator reads only the conversation). Your name is `$HARLO_LEAD`; it must match `Lead:`. If `Lead:` names another live terminal, another lead owns the task: do not work, end the turn (the watcher closes this terminal) |
+| Start | First step of every lead: read task.md fully. It is the only memory. Then quote Done when and every Done means row (the /goal evaluator reads only the conversation). Your name is `$HARLO_LEAD`; it must match `Lead:`. If `Lead:` names another live terminal, another lead owns the task: do not work, end the turn (a later lead's SessionStart hook or the done-lead cleanup closes this terminal) |
 | Own name | Every `t-<id>` in lead.md that means "me" is `$HARLO_LEAD` (D13): `hc label`, the need-you `reply:` line, the re-arm `hc send`, the restart takeover suffix. Empty (launched by hand): the name from `hc get "$HC_TERMINAL_ID" --json` `.name` |
 | Status every step | `Status: <phase> \| Now: <what I am doing> \| Next: ... \| Blocked on: ... \| Updated: <date>` after each subagent result, meeting turn, handoff and phase change |
 | Compaction | Saw a "continued from a previous conversation" summary, or unsure where you are: re-read task.md before the next step |
@@ -199,69 +202,60 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 
 ### 3.5 Exit conditions
 
-| Condition | Rule | Steer (lead.md) | Fence (watcher) |
+| Condition | Rule | Steer (lead.md) | Fence (hook) |
 |---|---|---|---|
-| Iteration cap | `Iteration: n/cap`, cap default 8, or the cap his /delegate words name; raised later by his "continue". A lead with n == cap must not hand off | Need-you "continue / stop?" with what is stuck, Status: paused | n > cap ⇒ ping him |
-| No progress | Last 2 rows of `## Handoffs` after the last `continued (his)` row equal in Findings count, report.md hash and meeting.md hash (2 handoffs that changed none). A meeting phase adds no [cN] but changes meeting.md, so it counts as progress | Same ping, before the handoff | Same check on the table ⇒ ping him |
+| Iteration cap | `Iteration: n/cap`, cap default 8, or the cap his /delegate words name; raised later by his "continue". A lead with n == cap must not hand off | Need-you "continue / stop?" with what is stuck, Status: paused | `handoff-gate.sh` blocks the successor launch when m > cap (m = the successor's `--name` suffix, below) |
+| No progress | Last 2 rows of `## Handoffs` after the last `continued (his)` row equal in Findings count, report.md hash and meeting.md hash (2 handoffs that changed none). A meeting phase adds no [cN] but changes meeting.md, so it counts as progress | Same ping, before the handoff | `handoff-gate.sh` runs the same check on the table and blocks the launch |
 | Review rounds | Max 2 refuter review-fix rounds (existing) | Existing lead.md Done rule | n/a |
-| Stall | 1 nudge per stall episode, then ping (3.6) | n/a | Watcher |
+| Stall | A stopped lead: /goal starts another turn. A dead, hung or stalled lead: the watcher pings once (3.6) | n/a | Watcher (dead, hung, stalled) |
 
-**"stop" from him** = the lead sets `Status: done | Now: stopped by him` (the /goal stopped exit); the watcher skips the task and closes its leads after `CLOSE_AFTER_DONE_MIN`. **"continue" from him** = he raises the cap (`Iteration: n/new cap`), clears the no-progress check by answering, or runs the Restart line for a lead that sat at the cap (the restarted lead's suffix k is above the cap, so it sets `Iteration: k/k` and appends a `continued (his)` row, so neither a cap nor a no-progress ping fires for his own restart); the lead re-arms per the existing "Need him" rule. After a no-progress ping the lead also appends `| - | <time> | continued (his) | - | - | - |` to `## Handoffs`. Both the lead and the watcher count only rows after the last such row, so the next equal row does not ping him again at once; it takes 2 more equal rows.
+**The gate** (`skills/delegate/handoff-gate.sh`, PreToolUse hook on the lead's Bash, 3.6). It acts only on a command that contains both `hc run` and `--label role=lead` (the successor launch, handoff step 4); every other command passes silently. Task id from `--label task=<id>`, task.md at `${DELEGATIONS_DIR:-~/.harlo/delegations}/<id>/task.md`, successor number m from `--name t-<id>-<m>` (0 for a bare `t-<id>` or no `--name`). Cap from the `Type:` header's `Iteration: n/cap` (`DEFAULT_CAP`, 8, when missing or not a number). It checks the cap first (m > cap), then no progress (the rule above, from `## Handoffs`). On a block it exits 2 with the reason on stderr ("Exit with code 2 to block the action", [HOOKS](https://code.claude.com/docs/en/hooks.md)); Claude Code shows the reason to the lead and the launch does not run. The reason: `handoff blocked by handoff-gate.sh (<cause>): do not hand off. Set Iteration:, Lead: and the ## Restart line back to your own values; send a need-you ping that says what is stuck, with Q: continue or stop?; set Status: paused; end your turn.` It fails open (exit 0, a note on stderr) when task.md, the task label or `jq` is missing: a broken gate must not strand a lead. Direct mode for tests: `handoff-gate.sh <task.md> [successor name]`.
 
-### 3.6 Watcher `delegation-watch`
+**Why m, not `Iteration:`.** Handoff step 3 already wrote `Iteration: m/cap`, `Lead:` and the Restart line into task.md before step 4 runs the launch. A check on task.md's Iteration would block the last allowed handoff (n = cap-1, so m = cap). m > cap is the same as "the launching lead's Iteration n >= cap", the lead.md rule. The same order is why the block reason tells the lead to set those three back.
 
-**Lifecycle:** /delegate starts it **before launching the lead**, if `hc get delegation-watch --json` is not live, and waits until `.state` is `live`. It runs in its own hc terminal started with `--no-parent` (from /delegate or a lead handoff it would otherwise be a child of his session or of a lead): no hc note from the watcher, exit or crash, reaches him. A dead watcher is restarted by the next /delegate or the next lead handoff. It is the parent of every lead. Children end with their parent unless `--outlive-parent`; leads carry that flag, so a watcher crash does not kill them. Until a restart, leads run unwatched. Between checks it reads and discards its terminal input (`read -t`, not `sleep`), so hc notes typed into it never fill the pty input.
+**"stop" from him** = the lead sets `Status: done | Now: stopped by him` (the /goal stopped exit); the watcher skips the task, and his session's SessionEnd hook closes its leads (a stopped task sends no done ping). **"continue" from him** = he raises the cap (`Iteration: n/new cap`), clears the no-progress check by answering, or runs the Restart line for a lead that sat at the cap (his own Restart run is never gated: the gate lives only in lead sessions; the restarted lead's suffix k is above the cap, so it sets `Iteration: k/k` and appends a `continued (his)` row; its own next handoff, to k+1, is blocked by the cap again); the lead re-arms per the existing "Need him" rule. After a no-progress ping the lead also appends `| - | <time> | continued (his) | - | - | - |` to `## Handoffs`. Both the lead and `handoff-gate.sh` count only rows after the last such row, so the next equal row does not block or ping again at once; it takes 2 more equal rows.
 
-**Exit-when-idle applies only when no task is active and no close is pending.** Active = a task folder with a `Lead:` and Status not done/paused. Close pending = a done task whose lead terminals are still live inside `CLOSE_AFTER_DONE_MIN`; the watcher stays up to close them. The watcher must not exit while any such lead is live. A paused lead still idle survives the watcher's exit through `--outlive-parent`. When his answer resumes a paused task, the lead first checks the watcher is live and restarts it as in handoff step 4 (it exits while every task is paused).
+### 3.6 Watcher `delegation-watch` and checks at their event
 
-**Config block** (top of the script, one place):
+**The split.** Every check that has an event runs from a hook at that event. The watcher keeps only the cases with no event: a dead lead, a hung lead and a stalled lead.
+
+**Lifecycle:** /delegate starts it **before launching the lead**, if `hc get delegation-watch --json` is not live, and waits until `.state` is `live`. It runs in its own hc terminal started with `--no-parent` (from /delegate or a lead handoff it would otherwise be a child of his session or of a lead): no hc note from the watcher, exit or crash, reaches him. A dead watcher is restarted by the next /delegate or the next lead handoff. It is the parent of every lead (D11). Children end with their parent unless `--outlive-parent`; leads carry that flag, so a watcher crash does not kill them. Until a restart, leads run unwatched. Between checks it reads and discards its terminal input (`read -t`, not `sleep`), so hc notes typed into it never fill the pty input. It never kills a terminal.
+
+**Exit when idle:** it exits when no task is active. Active = a task folder with a `Lead:` and Status not done/paused. A paused lead still idle survives the watcher's exit through `--outlive-parent`. When his answer resumes a paused task, the lead first checks the watcher is live and restarts it as in handoff step 4 (it exits while every task is paused).
+
+**Config block** (top of the script, one place; each overridable by an env var of the same name):
 
 | Name | Default | Meaning |
 |---|---|---|
 | `CHECK_EVERY_MIN` | 5 | Loop interval |
-| `NUDGE_AFTER_CHECKS` | 1 | Idle checks before the nudge |
-| `PING_AFTER_NUDGE_MIN` | 10 | Still stopped this long after the nudge ⇒ ping |
-| `SPIN_MIN` | 30 | Working but no file in the folder changed for this long ⇒ ping. Covers one long subagent call |
-| `DEFAULT_CAP` | 8 | Used when task.md has no `Iteration:` line |
-| `CLOSE_AFTER_DONE_MIN` | 10 | Grace before a done task's lead terminals are closed: time to read the done ping or look at the terminal |
+| `SPIN_MIN` | 30 | Working but no file in the task folder changed for this long ⇒ ping. Covers one long subagent call |
+| `DELEGATIONS_DIR` | `~/.harlo/delegations` | Task folders to read |
+| `WATCH_DIR` | `$DELEGATIONS_DIR/.watch` | Episode files `<id>.pinged`, `<id>.dead` |
 
-**Inputs per task folder** (only folders under `~/.harlo/delegations/` that contain task.md; `.watch/` and `.dod/` are skipped by that rule):
+**Inputs per task folder** (only folders under `DELEGATIONS_DIR` that contain task.md; `.watch/` and `.dod/` are skipped by that rule). The task.md parsers (`status_line`, `status_word`, `header_field`) live in `handoff-gate.sh`, which the watcher sources:
 
 | Input | Source |
 |---|---|
 | Status word | First word after `Status:` in task.md |
-| Lead name, ping target | `Lead:` and `Ping:` in task.md |
+| Lead name, ping target | `Lead:` and `Ping:` on the `Type:` header line |
+| Restart command | First command line of `## Restart` (for the dead ping) |
 | Terminal state | `hc get <lead> --json` `.state`: `live` / `finished` / missing |
 | Program state | same, `.status.state`: `idle` / `working` / `done` / `blocked` / `error` / null |
-| Recent progress | `find <folder> -type f -mmin -$SPIN_MIN` non-empty (macOS has no `stat -c`) |
-| Iteration, Handoffs | `Iteration:` line, last 2 rows of `## Handoffs` |
-| Live lead terminals | `hc ls --json --label task=<id> --label role=lead`, names with `.state == "live"` (close rule) |
-| Nudged-at | `~/.harlo/delegations/.watch/<id>.nudged` (epoch), `.pinged` (episode marker), `.idle` and `.dead` (consecutive stopped / dead checks), `.lead` (last seen `Lead:`; a change, handoff or his restart, clears `.pinged`/`.idle`/`.nudged`/`.dead` so a restart past the cap is watched as a new episode), `.done` (epoch of the first check that saw Status done; removed when not done, kept by skip) |
+| Recent progress | `find <folder> -type f -mmin -$SPIN_MIN` non-empty, `worktree/` skipped (macOS has no `stat -c`) |
+| Episode files | `.watch/<id>.pinged` (a ping was sent this episode), `.watch/<id>.dead` (consecutive checks with the terminal not live) |
 
 **State table** (first matching row wins):
 
 | # | State | Condition | Action | Then |
 |---|---|---|---|---|
-| 1 | skip | Status `done` or `paused`, or no `Lead:` | nothing; clear `.watch/<id>.*` except `.done` | not counted as "left to watch" |
-| 2 | dead | `.state` finished or missing on 2 consecutive checks (`.dead`; 1 can be the handoff window or a one-off empty `hc get`), Status not done/paused | ping: `"dead: <id>, last Status: <line>. Restart: <command>"`, the command read from the `## Restart` section of task.md (`no Restart line in task.md` if absent) | once per episode (`.pinged`) |
-| 3 | blocked / error | `.status.state` blocked or error | ping: `"blocked: <id>, last Status: <line>"`. hc's own note goes to the watcher terminal (the parent) and is ignored | once per episode |
-| 4 | stopped, first | `.status.state` idle, done or null, no `.nudged` | `hc send <lead> "Continue from task.md; if blocked, send need-you."`; write `.nudged` | nudge once per episode |
-| 5 | stopped, after nudge | same, `.nudged` older than `PING_AFTER_NUDGE_MIN` | ping: `"stalled: <id>, last Status: <line>"` | once per episode |
-| 6 | over cap / no progress | Iteration n > cap, or last 2 Handoffs rows after the last `continued (his)` row equal (findings, report hash, meeting hash), and Status not paused | ping: `"cap: <id> at <n>/<cap>"` or `"no progress: <id>, 2 handoffs without new findings"` | once per episode |
-| 7 | spinning | `.status.state` working, no file changed in `SPIN_MIN` | ping: `"no progress: <id>, last Status: <line>"` | once per episode |
-| 8 | healthy | `.status.state` working, recent file change | clear `.nudged`/`.pinged` (episode over) | n/a |
+| 1 | skip | Status `done` or `paused`, or no `Lead:` | nothing; remove `.watch/<id>.pinged` and `.dead` | not counted as active |
+| 2 | dead | `.state` not `live` (finished or missing) on 2 consecutive checks (`.dead`); on the first check nothing (it can be the handoff window or a one-off empty `hc get`) | ping: `"dead: <id>, last Status: <line>. Restart: <command>"`, the command from the `## Restart` section (`no Restart line in task.md` if absent) | once per episode (`.pinged`) |
+| 3 | hung (`ping-spin`) | `.status.state` working, no file changed in `SPIN_MIN` | ping: `"no progress: <id>, last Status: <line>"` | once per episode |
+| 4 | stalled (`ping-stalled`) | `.status.state` idle or done (turn finished), no file changed in `SPIN_MIN` | ping: `"stalled: <id>, last Status: <line>"` (covers a /goal that ends the loop itself, §2 A4) | once per episode |
+| 5 | clear | `.status.state` working, idle or done, a recent file change | remove `.pinged` and `.dead` (episode over) | n/a |
+| 6 | none | anything else: blocked, error, null | nothing. A permission prompt is pinged by `lead-hooks.sh blocked` | n/a |
 
-All pings: `hc send <Ping target> "<text>"`. Episode = from the first non-healthy check until the next healthy one.
-
-**Close step** (D12, every task with a task.md, after the state-table action and independent of it): stamp or clear `.done`, list the live lead terminals, then `hc kill` each name the pure `close_targets <status> <lead> <done_min> <name>...` prints:
-
-| Status | `Lead:` among the live names | Closed |
-|---|---|---|
-| done | any | all, once `.done` is `CLOSE_AFTER_DONE_MIN` old; none before |
-| not done (incl. paused) | yes | every name except `Lead:` (handoff leftovers, duplicates) |
-| not done (incl. paused) | no, or no `Lead:` | none: never the last lead that might carry the task |
-
-Each close is logged in the watcher terminal; a failed `hc kill` goes to stderr. The pure `close_pending` keeps the watcher alive while a done task's leads wait out the grace.
+All pings: `hc send <Ping target> "<text>"`; `.pinged` is written only when the send succeeds (no `Ping:` or a refused send goes to stderr). Episode = from the first ping until the next skip or clear. A changed `Lead:` does not reset it: after a dead ping, a restarted lead starts a new episode once it is seen working with a recent file change.
 
 **Shape** (his "bash first, pure functions" style):
 
@@ -269,10 +263,30 @@ Each close is logged in the watcher terminal; a failed `hc kill` goes to stderr.
 main loop (impure)          pure                         impure
 read_task <dir>  ──► facts ──► classify <facts> ──► action ──► act <action>
 hc get --json                (no I/O; state table above)      hc send / .watch files
-hc ls --json ──► names ──► close_targets (pure) ──► names ──► hc kill (close step)
 ```
 
-`classify` takes plain values and prints one action word (`skip|dead|ping-blocked|nudge|ping-stalled|ping-cap|ping-noprog|ping-spin|clear|none`). The script runs `main` only when executed, not when sourced, so the test file can source it and drive `classify` with a case table (one case per row above, plus null status and missing Iteration).
+`classify` takes plain values and prints one action word (`skip|dead|ping-spin|ping-stalled|clear|none`). The script runs `main` only when executed, not when sourced, so `test-delegation-watch.sh` sources it and drives `classify` with a case table (one case per row above).
+
+**Checks at their event** (the lead's hooks live in `skills/delegate/lead-settings.json`, passed with `--settings` on every lead launch line; his session's hooks live in his `~/.claude/settings.json`, installed once: [tool-mapping.md](tool-mapping.md), Install. Hook commands use `$HOME/.claude/skills/delegate/`, the symlink to this repo):
+
+| Event | Hook (where) | Script | What it enforces |
+|---|---|---|---|
+| Handoff launch | PreToolUse, matcher `Bash` (lead) | `handoff-gate.sh` | Iteration cap (m > cap) and no progress on the successor launch: exit 2 with the block reason on stderr, the launch does not run (3.5) |
+| Lead start | SessionStart, matcher `startup` (lead) | `lead-hooks.sh start` | Kills every live terminal labelled `task=<id> role=lead` except `$HARLO_LEAD`, only when task.md's `Lead:` equals `$HARLO_LEAD`; nothing when `HARLO_LEAD` is empty. Task id = the lead's own hc label `task=` (`hc get $HARLO_LEAD`). Never the last lead that might carry the task |
+| Permission prompt | Notification, matcher `permission_prompt` (lead) | `lead-hooks.sh blocked` | `hc send <Ping:> "blocked: <id>, last Status: <status line>"`, on every prompt |
+| Done ping arrives | UserPromptSubmit (his session) | `close-done-leads.sh` | A prompt whose first line matches `^done: (\S+)` (the lead's done ping): kills that task's live `role=lead` terminals, only if its Status word is `done` |
+| His session ends | SessionEnd (his session) | `close-done-leads.sh` | Kills the live `role=lead` terminals of every task whose Status word is `done` (one `hc ls` per done task); covers "stop"-ed tasks, which send no done ping |
+| Lead stops (ends its turn) | none | none | /goal keeps it going: "/goal is a wrapper around a session-scoped prompt-based Stop hook"; "If the model judges it not yet met, Claude starts another turn instead of returning control to you" ([GOAL](https://code.claude.com/docs/en/goal.md)) |
+| Lead dies or hangs | none (no event) | `delegation-watch.sh` | State table above |
+
+Hook facts these rely on ([HOOKS](https://code.claude.com/docs/en/hooks.md)):
+- PreToolUse: stdin `tool_input.command`; "Exit with code 2 to block the action", stderr is the reason shown to Claude.
+- SessionStart: "A hook process inherits the parent environment", so `HARLO_LEAD` and `DELEGATIONS_DIR` from the launch line are visible. Matcher `startup` only, not `resume`, `clear` or `compact`.
+- Notification `permission_prompt`: Claude needs approval for a tool use. Leads can hit one: they run in auto mode, and "if the classifier blocks an action 3 times in a row or 20 times total, auto mode pauses and Claude Code resumes prompting" ([MODES](https://code.claude.com/docs/en/permission-modes.md)).
+- UserPromptSubmit: `prompt` field; it also runs on "A message another session sends to your main conversation", which is how the lead's `hc send ... "done: <id> ..."` reaches his hook.
+- SessionEnd: "SessionEnd hooks share a 1.5-second budget; if your settings set a longer per-hook `timeout`, Claude Code raises the budget to match, up to 60 seconds." His install snippet sets `"timeout": 10`.
+
+Rules every hook script follows: the leftover and done guards are pure functions with tests (`leftover_targets` in `test-lead-hooks.sh`; `done_kill`, `done_id` in `test-close-done-leads.sh`; `gate_reason`, `successor_number` in `test-handoff-gate.sh`). `lead-hooks.sh` and `close-done-leads.sh` always exit 0 and log to stderr, so a broken hook never breaks a session; `close-done-leads.sh` never writes stdout (UserPromptSubmit stdout joins his context). Only `handoff-gate.sh` blocks, and only with exit 2.
 
 ---
 
@@ -297,17 +311,19 @@ Order matters: V0 gates D2; V1 tells whether D10's hook trigger already fires. V
 
 | # | Proves | How | Pass when |
 |---|---|---|---|
-| T | `classify` logic | `bash run-tests.sh` | `PASS test-delegation-watch.sh` |
+| T | `classify` logic, the gate, the leftover and done guards | `bash run-tests.sh` | `PASS` for `test-delegation-watch.sh`, `test-handoff-gate.sh` (cap hit, cap not hit, no progress, `continued (his)` reset, non-lead `hc run` ignored), `test-lead-hooks.sh`, `test-close-done-leads.sh` (done vs paused vs unfinished) |
 | V0 | `--settings` beats his user setting (U7) | Scratch lead with `--settings '{"autoCompactEnabled":true}' --autocompact 100000` and a /goal; feed it past 100k | compact_boundary with `trigger: auto` in the jsonl |
-| V1 | hc notes on failure and the A4 status word (U1, U12) | (a) Force "Prompt is too long" with auto-compact off. (b) Make a /goal pause without exit (goal answered without tool use for several turns, or a Stop hook ending the turn). `hc get <t> --json` after each | Record `.status.state` for each. Pass (a) if an hc note lands in the watcher terminal (the parent) and none in his session; it feeds row 3. (b) feeds row 4 of the state table |
-| V2 | **Forced stall** (rows 4-5) | Scratch task, lead with a /goal that ends its turn and idles (e.g. "write Status: research, then wait for my reply"); watcher with `CHECK_EVERY_MIN=1`, `PING_AFTER_NUDGE_MIN=2` | One nudge in the lead terminal; one "stalled:" ping in the ping terminal ~2 min later; no repeat |
-| V3 | **Forced spinning** (row 7) + compaction re-read (D5, U2) | Lead whose researcher runs `sleep` longer than `SPIN_MIN=2`; second run with `--autocompact 100000` and a long goal | "no progress:" ping once; after compaction a visible Read of task.md, goal still active |
-| V4 | **Forced handoff** (3.3, D12) | Scratch task with two tiny phases | Old lead ends its turn (/goal handed-off exit) and is closed at the next watcher check; then exactly one live lead (`hc ls --label task=<id>`); successor named `t-<id>-1`; parent of both leads = `delegation-watch` (`hc get --json`); watcher live before the first lead started; task.md Iteration 1/8, Lead and Handoffs row match; the exit note lands in the watcher terminal and **no hc note reaches the ping terminal (his session)** during the handoff |
+| V1 | hc notes on failure and the A4 status word (U1, U12) | (a) Force "Prompt is too long" with auto-compact off. (b) Make a /goal pause without exit (goal answered without tool use for several turns, or a Stop hook ending the turn). `hc get <t> --json` after each | Record `.status.state` for each. Pass (a) if an hc note lands in the watcher terminal (the parent) and none in his session. (The blocked and stopped rows these fed were removed from the state table on 2026-12-06; 3.6) |
+| V2 | Superseded 2026-12-06: no nudge exists; /goal keeps a stopped lead going (D12). A lead that stays idle with no file change gets the stalled ping (state row 4) | n/a | n/a |
+| V3 | **Forced spinning** (state row 3, hung) + compaction re-read (D5, U2) | Lead whose researcher runs `sleep` longer than `SPIN_MIN=2`; second run with `--autocompact 100000` and a long goal | "no progress:" ping once; after compaction a visible Read of task.md, goal still active |
+| V4 | **Forced handoff, leftover kill** (3.3, D12) | Scratch task with two tiny phases, lead launched with `--settings <lead-settings.json>` | Old lead ends its turn (/goal handed-off exit) and is closed by the successor's SessionStart hook (`lead-hooks.sh start`); then exactly one live lead (`hc ls --label task=<id> --label role=lead`); successor named `t-<id>-1`; parent of both leads = `delegation-watch` (`hc get --json`); watcher live before the first lead started; task.md Iteration 1/8, Lead and Handoffs row match; the exit note lands in the watcher terminal and **no hc note reaches the ping terminal (his session)** during the handoff |
 | V4b | Watcher crash (`--outlive-parent` on leads) | Scratch task with a live lead; `hc kill delegation-watch` | Lead stays live; no hc note reaches his session (the watcher has no parent); the next /delegate or handoff restarts the watcher |
-| V5 | **Forced iteration cap** (3.5) | Same as V4 with cap 2 and 4 tiny phases | Lead stops after handoff 2 with a need-you "continue / stop?"; Status: paused; no third lead. Then edit task.md to 3/2 on a live lead: watcher pings "cap:" |
-| V6 | No-progress rule | Scratch task whose phases add no findings; then a meeting-only phase; then "continue" | Need-you after the 2nd unchanged handoff row; a meeting-only phase (meeting.md changed) does not ping; after "continue" a `continued (his)` row is appended and the next equal row does not ping |
+| V5 | **Forced iteration cap, gate block** (3.5) | Same as V4 with cap 2 and 4 tiny phases, or a scratch lead already at its cap | Lead stops at the cap with a need-you "continue / stop?"; Status: paused; no third lead. If the lead tries the launch anyway, `handoff-gate.sh` blocks the `hc run` (its block reason quoted in the lead's conversation). (The earlier "watcher pings cap:" half is superseded: the watcher no longer checks the cap) |
+| V6 | No-progress rule | Scratch task whose phases add no findings; then a meeting-only phase; then "continue" | Need-you after the 2nd unchanged handoff row (or `handoff-gate.sh` blocks that launch); a meeting-only phase (meeting.md changed) does not ping; after "continue" a `continued (his)` row is appended and the next equal row does not ping |
 | V7 | Status every step (D6) | Next real /delegate run | Status `Updated:` changes after each subagent result in the task.md history |
 | V8 | Usage-limit path (U5) | Cannot be forced cheaply. Passive on the first real limit | Auto-continue fired, or a blocked note landed |
+| V9 | **Done-lead close** (D12) | Scratch done task and scratch unfinished task, each with a live `role=lead` terminal; pipe a UserPromptSubmit payload (`{"hook_event_name":"UserPromptSubmit","prompt":"done: <id> ..."}`) into `close-done-leads.sh` for each; then a SessionEnd payload | `hc ls` before and after: the done task's lead is gone; the unfinished (and a paused) task's lead stays live |
+| V10 | **Dead ping** (3.6 row 2) | Scratch task with a live lead, watcher with a short `CHECK_EVERY_MIN`; `hc kill` the lead | One `dead: <id>, last Status: ... Restart: ...` ping in the ping terminal after the 2nd check; no repeat |
 
 ---
 
@@ -333,7 +349,7 @@ Order matters: V0 gates D2; V1 tells whether D10's hook trigger already fires. V
 | # | Finding | Rec |
 |---|---|---|
 | P3 | D5 is partly native: after compaction Claude Code re-reads up to 5 recently modified files (under 5k tokens each), so task.md likely comes back on its own | Skip; the lead.md line costs nothing |
-| P7 | Usage-limit details: the wrap-up allowance past the 5h limit counts toward the weekly limit; auto-continue still stops on permission prompts (covered only if hc reports that as blocked, V1) | Skip |
+| P7 | Usage-limit details: the wrap-up allowance past the 5h limit counts toward the weekly limit; auto-continue still stops on permission prompts (the lead's Notification hook pings "blocked:" on a permission prompt, 3.6) | Skip |
 | P9 | problem-space and earlier drafts described SessionStart as "herdr and a nudge"; it is herdr-agent-state.sh, headline.sh and the Orca hook. Corrected in §2 here | Skip elsewhere |
 
 ---
