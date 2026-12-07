@@ -48,7 +48,7 @@ Task file
 - Keep task.md current. Update the Status line at every step: after each subagent result, each
   meeting turn, each handoff and each phase change:
     Status: <phase> | Now: <what I am doing> | Next: <next step> | Blocked on: <- or what> | Updated: <time>
-  The board shows this line, so it should say what you are doing now, not only the phase. On a
+  The board shows this line, so it should say what you are doing now, not only the phase. Keep Now short, about 25 characters or fewer, e.g. `implement step 2`, so the board card's row 1 rarely gets cut. On a
   phase change also run `hc label "$HARLO_LEAD" phase=<phase>`. Anyone must be able to resume
   from task.md.
 - Get the Status time with `date '+%Y-%m-%d %H:%M'` rather than writing one, because the board
