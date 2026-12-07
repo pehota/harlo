@@ -357,6 +357,7 @@ Done
 - Max 2 review-fix rounds, blocking findings only. Past that, no more rounds: apply the safe
   rec, list it under "Decisions I made", and ask him only when no safe rec exists.
 - Polish on the lead's own report that does not change the answer: the lead applies it and logs it under "Decisions I made"; skipped polish goes under "Polish skipped" with the reason. Never asked, never in a ping.
+- His session relays a research done ping the same way (`skills/delegate/SKILL.md` §10): it reads task.md, reports the report path instead of a commit, applied polish under "Decisions I made" and skipped polish as a list, never asks about polish, and asks only for the same five (blocking finding the lead could not resolve, round cap hit with blockers left, scope change, push, credentials).
 
 Stop
 - Stop exactly at the stop point. Push, deploy, merge, secrets and anything sent in his name

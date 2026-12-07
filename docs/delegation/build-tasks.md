@@ -204,6 +204,18 @@ such as a breaking change or removing an affordance), a rebase conflict that is 
 a check row still failing after 2 fix attempts, blocking findings left after review round 2, or
 the exit conditions (long-running.md).
 
+**How his session relays the ping** (source: `skills/delegate/SKILL.md` §10):
+- Done: it reads task.md first, then reports the outcome, the commit (branch and Land line), how each
+  Done means row was verified (PROXY rows marked) and the polish as a plain skipped list, one line
+  each: what, why.
+- It never asks him about polish. This overrides any global "I decide on non-blocking findings" rule
+  for delegated tasks. To fix one, he starts a follow-up task.
+- It asks him only for five things, each with exactly one safe rec: a blocking finding the lead could
+  not resolve, the review-round cap hit with blockers left, a scope change, push, a step that needs
+  his credentials. The lead's other need-you cases count as the first.
+- An issue it spots itself gets the reviewer's breaks test (`agents/reviewer.md`): blocking, so it
+  offers a re-round; otherwise it goes on the skipped list.
+
 ---
 
 ## 9. Worktree lifecycle

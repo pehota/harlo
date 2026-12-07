@@ -305,3 +305,51 @@ If the lead's terminal is up but `launch-checks.sh started` failed (it says `ter
 give the user lines to retry: the name is taken. Say the launch failed, show the script's output with the
 lead's screen as it is, and that the user can look and answer there with `hc attach t-<id>`. Leave task.md
 as it is.
+
+## 10. When the ping comes back
+
+A lead's ping lands in this session (the one that ran /delegate). Handle it as below. These rules
+cover delegated tasks and override any global rule that has you ask him about non-blocking findings.
+
+**Done ping.** Read `~/.harlo/delegations/<id>/task.md` first; the ping is only a summary. Then
+report to him:
+
+- The outcome, in one or two lines.
+- Build: the commit (branch `build/<id>` and the Land line from the ping). Research: the report path.
+- How each Done means row was verified: from task.md Findings and Verdict; a build also from
+  `checks.md`. Mark every PROXY row as PROXY.
+- Polish as a plain "skipped" list, one line each: what, and why it was skipped. Source: task.md
+  "Polish skipped (why)" (the ping carries only the count). Research: polish the lead applied is
+  under "Decisions I made".
+
+```
+<id> done: <outcome>
+Commit: build/<id>. Land: <the Land line>      (research: Report: <path>)
+- <Done means row>: <how verified> [PROXY]
+Skipped polish:
+- <what>: <why skipped>
+```
+
+**Never ask him about polish.** The task file already lists it and the default is skip. This
+overrides any global "I decide on non-blocking findings" rule for delegated tasks. If he wants one
+fixed, he starts a follow-up: `/delegate build: fix polish <n> from <id>`.
+
+**Ask him only for these five.** Each ask carries exactly one recommendation, safe to accept.
+
+1. A blocking finding the lead could not resolve.
+2. The review-round cap hit with blockers left.
+3. A scope change.
+4. Push.
+5. A step that needs his credentials.
+
+A need-you ping is relayed as the lead sent it: its brief, its question, its one rec, its `reply:`
+line. The lead's other need-you cases (a non-mechanical rebase conflict, a check row still failing
+after 2 attempts, the iteration cap or no-progress "continue or stop?") count as case 1, so the
+list stays at five.
+
+**An issue you spot yourself in the result.** Apply the reviewer's breaks test
+(`agents/reviewer.md`): it is blocking only when you can name what breaks (a Done means row, a
+test, a bug, a security hole, a spec violation, scope creep).
+
+- Blocking: offer him a re-round. One ask, with a safe rec.
+- Otherwise: add it to the skipped list. Never ask.
