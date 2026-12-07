@@ -23,7 +23,7 @@
 #   cap and no progress  handoff-gate.sh (PreToolUse on the lead's handoff `hc run`)
 #   handoff leftovers    lead-hooks.sh start (SessionStart of the successor lead)
 #   blocked              lead-hooks.sh blocked (Notification permission_prompt)
-#   done-lead cleanup    close-done-leads.sh (his UserPromptSubmit `done: <id>`, SessionEnd)
+#   done-lead cleanup    close-done-leads.sh (/delegate skill's UserPromptSubmit hook)
 # A lead that stops with a recent file change needs no ping: /goal keeps it going.
 #
 # Shape: read_task (impure) -> classify (pure, one action word) -> act (impure).

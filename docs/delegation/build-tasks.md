@@ -235,7 +235,7 @@ the exit conditions (long-running.md).
    and a need-you ping. A row failing after the rebase: fresh implementor with that row, reviewer
    round-2 reconfirm of the fix (within the cap), commit, check runner again.
 5. The worktree is never removed by the harness: closing a lead terminal (the successor's
-   SessionStart hook for handoff leftovers, his session's done-lead hook for a done task,
+   SessionStart hook for handoff leftovers, the /delegate skill's done-lead sweep for a done task,
    [long-running.md](long-running.md) §3.6) leaves the worktree and `build/<id>` as they are. He lands it first (his rule: never delete a
    worktree before its work is transplanted), then removes it with
    `git -C <repo> worktree remove <path>`; the done ping gives the command.

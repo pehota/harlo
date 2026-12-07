@@ -13,8 +13,8 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   `handoff-gate.sh` (lead PreToolUse: cap and no-progress gate on the handoff
   launch; also holds the task.md parsers), `lead-hooks.sh` (lead SessionStart
   leftover kill, Notification blocked ping), `close-done-leads.sh` (his
-  session's UserPromptSubmit/SessionEnd: closes done tasks' leads; installed
-  once in his `~/.claude/settings.json`, snippet in tool-mapping.md),
+  UserPromptSubmit hook, wired in SKILL.md frontmatter: sweeps and closes done
+  tasks' leads; nothing to install),
   `lead-settings.json` (the lead's `--settings`: auto-compact plus the lead
   hooks), `run-checks.sh` (runs a build task's Done means
   checks), `context-used.sh` (handoff trigger), `board.sh` (kanban board of

@@ -207,13 +207,13 @@ Stop
   quote it here:
     hc send <target> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary, key claims with [cN]>.
     Refuter PASS, round <n>. Report: ~/.harlo/delegations/<id>/report.md. <n> decisions I made, <n> open questions in the task file."
-  Then end your turn. His session's done-ping hook (close-done-leads.sh) closes this terminal when
-  the done ping arrives.
+  Then end your turn. His session's sweep hook (close-done-leads.sh) closes this terminal on his next prompt,
+  the done ping included.
 - His "stop" (the message `stop`, at any time, also mid-turn): he judged the Done when or the
   Done means wrong, or no longer wants the task. Stop work at once, no ping needed (he sent it):
   - `Lead:` is you: set `Status: done | Now: stopped by him | Next: - | Blocked on: - | Updated: <time>`,
-    quote that line here, and end your turn. That is the /goal stopped exit; his session's hook closes
-    done leads at its end (SessionEnd).
+    quote that line here, and end your turn. That is the /goal stopped exit; his session's sweep hook closes
+    done leads on his next prompt.
   - `Lead:` names another lead that `hc get <name> --json` shows `live` (you handed off and "stop"
     reached you late): forward it with `hc send <that lead> "stop"`, quote the `Lead:` line and the
     `hc get` state line here, and end your turn (the /goal handed-off exit). Writing done yourself

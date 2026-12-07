@@ -283,7 +283,7 @@ anything sent in his name.)
 
 **Stop command.** He sends `stop` to the lead (`hc send t-<id> "stop"`, as printed in the info
 block). A lead that is `Lead:` sets `Status: done | Now: stopped by him`, quotes it and ends its
-turn (the stopped exit); his session's SessionEnd hook closes it (§6 Hooks). A lead that already handed off
+turn (the stopped exit); his session's next-prompt sweep closes it (§6 Hooks). A lead that already handed off
 forwards `stop` to the live lead named in `Lead:`. Limit: the info block names `t-<id>`, the first
 lead, which plans the task and is the lead while he reads the block. After its first handoff the
 lead is `t-<id>-<n>`, and a send to `t-<id>` fails with an hc error (loud, not lost); the live name
@@ -412,12 +412,15 @@ and §3.5 (the gate). All commands go through `$HOME/.claude/skills/delegate/`, 
 | lead | `skills/delegate/lead-settings.json` (`--settings` on every lead launch line) | PreToolUse | `Bash` | `bash "$HOME/.claude/skills/delegate/handoff-gate.sh"` |
 | lead | same | SessionStart | `startup` | `bash "$HOME/.claude/skills/delegate/lead-hooks.sh" start` |
 | lead | same | Notification | `permission_prompt` | `bash "$HOME/.claude/skills/delegate/lead-hooks.sh" blocked` |
-| his (the session that runs /delegate; also any session using his user settings) | his `~/.claude/settings.json`, installed once (Install, below) | UserPromptSubmit | none | `bash "$HOME/.claude/skills/delegate/close-done-leads.sh"` |
-| his | same | SessionEnd | none (`"timeout": 10`) | `bash "$HOME/.claude/skills/delegate/close-done-leads.sh"` |
+| his (a session that ran /delegate) | the `/delegate` skill's `SKILL.md` frontmatter (`hooks:`) | UserPromptSubmit | none | `bash "$HOME/.claude/skills/delegate/close-done-leads.sh"` |
 
 `lead-settings.json` also holds `autoCompactEnabled: true` (long-running.md D2). No Stop hook:
-/goal keeps a stopped lead going; the watcher pings it only when it is also stalled. Until the two delegating-session hooks are installed, done leads
-stay open until he closes them (`hc kill <name>`).
+/goal keeps a stopped lead going; the watcher pings it only when it is also stalled. Limits of the skill hook
+([hooks in skills](https://code.claude.com/docs/en/hooks.md#hooks-in-skills-and-agents)):
+- It registers only when /delegate is invoked in a session, and the invoking prompt itself is not hooked. It sweeps on every later prompt in that session.
+- Nothing runs at session end. A lead whose task finishes after his last prompt stays live until a later session runs /delegate and a prompt, or he runs `hc kill <name>`.
+- /clear and /resume remove the skill hook until he runs /delegate again.
+- Why not SessionEnd or his `settings.json`: SessionEnd does not fire from skill frontmatter (probe, claude 2.1.337), and `${CLAUDE_SKILL_DIR}` is not expanded in hook commands, so the command uses `$HOME/.claude/skills/delegate/`.
 
 ## 7. Steering vs fencing
 
@@ -551,39 +554,9 @@ ln -s ~/Work/mine/harlo/agents/refuter.md ~/.claude/agents/refuter.md
 mkdir -p ~/.harlo/delegations
 ```
 
-**Install: delegating-session hooks** (once, by him, after this lands; [§6 Hooks](#hooks)). Merge
-these two entries into the existing `"hooks"` object of `~/.claude/settings.json`: add each whole
-group (`{ "hooks": [ ... ] }`, no matcher) as a new element of the `UserPromptSubmit` and
-`SessionEnd` arrays that are already there, or add the array if the event has none. Do not put the
-command into an existing group (a group's matcher would limit it) and do not replace entries.
-
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/close-done-leads.sh\"" }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/close-done-leads.sh\"", "timeout": 10 }
-        ]
-      }
-    ]
-  }
-}
-```
-
-The SessionEnd `timeout` is needed: "SessionEnd hooks share a 1.5-second budget; if your settings
-set a longer per-hook `timeout`, Claude Code raises the budget to match, up to 60 seconds"
-([hooks](https://code.claude.com/docs/en/hooks.md)). The script runs one `hc ls` per done task and an `hc kill`
-per done lead. The lead's own hooks need no install: they ship in `lead-settings.json`.
-User settings load in every Claude Code session, leads included, so these two hooks run there too;
-that is harmless, because the script only ever kills leads of done tasks.
+**Hooks: nothing to install.** The delegating-session hook ships in the `/delegate` skill's
+frontmatter and registers when /delegate runs in a session ([§6 Hooks](#hooks), limits there). The
+lead's own hooks ship in `lead-settings.json`.
 
 In scope: research tasks, and build tasks being built from [build-tasks.md](build-tasks.md):
 roles implementor, reviewer and verifier, `run-checks.sh`, the lead's build section, and the
