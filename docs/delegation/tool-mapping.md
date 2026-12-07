@@ -113,7 +113,7 @@ Start or continue from task.md: read it first; it is the only memory. Its Done w
 Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
-Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
+Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
 Ping: hc send me.
 ```
@@ -137,7 +137,7 @@ Report: ~/.harlo/delegations/r-1202/report.md. 2 decisions I made, 1 open questi
 Status: done | Next: - | Blocked on: - | Updated: 2026-12-03 12:15
 Type: research | Lead: hc t-r-1202 | Ping: me
 
-## Goal (his words)
+## Goal (the user's words)
 is moving our formatter from prettier to oxfmt worth it? use cases, benchmarks, migration effort.
 report with sources. only bring blockers.
 
@@ -250,7 +250,7 @@ Steps:
      repo command (pass = exit 0) or `verifier: <what to observe>`. At least one command row (tests
      or build); a repo with none says so in a verifier row. Details: [build-tasks.md §5](build-tasks.md).
 4. Write the fixed /goal of the type to goal.txt (build: [build-tasks.md §7](build-tasks.md)). Create `~/.harlo/delegations/<id>/task.md` from the template:
-   his words verbatim under `## Goal (his words)`, then `## Done when` and the `## Done means` table.
+   his words verbatim under `## Goal (the user's words)`, then `## Done when` and the `## Done means` table.
    Build: Type `build`, `Repo: <abs path> | Worktree: <task folder>/worktree`, the Check column, Stop point
    `all changes committed on build/<id>, rebased onto origin/main (nothing pushed)`, and a Restart
    line with `--label type=build` and the git push fence. The build launch line carries
@@ -258,7 +258,7 @@ Steps:
    (its pre-push hook refuses every push; the repo's own other hooks still run)
    (open question 6).
 5. Ask only if step 3 found two readings or a blocker only he can fix. His answer is appended to
-   `## Goal (his words)`; goal.txt does not change. Declined: `Status: done | Now: declined, never
+   `## Goal (the user's words)`; goal.txt does not change. Declined: `Status: done | Now: declined, never
    launched`, no launch.
 6. Check that `~/.harlo/delegations` is trusted (`launch-checks.sh trust`: `~/.claude.json`
    `.projects[<path>].hasTrustDialogAccepted` is `true` for the folder's real path (`pwd -P`) or any
@@ -283,7 +283,7 @@ Start or continue from task.md: read it first; it is the only memory. Its Done w
 Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
-Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
+Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
 Ping: hc send <his session>.
 ```
@@ -293,7 +293,7 @@ with an independent verifier verdict, and the stop point reserves push, deploy, 
 anything sent in his name.)
 
 **Stop command.** He sends `stop` to the lead (`hc send t-<id> "stop"`, as printed in the info
-block). A lead that is `Lead:` sets `Status: done | Now: stopped by him`, quotes it and ends its
+block). A lead that is `Lead:` sets `Status: done | Now: stopped`, quotes it and ends its
 turn (the stopped exit); his session's next-prompt sweep closes it (§6 Hooks). A lead that already handed off
 forwards `stop` to the live lead named in `Lead:`. Limit: the info block names `t-<id>`, the first
 lead, which plans the task and is the lead while he reads the block. After its first handoff the
@@ -362,7 +362,7 @@ Stop
 - Stop exactly at the stop point. Push, deploy, merge, secrets and anything sent in his name
   are his: prepare it, then ask.
 - When done: hc send <his session> "done: <id> <title>. Done when: <sentence>. <2-3 line summary> <report path>"
-- His "stop": Status: done | Now: stopped by him, quote it, end the turn (no ping). Already handed
+- His "stop": Status: done | Now: stopped, quote it, end the turn (no ping). Already handed
   off: forward "stop" to the live lead in Lead:.
 
 Need him

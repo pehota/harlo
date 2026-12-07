@@ -6,7 +6,7 @@
 
 ## TL;DR
 
-1. **Goal (his words):** delegate a task, an orchestrator leads it to the end, he is pinged only for critical decisions or real blockers. Today he is the contract, registry, supervisor, oracle, hands and router for every task.
+1. **Goal (the user's words):** delegate a task, an orchestrator leads it to the end, he is pinged only for critical decisions or real blockers. Today he is the contract, registry, supervisor, oracle, hands and router for every task.
 2. **Target:** one durable task record holds the truth. An agreed /goal contract on it sets goal, done-check, authority and stop point. One runtime runs a per-task lead role inside that contract. Sessions are disposable.
 3. **Done is proven:** a role that did not do the work checks the literal target against a baseline. Steer first: roles and instructions do the work and judge it; code fences only what already exists or what evidence shows steering fails at. Stand-in checks are labelled PROXY.
 4. **His attention:** one board that updates silently, one escalation slot that is the only thing allowed to notify him. The escalation policy is PARKED: slot and interface names only.
@@ -37,7 +37,7 @@
 
 ## Problem space
 
-Goal (his words): delegate a task, an orchestrator runs it to the end, he is pinged only for critical decisions or real blockers.
+Goal (the user's words): delegate a task, an orchestrator runs it to the end, he is pinged only for critical decisions or real blockers.
 Ranked by how much each problem stops "delegate and walk away".
 
 **Units in the Frequency column.**

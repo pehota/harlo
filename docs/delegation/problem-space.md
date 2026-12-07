@@ -26,7 +26,7 @@ not verbatim, unless marked otherwise.
 
 ## 1. TL;DR
 
-1. **Goal (his words):** delegate a task, an orchestrator leads it to the end, he is pinged only for critical decisions or real blockers.
+1. **Goal (the user's words):** delegate a task, an orchestrator leads it to the end, he is pinged only for critical decisions or real blockers.
 2. **Today he is six things for every task:** contract (P1), registry (P2), supervisor (P3), oracle (P6), hands (P7) and router (P8). Done is self-graded (P4) and loops have no budget (P5).
 3. **Data:** 560 sessions in 30 days (274 labelled human-driven, 286 harness-driven), 3,399 user messages (task notifications included), 140 intervention pattern rows mined from 8 shards.
 4. **Concurrency is the norm:** 63% of active time has 2 or more sessions running; up to 6 at once (may include harness sessions, see §10). Orchestrating sessions have a median of 33 user messages (notifications included); solo sessions have 1.
