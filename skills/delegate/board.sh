@@ -152,14 +152,24 @@ fmt_age_into() {
   else printf -v "$1" '%sd' $(($2 / 1440)); fi
 }
 
-# Set the variable named <var> to the row 1 time "<age> (<total>)", both in
-# fmt_age_into's format, e.g. "12m (2h)"; just the age when <total> is unknown. No fork.
+# Set the variable named <var> to minutes in two units: 45m, 2h05 or 1d3h ("?" when unknown). No fork.
+# Args: <var> <minutes or "">
+fmt_total_into() {
+  case "$2" in ''|*[!0-9]*) printf -v "$1" '?'; return ;; esac
+  if [ "$2" -lt 60 ]; then printf -v "$1" '%sm' "$2"
+  elif [ "$2" -lt 1440 ]; then printf -v "$1" '%sh%02d' $(($2 / 60)) $(($2 % 60))
+  else printf -v "$1" '%sd%sh' $(($2 / 1440)) $(($2 % 1440 / 60)); fi
+}
+
+# Set the variable named <var> to the row 1 time "<age> (<total>)": the age in
+# fmt_age_into's format, the total in fmt_total_into's, e.g. "12m (2h05)"; just the age when
+# <total> is unknown. No fork.
 # Args: <var> <age minutes> <total minutes or "">
 fmt_time_into() {
   local __age __total
   fmt_age_into __age "$2"
   case "$3" in ''|*[!0-9]*) printf -v "$1" '%s' "$__age"; return ;; esac
-  fmt_age_into __total "$3"
+  fmt_total_into __total "$3"
   printf -v "$1" '%s (%s)' "$__age" "$__total"
 }
 
@@ -307,7 +317,7 @@ triage_missing_files() {
 #   width title type(build|research) age(12m, empty = none) now path(<machine>/<lead>) state notriage
 #   state is state_of's "<rank>US<sign>US<text>"
 #   notriage=yes shows "⚠ no triage" (yellow) in row 1 unless the state is rank 0 or 1
-# Rows: 1 "<sign> <text>" in the urgency colour with the time (age text, e.g. "12m (2h)") right-aligned (text is the
+# Rows: 1 "<sign> <text>" in the urgency colour with the time (age text, e.g. "12m (2h05)") right-aligned (text is the
 # Now text for working, stopped, no-progress and queued cards, "→ <next action>" for dead,
 # crashed, paused, prompt and done cards; an empty Now falls back to the state text
 # (queued: "starts after <pred>", no →); a text too long for the line is cut and ends in …), 2 title, 3 type in grey 244,
