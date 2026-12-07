@@ -19,8 +19,9 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   hooks), `run-checks.sh` (runs a build task's Done means
   checks), `launch-checks.sh` (`/delegate`'s trust check before the launch and
   its did-the-lead-start check after it), `context-used.sh` (handoff trigger), `board.sh` (kanban board of
-  the tasks in the terminal: `bash skills/delegate/board.sh`; redraws every 10 s in place (changed lines only; full repaint on the first frame and after a resize; no screen clear),
-  `q` quits, `DELEGATIONS_DIR` overrides the task folder; columns Plan | Doing |
+  the tasks in the terminal: `bash skills/delegate/board.sh`; redraws every 10 s in place (changed lines only; full repaint on the first frame and after a resize; no screen clear; a key redraws at once),
+  `q` quits, each column scrolls on its own: `←`/`→` or `h`/`l` pick a column (header marked `▶`), `↑`/`↓` or `j`/`k` scroll it one line,
+  a column that does not fit shows `↑ N more` / `↓ N more`; cards newest Updated first (no or bad Updated last); with no tty it prints every card uncut, `DELEGATIONS_DIR` overrides the task folder; columns Plan | Doing |
   Checking | Needs you | Done (last 3 days); a task that is neither done nor paused gets a ⚠ when its
   lead is gone or Status is older than 30 min), `git-hooks/` (the push fence: `pre-push` refuses every push) and
   their tests. Symlinked as `~/.claude/skills/delegate`.
