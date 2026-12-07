@@ -300,7 +300,7 @@ The skeleton is shared. The profile says which steps apply (for example, no base
    v
 [10 STOP POINT] position set by the contract (may be before or after step 9).
    |   stop exactly here. ONE finish summary to the slot:
-   |   result | evidence ledger | decisions made | polish (fix/skip rec) | follow-ups
+   |   result | evidence ledger | decisions made | polish skipped (what, why) | follow-ups
    v
  DONE   telemetry closed: touches by class, rounds, wall time, false-done event
 
@@ -395,7 +395,7 @@ Answer: a choice plus free text. "per recs" accepts all.
 | I7 | Every number, quote and target has a source or owner, or is marked unknown | C3 (source present); refuter role (source correct) |
 | I8 | Reviewers and verifiers never edit | role permissions |
 | I9 | Criteria are fixed before round 1. Round and time budgets are limits (steered first, per principle 3). Past them, the lead may only try to resolve or go to the escalation slot, never another round | C2 |
-| I10 | Polish findings never interrupt him. They arrive in the finish summary with fix/skip recs (research: lead applies own polish, see tool-mapping) | C2 |
+| I10 | Polish findings never interrupt him. They arrive in the finish summary as a skipped list (what, why), never as a fix/skip ask (research: lead applies own polish, see tool-mapping) | C2 |
 | I11 | One owner and one workspace per task. Sharing is declared | C2 |
 | I12 | Access gaps and his-hands steps are found before the run and batched into one touch (listed in the contract OK; probing deferred) | C2 preflight |
 | I13 | Lookup before asking. Facts he states are saved to C1 | C4, C1 |
