@@ -39,6 +39,65 @@ assert_lacks() {
   case "$text" in *"$needle"*) bad "$desc: '$needle' found in output" ;; *) ok "$desc" ;; esac
 }
 
+US=$'\x1f'
+# ---- vis_len: SGR codes do not count ---------------------------------------------------
+assert_eq 5  "$(vis_len 'hello')"                              "vis_len: plain text"
+assert_eq 0  "$(vis_len '')"                                   "vis_len: empty"
+assert_eq 5  "$(vis_len $'\033[2mhello\033[0m')"               "vis_len: dim wrap"
+assert_eq 3  "$(vis_len $'a\033[1;31mb\033[mc')"               "vis_len: 1;31m and bare m"
+assert_eq 2  "$(vis_len '⚠ ')"                                 "vis_len: unicode counts characters"
+assert_eq 4  "$(vis_len $'\033[33m⚠\033[0m ab')"               "vis_len: unicode inside colour"
+assert_eq 7  "$(vis_len $'ab\033[Kcd')"                        "vis_len: non-SGR escape stays, as sed kept it"
+assert_eq 3  "$(vis_len $'a\033[')"                            "vis_len: unterminated ESC [ stays"
+assert_eq 4  "$(vis_len $'\033[31mab\033[0m\033[2mcd\033[0m')" "vis_len: adjacent codes"
+for t in 'plain' $'\033[2mdim\033[0m x' $'a\033[1;31mb\033[mc' $'\033[7;mq\033[m' $'x\033[31' $'\033[3\033[0mz' '⚠ ✓'; do
+  want="$(printf '%s' "$t" | sed "s/$(printf '\033')\[[0-9;]*m//g")"
+  assert_eq "${#want}" "$(vis_len "$t")" "vis_len: same as the sed it replaced"
+done
+vis_len_into N $'\033[2mabc\033[0m'
+assert_eq 3 "$N" "vis_len_into sets the variable"
+
+# ---- lead lookup: one hc ls per frame ----------------------------------------------------
+STUB_DIR="$(mktemp -d)"
+cat > "$STUB_DIR/hc" <<'STUB'
+#!/bin/bash
+[ "$1" = ls ] && [ "$2" = --json ] || exit 3
+case "${STUB_HC:-}" in
+  fail)    exit 1 ;;
+  invalid) echo 'not json' ;;
+  partial) echo '{"terminals":[{"name":"t-a","state":"live"}'; exit 1 ;;
+  *)       echo '{"terminals":[{"name":"t-live1","state":"live"},{"name":"t-fin","state":"finished"},{"state":"live","address":"t9"},{"name":null,"state":"live"},{"name":"t-live2","state":"live"}]}' ;;
+esac
+STUB
+chmod +x "$STUB_DIR/hc"
+LIVE="$(PATH="$STUB_DIR:$PATH" live_lead_names)"
+assert_eq "t-live1|t-live2" "$(printf '%s\n' "$LIVE" | paste -sd'|' -)" "live_lead_names: live named terminals only, null and missing names skipped"
+for mode in fail invalid partial; do
+  assert_eq "" "$(STUB_HC=$mode PATH="$STUB_DIR:$PATH" live_lead_names)" "live_lead_names: hc $mode -> empty list"
+done
+lead_state_into S "$LIVE" t-live1;  assert_eq live "$S" "lead lookup: live name"
+lead_state_into S "$LIVE" t-live2;  assert_eq live "$S" "lead lookup: last name in the list"
+lead_state_into S "$LIVE" t-fin;    assert_eq gone "$S" "lead lookup: finished terminal is gone"
+lead_state_into S "$LIVE" t-nope;   assert_eq gone "$S" "lead lookup: missing name is gone"
+lead_state_into S "$LIVE" '';       assert_eq gone "$S" "lead lookup: empty name is gone"
+lead_state_into S "$LIVE" t-live;   assert_eq gone "$S" "lead lookup: a prefix of a name is gone"
+lead_state_into S "$LIVE" 't-*';    assert_eq gone "$S" "lead lookup: glob chars are literal"
+lead_state_into S '' t-live1;       assert_eq gone "$S" "lead lookup: empty list is gone"
+rm -rf "$STUB_DIR"
+
+# ---- task_rows equals the single-task parsers, per fixture -------------------------------
+for dir in fixtures/board/*/; do
+  [ -f "$dir/task.md" ] || continue
+  id="$(basename "$dir")"
+  task="$(cat "$dir/task.md")"
+  sline="$(printf '%s\n' "$task" | status_line)"
+  paused_q="$(printf '%s\n' "$task" | open_question)"
+  paused_rec="$(printf '%s\n' "$task" | open_rec)"
+  want="$id$US$(printf '%s\n' "$task" | title_of)$US$(printf '%s\n' "$task" | header_field Type)$US$(printf '%s\n' "$task" | header_field Lead)$US$(status_word "$sline")$US$(printf '%s\n' "$sline" | status_value Updated)$US$(printf '%s\n' "$sline" | status_value Now)$US$paused_q$US$paused_rec"
+  got="$(task_rows '0000-00-00 00:00' "$dir/task.md")"
+  assert_eq "$want" "$got" "task_rows == single parsers: $id"
+done
+
 # ---- column_of: phase word (+ minutes since Updated) -> column --------------------
 assert_eq plan     "$(column_of plan 5)"      "plan -> Plan"
 for w in research meeting report implement execute commit; do

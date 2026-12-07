@@ -49,6 +49,57 @@ header_field() {
     }'
 }
 
+# Print one row per task.md given, fields separated by \x1f (not tab: `read`
+# collapses empty tab fields): id (the task folder's name), title, Type, Lead,
+# phase word, Updated, Now, first open question, its rec. One awk for any number
+# of tasks. Each field follows the single-task parser of the same name
+# (title_of, status_value and open_field in board.sh; status_line, status_word
+# and header_field above); a missing value is an empty field.
+# A done task whose Updated is a strict `YYYY-MM-DD HH:MM` stamp at or before
+# <cutoff> (same format, compared as text) prints no row; every other stamp,
+# loose or malformed, is kept for the caller to judge. Paths that are not files
+# (an unmatched glob) are skipped; no files, no rows.
+# Args: <cutoff YYYY-MM-DD HH:MM> <task.md>...
+task_rows() {
+  local cutoff="$1" f files=()
+  shift
+  for f in "$@"; do
+    [ -f "$f" ] || continue
+    case "$f" in /*|./*) ;; *) f="./$f" ;; esac     # awk would read `a=b/...` as an assignment
+    files+=("$f")
+  done
+  [ "${#files[@]}" -gt 0 ] || return 0
+  awk -v cutoff="$cutoff" '
+    function value(line, k,   n, part, i) {         # status_value / header_field
+      n = split(line, part, / *\| */)
+      for (i = 1; i <= n; i++)
+        if (index(part[i], k ": ") == 1) return substr(part[i], length(k) + 3)
+      return ""
+    }
+    function trim(s) { gsub(/^ +| +$/, "", s); return s }
+    BEGIN { OFS = sprintf("%c", 31) }
+    FNR == 1 { cur = FILENAME; sec = 0; typed = 0; statused = 0; qd = 0; rd = 0 }
+    FNR == 1 { t = $0; sub(/^# *[^ ]* */, "", t); title[cur] = t }
+    !typed && /^Type:/ { typed = 1; type[cur] = value($0, "Type"); lead[cur] = value($0, "Lead") }
+    !statused && /^Status:/ { statused = 1; s = $0; sub(/^Status: */, "", s); status[cur] = s }
+    /^## / { sec = ($0 ~ /^## Open questions/); next }
+    sec && !qd && (i = index($0, "Q:")) {
+      qd = 1; s = substr($0, i + 2); j = index(s, "rec:"); if (j) s = substr(s, 1, j - 1)
+      q[cur] = trim(s)
+    }
+    sec && !rd && (i = index($0, "rec:")) { rd = 1; rec[cur] = trim(substr($0, i + 4)) }
+    END {
+      for (a = 1; a < ARGC; a++) {
+        f = ARGV[a]; id = f; sub(/\/+task\.md$/, "", id); sub(/.*\//, "", id)
+        s = status[f]; phase = s
+        if (match(s, /[ |]/)) phase = substr(s, 1, RSTART - 1)
+        upd = value(s, "Updated")
+        if (phase == "done" && upd ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]$/ && (upd "") <= (cutoff "")) continue
+        print id, title[f], type[f], lead[f], phase, upd, value(s, "Now"), q[f], rec[f]
+      }
+    }' "${files[@]}"
+}
+
 # Print yes when the last 2 data rows of `## Handoffs` after the last
 # `continued (his)` row are equal in findings count, report hash and meeting
 # hash (2 handoffs that changed nothing), else no. A `continued (his)` row is

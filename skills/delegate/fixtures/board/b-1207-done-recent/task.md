@@ -1,0 +1,12 @@
+# b-1207-done-recent Done recently
+
+Status: done | Now: committed abc1234 | Next: step next | Blocked on: - | Updated: 2026-12-06 16:29
+Type: build | Iteration: 0/8 | Lead: t-dead-gone | Ping: t6w
+Repo: /tmp/repo | Worktree: /tmp/wt
+
+## Goal (his words)
+build: fixture goal
+
+## Open questions (need you)
+
+## Polish skipped (why)

@@ -7,7 +7,12 @@
 # Draws one card per task folder under DELEGATIONS_DIR that holds a task.md, in
 # the column of its Status phase word: Plan | Doing | Checking | Needs you |
 # Done (last DONE_DAYS days). Redraws itself every REFRESH_SEC seconds until q.
-# The status and header parsers are delegation-watch.sh's, sourced.
+# The status and header parsers live in handoff-gate.sh (sourced through
+# delegation-watch.sh). A frame costs a fixed number of process starts, however
+# many task folders pile up: one awk pass over every task.md (task_rows, which
+# also drops done tasks older than DONE_DAYS), one `hc ls --json` for every
+# lead's liveness, and per visible card one date call. The layout itself runs
+# in the shell, no forks.
 #
 # Shape: read tasks (impure) -> pure layout (column_of, warn_of, wrap_text,
 # render_card, layout_board) -> draw. Sourcing this file only defines the
@@ -29,76 +34,136 @@ case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf8*) ;; *) export LC_ALL=
 
 # ---- pure: phase -> column, warning, age text -----------------------------------
 
-# Print the column key of a task: plan|doing|checking|needs|done|hidden.
-# Args: <phase word> <minutes since Status Updated or "">
+# Set the variable named <var> to the column key of a task:
+# plan|doing|checking|needs|done|hidden. No fork.
+# Args: <var> <phase word> <minutes since Status Updated or "">
 # Done shows only while Updated is within DONE_DAYS; an unknown word is Doing.
-column_of() {
-  local phase="$1" age="$2"
+column_of_into() {
+  local phase="$2" age="$3"
   case "$phase" in
-    plan)                                         echo plan ;;
-    verify|check|review)                          echo checking ;;
-    paused)                                       echo needs ;;
+    plan)                                         printf -v "$1" plan ;;
+    verify|check|review)                          printf -v "$1" checking ;;
+    paused)                                       printf -v "$1" needs ;;
     done)
-      case "$age" in ''|*[!0-9]*) echo hidden; return ;; esac
-      if [ "$age" -lt $((DONE_DAYS * 1440)) ]; then echo done; else echo hidden; fi ;;
-    *)                                            echo doing ;;
+      case "$age" in ''|*[!0-9]*) printf -v "$1" hidden; return ;; esac
+      if [ "$age" -lt $((DONE_DAYS * 1440)) ]; then printf -v "$1" done; else printf -v "$1" hidden; fi ;;
+    *)                                            printf -v "$1" doing ;;
   esac
 }
 
-# Print yes when a card gets the ⚠ sign: the task is neither done nor paused
-# (a paused lead always exits after its need-you ping) and either its lead is gone or Status Updated is older than STALE_MIN.
-# Args: <phase word> <lead live|gone> <minutes since Status Updated or "">
+# Print the column key of a task (see column_of_into). Args: <phase word> <minutes or "">
+column_of() {
+  local col
+  column_of_into col "$1" "$2"
+  echo "$col"
+}
+
+# Set the variable named <var> to yes when a card gets the ⚠ sign: the task is
+# neither done nor paused (a paused lead always exits after its need-you ping)
+# and either its lead is gone or Status Updated is older than STALE_MIN. No fork.
+# Args: <var> <phase word> <lead live|gone> <minutes since Status Updated or "">
+warn_of_into() {
+  local phase="$2" lead="$3" age="$4"
+  case "$phase" in done|paused) printf -v "$1" no; return ;; esac
+  [ "$lead" = live ] || { printf -v "$1" yes; return; }
+  case "$age" in ''|*[!0-9]*) printf -v "$1" no; return ;; esac
+  if [ "$age" -gt "$STALE_MIN" ]; then printf -v "$1" yes; else printf -v "$1" no; fi
+}
+
+# Print yes or no (see warn_of_into). Args: <phase word> <lead live|gone> <minutes or "">
 warn_of() {
-  local phase="$1" lead="$2" age="$3"
-  case "$phase" in done|paused) echo no; return ;; esac
-  [ "$lead" = live ] || { echo yes; return; }
-  case "$age" in ''|*[!0-9]*) echo no; return ;; esac
-  if [ "$age" -gt "$STALE_MIN" ]; then echo yes; else echo no; fi
+  local warn
+  warn_of_into warn "$1" "$2" "$3"
+  echo "$warn"
+}
+
+# Set the variable named <var> to minutes as 12m, 3h or 2d ("?" when unknown). No fork.
+# Args: <var> <minutes or "">
+fmt_age_into() {
+  case "$2" in ''|*[!0-9]*) printf -v "$1" '?'; return ;; esac
+  if [ "$2" -lt 60 ]; then printf -v "$1" '%sm' "$2"
+  elif [ "$2" -lt 1440 ]; then printf -v "$1" '%sh' $(($2 / 60))
+  else printf -v "$1" '%sd' $(($2 / 1440)); fi
 }
 
 # Print minutes as 12m, 3h or 2d ("?" when unknown). Args: <minutes or "">
 fmt_age() {
-  case "$1" in ''|*[!0-9]*) echo '?'; return ;; esac
-  if [ "$1" -lt 60 ]; then echo "$1m"
-  elif [ "$1" -lt 1440 ]; then echo "$(($1 / 60))h"
-  else echo "$(($1 / 1440))d"; fi
+  local text
+  fmt_age_into text "$1"
+  echo "$text"
 }
 
 # ---- pure: text helpers ------------------------------------------------------------
 
+# Set the variable named <var> to the number of visible characters of <text>:
+# every SGR colour code (ESC [ digits and ; m) is stripped, the rest is counted.
+# No fork, so layout code can call it per cell. Args: <var> <text>
+vis_len_into() {
+  local __rest="$2" __plain="" __esc=$'\033' __run __pre
+  while [[ "$__rest" == *"$__esc["* ]]; do
+    __pre="${__rest%%"$__esc["*}"
+    __rest="${__rest#*"$__esc["}"
+    __run="${__rest%%[!0-9;]*}"                     # the digits and ; after ESC [
+    if [ "${__rest:${#__run}:1}" = m ]; then
+      __plain="$__plain$__pre"
+      __rest="${__rest:$((${#__run} + 1))}"
+    else
+      __plain="$__plain$__pre$__esc["
+    fi
+  done
+  printf -v "$1" '%s' "$((${#__plain} + ${#__rest}))"
+}
+
 # Print the number of visible characters of a line (SGR colour codes do not count).
 vis_len() {
-  local esc plain
-  esc="$(printf '\033')"
-  plain="$(printf '%s' "$1" | sed "s/${esc}\[[0-9;]*m//g")"
-  echo "${#plain}"
+  local n
+  vis_len_into n "$1"
+  echo "$n"
+}
+
+# Set the variable named <var> to <text> padded with spaces to <width> visible
+# characters. No fork. Args: <var> <text> <width>
+pad_into() {
+  local n
+  vis_len_into n "$2"
+  printf -v "$1" '%s%*s' "$2" $(($3 > n ? $3 - n : 0)) ''
 }
 
 # Print <text> padded with spaces to <width> visible characters.
 pad_to() {
-  local text="$1" width="$2" n
-  n="$(vis_len "$text")"
-  printf '%s%*s' "$text" $((width > n ? width - n : 0)) ''
+  local padded
+  pad_into padded "$1" "$2"
+  printf '%s' "$padded"
+}
+
+# Append <text> wrapped to <width> characters to the variable named <var>, one
+# line per row, each ending in a newline; a word longer than the width is split.
+# No fork. Args: <var> <width> <text>
+wrap_text_into() {
+  local __out="${!1}" width="$2" line="" w
+  [ "$width" -ge 1 ] || width=1
+  set -f
+  for w in $3; do
+    while [ "${#w}" -gt "$width" ]; do
+      [ -z "$line" ] || { __out="$__out$line"$'\n'; line=""; }
+      __out="$__out${w:0:$width}"$'\n'
+      w="${w:$width}"
+    done
+    if [ -z "$line" ]; then line="$w"
+    elif [ $((${#line} + 1 + ${#w})) -le "$width" ]; then line="$line $w"
+    else __out="$__out$line"$'\n'; line="$w"; fi
+  done
+  set +f
+  [ -z "$line" ] || __out="$__out$line"$'\n'
+  printf -v "$1" '%s' "$__out"
 }
 
 # Print <text> wrapped to <width> characters, one line per row; a word longer
 # than the width is split. Args: <width> <text>
 wrap_text() {
-  local width="$1" text="$2" line="" w
-  [ "$width" -ge 1 ] || width=1
-  set -f
-  for w in $text; do
-    while [ "${#w}" -gt "$width" ]; do
-      [ -z "$line" ] || { printf '%s\n' "$line"; line=""; }
-      printf '%s\n' "${w:0:$width}"
-      w="${w:$width}"
-    done
-    if [ -z "$line" ]; then line="$w"
-    elif [ $((${#line} + 1 + ${#w})) -le "$width" ]; then line="$line $w"
-    else printf '%s\n' "$line"; line="$w"; fi
-  done
-  set +f
-  [ -z "$line" ] || printf '%s\n' "$line"
+  local out=""
+  wrap_text_into out "$1" "$2"
+  printf '%s' "$out"
 }
 
 # ---- pure: task.md parsers (stdin = task.md or its Status line) ---------------------
@@ -139,12 +204,15 @@ open_rec()      { open_field rec; }
 
 # ---- pure: card and board layout -----------------------------------------------------
 
-# Print one card, wrapped to a column width, one line per row. Args key=value:
+# Set the variable named <var> to one card, wrapped to a column width, one line
+# per row. No fork. Args: <var> then key=value:
 #   width title type lead(live|gone) age(12m) now id warn(yes|no)
 #   paused(yes|no) q rec   (q and rec show only on paused cards)
 # Order: title (⚠ prefix on warn), type/lead/age, Now, Q and rec, id last in dim.
-render_card() {
-  local width=20 title="" type="" lead="" age="" now="" id="" warn=no paused=no q="" rec="" kv line
+render_card_into() {
+  local __var="$1" __card="" __ids="" line
+  local width=20 title="" type="" lead="" age="" now="" id="" warn=no paused=no q="" rec="" kv
+  shift
   for kv in "$@"; do
     case "$kv" in
       width=*) width="${kv#*=}" ;;   title=*)  title="${kv#*=}" ;;
@@ -156,14 +224,25 @@ render_card() {
     esac
   done
   [ "$warn" = yes ] && title="⚠ $title"
-  wrap_text "$width" "$title"
-  wrap_text "$width" "$type $lead $age"
-  [ -z "$now" ] || wrap_text "$width" "$now"
+  wrap_text_into __card "$width" "$title"
+  wrap_text_into __card "$width" "$type $lead $age"
+  [ -z "$now" ] || wrap_text_into __card "$width" "$now"
   if [ "$paused" = yes ]; then
-    [ -z "$q" ] || wrap_text "$width" "Q: $q"
-    [ -z "$rec" ] || wrap_text "$width" "rec: $rec"
+    [ -z "$q" ] || wrap_text_into __card "$width" "Q: $q"
+    [ -z "$rec" ] || wrap_text_into __card "$width" "rec: $rec"
   fi
-  wrap_text "$width" "$id" | while IFS= read -r line; do printf '\033[2m%s\033[0m\n' "$line"; done
+  wrap_text_into __ids "$width" "$id"
+  if [ -n "$__ids" ]; then
+    while IFS= read -r line; do __card="$__card"$'\033[2m'"$line"$'\033[0m\n'; done <<< "${__ids%$'\n'}"
+  fi
+  printf -v "$__var" '%s' "$__card"
+}
+
+# Print one card (see render_card_into). Args key=value.
+render_card() {
+  local card
+  render_card_into card "$@"
+  printf '%s' "$card"
 }
 
 # Print the width of one column on a board of <total> characters (5 columns,
@@ -202,7 +281,8 @@ layout_board() {
   line=""; sep=""
   for i in 0 1 2 3 4; do
     text="${names[$i]}"; text="${text:0:$colw}"
-    line="$line${sep}$(pad_to "$text" "$colw")"; sep="$COLUMN_SEP"
+    pad_into text "$text" "$colw"
+    line="$line${sep}$text"; sep="$COLUMN_SEP"
   done
   printf '%s\n' "${line%"${line##*[! ]}"}"
   printf '%*s\n' "$total" '' | tr ' ' '-'
@@ -210,7 +290,7 @@ layout_board() {
     line=""; sep=""
     for i in 0 1 2 3 4; do
       text="${cell[$((i * 10000 + r))]:-}"
-      if [ "$i" -lt 4 ]; then text="$(pad_to "$text" "$colw")"; fi
+      if [ "$i" -lt 4 ]; then pad_into text "$text" "$colw"; fi
       line="$line${sep}${text}"; sep="$COLUMN_SEP"
     done
     printf '%s\n' "${line%"${line##*[! ]}"}"
@@ -239,14 +319,22 @@ fit_height() {
 
 # ---- impure: read the tasks, draw ---------------------------------------------------------
 
-# Print live when hc knows the terminal <lead name> as live, else gone (no
-# Lead:, hc error and an unknown name all read as gone; same call as read_task).
-lead_state() {
-  local json state
-  [ -n "$1" ] || { echo gone; return; }
-  json="$(hc get "$1" --json 2>/dev/null)"
-  state="$(printf '%s' "$json" | jq -r '.state // "missing"' 2>/dev/null)"
-  if [ "$state" = live ]; then echo live; else echo gone; fi
+# Print the names of the live hc terminals, one per line: one `hc ls --json`
+# for the whole frame. hc or jq failing, or bad JSON, prints nothing (every
+# lead then reads as gone).
+live_lead_names() {
+  local names
+  names="$(set -o pipefail; hc ls --json 2>/dev/null \
+    | jq -r '.terminals[] | select(.state=="live") | .name // empty' 2>/dev/null)" || return 0
+  [ -z "$names" ] || printf '%s\n' "$names"
+}
+
+# Set the variable named <var> to live when <lead name> is a line of <live
+# names> (live_lead_names' output), else gone; an empty name is gone. Pure, no
+# fork. Args: <var> <live names> <lead name>
+lead_state_into() {
+  local nl=$'\n'
+  if [ -n "$3" ] && [[ "$nl$2$nl" == *"$nl$3$nl"* ]]; then printf -v "$1" live; else printf -v "$1" gone; fi
 }
 
 # Print minutes between a `YYYY-MM-DD HH:MM` stamp and <now epoch>, "" if it
@@ -283,32 +371,31 @@ frame_diff() {
 # Print the whole board for a terminal of <width> characters: one card per
 # task.md under DELEGATIONS_DIR, in its column. Args: <width>
 board_frame() {
-  local width="$1" colw now dir task id title sline phase updated age lead_name lead warn col card paused q rec
+  local width="$1" colw now_epoch cutoff live_names rows
+  local id title type lead_name phase updated now_text q rec
+  local age lead warn col card age_text paused
   local c_plan="" c_doing="" c_checking="" c_needs="" c_done=""
   colw="$(column_width "$width")"
-  now="$(date +%s)"
-  for dir in "$DELEGATIONS_DIR"/*/; do
-    [ -f "$dir/task.md" ] || continue
-    task="$(cat "$dir/task.md")"
-    id="$(basename "$dir")"
-    title="$(printf '%s\n' "$task" | title_of)"
-    sline="$(printf '%s\n' "$task" | status_line)"
-    phase="$(status_word "$sline")"
-    updated="$(printf '%s\n' "$sline" | status_value Updated)"
-    age="$(minutes_since "$updated" "$now")"
-    col="$(column_of "$phase" "$age")"
+  now_epoch="$(date +%s)"
+  # Epoch maths, not `date -v-3d`: -v keeps the wall clock across a DST change,
+  # while the card age below counts real minutes.
+  cutoff="$(date -r $((now_epoch - DONE_DAYS * 86400)) '+%Y-%m-%d %H:%M')"
+  live_names="$(live_lead_names)"
+  rows="$(task_rows "$cutoff" "$DELEGATIONS_DIR"/*/task.md)"
+  [ -n "$rows" ] || { layout_board width="$width"; return; }
+  while IFS=$'\x1f' read -r id title type lead_name phase updated now_text q rec; do
+    age="$(minutes_since "$updated" "$now_epoch")"
+    column_of_into col "$phase" "$age"
     [ "$col" != hidden ] || continue
-    lead_name="$(printf '%s\n' "$task" | header_field Lead)"
-    lead="$(lead_state "$lead_name")"
-    warn="$(warn_of "$phase" "$lead" "$age")"
-    paused=no; q=""; rec=""
-    if [ "$phase" = paused ]; then
-      paused=yes; q="$(printf '%s\n' "$task" | open_question)"; rec="$(printf '%s\n' "$task" | open_rec)"
-    fi
-    card="$(render_card width="$colw" title="${title:-$id}" type="$(printf '%s\n' "$task" | header_field Type)" \
-      lead="$lead" age="$(fmt_age "$age")" now="$(printf '%s\n' "$sline" | status_value Now)" id="$id" \
-      warn="$warn" paused="$paused" q="$q" rec="$rec")"
-    card="$card"$'\n'    # blank line between cards
+    lead_state_into lead "$live_names" "$lead_name"
+    warn_of_into warn "$phase" "$lead" "$age"
+    paused=no
+    if [ "$phase" = paused ]; then paused=yes; else q=""; rec=""; fi
+    fmt_age_into age_text "$age"
+    render_card_into card width="$colw" title="${title:-$id}" type="$type" \
+      lead="$lead" age="$age_text" now="$now_text" id="$id" \
+      warn="$warn" paused="$paused" q="$q" rec="$rec"
+    card="${card%$'\n'}"$'\n'    # a card ends in one newline; add the blank line between cards
     case "$col" in
       plan)     c_plan="$c_plan$card"$'\n' ;;
       doing)    c_doing="$c_doing$card"$'\n' ;;
@@ -316,7 +403,7 @@ board_frame() {
       needs)    c_needs="$c_needs$card"$'\n' ;;
       done)     c_done="$c_done$card"$'\n' ;;
     esac
-  done
+  done <<< "$rows"
   layout_board width="$width" plan="$c_plan" doing="$c_doing" checking="$c_checking" needs="$c_needs" done="$c_done"
 }
 
