@@ -385,8 +385,14 @@ lead. Decide how they run; never ask:
 - `Status: queued | Now: waiting for <previous id> | Next: plan | Blocked on: <previous id> | Updated: <time>`.
 - `Lead:` left empty (`Lead: | Ping: ...`). Build: no worktree yet; the watcher makes it from
   `build/<previous id>` once the previous task is done.
-- `~/.harlo/delegations/<id>/launch.sh`: the repo setup step 7 named (build, run in the worktree) and
-  the step 8 launch line for this task, `<id>` filled in.
+- `~/.harlo/delegations/<id>/launch.sh`, `<id>` filled in. The watcher runs it from its own cwd, so a
+  build task's launch.sh cds into the worktree first and the repo setup step 7 named runs there:
+
+  ```
+  cd ~/.harlo/delegations/<id>/worktree || exit 1   # build only: a research task has no worktree and no setup
+  <the repo setup step 7 named, if any>
+  <the step 8 launch line for this task>
+  ```
 - **Chained goal.** A chained build task's goal.txt is step 5's build goal.txt with `rebased onto current main` replaced by `rebased onto build/<pred-id>`; nothing else changes.
 - **Chained stop point.** A chained build task's Stop point is `all changes committed on build/<id>, rebased onto build/<pred-id> (nothing pushed)`.
 

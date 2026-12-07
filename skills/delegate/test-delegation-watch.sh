@@ -374,6 +374,21 @@ assert_has "rebased onto build/<pred-id> (nothing pushed)" "$CH_STOP" "chained s
 assert_has "rebase onto" "$(tr '\n' ' ' < "$LEAD_MD" | tr -s ' ')" "lead.md: has chained rebase sentence"
 assert_has 'rebase onto `build/<pred-id>` (local, no fetch)' "$(tr '\n' ' ' < "$LEAD_MD" | tr -s ' ')" "lead.md: chained rebase names build/<pred-id>"
 
+# ---- chained launch.sh: the setup runs in the worktree, not in the watcher's cwd (start_next runs `bash launch.sh` from its own cwd)
+LS_TPL="$(awk '/^- `~\/\.harlo\/delegations\/<id>\/launch\.sh`/{f=1} f&&/^ *```/{if(o)exit; o=1; next} o{sub(/^  /,""); print}' "$SKILL_MD")"
+LS_WT="$CH/ls-worktree"; LS_REC="$CH/ls-setup-pwd"; mkdir -p "$LS_WT" "$CH/ls-elsewhere"
+LS_CD="$(printf '%s\n' "$LS_TPL" | sed -n '1p')"
+LS_SETUP="$(printf '%s\n' "$LS_TPL" | sed -n '2p')"
+LS_LAUNCH="$(printf '%s\n' "$LS_TPL" | sed -n '3p')"
+assert_has "cd ~/.harlo/delegations/<id>/worktree || exit 1" "$LS_CD" "launch.sh template: first line cds into the worktree"
+assert_has "step 7" "$LS_SETUP" "launch.sh template: second line is the step 7 repo setup"
+assert_has "step 8 launch line" "$LS_LAUNCH" "launch.sh template: third line is the step 8 launch line"
+assert_has "--cwd ~/.harlo/delegations/<id>/worktree" "$(grep -- '--label type=build' "$SKILL_MD")" "step 8 build launch line: still has --cwd <worktree>"
+printf '%s\n' "${LS_CD%%#*}" | sed "s#~/.harlo/delegations/<id>/worktree#$LS_WT#" > "$CH/ls-launch.sh"
+printf 'pwd -P > %s\ntrue\n' "$LS_REC" >> "$CH/ls-launch.sh"
+( cd "$CH/ls-elsewhere" && bash "$CH/ls-launch.sh" )
+assert_eq "$(cd "$LS_WT" && pwd -P)" "$(cat "$LS_REC" 2>/dev/null)" "launch.sh: setup ran in the worktree, started from another cwd"
+
 git -C "$CH/repo" worktree prune
 PATH="$OLD_PATH"; DELEGATIONS_DIR="$OLD_DELEGATIONS_DIR"
 rm -rf "$CH"

@@ -295,13 +295,13 @@ flowchart LR
 
 A queued task is written without a lead or worktree: `Repo: <repo> | Worktree: <path> | After: <pred id>`
 on the Repo line, `Status: queued | Now: waiting for <pred id> | Blocked on: <pred id>`, empty `Lead:`, and
-`<task folder>/launch.sh` (the repo setup and this task's launch line). The watcher starts it
+`<task folder>/launch.sh` (the repo setup and this task's launch line; a build task's launch.sh `cd`s into its worktree first, so the setup runs in the worktree). The watcher starts it
 ([long-running.md](long-running.md) §3.6, Chain start), so each later lead has a fresh context. If the
 first launch fails, every queued task of the chain is set to `Status: done | Now: cancelled, <first id>
 never launched`. Stopping a queued task = stopping its predecessor. The board shows a queued task in
 Plan as `· queued → starts after <pred id>`.
 
-The info block (step 7) prints one block per task, with one line above them: `Parallel: <why>` or
+The info block (step 9) prints one block per task, with one line above them: `Parallel: <why>` or
 `Chained: <id1> -> <id2>: <why>`. A queued task's stop line is `Starts after <pred id> is done.
 Stopping <pred id> cancels it.` Each lead pings on its own, done and need-you per task.
 
