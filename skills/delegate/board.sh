@@ -32,6 +32,26 @@ COLUMN_SEP=" | "                   # plain width, 3 chars; column_width and layo
 # The ⚠ sign and the width maths need a UTF-8 locale (${#s} counts characters).
 case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf8*) ;; *) export LC_ALL=en_US.UTF-8 ;; esac
 
+# ---- date: GNU (Linux) and BSD (macOS) flavours -----------------------------------
+# Detected once per run, not per card: GNU date takes -d, BSD date rejects it.
+# Re-run it after PATH changes (the tests swap in a BSD stand-in).
+detect_date_flavour() {
+  if date -d @0 +%s >/dev/null 2>&1; then DATE_FLAVOUR=gnu; else DATE_FLAVOUR=bsd; fi
+}
+detect_date_flavour
+
+# Print an epoch as a local `YYYY-MM-DD HH:MM` stamp. Args: <epoch>
+stamp_of_epoch() {
+  if [ "$DATE_FLAVOUR" = gnu ]; then date -d "@$1" '+%Y-%m-%d %H:%M'; else date -r "$1" '+%Y-%m-%d %H:%M'; fi
+}
+
+# Print the epoch of a local `YYYY-MM-DD HH:MM` stamp, "" if it does not parse.
+# The shape is checked here because GNU date also takes "tomorrow" and "".
+epoch_of_stamp() {
+  [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}$ ]] || { echo ""; return; }
+  if [ "$DATE_FLAVOUR" = gnu ]; then date -d "$1" +%s 2>/dev/null; else date -j -f '%Y-%m-%d %H:%M' "$1" +%s 2>/dev/null; fi
+}
+
 # ---- pure: phase -> column, warning, age text -----------------------------------
 
 # Set the variable named <var> to the column key of a task:
@@ -338,10 +358,11 @@ lead_state_into() {
 }
 
 # Print minutes between a `YYYY-MM-DD HH:MM` stamp and <now epoch>, "" if it
-# does not parse (BSD date).
+# does not parse.
 minutes_since() {
   local at
-  at="$(date -j -f '%Y-%m-%d %H:%M' "$1" +%s 2>/dev/null)" || { echo ""; return; }
+  at="$(epoch_of_stamp "$1")"
+  [ -n "$at" ] || { echo ""; return; }
   echo $(((${2} - at) / 60))
 }
 
@@ -379,7 +400,7 @@ board_frame() {
   now_epoch="$(date +%s)"
   # Epoch maths, not `date -v-3d`: -v keeps the wall clock across a DST change,
   # while the card age below counts real minutes.
-  cutoff="$(date -r $((now_epoch - DONE_DAYS * 86400)) '+%Y-%m-%d %H:%M')"
+  cutoff="$(stamp_of_epoch $((now_epoch - DONE_DAYS * 86400)))"
   live_names="$(live_lead_names)"
   rows="$(task_rows "$cutoff" "$DELEGATIONS_DIR"/*/task.md)"
   [ -n "$rows" ] || { layout_board width="$width"; return; }

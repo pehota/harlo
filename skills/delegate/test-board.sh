@@ -222,6 +222,71 @@ assert_eq "${ESC}[1;1Ha${ESC}[K${ESC}[2;1Hb${ESC}[K${ESC}[3;1H${ESC}[J" "$(paint
 assert_eq "${ESC}[2;1Hc${ESC}[K" "$(paint_frame $'a\nb' $'a\nc' no)" "paint_frame: diff writes changed rows only"
 assert_lacks "${ESC}[2J" "$(paint_frame $'a' $'a' yes)" "paint_frame: full never clears the screen"
 
+# ---- date flavours: GNU (this box, if Linux) and a BSD stand-in --------------------------
+# A BSD-style date: -j -f and -r like macOS, -d rejected. Wraps the real GNU date.
+REAL_DATE="$(command -v date)"
+BSD_DIR="$(mktemp -d)"
+cat > "$BSD_DIR/date" <<STUB
+#!/bin/bash
+real="$REAL_DATE"
+case "\${1:-}" in
+  -d) echo "date: illegal option -- d" >&2; exit 1 ;;
+  -j) [ "\$2" = -f ] || exit 1; exec "\$real" -d "\$4" "\$5" ;;
+  -r) exec "\$real" -d "@\$2" "\$3" ;;
+  *)  exec "\$real" "\$@" ;;
+esac
+STUB
+chmod +x "$BSD_DIR/date"
+
+NOW="$(TZ=UTC "$REAL_DATE" -d '2026-12-07 12:00' +%s 2>/dev/null || TZ=UTC "$REAL_DATE" -j -f '%Y-%m-%d %H:%M' '2026-12-07 12:00' +%s)"
+FLAVOUR_HC="$(mktemp -d)"
+printf '#!/bin/bash\necho '"'"'{"terminals":[{"name":"t-live1","state":"live"}]}'"'"'\n' > "$FLAVOUR_HC/hc"
+chmod +x "$FLAVOUR_HC/hc"
+FLAVOUR_TASKS="$(mktemp -d)"
+
+# Write a task folder: <id> <phase> <Updated stamp> <Lead>
+make_task() {
+  mkdir -p "$FLAVOUR_TASKS/$1"
+  printf '# %s Title of %s\n\nStatus: %s | Now: now text | Next: x | Blocked on: - | Updated: %s\nType: build | Iteration: 0/8 | Lead: %s | Ping: t1\n' \
+    "$1" "$1" "$2" "$3" "$4" > "$FLAVOUR_TASKS/$1/task.md"
+}
+
+check_date_flavour() {
+  local flavour="$1" frame err_file err
+  detect_date_flavour
+  assert_eq "$flavour" "$DATE_FLAVOUR" "$flavour date: flavour detected"
+  export TZ=UTC
+  assert_eq 0   "$(minutes_since '2026-12-07 12:00' "$NOW")" "$flavour date: age 0 from a known stamp"
+  assert_eq 19  "$(minutes_since '2026-12-07 11:41' "$NOW")" "$flavour date: age 19 min"
+  assert_eq 1440 "$(minutes_since '2026-12-06 12:00' "$NOW")" "$flavour date: age 1 day"
+  assert_eq ""  "$(minutes_since 'not a stamp' "$NOW")"       "$flavour date: junk stamp -> empty age"
+  assert_eq ""  "$(minutes_since '' "$NOW")"                  "$flavour date: empty stamp -> empty age"
+  assert_eq ""  "$(minutes_since 'tomorrow' "$NOW")"          "$flavour date: a word is not a stamp"
+  assert_eq "2026-12-04 12:00" "$(stamp_of_epoch $((NOW - 3 * 86400)))" "$flavour date: cutoff stamp from an epoch"
+  # A frame from tasks aged relative to now: no stray date output, ages, stale warning, done cutoff.
+  rm -rf "$FLAVOUR_TASKS"; mkdir -p "$FLAVOUR_TASKS"
+  make_task b-1-fresh implement "$(stamp_of_epoch $(($(date +%s) - 120)))" t-live1
+  make_task b-2-stale implement "$(stamp_of_epoch $(($(date +%s) - 45 * 60)))" t-live1
+  make_task b-3-done1d done "$(stamp_of_epoch $(($(date +%s) - 86400)))" t-gone
+  make_task b-4-done5d done "$(stamp_of_epoch $(($(date +%s) - 5 * 86400)))" t-gone
+  err_file="$(mktemp)"
+  frame="$(DELEGATIONS_DIR="$FLAVOUR_TASKS" PATH="$FLAVOUR_HC:$PATH" board_frame 160 2>"$err_file")"
+  err="$(cat "$err_file")"; rm -f "$err_file"
+  assert_eq "" "$err" "$flavour date: a frame prints nothing on stderr"
+  assert_has "b-1-fresh" "$frame" "$flavour date: fresh task is on the board"
+  assert_has "build live 2m" "$frame" "$flavour date: fresh card age 2m"
+  assert_has "build live 45m" "$frame" "$flavour date: stale card age 45m"
+  assert_has "⚠ Title of b-2-stale" "$frame" "$flavour date: Status older than 30 min gets the warning"
+  assert_lacks "⚠ Title of b-1-fresh" "$frame" "$flavour date: fresh Status has no warning"
+  assert_has "b-3-done1d" "$frame" "$flavour date: done 1 day ago is shown"
+  assert_lacks "b-4-done5d" "$frame" "$flavour date: done 5 days ago is hidden"
+  unset TZ
+}
+check_date_flavour "$DATE_FLAVOUR"
+PATH="$BSD_DIR:$PATH" check_date_flavour bsd
+detect_date_flavour
+rm -rf "$BSD_DIR" "$FLAVOUR_HC" "$FLAVOUR_TASKS"
+
 # ---- build_frame footer -----------------------------------------------------------------
 board_frame() { printf 'board\n'; }   # stub: no hc in unit tests
 footer="$(build_frame 80 24 | tail -n 1)"
