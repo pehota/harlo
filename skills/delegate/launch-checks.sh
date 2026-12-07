@@ -5,7 +5,8 @@
 # kills a terminal.
 #
 #   launch-checks.sh trust           before the launch: exit 0 when
-#                                    ~/.harlo/delegations is trusted, else 1.
+#                                    ~/.harlo/delegations (real path) or a
+#                                    parent of it is trusted, else 1.
 #                                    Untrusted, a build lead stops at the
 #                                    --add-dir dialog.
 #   launch-checks.sh started <name>  after the launch: exit 0 once the lead
@@ -32,10 +33,21 @@ start_verdict() {
   esac
 }
 
+# Prints an absolute path and each of its parents, one per line. Args: <path>
+self_and_parents() {
+  local path="$1"
+  while [ "$path" != / ]; do echo "$path"; path="$(dirname "$path")"; done
+  echo /
+}
+
 # ---- impure ----------------------------------------------------------------------
 check_trust() {
-  local dir="$HOME/.harlo/delegations" trusted
-  trusted="$(jq -r --arg r "$dir" '.projects[$r].hasTrustDialogAccepted // false' "$HOME/.claude.json")"
+  local dir="$HOME/.harlo/delegations" real path trusted=false
+  real="$(cd "$dir" && pwd -P)" || { echo "not trusted: $dir"; return 1; }
+  while IFS= read -r path; do
+    trusted="$(jq -r --arg r "$path" '.projects[$r].hasTrustDialogAccepted // false' "$HOME/.claude.json")"
+    [ "$trusted" = false ] || break   # true, or jq failed
+  done <<< "$(self_and_parents "$real")"
   if [ "$trusted" = true ]; then echo "trusted: $dir"; return 0; fi
   echo "not trusted: $dir"
   return 1

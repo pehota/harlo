@@ -34,13 +34,15 @@ assert_eq failed "$(start_verdict live error)" "error -> failed"
 assert_eq failed "$(start_verdict finished "")" "exited -> failed"
 assert_eq failed "$(start_verdict missing "")" "no such terminal -> failed"
 
-TMP="$(mktemp -d)"
+TMP="$(cd "$(mktemp -d)" && pwd -P)"   # resolved: trust is looked up by real path
 trap 'rm -rf "$TMP"' EXIT
 
 # ---- trust, run as a script against a fixture ~/.claude.json ------------------
-run_trust() {  # args: <claude.json content>; sets OUT and CODE
-  printf '%s\n' "$1" > "$TMP/.claude.json"
-  OUT="$(HOME="$TMP" bash ./launch-checks.sh trust 2>&1)"
+mkdir -p "$TMP/.harlo/delegations"
+run_trust() {  # args: <claude.json content> [home]; sets OUT and CODE
+  local home="${2:-$TMP}"
+  printf '%s\n' "$1" > "$home/.claude.json"
+  OUT="$(HOME="$home" bash ./launch-checks.sh trust 2>&1)"
   CODE=$?
 }
 
@@ -53,6 +55,20 @@ assert_has "not trusted: $TMP/.harlo/delegations" "$OUT" "untrusted output names
 
 run_trust "{\"projects\":{\"$TMP/.harlo/delegations/r-1-x\":{\"hasTrustDialogAccepted\":true}}}"
 assert_eq 1 "$CODE" "only a task folder trusted -> exit 1"
+
+run_trust "{\"projects\":{\"$TMP/.harlo\":{\"hasTrustDialogAccepted\":true}}}"
+assert_eq 0 "$CODE" "trusted parent folder -> exit 0"
+
+run_trust "{\"projects\":{\"$TMP/.harlo\":{\"hasTrustDialogAccepted\":true},\"$TMP/.harlo/delegations\":{\"hasTrustDialogAccepted\":false}}}"
+assert_eq 0 "$CODE" "trusted parent, folder entry not accepted -> exit 0"
+
+mkdir -p "$TMP/linked-home" "$TMP/real-harlo/delegations"
+ln -s "$TMP/real-harlo" "$TMP/linked-home/.harlo"
+run_trust "{\"projects\":{\"$TMP/real-harlo/delegations\":{\"hasTrustDialogAccepted\":true}}}" "$TMP/linked-home"
+assert_eq 0 "$CODE" "symlinked ~/.harlo, trust under the real path -> exit 0"
+
+run_trust "{\"projects\":{\"$TMP/elsewhere\":{\"hasTrustDialogAccepted\":true}}}" "$TMP/linked-home"
+assert_eq 1 "$CODE" "symlinked ~/.harlo, only an unrelated folder trusted -> exit 1"
 
 run_trust 'not json'
 assert_eq 1 "$CODE" "unreadable claude.json -> exit 1"

@@ -261,7 +261,8 @@ Steps:
    `## Goal (his words)`; goal.txt does not change. Declined: `Status: done | Now: declined, never
    launched`, no launch.
 6. Check that `~/.harlo/delegations` is trusted (`launch-checks.sh trust`: `~/.claude.json`
-   `.projects[<abs path>].hasTrustDialogAccepted`). Not trusted: no launch, `Status: done | Now:
+   `.projects[<path>].hasTrustDialogAccepted` is `true` for the folder's real path (`pwd -P`) or any
+   parent of it). Not trusted: no launch, `Status: done | Now:
    delegations folder not trusted, never launched`, and he runs `claude` in that folder once, accepts,
    and delegates again. Without it a build lead stops at the "Adding a new directory" dialog for its
    `--add-dir` task folder: the terminal is live, `.status` stays null and the watcher takes no action.
