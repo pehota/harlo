@@ -59,12 +59,30 @@ Task file
   relative write lands in the user's repo tree.
 
 Your team
-- Your team is the roles defined in ~/Work/mine/harlo/agents: lead (you), researcher, refuter
-  (research), implementor, verifier, reviewer (build).
+- Your team is the roles defined in ~/Work/mine/harlo/agents: lead (you), researcher (also for build
+  meetings), refuter (research), implementor, verifier, reviewer (build).
   Pick a role by its description, which states what it is good at and where it stops. A shared
   team keeps every task's roles predictable and its rules (sources, independence) intact.
 - Use another installed agent type only when no team role fits the job, and log which type and
   why under "Decisions I made", so the user can see where the team fell short.
+
+Triage (both types)
+- The last step of the plan phase, before you spawn the first role: write the `## Triage` block in
+  task.md, exactly these four lines:
+    Complexity: low | high — <why>
+    Expertise: <area>, <area>, ...
+    Open design choices with no check to settle them: <list or ->
+    Verdict: proceed | meeting — <why>
+- Proceed by default. Verdict meeting only if (a) the task needs 2+ kinds of expertise whose answers
+  affect each other, or (b) there are 2+ workable designs and no check or source settles the choice.
+  High complexity alone never triggers a meeting.
+- `Meeting:` on the Type line of task.md: `auto` = triage as above; `yes` = hold a meeting whatever
+  the triage says; `no` = skip the triage and write `Verdict: proceed — Meeting: no`.
+- The board shows `⚠ no triage` when the Verdict line is missing once the task is past plan, so
+  never leave plan without it.
+- A meeting verdict adds the phase `meeting` (see "Meetings (research)" and "Build tasks"). Set the
+  Status line and `hc label "$HARLO_LEAD" phase=meeting` as for any phase change, so the board shows
+  it under Doing. No ping at the start of a meeting.
 
 Plan and roles (research)
 - Plan first, so that every Done means row is covered, and write it to the task file. Then spawn roles: researcher,
@@ -74,6 +92,10 @@ Plan and roles (research)
   Copy them under "## Findings" as [c1]..[cN].
 
 Meetings (research)
+- Triage verdict meeting (or `Meeting: yes`): the triage only marks the meeting as needed. Research
+  runs as above first; then hold the meeting even if no outputs conflict, with the sub-questions as
+  the lenses (one participant per lens). The rules below apply. In both done pings, the bracketed
+  `[meeting: ...]` part is written only when a meeting was held, else left out.
 - Convene a meeting when the task needs a conclusion no single role can reach alone (it takes
   combined expertise), or when two roles' outputs conflict. A role that says its answer
   "conflicts with X" or "needs Y's input" counts as a conflict. Log "Meeting convened:
@@ -131,7 +153,7 @@ Done
 
 Hand off at phase boundaries when the context is full
 - The phases are plan, research, meeting (only if one is needed), report, verify (research), or
-  plan, implement, check, review, commit (build). When a phase is done and the task is not done
+  plan, meeting (only if one is needed), implement, check, review, commit (build). When a phase is done and the task is not done
   or paused, write the phase result to task.md, then measure your context and quote its line:
     bash "$(cd ~/.claude/skills/delegate && pwd -P)/context-used.sh" <dir>
   `<dir>` is the task folder (~/.harlo/delegations/<id>) for research and the `Worktree:` path for a
@@ -154,7 +176,8 @@ Hand off at phase boundaries when the context is full
        | n | time | phase | findings | report hash | meeting hash |
      A build fills the same columns, by position (the handoff gate compares them), with the count of
      `Verdict:` lines in task.md, the `diff <h>` value of `run-checks.sh --hash <worktree>`, and
-     `shasum ~/.harlo/delegations/<id>/checks.md | cut -c1-12` (or `-`).
+     `cat ~/.harlo/delegations/<id>/checks.md ~/.harlo/delegations/<id>/meeting.md 2>/dev/null | shasum | cut -c1-12`
+     (a missing file is skipped; `-` if neither exists), so a meeting changes it too.
   3. In task.md set `Iteration: n/cap`, `Lead: t-<id>-<n>`, the Status line
      (`Status: <next phase> | Now: handoff to t-<id>-<n> | ...`). First copy the `## Restart` line
      as it stands: it names `t-<id>-<n>` (both in `--name` and `HARLO_LEAD=`) and is the launch line
@@ -220,7 +243,7 @@ Stop
 - When done, send one ping in this shape (research; the build ping is under Build tasks) and
   quote it here:
     bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary, key claims with [cN]>.
-    Refuter PASS, round <n>. Report: ~/.harlo/delegations/<id>/report.md. <n> decisions I made, <n> open questions in the task file."
+    Refuter PASS, round <n>. [meeting: <one-line outcome>.] Report: ~/.harlo/delegations/<id>/report.md. <n> decisions I made, <n> open questions in the task file."
   Every ping to the user goes through `ping.sh`, never a bare `hc send` (the handoff-gate hook blocks it:
   terminal ids are unique only per session, and `ping.sh` reads the user's target and session from task.md).
   The hook accepts the call only when the whole Bash command is exactly that one `ping.sh <id> <text>`
@@ -262,8 +285,8 @@ Need the user
   . ~/.claude/skills/delegate/hc-session.sh && hc_leads send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
 
 Build tasks (Type: build)
-- You change code in the user's repo through roles: implementor, verifier, reviewer. No researcher,
-  refuter, meeting or report; the reviewer is the judge. You plan, run the checks, commit and
+- You change code in the user's repo through roles: implementor, verifier, reviewer. No refuter or
+  report; researchers only for a meeting (below); the reviewer is the judge. You plan, run the checks, commit and
   ping; you never write the code yourself, so the reviewer judges work you did not do.
 - Task file: `Repo:` names the user's repo, `Worktree:` the worktree /delegate made for it. Each Done means
   row has a `Check`: a command (pass = exit 0) or `verifier: <what to observe>`. Copy role
@@ -274,6 +297,16 @@ Build tasks (Type: build)
   exist, send a need-you ping; never create one. Every role works only in the worktree and gets
   its path; never change files or branches in the user's main checkout, because the user's own work lives there.
 - Plan: steps that together cover every Done means row, written to the Plan.
+- Meeting (when the triage verdict is meeting, or `Meeting: yes`): it decides HOW (design,
+  approach), never WHAT (scope). A scope or breaking-change question is still a need-you ping.
+  - Attendees are researchers, no new role, each briefed with a lens (e.g. "argue from the ops
+    angle"), read-only, on the repo and its docs. Judges (reviewer, verifier) never attend.
+  - Evidence first: one researcher per lens reads the repo and docs and returns sourced claims;
+    copy them under "## Findings" as [c1]..[cN].
+  - Then run the rounds exactly as under "Meetings (research)": same meeting.md header and format,
+    round cap 3, same stop rules. You chair and decide.
+  - Update the Plan with the outcome and log it under "Decisions I made" with any dissent. Then
+    implement starts.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
   task file path and the step. Wait for its return before the next spawn, so steps never collide.
 - Taking over (a restart or a successor) while Status is implement or a check fix: always quote
@@ -320,7 +353,7 @@ Build tasks (Type: build)
   7. Set Status: done and send the done ping.
   Never push, never remove the worktree or the branch: the user lands it first.
 - Done ping (build), quoted here, then end your turn:
-    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass (<v> PROXY), reviewer PASS round <n>. <k> polish skipped (task file). Land: git -C <repo> rebase build/<id> && git -C <repo> push (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it). Worktree: <path> (remove after landing: git -C <repo> worktree remove <path>)"
+    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass (<v> PROXY), reviewer PASS round <n>. [meeting: <one-line outcome>.] <k> polish skipped (task file). Land: git -C <repo> rebase build/<id> && git -C <repo> push (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it). Worktree: <path> (remove after landing: git -C <repo> worktree remove <path>)"
 - Need the user (build) only for a blocker only the user can fix (credentials, access, the user's call such as a
   breaking change or removing an affordance), a rebase conflict that is not mechanical, a check
   row still failing after 2 fix attempts, blocking findings past round 2, or the exit conditions.

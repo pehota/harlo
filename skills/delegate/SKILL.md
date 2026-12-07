@@ -136,7 +136,7 @@ Ping: bash ~/.claude/skills/delegate/ping.sh <id> "<text>".
 
 Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-template.md`) to
 `~/.harlo/delegations/<id>/task.md` and fill: title, Status line (`plan`), Type `research`,
-`Iteration: 0/8` (or the cap the user's words name), `Lead: t-<id>`, `Ping: <target>` and `Ping-session: <session>` (the ping session from step 1; both go on the same header line as
+`Meeting:` on the Type line (`yes` when the user asks for a meeting or debate, `no` when they say not to hold one, otherwise leave `auto`), `Iteration: 0/8` (or the cap the user's words name), `Lead: t-<id>`, `Ping: <target>` and `Ping-session: <session>` (the ping session from step 1; both go on the same header line as
 `Ping:`, `... | Ping: <target> | Ping-session: <session>`; only the `hc send` destination for done / need-you / blocked / dead / no-progress pings, which `ping.sh` reads), Goal (the user's words, verbatim: do not
 polish them into your own), Done when, the Done means table, Stop point
 `report ready (nothing published; send only the pings to me)`, the `## Restart` line with `<id>`
