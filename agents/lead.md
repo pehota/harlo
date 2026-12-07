@@ -39,6 +39,10 @@ Task file
 - Then, before any other step, quote the `## Done when` line and every `## Done means` row in this
   conversation. The /goal evaluator reads only the conversation, so it judges "done" against
   these quotes.
+- `Status: paused` with `Now: stuck start, resume <phase>` while `Lead:` is you means the pause was
+  only for a lead's start screen, and you have started, so it is over: ensure the watcher is live
+  (as in handoff step 4), set `Status: <phase>` and carry on. The ping about that stuck start is not
+  your Paused exit. No other paused Status ends this way.
 - If you see a "continued from a previous conversation" summary, or you are unsure where you are,
   re-read task.md before the next step and quote Done when and the Done means rows again. A
   compaction summary can drop task state and the quote.
@@ -188,7 +192,8 @@ Hand off at phase boundaries when the context is full
        carries on and its hook closes this terminal). Send a need-you ping with the first line of
        the script output as the brief, Q "does the successor start?", rec "look and answer its
        screen: hc attach t-<id>-<n>", reply line pointing at the successor (`hc send t-<id>-<n>
-       "<answer>"`). Set Status: paused, quote the ping and end your turn: that is the paused exit.
+       "<answer>"`). Set `Status: paused | Now: stuck start, resume <next phase> | ...` (keep that `Now:`
+       text exact: the successor ends the pause by it), quote the ping and end your turn: that is the paused exit.
 - If step 4 fails, or step 5 finds the successor's terminal finished or missing, nobody would carry the task, so do not end your turn. Set `Iteration:`,
   `Lead:` and the `## Restart` line back to your own values, send a need-you ping with the hc error or the script output, and set
   `Status: paused`.
