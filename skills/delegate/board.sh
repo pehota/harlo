@@ -273,39 +273,89 @@ column_width() {
   echo "$w"
 }
 
-# Print the board: header, rule, then the five columns side by side. Args
+# Set the variable named <var> to the visible lines of one column (joined by
+# newlines, no trailing newline), and the variable named <clamped> to the offset
+# actually used. No fork. Args: <var> <clamped> <maxrows> <offset> <text> [colw]
+# (colw, when given, cuts the indicator rows to that many characters)
+# Window rule: trailing blank lines are dropped first. When the n lines fit in
+# <maxrows> (or <maxrows> is 0, unlimited) all show, no indicators, offset 0.
+# Otherwise the window is exactly <maxrows> rows: the top row is "↑ N more" (N
+# lines hidden above, blank when N is 0), then maxrows - 2 lines from the
+# offset, then the bottom row "↓ N more" (blank when N is 0). The offset is
+# clamped to 0..n - (maxrows - 2), so the last line is reachable.
+window_column_into() {
+  local __var="$1" __clamp="$2" maxrows="$3" off="$4" n=0 i line out="" vis max below colw="${6:-0}" top="" bot=""
+  local -a ln=()
+  while IFS= read -r line; do ln[n]="$line"; n=$((n + 1)); done <<< "$5"
+  while [ "$n" -gt 0 ] && [ -z "${ln[$((n - 1))]}" ]; do n=$((n - 1)); done
+  if [ "$maxrows" -le 0 ] || [ "$n" -le "$maxrows" ]; then
+    [ "$n" -eq 0 ] || out="${ln[0]}"
+    for ((i = 1; i < n; i++)); do out="$out"$'\n'"${ln[$i]}"; done
+    printf -v "$__var" '%s' "$out"; printf -v "$__clamp" 0
+    return
+  fi
+  [ "$maxrows" -ge 3 ] || maxrows=3
+  vis=$((maxrows - 2)); max=$((n - vis))
+  case "$off" in ''|*[!0-9]*) off=0 ;; esac
+  [ "$off" -le "$max" ] || off="$max"
+  below=$((n - off - vis))
+  if [ "$off" -gt 0 ]; then top="↑ ${off} more"; fi
+  if [ "$below" -gt 0 ]; then bot="↓ ${below} more"; fi
+  if [ "$colw" -gt 0 ]; then top="${top:0:$colw}"; bot="${bot:0:$colw}"; fi
+  out="$top"
+  for ((i = off; i < off + vis; i++)); do out="$out"$'\n'"${ln[$i]}"; done
+  out="$out"$'\n'"$bot"
+  printf -v "$__var" '%s' "$out"; printf -v "$__clamp" '%s' "$off"
+}
+
+# Set the variable named <var> to the board: header, rule, then the five
+# columns side by side, each line ending in a newline. Args: <var> then
 # key=value: width plan doing checking needs done (each the cards of that
-# column, already rendered to column_width, one line per row). No line is
-# wider than width (down to 5 + 4 separators; narrower is not supported).
-layout_board() {
-  local width=80 kv i r rows=0 n colw total line text sep names
-  local -a cell
+# column, already rendered to column_width, one line per row), and optional
+#   maxrows=<n>      body rows per column under header and rule (default 0 =
+#                    show every line); a longer column scrolls (window_column_into)
+#   offsets="a b c d e"  first visible line per column, in column order
+#   pick=<0-4>       column whose header gets the "▶ " marker (default none)
+#   clamped=<name>   variable set to the offsets actually used, "a b c d e"
+# No line is wider than width (down to 5 + 4 separators; narrower is not supported).
+layout_board_into() {
+  local __var="$1" __clamp="" width=80 kv i r rows=0 colw total line text sep names out="" maxrows=0 pick=-1 used="" win cu
+  local -a cell offs=(0 0 0 0 0)
   local -a body=("" "" "" "" "")
+  shift
   names=(Plan Doing Checking "Needs you" Done)
   for kv in "$@"; do
     case "$kv" in
       width=*)    width="${kv#*=}" ;;    plan=*)  body[0]="${kv#*=}" ;;
       doing=*)    body[1]="${kv#*=}" ;;  checking=*) body[2]="${kv#*=}" ;;
       needs=*)    body[3]="${kv#*=}" ;;  done=*)  body[4]="${kv#*=}" ;;
+      maxrows=*)  maxrows="${kv#*=}" ;;  pick=*)  pick="${kv#*=}" ;;
+      offsets=*)  read -r -a offs <<< "${kv#*=}" ;;
+      clamped=*)  __clamp="${kv#*=}" ;;
     esac
   done
   colw="$(column_width "$width")"
   total=$((5 * colw + 4 * ${#COLUMN_SEP}))
   for i in 0 1 2 3 4; do
+    window_column_into win cu "$maxrows" "${offs[$i]:-0}" "${body[$i]}" "$colw"
+    used="$used${used:+ }$cu"
     r=0
-    if [ -n "${body[$i]}" ]; then
-      while IFS= read -r line; do cell[$((i * 10000 + r))]="$line"; r=$((r + 1)); done <<< "${body[$i]}"
+    if [ -n "$win" ]; then
+      while IFS= read -r line; do cell[$((i * 10000 + r))]="$line"; r=$((r + 1)); done <<< "$win"
     fi
     [ "$r" -le "$rows" ] || rows="$r"
   done
+  [ -z "$__clamp" ] || printf -v "$__clamp" '%s' "$used"
   line=""; sep=""
   for i in 0 1 2 3 4; do
-    text="${names[$i]}"; text="${text:0:$colw}"
+    text="${names[$i]}"
+    [ "$i" != "$pick" ] || text="▶ $text"
+    text="${text:0:$colw}"
     pad_into text "$text" "$colw"
     line="$line${sep}$text"; sep="$COLUMN_SEP"
   done
-  printf '%s\n' "${line%"${line##*[! ]}"}"
-  printf '%*s\n' "$total" '' | tr ' ' '-'
+  out="${line%"${line##*[! ]}"}"$'\n'
+  out="$out$(printf '%*s' "$total" '' | tr ' ' '-')"$'\n'
   for ((r = 0; r < rows; r++)); do
     line=""; sep=""
     for i in 0 1 2 3 4; do
@@ -313,28 +363,16 @@ layout_board() {
       if [ "$i" -lt 4 ]; then pad_into text "$text" "$colw"; fi
       line="$line${sep}${text}"; sep="$COLUMN_SEP"
     done
-    printf '%s\n' "${line%"${line##*[! ]}"}"
+    out="$out${line%"${line##*[! ]}"}"$'\n'
   done
+  printf -v "$__var" '%s' "$out"
 }
 
-# Print <text> cut to <max> lines. Headers and rule (the first 2 lines) always
-# stay; when lines are cut, the last kept line says how many are hidden.
-# Trailing blank lines do not count. Args: <max lines> <width> <text>
-fit_height() {
-  local max="$1" width="$2" text="$3" line n i hidden marker
-  local -a lines=()
-  [ "$max" -ge 3 ] || max=3
-  while IFS= read -r line; do lines[${#lines[@]}]="$line"; done <<< "$text"
-  n=${#lines[@]}
-  while [ "$n" -gt 0 ] && [ -z "${lines[$((n - 1))]}" ]; do n=$((n - 1)); done
-  if [ "$n" -le "$max" ]; then
-    for ((i = 0; i < n; i++)); do printf '%s\n' "${lines[$i]}"; done
-    return
-  fi
-  for ((i = 0; i < max - 1; i++)); do printf '%s\n' "${lines[$i]}"; done
-  hidden=$((n - (max - 1)))
-  marker="… $hidden more lines, enlarge the terminal"
-  printf '%s\n' "${marker:0:$width}"
+# Print the board (see layout_board_into). Args key=value.
+layout_board() {
+  local board
+  layout_board_into board "$@"
+  printf '%s' "$board"
 }
 
 # ---- impure: read the tasks, draw ---------------------------------------------------------
@@ -389,12 +427,27 @@ frame_diff() {
   done
 }
 
-# Print the whole board for a terminal of <width> characters: one card per
-# task.md under DELEGATIONS_DIR, in its column. Args: <width>
-board_frame() {
-  local width="$1" colw now_epoch cutoff live_names rows
+# Print task_rows output (stdin) newest Status Updated first. Ties break by id,
+# A to Z. An empty or malformed Updated (not `YYYY-MM-DD HH:MM`) sorts last: its
+# key is "0", which a plain reverse sort would otherwise put above digits when
+# the text is a word. One awk and one sort per call, however many rows.
+sort_rows() {
+  local us=$'\x1f' d='[0-9]'
+  awk -F"$us" -v us="$us" -v d="$d" '
+    { s = $6; if (s !~ "^" d d d d "-" d d "-" d d " " d d ":" d d "$") s = "0"; print s us $0 }' \
+    | sort -t "$us" -k1,1r -k2,2 \
+    | cut -d "$us" -f2-
+}
+
+# Set the variable named <var> to the whole board for a terminal of <width>
+# characters: one card per task.md under DELEGATIONS_DIR, in its column. Extra
+# key=value args go to layout_board_into (maxrows, offsets, pick, clamped).
+# Args: <var> <width> [key=value...]
+board_frame_into() {
+  local __frame_var="$1" width="$2" colw now_epoch cutoff live_names rows
   local id title type lead_name phase updated now_text q rec
   local age lead warn col card age_text paused
+  shift 2
   local c_plan="" c_doing="" c_checking="" c_needs="" c_done=""
   colw="$(column_width "$width")"
   now_epoch="$(date +%s)"
@@ -402,8 +455,8 @@ board_frame() {
   # while the card age below counts real minutes.
   cutoff="$(stamp_of_epoch $((now_epoch - DONE_DAYS * 86400)))"
   live_names="$(live_lead_names)"
-  rows="$(task_rows "$cutoff" "$DELEGATIONS_DIR"/*/task.md)"
-  [ -n "$rows" ] || { layout_board width="$width"; return; }
+  rows="$(task_rows "$cutoff" "$DELEGATIONS_DIR"/*/task.md | sort_rows)"
+  [ -n "$rows" ] || { layout_board_into "$__frame_var" width="$width" "$@"; return; }
   while IFS=$'\x1f' read -r id title type lead_name phase updated now_text q rec; do
     age="$(minutes_since "$updated" "$now_epoch")"
     column_of_into col "$phase" "$age"
@@ -425,7 +478,7 @@ board_frame() {
       done)     c_done="$c_done$card"$'\n' ;;
     esac
   done <<< "$rows"
-  layout_board width="$width" plan="$c_plan" doing="$c_doing" checking="$c_checking" needs="$c_needs" done="$c_done"
+  layout_board_into "$__frame_var" width="$width" plan="$c_plan" doing="$c_doing" checking="$c_checking" needs="$c_needs" done="$c_done" "$@"
 }
 
 # Print the terminal width, read from the real terminal (80 when it cannot tell).
@@ -447,16 +500,29 @@ term_height() {
   case "$h" in ''|*[!0-9]*) echo 24 ;; *) echo "$h" ;; esac
 }
 
-# Print the whole frame (board, blank line, footer) for a terminal of <width>
-# x <height>, without writing to the terminal. One awk pass and one hc ls, so callers
-# build it first and only then paint. Never taller than height - 1 rows.
-# Args: <width> <height>
-build_frame() {
-  local width="$1" height="$2" footer
+# Set the variable named <var> to the whole frame (board, blank line, footer) for
+# a terminal of <width> x <height>, without writing to the terminal. One awk pass
+# and one hc ls, so callers build it first and only then paint. Never taller than
+# height - 1 rows (height 0: no limit): columns scroll inside the body (window_column_into). Extra
+# key=value args (offsets, pick, clamped) go to layout_board_into.
+# Args: <var> <width> <height> [key=value...]
+build_frame_into() {
+  local __var="$1" width="$2" height="$3" maxrows board footer
+  shift 3
   # Reserve 3 lines: blank, footer, and one spare row so the last row never scrolls the pane.
-  fit_height $((height - 3)) "$width" "$(board_frame "$width")"
+  # Header and rule take 2 of the rest; a column body never gets under 3 rows.
+  # Height 0 = no limit: every line shows, no indicators.
+  if [ "$height" -le 0 ]; then maxrows=0; else maxrows=$((height - 5)); [ "$maxrows" -ge 3 ] || maxrows=3; fi
+  board_frame_into board "$width" maxrows="$maxrows" "$@"
   footer="q quits. Updated at $(date +%T)"
-  printf '\n%s\n' "${footer:0:$width}"
+  printf -v "$__var" '%s\n%s\n' "$board" "${footer:0:$width}"
+}
+
+# Print the whole frame (see build_frame_into). Args: <width> <height> [key=value...]
+build_frame() {
+  local frame
+  build_frame_into frame "$@"
+  printf '%s' "$frame"
 }
 
 # Print the bytes that put <next> on a screen showing <prev>. <full> = yes (first
@@ -474,18 +540,38 @@ paint_frame() {
   fi
 }
 
-# Draw once, to stdout (not a terminal on stdin).
+# Draw once, to stdout (not a terminal on stdin): every card, uncut.
 draw_board() {
-  local width height
+  local width
   width="$(term_width)"
-  height="$(term_height)"
-  printf '%s\n' "$(build_frame "$width" "$height")"
+  printf '%s\n' "$(build_frame "$width" 0)"
+}
+
+# Apply one key to the picked column and the per-column scroll offsets.
+# Left/right (or h/l) pick a column, clamped to 0..4 (no wrap); up/down (or k/j) move the
+# picked column's offset by one line (the layout clamps the top end). Unknown keys change nothing.
+# Result in <var>: "pick o0 o1 o2 o3 o4". Args: <var> <key> pick=<0..4> offsets="<o0..o4>"
+apply_key_into() {
+  local __var="$1" key="$2" pick=0 offsets="0 0 0 0 0" kv
+  shift 2
+  for kv in "$@"; do
+    case "$kv" in pick=*) pick="${kv#pick=}" ;; offsets=*) offsets="${kv#offsets=}" ;; esac
+  done
+  local -a offs=($offsets)
+  case "$key" in
+    $'\033[D'|h) [ "$pick" -le 0 ] || pick=$((pick - 1)) ;;
+    $'\033[C'|l) [ "$pick" -ge 4 ] || pick=$((pick + 1)) ;;
+    $'\033[A'|k) [ "${offs[pick]}" -le 0 ] || offs[pick]=$((offs[pick] - 1)) ;;
+    $'\033[B'|j) offs[pick]=$((offs[pick] + 1)) ;;
+  esac
+  printf -v "$__var" '%s %s' "$pick" "${offs[*]}"
 }
 
 # ---- main loop ------------------------------------------------------------------------------
 # Not a terminal on stdin (a pipe, a test): draw once and exit.
 board_main() {
-  local key width height next prev="" prev_w="" prev_h="" full
+  local key rest width height next prev="" prev_w="" prev_h="" full
+  local pick=0 offs="0 0 0 0 0" clamped_offs state
   command -v hc >/dev/null && command -v jq >/dev/null \
     || { echo "board needs hc and jq on PATH" >&2; exit 1; }
   if [ ! -t 0 ]; then draw_board; return 0; fi
@@ -500,13 +586,23 @@ board_main() {
     width="$(term_width)"
     height="$(term_height)"
     # One column spare: a full-width row leaves the cursor at the edge, where \033[K would erase its last character.
-    next="$(build_frame $((width - 1)) "$height")"
+    # Not $(...): the clamped offsets must come back into this shell.
+    build_frame_into next $((width - 1)) "$height" offsets="$offs" pick="$pick" clamped=clamped_offs
+    offs="$clamped_offs"
     full=no
     if [ "$width" != "$prev_w" ] || [ "$height" != "$prev_h" ]; then full=yes; fi
     paint_frame "$prev" "$next" "$full"
     prev="$next"; prev_w="$width"; prev_h="$height"; LAST_ROW="$height"
+    # Every key redraws at once, and every redraw re-reads the tasks, so steady key presses
+    # cannot postpone the refresh. Arrows arrive as ESC [ A..D: read the other 2 bytes (whole seconds on bash 3.2).
     if read -rsn1 -t "$REFRESH_SEC" key; then
+      if [ "$key" = $'\033' ]; then
+        rest=""; read -rsn2 -t 1 rest || true
+        key="$key$rest"
+      fi
       case "$key" in q|Q) break ;; esac
+      apply_key_into state "$key" pick="$pick" offsets="$offs"
+      pick="${state%% *}"; offs="${state#* }"
     fi
   done
 }

@@ -193,16 +193,55 @@ for width in 80 200 40; do
 done
 assert_has "Plan" "$(layout_board width=80)" "empty board still has headers"
 
-# ---- fit_height ---------------------------------------------------------------------
-tall="$(layout_board width=80 plan="$(printf 'card line %s\n' 1 2 3 4 5 6 7 8 9 10)")"
-cut="$(fit_height 6 80 "$tall")"
-assert_eq 6 "$(printf '%s\n' "$cut" | wc -l | tr -d ' ')" "fit_height: cut to 6 lines"
-assert_eq "$(printf '%s\n' "$tall" | sed -n 1,2p)" "$(printf '%s\n' "$cut" | sed -n 1,2p)" "fit_height: header and rule kept"
-assert_eq "… 7 more lines, enlarge the terminal" "$(printf '%s\n' "$cut" | tail -n 1)" "fit_height: marker counts hidden lines"
-assert_fits 20 "$(fit_height 6 20 "$tall" | tail -n 1)" "fit_height: marker fits a narrow width"
-fits="$(fit_height 50 80 "$tall")"
-assert_lacks "more lines" "$fits" "fit_height: no marker when it fits"
-assert_eq "$(printf '%s\n' "$tall" | sed '/^ *$/d' | wc -l | tr -d ' ')" "$(printf '%s\n' "$fits" | wc -l | tr -d ' ')" "fit_height: nothing cut when it fits"
+# ---- window_column_into --------------------------------------------------------------
+lines12="$(printf 'l%s\n' 1 2 3 4 5 6 7 8 9 10 11 12; printf '\n\n')"   # 12 lines + trailing blanks
+win() { window_column_into W C "$@"; }   # args: <maxrows> <offset> <text>
+win 20 5 "$lines12"
+assert_eq "12" "$(printf '%s\n' "$W" | wc -l | tr -d ' ')" "window: fits, trailing blanks trimmed"
+assert_lacks "more" "$W" "window: fits, no indicators"
+assert_eq "0" "$C" "window: fits, offset forced to 0"
+win 0 5 "$lines12"
+assert_eq "12" "$(printf '%s\n' "$W" | wc -l | tr -d ' ')" "window: maxrows 0 shows everything"
+win 8 0 "$lines12"
+assert_eq $'\nl1\nl2\nl3\nl4\nl5\nl6\n↓ 6 more' "$W" "window: offset 0, blank top, 6 hidden below"
+win 8 3 "$lines12"
+assert_eq $'↑ 3 more\nl4\nl5\nl6\nl7\nl8\nl9\n↓ 3 more' "$W" "window: middle, counts above and below"
+assert_eq "3" "$C" "window: middle offset kept"
+win 8 99 "$lines12"
+assert_eq $'↑ 6 more\nl7\nl8\nl9\nl10\nl11\nl12\n' "$W" "window: past max clamps, last line reachable"
+assert_eq "6" "$C" "window: clamped offset is n - (maxrows - 2)"
+win 8 -4 "$lines12"
+assert_eq "0" "$C" "window: negative offset clamps to 0"
+win 8 x "$lines12"
+assert_eq "0" "$C" "window: junk offset clamps to 0"
+win 8 3 "$lines12"
+assert_eq 8 "$(printf '%s\n' "$W" | wc -l | tr -d ' ')" "window: overflow is exactly maxrows rows"
+win 8 0 ""
+assert_eq "" "$W" "window: empty column is empty"
+
+# ---- layout_board scrolling ------------------------------------------------------------
+tall="$(printf 'card line %s\n' 1 2 3 4 5 6 7 8 9 10)"
+board="$(layout_board width=80 maxrows=5 plan="$tall" doing="short" offsets="2 0 0 0 0" pick=0)"
+assert_eq 7 "$(printf '%s\n' "$board" | wc -l | tr -d ' ')" "layout: header, rule and maxrows body rows"
+assert_has "↑ 2 more" "$board" "layout: top indicator"
+assert_has "↓ 5 more" "$board" "layout: bottom indicator"
+assert_has "▶ Plan" "$board" "layout: picked column marked"
+assert_lacks "▶ Doing" "$board" "layout: other columns unmarked"
+layout_board_into board width=80 maxrows=5 plan="$tall" doing="short" offsets="99 4 0 0 0" clamped=CL
+assert_eq "7 0 0 0 0" "$CL" "layout: clamped offsets returned in the caller's process"
+board="$(layout_board width=80 plan="$tall")"
+assert_lacks "more" "$board" "layout: no maxrows shows every line, no indicators"
+assert_eq 12 "$(printf '%s\n' "$board" | wc -l | tr -d ' ')" "layout: no maxrows keeps all 10 lines plus header and rule"
+board="$(layout_board width=40 maxrows=5 pick=3 needs="$tall")"
+assert_fits 40 "$board" "layout: marker on Needs you fits a narrow width"
+assert_has "▶ N" "$board" "layout: Needs you marked (cut cleanly when narrow)"
+t30="$(printf 'x\n%.0s' $(seq 1 30))"
+for w in 50 24 17; do
+  board="$(layout_board width=$w maxrows=6 plan="$t30" needs="$t30" done="$t30" offsets="12 0 0 12 12")"
+  assert_fits "$w" "$board" "layout: scroll indicators cut to width $w"
+done
+board="$(layout_board width=80 pick=3)"
+assert_has "▶ Needs you" "$board" "layout: Needs you marker fits at 80"
 
 # ---- frame_diff ---------------------------------------------------------------------
 ESC=$'\033'
@@ -270,6 +309,7 @@ check_date_flavour() {
   make_task b-2-stale implement "$(stamp_of_epoch $(($(date +%s) - 45 * 60)))" t-live1
   make_task b-3-done1d done "$(stamp_of_epoch $(($(date +%s) - 86400)))" t-gone
   make_task b-4-done5d done "$(stamp_of_epoch $(($(date +%s) - 5 * 86400)))" t-gone
+  board_frame() { local f; board_frame_into f "$@"; printf '%s' "$f"; }   # print form for env-prefixed calls
   err_file="$(mktemp)"
   frame="$(DELEGATIONS_DIR="$FLAVOUR_TASKS" PATH="$FLAVOUR_HC:$PATH" board_frame 160 2>"$err_file")"
   err="$(cat "$err_file")"; rm -f "$err_file"
@@ -288,11 +328,47 @@ if [ "$DATE_FLAVOUR" = gnu ]; then PATH="$BSD_DIR:$PATH" check_date_flavour bsd;
 detect_date_flavour
 rm -rf "$BSD_DIR" "$FLAVOUR_HC" "$FLAVOUR_TASKS"
 
+# ---- sort_rows: newest Updated first, bad stamps last, ties by id -----------------------
+row() { printf '%s' "$1${US}T${US}build${US}l${US}doing${US}$2${US}n${US}${US}"; }
+sorted_ids() { printf '%s\n' "$1" | sort_rows | cut -d "$US" -f1 | tr '\n' ' '; }
+rows="$(row b-old '2026-12-01 09:00')"$'\n'"$(row b-new '2026-12-07 10:30')"$'\n'"$(row b-mid '2026-12-05 23:59')"
+assert_eq "b-new b-mid b-old " "$(sorted_ids "$rows")" "sort_rows: newest first"
+rows="$(row b-empty '')"$'\n'"$(row b-a '2026-12-01 09:00')"
+assert_eq "b-a b-empty " "$(sorted_ids "$rows")" "sort_rows: empty stamp at the bottom"
+rows="$(row b-junk 'garbage')"$'\n'"$(row b-a '2026-12-01 09:00')"$'\n'"$(row b-short '2026-12-01')"
+assert_eq "b-a b-junk b-short " "$(sorted_ids "$rows")" "sort_rows: malformed stamps at the bottom, tie by id"
+rows="$(row b-c '2026-12-01 09:00')"$'\n'"$(row b-a '2026-12-01 09:00')"$'\n'"$(row b-b '2026-12-01 09:00')"
+assert_eq "b-a b-b b-c " "$(sorted_ids "$rows")" "sort_rows: equal stamps order by id"
+assert_eq "$(row b-a '2026-12-01 09:00')" "$(printf '%s\n' "$(row b-a '2026-12-01 09:00')" | sort_rows)" "sort_rows: row comes back unchanged"
+
 # ---- build_frame footer -----------------------------------------------------------------
-board_frame() { printf 'board\n'; }   # stub: no hc in unit tests
+board_frame_into() { printf -v "$1" 'board\n'; }   # stub: no hc in unit tests
 footer="$(build_frame 80 24 | tail -n 1)"
 if [[ "$footer" =~ ^q\ quits\.\ Updated\ at\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]]; then ok "build_frame: footer is 'q quits. Updated at HH:MM:SS'"; else bad "build_frame: footer was '$footer'"; fi
 assert_eq 7 "$(build_frame 6 24 | tail -n 1 | wc -c | tr -d ' ')" "build_frame: footer truncated to width (6 chars + newline)"
+frame="$(build_frame 80 24)"
+assert_eq 3 "$(printf '%s\n' "$frame" | wc -l | tr -d ' ')" "build_frame: board, blank line, footer"
+board_frame_into() { layout_board_into "$1" width="$2" "${@:3}" plan="$(printf 'card line %s\n' $(seq 1 40))"; }
+frame="$(build_frame 80 24)"
+assert_eq 23 "$(printf '%s\n' "$frame" | wc -l | tr -d ' ')" "build_frame: never taller than height - 1 rows"
+assert_has "↓ " "$frame" "build_frame: tall column shows the bottom indicator"
+build_frame_into frame 80 24 offsets="99 0 0 0 0" clamped=CL
+assert_eq "23 0 0 0 0" "$CL" "build_frame_into: clamped offsets come back (40 lines, 17 visible)"
+frame="$(build_frame 80 0)"
+assert_lacks "more" "$frame" "build_frame: height 0 shows every line"
+
+# ---- apply_key_into ---------------------------------------------------------------------
+UP=$'\033[A'; DOWN=$'\033[B'; RIGHT=$'\033[C'; LEFT=$'\033[D'
+apply_key_into S "$RIGHT" pick=0 offsets="0 0 0 0 0"; assert_eq "1 0 0 0 0 0" "$S" "apply_key: right picks next column"
+apply_key_into S l pick=4 offsets="0 0 0 0 0";        assert_eq "4 0 0 0 0 0" "$S" "apply_key: right clamps at the last column"
+apply_key_into S "$LEFT" pick=0 offsets="0 0 0 0 0";  assert_eq "0 0 0 0 0 0" "$S" "apply_key: left clamps at the first column"
+apply_key_into S h pick=3 offsets="1 2 3 4 5";        assert_eq "2 1 2 3 4 5" "$S" "apply_key: h picks the previous column, offsets untouched"
+apply_key_into S "$DOWN" pick=2 offsets="1 2 3 4 5";  assert_eq "2 1 2 4 4 5" "$S" "apply_key: down scrolls only the picked column"
+apply_key_into S j pick=0 offsets="0 0 0 0 0";        assert_eq "0 1 0 0 0 0" "$S" "apply_key: j scrolls down"
+apply_key_into S "$UP" pick=1 offsets="1 2 3 4 5";    assert_eq "1 1 1 3 4 5" "$S" "apply_key: up scrolls only the picked column"
+apply_key_into S k pick=1 offsets="0 0 0 0 0";        assert_eq "1 0 0 0 0 0" "$S" "apply_key: up stops at offset 0"
+apply_key_into S x pick=2 offsets="1 2 3 4 5";        assert_eq "2 1 2 3 4 5" "$S" "apply_key: unknown key changes nothing"
+apply_key_into S $'\033' pick=2 offsets="1 2 3 4 5";  assert_eq "2 1 2 3 4 5" "$S" "apply_key: bare ESC changes nothing"
 
 echo "---"
 echo "$PASS passed, $FAIL failed"
