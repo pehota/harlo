@@ -11,10 +11,11 @@
 # delegation-watch.sh). A frame costs a fixed number of process starts, however
 # many task folders pile up: one awk pass over every task.md (task_rows, which
 # also drops done tasks older than DONE_DAYS), one `hc ls --json` per hc session
-# (leads, plus default for legacy leads) for every lead's liveness, and per visible card one date call. The layout itself runs
-# in the shell, no forks.
+# (leads, plus default for legacy leads) for every lead's liveness, hc status and
+# machine, and per visible card one date call (plus one task_field call for a
+# queued card's After:). The layout itself runs in the shell, no forks.
 #
-# Shape: read tasks (impure) -> pure layout (column_of, warn_of, wrap_text,
+# Shape: read tasks (impure) -> pure layout (column_of, state_of, wrap_text,
 # render_card, layout_board) -> draw. Sourcing this file only defines the
 # functions; the loop runs only when executed, so test-board.sh can drive the
 # pure functions with fixture values. Written for bash 3.2 (macOS).
@@ -26,10 +27,12 @@ set -u
 # DELEGATIONS_DIR comes from delegation-watch.sh (same env override).
 REFRESH_SEC="${REFRESH_SEC:-10}"   # redraw interval
 DONE_DAYS="${DONE_DAYS:-3}"        # done tasks stay on the board this long
-STALE_MIN="${STALE_MIN:-30}"       # not done or paused and Status not updated this long => warning
+STALE_MIN="${STALE_MIN:-30}"       # hc working and Status not updated this long => "no progress"
+USE_COLOR="${USE_COLOR:-yes}"      # no = plain text, no ANSI (set to no when stdout is not a terminal)
+FIELD_SEP=$'\x1f'                  # separates the fields of a live-lead line
 COLUMN_SEP=" | "                   # plain width, 3 chars; column_width and layout_board agree on it
 
-# The ⚠ sign and the width maths need a UTF-8 locale (${#s} counts characters).
+# The status signs and the width maths need a UTF-8 locale (${#s} counts characters).
 case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf8*) ;; *) export LC_ALL=en_US.UTF-8 ;; esac
 
 # ---- date: GNU (Linux) and BSD (macOS) flavours -----------------------------------
@@ -52,7 +55,7 @@ epoch_of_stamp() {
   if [ "$DATE_FLAVOUR" = gnu ]; then date -d "$1" +%s 2>/dev/null; else date -j -f '%Y-%m-%d %H:%M:%S' "$1:00" +%s 2>/dev/null; fi
 }
 
-# ---- pure: phase -> column, warning, age text -----------------------------------
+# ---- pure: phase -> column, state, age text -----------------------------------
 
 # Set the variable named <var> to the column key of a task:
 # plan|doing|checking|needs|done|hidden. No fork. A queued task (chained, not
@@ -79,24 +82,63 @@ column_of() {
   echo "$col"
 }
 
-# Set the variable named <var> to yes when a card gets the ⚠ sign: the task is
-# neither done nor paused (a paused lead always exits after its need-you ping)
-# nor queued (it has no lead yet)
-# and either its lead is gone or Status Updated is older than STALE_MIN. No fork.
-# Args: <var> <phase word> <lead live|gone> <minutes since Status Updated or "">
-warn_of_into() {
-  local phase="$2" lead="$3" age="$4"
-  case "$phase" in done|paused|queued) printf -v "$1" no; return ;; esac
-  [ "$lead" = live ] || { printf -v "$1" yes; return; }
-  case "$age" in ''|*[!0-9]*) printf -v "$1" no; return ;; esac
-  if [ "$age" -gt "$STALE_MIN" ]; then printf -v "$1" yes; else printf -v "$1" no; fi
+# Set the variable named <var> to the state of a card: "<rank><US><sign><US><text>".
+# rank is the urgency: 0 red (broken), 1 magenta (my turn), 2 yellow (check),
+# 3 green (fine), 4 dim (waiting or finished). Signs are single-width. No fork.
+# Args: <var> then key=value:
+#   phase  Status phase word        lead  live|gone       hc  hc status of the live lead
+#   age    minutes since Updated    type  build|research  pred  After: of a queued task
+# done, paused and queued come from the phase; a task in any other phase is
+# judged by its lead: gone = dead, hc error = crashed, blocked = prompt, idle or
+# done = stopped, working (or no status) = working, or no progress when Updated
+# is older than STALE_MIN.
+state_of_into() {
+  local __var="$1" phase="" lead=gone hc="" age="" type="" pred="" kv rank sign text
+  shift
+  for kv in "$@"; do
+    case "$kv" in
+      phase=*) phase="${kv#*=}" ;; lead=*) lead="${kv#*=}" ;; hc=*)   hc="${kv#*=}" ;;
+      age=*)   age="${kv#*=}" ;;   type=*) type="${kv#*=}" ;; pred=*) pred="${kv#*=}" ;;
+    esac
+  done
+  if [ "$phase" = done ]; then
+    rank=4; sign="✓"; text="done → land the commit"
+    [ "$type" != research ] || text="done → read the report"
+  elif [ "$phase" = paused ]; then rank=1; sign="?"; text="needs you → answer the ping"
+  elif [ "$phase" = queued ]; then rank=4; sign="·"; text="queued → starts after ${pred:-its predecessor}"
+  elif [ "$lead" != live ]; then rank=0; sign="✖"; text="dead → restart from task.md"
+  else
+    case "$hc" in
+      error)     rank=0; sign="!"; text="crashed → read screen, restart" ;;
+      blocked)   rank=1; sign="⊘"; text="prompt → attach, answer it" ;;
+      idle|done) rank=2; sign="■"; text="stopped → read screen, nudge" ;;
+      *)
+        rank=3; sign="▶"; text="working"
+        case "$age" in ''|*[!0-9]*) ;; *)
+          if [ "$age" -gt "$STALE_MIN" ]; then rank=2; sign="⧗"; text="no progress ${STALE_MIN}m → read screen"; fi ;;
+        esac ;;
+    esac
+  fi
+  printf -v "$__var" '%s' "$rank$FIELD_SEP$sign$FIELD_SEP$text"
 }
 
-# Print yes or no (see warn_of_into). Args: <phase word> <lead live|gone> <minutes or "">
-warn_of() {
-  local warn
-  warn_of_into warn "$1" "$2" "$3"
-  echo "$warn"
+# Print the state of a card (see state_of_into). Args key=value.
+state_of() {
+  local state
+  state_of_into state "$@"
+  echo "$state"
+}
+
+# Set the variable named <var> to the ANSI colour code of an urgency rank:
+# 0 red, 1 magenta, 2 yellow, 3 green, 4 dim. Args: <var> <rank>
+color_of_into() {
+  case "$2" in
+    0) printf -v "$1" '%s' $'\033[31m' ;;
+    1) printf -v "$1" '%s' $'\033[35m' ;;
+    2) printf -v "$1" '%s' $'\033[33m' ;;
+    3) printf -v "$1" '%s' $'\033[32m' ;;
+    *) printf -v "$1" '%s' $'\033[2m' ;;
+  esac
 }
 
 # Set the variable named <var> to minutes as 12m, 3h or 2d ("?" when unknown). No fork.
@@ -228,34 +270,43 @@ open_rec()      { open_field rec; }
 
 # Set the variable named <var> to one card, wrapped to a column width, one line
 # per row. No fork. Args: <var> then key=value:
-#   width title type lead(live|gone) age(12m) now id warn(yes|no)
-#   paused(yes|no) q rec   (q and rec show only on paused cards)
-# Order: title (⚠ prefix on warn), type/lead/age, Now, Q and rec, id last in dim.
+#   width title type lead(live|gone) age(12m) now path state paused(yes|no) q rec
+#   state is state_of's "<rank>US<sign>US<text>"; q and rec show only on paused cards
+# Order: title, status line (sign, text, coloured by urgency), type/lead/age, Now,
+# Q and rec, path last in dim. USE_COLOR=no drops every colour code.
 render_card_into() {
-  local __var="$1" __card="" __ids="" line
-  local width=20 title="" type="" lead="" age="" now="" id="" warn=no paused=no q="" rec="" kv
+  local __var="$1" __card="" __paths="" __status="" line rank sign text color end=""
+  local width=20 title="" type="" lead="" age="" now="" path="" state="" paused=no q="" rec="" kv
   shift
   for kv in "$@"; do
     case "$kv" in
       width=*) width="${kv#*=}" ;;   title=*)  title="${kv#*=}" ;;
       type=*)  type="${kv#*=}" ;;    lead=*)   lead="${kv#*=}" ;;
       age=*)   age="${kv#*=}" ;;     now=*)    now="${kv#*=}" ;;
-      id=*)    id="${kv#*=}" ;;      warn=*)   warn="${kv#*=}" ;;
+      path=*)  path="${kv#*=}" ;;    state=*)  state="${kv#*=}" ;;
       paused=*) paused="${kv#*=}" ;; q=*)      q="${kv#*=}" ;;
       rec=*)   rec="${kv#*=}" ;;
     esac
   done
-  [ "$warn" = yes ] && title="⚠ $title"
   wrap_text_into __card "$width" "$title"
+  if [ -n "$state" ]; then
+    IFS="$FIELD_SEP" read -r rank sign text <<< "$state"
+    wrap_text_into __status "$width" "$sign $text"
+    color=""
+    if [ "$USE_COLOR" != no ]; then color_of_into color "$rank"; end=$'\033[0m'; fi
+    while IFS= read -r line; do __card="$__card$color$line$end"$'\n'; done <<< "${__status%$'\n'}"
+  fi
   wrap_text_into __card "$width" "$type $lead $age"
   [ -z "$now" ] || wrap_text_into __card "$width" "$now"
   if [ "$paused" = yes ]; then
     [ -z "$q" ] || wrap_text_into __card "$width" "Q: $q"
     [ -z "$rec" ] || wrap_text_into __card "$width" "rec: $rec"
   fi
-  wrap_text_into __ids "$width" "$id"
-  if [ -n "$__ids" ]; then
-    while IFS= read -r line; do __card="$__card"$'\033[2m'"$line"$'\033[0m\n'; done <<< "${__ids%$'\n'}"
+  wrap_text_into __paths "$width" "$path"
+  if [ -n "$__paths" ]; then
+    color=""; end=""
+    if [ "$USE_COLOR" != no ]; then color=$'\033[2m'; end=$'\033[0m'; fi
+    while IFS= read -r line; do __card="$__card$color$line$end"$'\n'; done <<< "${__paths%$'\n'}"
   fi
   printf -v "$__var" '%s' "$__card"
 }
@@ -379,31 +430,40 @@ layout_board() {
 
 # ---- impure: read the tasks, draw ---------------------------------------------------------
 
-# Print the names of the live hc terminals of one hc session, one per line.
-# hc or jq failing, or bad JSON, prints nothing. Args: <hc session>
-live_names_in() {
-  local names
-  names="$(set -o pipefail; HARLO_LEADS_SESSION="$1" hc_leads ls --json 2>/dev/null \
-    | jq -r '.terminals[] | select(.state=="live") | .name // empty' 2>/dev/null)" || return 0
-  [ -z "$names" ] || printf '%s\n' "$names"
+# Print one line per live named hc terminal of one hc session:
+# <name>US<session>US<hc status>US<machine> (status and machine empty when hc
+# gives none). hc or jq failing, or bad JSON, prints nothing. Args: <hc session>
+live_info_in() {
+  local lines
+  lines="$(set -o pipefail; HARLO_LEADS_SESSION="$1" hc_leads ls --json 2>/dev/null \
+    | jq -r --arg s "$1" --arg u "$FIELD_SEP" \
+      '.terminals[] | select(.state=="live" and (.name // "") != "") | [.name, $s, (.status // ""), (.machine // "")] | join($u)' 2>/dev/null)" || return 0
+  [ -z "$lines" ] || printf '%s\n' "$lines"
 }
 
-# Print the names of the live hc terminals, one per line: one `hc ls --json`
-# per session for the whole frame, the leads session plus the default session
-# (leads launched before the leads session existed still live there). hc or jq
-# failing, or bad JSON, prints nothing for that session (its leads then read
-# as gone).
-live_lead_names() {
-  live_names_in "$HARLO_LEADS_SESSION"
-  live_names_in default
+# Print the live hc terminals, one line each (see live_info_in): one `hc ls
+# --json` per session for the whole frame, the leads session plus the default
+# session (leads launched before the leads session existed still live there).
+# hc or jq failing, or bad JSON, prints nothing for that session (its leads then
+# read as gone). A name in both sessions is found in the leads session first.
+live_lead_info() {
+  live_info_in "$HARLO_LEADS_SESSION"
+  live_info_in default
 }
 
-# Set the variable named <var> to live when <lead name> is a line of <live
-# names> (live_lead_names' output), else gone; an empty name is gone. Pure, no
-# fork. Args: <var> <live names> <lead name>
-lead_state_into() {
-  local nl=$'\n'
-  if [ -n "$3" ] && [[ "$nl$2$nl" == *"$nl$3$nl"* ]]; then printf -v "$1" live; else printf -v "$1" gone; fi
+# Set the variable named <var> to "<session>US<hc status>US<machine>" of the
+# first line of <live info> (live_lead_info's output) whose name is <lead name>,
+# else empty (the lead is gone); an empty name is gone. Pure, no fork.
+# Args: <var> <live info> <lead name>
+lead_info_into() {
+  local nl=$'\n' all hit
+  all="$nl$2"
+  if [ -n "$3" ] && [[ "$all" == *"$nl$3$FIELD_SEP"* ]]; then
+    hit="${all#*"$nl$3$FIELD_SEP"}"
+    printf -v "$1" '%s' "${hit%%"$nl"*}"
+  else
+    printf -v "$1" '%s' ''
+  fi
 }
 
 # Print minutes between a `YYYY-MM-DD HH:MM` stamp and <now epoch>, "" if it
@@ -451,13 +511,15 @@ sort_rows() {
 }
 
 # Set the variable named <var> to the whole board for a terminal of <width>
-# characters: one card per task.md under DELEGATIONS_DIR, in its column. Extra
-# key=value args go to layout_board_into (maxrows, offsets, pick, clamped).
-# Args: <var> <width> [key=value...]
+# characters: one card per task.md under DELEGATIONS_DIR, in its column; inside a
+# column the cards sit red, magenta, yellow, green, dim, each group newest Updated
+# first. Extra key=value args go to layout_board_into (maxrows, offsets, pick,
+# clamped). Args: <var> <width> [key=value...]
 board_frame_into() {
-  local __frame_var="$1" width="$2" colw now_epoch cutoff live_names rows
+  local __frame_var="$1" width="$2" colw now_epoch cutoff live_info rows host leads_tasks nl=$'\n'
   local id title type lead_name phase updated now_text q rec
-  local age lead warn col card age_text paused
+  local age lead col card age_text paused info session hc_status machine path_lead pred state rank ci i
+  local -a bucket=()
   shift 2
   local c_plan="" c_doing="" c_checking="" c_needs="" c_done=""
   colw="$(column_width "$width")"
@@ -465,30 +527,47 @@ board_frame_into() {
   # Epoch maths, not `date -v-3d`: -v keeps the wall clock across a DST change,
   # while the card age below counts real minutes.
   cutoff="$(stamp_of_epoch $((now_epoch - DONE_DAYS * 86400)))"
-  live_names="$(live_lead_names)"
+  live_info="$(live_lead_info)"
+  host="$(hostname -s)"
+  # Tasks launched into the leads session carry Ping-session:; one grep names them all.
+  leads_tasks="$nl$(grep -l '^Type:.*Ping-session: *[^ |]' "$DELEGATIONS_DIR"/*/task.md 2>/dev/null)$nl"
   rows="$(task_rows "$cutoff" "$DELEGATIONS_DIR"/*/task.md | sort_rows)"
   [ -n "$rows" ] || { layout_board_into "$__frame_var" width="$width" "$@"; return; }
   while IFS=$'\x1f' read -r id title type lead_name phase updated now_text q rec; do
     age="$(minutes_since "$updated" "$now_epoch")"
     column_of_into col "$phase" "$age"
     [ "$col" != hidden ] || continue
-    lead_state_into lead "$live_names" "$lead_name"
-    warn_of_into warn "$phase" "$lead" "$age"
+    lead_info_into info "$live_info" "$lead_name"
+    if [ -n "$info" ]; then
+      IFS=$'\x1f' read -r session hc_status machine <<< "$info"
+      lead=live; path_lead="$lead_name"
+    else
+      lead=gone; hc_status=""; machine=""; path_lead="${lead_name:-$id}"
+      case "$leads_tasks" in
+        *"$nl$DELEGATIONS_DIR/$id/task.md$nl"*) session="$HARLO_LEADS_SESSION" ;;
+        *) session=default ;;
+      esac
+    fi
+    pred=""
+    [ "$phase" != queued ] || pred="$(task_field "$DELEGATIONS_DIR/$id/task.md" After)"
+    state_of_into state phase="$phase" lead="$lead" hc="$hc_status" age="$age" type="$type" pred="$pred"
+    rank="${state%%"$FIELD_SEP"*}"
     paused=no
     if [ "$phase" = paused ]; then paused=yes; else q=""; rec=""; fi
     fmt_age_into age_text "$age"
     render_card_into card width="$colw" title="${title:-$id}" type="$type" \
-      lead="$lead" age="$age_text" now="$now_text" id="$id" \
-      warn="$warn" paused="$paused" q="$q" rec="$rec"
+      lead="$lead" age="$age_text" now="$now_text" path="${machine:-$host}/$session/$path_lead" \
+      state="$state" paused="$paused" q="$q" rec="$rec"
     card="${card%$'\n'}"$'\n'    # a card ends in one newline; add the blank line between cards
-    case "$col" in
-      plan)     c_plan="$c_plan$card"$'\n' ;;
-      doing)    c_doing="$c_doing$card"$'\n' ;;
-      checking) c_checking="$c_checking$card"$'\n' ;;
-      needs)    c_needs="$c_needs$card"$'\n' ;;
-      done)     c_done="$c_done$card"$'\n' ;;
-    esac
+    case "$col" in plan) ci=0 ;; doing) ci=1 ;; checking) ci=2 ;; needs) ci=3 ;; *) ci=4 ;; esac
+    bucket[ci * 5 + rank]="${bucket[ci * 5 + rank]:-}$card"$'\n'
   done <<< "$rows"
+  # rows came newest first, so each rank bucket is already newest first.
+  for ((ci = 0; ci < 5; ci++)); do
+    card=""
+    for ((i = 0; i < 5; i++)); do card="$card${bucket[ci * 5 + i]:-}"; done
+    case "$ci" in 0) c_plan="$card" ;; 1) c_doing="$card" ;; 2) c_checking="$card" ;; 3) c_needs="$card" ;; *) c_done="$card" ;; esac
+  done
   layout_board_into "$__frame_var" width="$width" plan="$c_plan" doing="$c_doing" checking="$c_checking" needs="$c_needs" done="$c_done" "$@"
 }
 
@@ -583,6 +662,7 @@ apply_key_into() {
 board_main() {
   local key rest width height next prev="" prev_w="" prev_h="" full
   local pick=0 offs="0 0 0 0 0" clamped_offs state
+  [ -t 1 ] || USE_COLOR=no
   command -v hc >/dev/null && command -v jq >/dev/null \
     || { echo "board needs hc and jq on PATH" >&2; exit 1; }
   if [ ! -t 0 ]; then draw_board; return 0; fi

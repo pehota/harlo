@@ -2,7 +2,7 @@
 #
 # test-board.sh — pure unit tests for board.sh (no hc, no task files needed).
 # Sources the board (main does not run when sourced) and asserts the column
-# mapping, the warning rules, the age text, the wrapping, one card and the
+# mapping, the card states, the age text, the wrapping, one card and the
 # whole board at a given width. Exits non-zero on any failure.
 
 set -u
@@ -57,36 +57,41 @@ done
 vis_len_into N $'\033[2mabc\033[0m'
 assert_eq 3 "$N" "vis_len_into sets the variable"
 
-# ---- lead lookup: one hc ls per frame ----------------------------------------------------
+# ---- lead lookup: one hc ls per session per frame ------------------------------------------
 STUB_DIR="$(mktemp -d)"
 cat > "$STUB_DIR/hc" <<'STUB'
 #!/bin/bash
 [ "$1" = ls ] && [ "$2" = --json ] || exit 3
 # the default session holds one legacy lead; every other session is the leads session
 if [ "${HC_SESSION:-}" = default ] && [ -z "${STUB_HC:-}" ]; then
-  echo '{"terminals":[{"name":"t-legacy","state":"live"}]}'; exit 0
+  echo '{"terminals":[{"name":"t-legacy","state":"live","status":"idle"}]}'; exit 0
 fi
 case "${STUB_HC:-}" in
   fail)    exit 1 ;;
   invalid) echo 'not json' ;;
   partial) echo '{"terminals":[{"name":"t-a","state":"live"}'; exit 1 ;;
-  *)       echo '{"terminals":[{"name":"t-live1","state":"live"},{"name":"t-fin","state":"finished"},{"state":"live","address":"t9"},{"name":null,"state":"live"},{"name":"t-live2","state":"live"}]}' ;;
+  *)       echo '{"terminals":[{"name":"t-live1","state":"live","status":"working","machine":"mbp"},{"name":"t-fin","state":"finished"},{"state":"live","address":"t9"},{"name":null,"state":"live"},{"name":"t-live2","state":"live"}]}' ;;
 esac
 STUB
 chmod +x "$STUB_DIR/hc"
-LIVE="$(PATH="$STUB_DIR:$PATH" live_lead_names)"
-assert_eq "t-live1|t-live2|t-legacy" "$(printf '%s\n' "$LIVE" | paste -sd'|' -)" "live_lead_names: leads session then default session (legacy leads), live named terminals only, null and missing names skipped"
+FS=$'\x1f'
+LIVE="$(PATH="$STUB_DIR:$PATH" live_lead_info)"
+assert_eq "t-live1|t-live2|t-legacy" "$(printf '%s\n' "$LIVE" | cut -d "$FS" -f1 | paste -sd'|' -)" "live_lead_info: leads session then default session (legacy leads), live named terminals only, null and missing names skipped"
+assert_eq "t-live1${FS}leads${FS}working${FS}mbp" "$(printf '%s\n' "$LIVE" | sed -n 1p)" "live_lead_info: name, session, hc status and machine from the one hc ls"
+assert_eq "t-live2${FS}leads${FS}${FS}" "$(printf '%s\n' "$LIVE" | sed -n 2p)" "live_lead_info: absent status and machine are empty"
+assert_eq "t-legacy${FS}default${FS}idle${FS}" "$(printf '%s\n' "$LIVE" | sed -n 3p)" "live_lead_info: default session lines carry session default"
 for mode in fail invalid partial; do
-  assert_eq "" "$(STUB_HC=$mode PATH="$STUB_DIR:$PATH" live_lead_names)" "live_lead_names: hc $mode -> empty list"
+  assert_eq "" "$(STUB_HC=$mode PATH="$STUB_DIR:$PATH" live_lead_info)" "live_lead_info: hc $mode -> empty list"
 done
-lead_state_into S "$LIVE" t-live1;  assert_eq live "$S" "lead lookup: live name"
-lead_state_into S "$LIVE" t-live2;  assert_eq live "$S" "lead lookup: last name in the list"
-lead_state_into S "$LIVE" t-fin;    assert_eq gone "$S" "lead lookup: finished terminal is gone"
-lead_state_into S "$LIVE" t-nope;   assert_eq gone "$S" "lead lookup: missing name is gone"
-lead_state_into S "$LIVE" '';       assert_eq gone "$S" "lead lookup: empty name is gone"
-lead_state_into S "$LIVE" t-live;   assert_eq gone "$S" "lead lookup: a prefix of a name is gone"
-lead_state_into S "$LIVE" 't-*';    assert_eq gone "$S" "lead lookup: glob chars are literal"
-lead_state_into S '' t-live1;       assert_eq gone "$S" "lead lookup: empty list is gone"
+lead_info_into S "$LIVE" t-live1;  assert_eq "leads${FS}working${FS}mbp" "$S" "lead lookup: live name gives session, status, machine"
+lead_info_into S "$LIVE" t-live2;  assert_eq "leads${FS}${FS}" "$S" "lead lookup: a name in the middle of the list"
+lead_info_into S "$LIVE" t-legacy; assert_eq "default${FS}idle${FS}" "$S" "lead lookup: last name in the list"
+lead_info_into S "$LIVE" t-fin;    assert_eq "" "$S" "lead lookup: finished terminal is gone"
+lead_info_into S "$LIVE" t-nope;   assert_eq "" "$S" "lead lookup: missing name is gone"
+lead_info_into S "$LIVE" '';       assert_eq "" "$S" "lead lookup: empty name is gone"
+lead_info_into S "$LIVE" t-live;   assert_eq "" "$S" "lead lookup: a prefix of a name is gone"
+lead_info_into S "$LIVE" 't-*';    assert_eq "" "$S" "lead lookup: glob chars are literal"
+lead_info_into S '' t-live1;       assert_eq "" "$S" "lead lookup: empty list is gone"
 rm -rf "$STUB_DIR"
 
 # ---- task_rows equals the single-task parsers, per fixture -------------------------------
@@ -120,16 +125,44 @@ assert_eq hidden "$(column_of done 4320)"      "done 3 days ago -> hidden"
 assert_eq hidden "$(column_of done 20000)"     "done older -> hidden"
 assert_eq hidden "$(column_of done '')"        "done, no Updated -> hidden"
 
-# ---- warn_of: <phase> <lead live|gone> <age minutes or ""> -> yes|no --------------
-assert_eq no  "$(warn_of implement live 5)"   "live + fresh -> no warning"
-assert_eq yes "$(warn_of implement gone 5)"   "lead gone, unfinished -> warning"
-assert_eq yes "$(warn_of implement live 31)"  "Updated 31 min ago, unfinished -> warning"
-assert_eq no  "$(warn_of implement live 30)"  "Updated exactly 30 min ago -> no warning"
-assert_eq no  "$(warn_of done gone 9000)"     "done never warns (gone, old)"
-assert_eq no  "$(warn_of queued gone 9000)"   "queued never warns (no lead yet is normal)"
-assert_eq no  "$(warn_of paused gone 9000)"   "paused never warns (gone, old)"
-assert_eq yes "$(warn_of '' gone '')"         "no Status, lead gone -> warning"
-assert_eq no  "$(warn_of implement live '')"  "no Updated, lead live -> no warning"
+# ---- state_of: one test per state: rank, sign, text (and the colour a card gives it) ---------
+CE=$'\033'
+state_card() {   # print the status line of a card in the given state, colours kept
+  local st
+  state_of_into st "$@"
+  render_card width=60 title=T type=build lead=live age=1m state="$st" path=p | sed -n 2p
+}
+expect_state() {   # <name> <rank> <sign> <text> <color code> key=value... (state_of args)
+  local name="$1" rank="$2" sign="$3" text="$4" color="$5"
+  shift 5
+  assert_eq "$rank$FS$sign$FS$text" "$(state_of "$@")" "state $name: rank, sign and text"
+  assert_eq "${CE}[${color}m$sign $text${CE}[0m" "$(state_card "$@")" "state $name: card shows the sign and text in colour $color"
+}
+expect_state dead         0 "✖" "dead → restart from task.md"           31 phase=implement lead=gone age=5
+expect_state crashed      0 "!" "crashed → read screen, restart"       31 phase=implement lead=live hc=error age=5
+expect_state needs-you    1 "?" "needs you → answer the ping"          35 phase=paused lead=gone age=5
+expect_state prompt       1 "⊘" "prompt → attach, answer it"           35 phase=implement lead=live hc=blocked age=5
+expect_state stopped-idle 2 "■" "stopped → read screen, nudge"         33 phase=implement lead=live hc=idle age=5
+expect_state stopped-done 2 "■" "stopped → read screen, nudge"         33 phase=verify lead=live hc=done age=5
+expect_state no-progress  2 "⧗" "no progress 30m → read screen"        33 phase=implement lead=live hc=working age=31
+expect_state working      3 "▶" "working"                              32 phase=implement lead=live hc=working age=30
+expect_state queued       4 "·" "queued → starts after b-1-first"      2  phase=queued lead=gone pred=b-1-first
+expect_state done-build   4 "✓" "done → land the commit"               2  phase=done lead=gone type=build age=5
+expect_state done-research 4 "✓" "done → read the report"              2  phase=done lead=gone type=research age=5
+assert_eq "3${FS}▶${FS}working" "$(state_of phase=implement lead=live hc=working age='')" "state: working with unknown age stays working"
+assert_eq "3${FS}▶${FS}working" "$(state_of phase=implement lead=live age=5)" "state: live lead without an hc status is working"
+assert_eq "2${FS}⧗${FS}no progress 30m → read screen" "$(state_of phase=plan lead=live age=500)" "state: plan phase is judged like any running phase"
+assert_eq "0${FS}✖${FS}dead → restart from task.md" "$(state_of phase=implement lead=gone hc=working age=1)" "state: gone lead is dead whatever its hc status"
+assert_eq "4${FS}✓${FS}done → land the commit" "$(state_of phase=done lead=gone hc=error)" "state: done wins over everything"
+assert_eq "4${FS}·${FS}queued → starts after its predecessor" "$(state_of phase=queued lead=gone)" "state: queued without After: still reads"
+assert_eq "2${FS}⧗${FS}no progress 45m → read screen" "$(STALE_MIN=45 state_of phase=implement lead=live hc=working age=46)" "state: STALE_MIN sets the no-progress limit and its text"
+color_of_into C 4
+assert_eq "${CE}[2m" "$C" "color: dim is SGR 2"
+card="$(USE_COLOR=no render_card width=40 title=T type=build lead=live age=1m state="0${FS}✖${FS}dead → restart from task.md" path=m/leads/l)"
+assert_lacks "$CE" "$card" "render_card: USE_COLOR=no has no ANSI escape"
+assert_has "✖ dead → restart from task.md" "$card" "render_card: USE_COLOR=no keeps sign and text"
+card="$(render_card width=9 title=T type=build lead=live age=1m state="0${FS}✖${FS}dead → restart from task.md" path=p)"
+assert_fits 9 "$card" "render_card: a long status line wraps to the column"
 
 # ---- fmt_age -----------------------------------------------------------------------
 assert_eq 12m "$(fmt_age 12)"    "age 12 min"
@@ -166,33 +199,33 @@ assert_eq "yes, it is small." "$(printf '%s\n' "$TASK_FIXTURE" | open_rec)" "ope
 assert_eq "" "$(printf '# x y\n' | open_question)" "no open questions section -> empty"
 
 # ---- render_card --------------------------------------------------------------------
-card="$(render_card width=14 title='Kanban board for delegated tasks' type=build lead=live age=12m now='waiting for the reviewer' id=b-1206-kanban-board warn=no)"
+card="$(render_card width=14 title='Kanban board for delegated tasks' type=build lead=live age=12m now='waiting for the reviewer' path=mbp/leads/t-b-1206-kanban-board state="3${FS}▶${FS}working")"
 assert_fits 14 "$card" "card fits the column width 14"
 assert_eq "Kanban board" "$(printf '%s\n' "$card" | sed -n 1p)" "card: title first, wrapped"
 assert_has "build live 12m" "$card" "card: type, lead and age"
 assert_has "waiting for" "$card" "card: Now text"
-assert_has $'\033[2m' "$card" "card: id line has SGR 2 (dim)"
+assert_has $'\033[2m' "$card" "card: path line has SGR 2 (dim)"
 last="$(printf '%s\n' "$card" | grep -v '^ *$' | tail -n 1)"
-assert_has $'\033[2m' "$last" "card: id is the last line"
-assert_lacks "⚠" "$card" "card: no warning when warn=no"
-card="$(render_card width=30 title='Short' type=build lead=gone age=2d now=x id=a-1 warn=yes)"
-assert_eq "⚠ Short" "$(printf '%s\n' "$card" | sed -n 1p)" "card: warning prefix on the title"
-card="$(render_card width=30 title='Short' type=build lead=live age=1m now=x id=a-1 warn=no q='Which option?' rec='option A' )"
+assert_has $'\033[2m' "$last" "card: path is the last line"
+assert_has "mbp/leads/t-b-" "$(printf '%s\n' "$card" | grep -v '^ *$' | tail -n 3)" "card: the wrapped path ends the card"
+assert_eq "${CE}[32m▶ working${CE}[0m" "$(printf '%s\n' "$card" | sed -n 4p)" "card: status line sits under the wrapped title"
+assert_lacks "⚠" "$card" "card: no ⚠ sign"
+card="$(render_card width=30 title='Short' type=build lead=live age=1m now=x path=a-1 q='Which option?' rec='option A' )"
 assert_lacks "Which option?" "$card" "card: Q hidden unless paused (no needs flag)"
-card="$(render_card width=30 title='Short' type=build lead=gone age=1m now=x id=a-1 warn=yes q='Which option?' rec='option A' paused=yes)"
+card="$(render_card width=30 title='Short' type=build lead=gone age=1m now=x path=a-1 q='Which option?' rec='option A' paused=yes)"
 assert_has "Q: Which option?" "$card" "paused card shows the question"
 assert_has "rec: option A" "$card" "paused card shows the rec"
 assert_fits 30 "$card" "paused card fits"
 
-card="$(render_card width=40 title='Short' type=build lead=gone age=2d now='finished the work' id=a-1 warn=no)"
+card="$(render_card width=40 title='Short' type=build lead=gone age=2d now='finished the work' path=a-1)"
 assert_eq "build gone 2d" "$(printf '%s\n' "$card" | sed -n 2p)" "done card: type, lead gone, age"
 assert_has "finished the work" "$card" "done card: Now line"
 
 # ---- layout_board -------------------------------------------------------------------
 for width in 80 200 40; do
   colw="$(column_width "$width")"
-  c="$(render_card width="$colw" title='A rather long task title that wraps a lot' type=build lead=gone age=3h now='doing a very long thing right now' id=b-9999-some-long-identifier warn=yes)"
-  p="$(render_card width="$colw" title='Paused one' type=research lead=gone age=1d now='waiting' id=r-1-x warn=yes q='A long question that must wrap in the column' rec='a long recommendation that must wrap too' paused=yes)"
+  c="$(render_card width="$colw" title='A rather long task title that wraps a lot' type=build lead=gone age=3h now='doing a very long thing right now' path=m/leads/b-9999-some-long-identifier state="0${FS}✖${FS}dead → restart from task.md")"
+  p="$(render_card width="$colw" title='Paused one' type=research lead=gone age=1d now='waiting' path=m/default/r-1-x state="1${FS}?${FS}needs you → answer the ping" q='A long question that must wrap in the column' rec='a long recommendation that must wrap too' paused=yes)"
   board="$(layout_board width="$width" plan="$c" doing="$c" checking="$c" needs="$p" done="$c")"
   assert_fits "$width" "$board" "board at width $width fits"
   [ "$width" -lt 80 ] || assert_has "Needs you" "$board" "board at width $width has the Needs you header"
@@ -323,8 +356,8 @@ check_date_flavour() {
   assert_has "b-1-fresh" "$frame" "$flavour date: fresh task is on the board"
   assert_has "build live 2m" "$frame" "$flavour date: fresh card age 2m"
   assert_has "build live 45m" "$frame" "$flavour date: stale card age 45m"
-  assert_has "⚠ Title of b-2-stale" "$frame" "$flavour date: Status older than 30 min gets the warning"
-  assert_lacks "⚠ Title of b-1-fresh" "$frame" "$flavour date: fresh Status has no warning"
+  assert_has "⧗ no progress 30m" "$frame" "$flavour date: Status older than 30 min reads no progress"
+  assert_eq 1 "$(printf '%s' "$frame" | grep -o '⧗' | wc -l | tr -d ' ')" "$flavour date: only the stale card reads no progress"
   assert_has "b-3-done1d" "$frame" "$flavour date: done 1 day ago is shown"
   assert_lacks "b-4-done5d" "$frame" "$flavour date: done 5 days ago is hidden"
   unset TZ
@@ -334,18 +367,88 @@ if [ "$DATE_FLAVOUR" = gnu ]; then PATH="$BSD_DIR:$PATH" check_date_flavour bsd;
 detect_date_flavour
 rm -rf "$BSD_DIR" "$FLAVOUR_HC" "$FLAVOUR_TASKS"
 
-# ---- split shape: one task in plan, one queued behind it (empty Lead:, After:) -> both in Plan, no warning
+# ---- split shape: one task in plan, one queued behind it (empty Lead:, After:) -> both in Plan, queued is not dead
 SPLIT_TASKS="$(mktemp -d)"; SPLIT_HC="$(mktemp -d)"
 printf '#!/bin/bash\necho "{\\"terminals\\":[{\\"name\\":\\"t-b-1-first\\",\\"state\\":\\"live\\"}]}"\n' > "$SPLIT_HC/hc"; chmod +x "$SPLIT_HC/hc"
 STAMP="$(stamp_of_epoch $(($(date +%s) - 120 * 60)))"
 mkdir -p "$SPLIT_TASKS/b-1-first" "$SPLIT_TASKS/b-2-second"
 printf '# b-1-first Title of first\n\nStatus: plan | Now: n | Updated: %s\nType: build | Iteration: 0/8 | Lead: t-b-1-first | Ping: t1\n' "$STAMP" > "$SPLIT_TASKS/b-1-first/task.md"
 printf '# b-2-second Title of second\n\nStatus: queued | Now: waits | Updated: %s\nType: build | Iteration: 0/8 | Lead:  | Ping: t1\nRepo: /r | Worktree: /w | After: b-1-first\n' "$STAMP" > "$SPLIT_TASKS/b-2-second/task.md"
-split_frame="$(DELEGATIONS_DIR="$SPLIT_TASKS" PATH="$SPLIT_HC:$PATH" board_frame 160 2>/dev/null)"
+split_frame="$(DELEGATIONS_DIR="$SPLIT_TASKS" PATH="$SPLIT_HC:$PATH" board_frame 240 2>/dev/null)"
 assert_has "Title of second" "$split_frame" "split shape: queued task is on the board"
-assert_lacks "⚠ Title of second" "$split_frame" "split shape: queued task has no warning even when old with no lead"
-assert_has "⚠ Title of first" "$split_frame" "split shape: the plan task next to it still warns when old"
+assert_has "queued → starts after b-1-first" "$split_frame" "split shape: queued task names its predecessor"
+assert_lacks "✖" "$split_frame" "split shape: queued task is not dead, though old with no lead"
+assert_has "no progress 30m" "$split_frame" "split shape: the plan task next to it reads no progress when old"
 rm -rf "$SPLIT_TASKS" "$SPLIT_HC"
+
+# ---- whole board: every state on one frame, urgency sort, path line, no tty ---------------------
+STATE_TASKS="$(mktemp -d)"; STATE_BIN="$(mktemp -d)"
+printf '#!/bin/bash\necho testhost\n' > "$STATE_BIN/hostname"
+cat > "$STATE_BIN/hc" <<'STUB'
+#!/bin/bash
+[ "$1" = ls ] && [ "$2" = --json ] || exit 3
+echo "$HC_SESSION" >> "$HC_CALLS"
+if [ "${HC_SESSION:-}" = default ]; then
+  echo '{"terminals":[{"name":"t-legacy","state":"live","status":"working"}]}'; exit 0
+fi
+echo '{"terminals":[
+ {"name":"t-crash","state":"live","status":"error"},
+ {"name":"t-prompt","state":"live","status":"blocked"},
+ {"name":"t-stop","state":"live","status":"idle"},
+ {"name":"t-stop2","state":"live","status":"done"},
+ {"name":"t-hung","state":"live","status":"working"},
+ {"name":"t-work","state":"live","status":"working","machine":"mbp"}]}'
+STUB
+chmod +x "$STATE_BIN/hostname" "$STATE_BIN/hc"
+# <id> <phase> <minutes ago> <Lead> <type> [extra header text]
+state_task() {
+  mkdir -p "$STATE_TASKS/$1"
+  printf '# %s Title of %s\n\nStatus: %s | Now: now text | Updated: %s\nType: %s | Iteration: 0/8 | Lead: %s%s\n' \
+    "$1" "$1" "$2" "$(stamp_of_epoch $(($(date +%s) - $3 * 60)))" "$5" "$4" "${6:-}" > "$STATE_TASKS/$1/task.md"
+}
+LEADS_PING=' | Ping: t1 | Ping-session: default'
+state_task b-crash  implement 3   t-crash  build "$LEADS_PING"
+state_task b-dead   implement 200 t-dead   build "$LEADS_PING"
+state_task b-prompt implement 10  t-prompt build "$LEADS_PING"
+state_task b-stop   implement 5   t-stop   build "$LEADS_PING"
+state_task b-stop2  implement 8   t-stop2  build "$LEADS_PING"
+state_task b-hung   implement 45  t-hung   build "$LEADS_PING"
+state_task b-work   implement 1   t-work   build "$LEADS_PING"
+state_task b-legacy implement 2   t-legacy build
+state_task b-need   paused    20  t-gone   build "$LEADS_PING"
+state_task b-done   done      30  t-gone   build
+state_task r-done   done      40  t-gone   research
+state_task b-queued queued    50  ''       build ' | Ping: t1
+Repo: /r | Worktree: /w | After: b-work'
+HC_CALLS="$STATE_TASKS.calls"; : > "$HC_CALLS"; export HC_CALLS
+frame_of() { local f; board_frame_into f "$@"; printf '%s' "$f"; }   # print form for env-prefixed calls
+STATE_FRAME="$(DELEGATIONS_DIR="$STATE_TASKS" PATH="$STATE_BIN:$PATH" frame_of 300 2>/dev/null)"
+assert_eq "leads|default" "$(paste -sd'|' "$HC_CALLS")" "whole board: one hc ls per session, none per card"
+for want in "✖ dead → restart from task.md" "! crashed → read screen, restart" "? needs you → answer the ping" \
+            "⊘ prompt → attach, answer it" "■ stopped → read screen, nudge" "⧗ no progress 30m → read screen" \
+            "▶ working" "· queued → starts after b-work" "✓ done → land the commit" "✓ done → read the report"; do
+  assert_has "$want" "$STATE_FRAME" "whole board: a card reads '$want'"
+done
+assert_lacks "⚠" "$STATE_FRAME" "whole board: no ⚠ anywhere"
+assert_eq "! ✖ ⊘ ■ ■ ⧗ ▶ ▶" "$(printf '%s' "$STATE_FRAME" | grep -oE '✖|!|⊘|■|⧗|▶' | paste -sd' ' -)" \
+  "whole board: Doing column sorts red, magenta, yellow, green, each newest Updated first"
+assert_has "mbp/leads/t-work" "$STATE_FRAME" "path line: live lead, machine from hc, session leads, lead name"
+assert_has "testhost/leads/t-crash" "$STATE_FRAME" "path line: live lead without an hc machine falls back to hostname -s"
+assert_has "testhost/default/t-legacy" "$STATE_FRAME" "path line: legacy lead lives in the default session"
+assert_has "testhost/leads/t-dead" "$STATE_FRAME" "path line: no live lead, Lead: from task.md, leads session (Ping-session set)"
+assert_has "testhost/default/t-gone" "$STATE_FRAME" "path line: no live lead of a legacy task (no Ping-session) is in the default session"
+assert_has "testhost/default/b-queued" "$STATE_FRAME" "path line: no live lead and no Lead: falls back to the task id"
+assert_has "$CE[31m✖ dead" "$STATE_FRAME" "whole board: red is on the dead card"
+assert_has "$CE[35m? needs you" "$STATE_FRAME" "whole board: magenta is on the paused card"
+# no tty: sign and text stay, every colour code goes
+PLAIN_FRAME="$(USE_COLOR=no DELEGATIONS_DIR="$STATE_TASKS" PATH="$STATE_BIN:$PATH" frame_of 300 2>/dev/null)"
+assert_lacks "$CE" "$PLAIN_FRAME" "no tty: the frame has no ANSI escape"
+assert_has "✖ dead → restart from task.md" "$PLAIN_FRAME" "no tty: sign and text stay"
+assert_has "mbp/leads/t-work" "$PLAIN_FRAME" "no tty: the path line stays"
+PIPED="$(DELEGATIONS_DIR="$STATE_TASKS" PATH="$STATE_BIN:$PATH" bash ./board.sh </dev/null 2>/dev/null | cat)"
+assert_lacks "$CE" "$PIPED" "no tty: board.sh printing into a pipe has no ANSI escape"
+assert_has "✖ dead" "$PIPED" "no tty: board.sh printing into a pipe keeps the sign and text"
+rm -rf "$STATE_TASKS" "$STATE_BIN" "$STATE_TASKS.calls"
 
 # ---- sort_rows: newest Updated first, bad stamps last, ties by id -----------------------
 row() { printf '%s' "$1${US}T${US}build${US}l${US}doing${US}$2${US}n${US}${US}"; }
