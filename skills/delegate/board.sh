@@ -618,13 +618,18 @@ board_frame_into() {
       *) case "$no_triage_tasks" in *"$nl$DELEGATIONS_DIR/$id/task.md$nl"*) notriage=yes ;; esac ;;
     esac
     # A queued task shows no time; a card with no lead shows – for it. The total runs from
-    # the Created field to now, or to Updated once the task is done.
+    # the Created field to now, or to Updated once the task is done; a done card shows only
+    # the total (the age alone when the total is unknown).
     age_text=""
     if [ "$phase" != queued ]; then
       end_epoch="$now_epoch"
       [ "$phase" != done ] || end_epoch="$(epoch_of_stamp "$updated")"
       minutes_between_into total "$(epoch_of_stamp "$(task_field "$DELEGATIONS_DIR/$id/task.md" Created)")" "$end_epoch"
-      fmt_time_into age_text "$age" "$total"
+      if [ "$phase" = done ] && [ -n "$total" ]; then
+        fmt_total_into age_text "$total"
+      else
+        fmt_time_into age_text "$age" "$total"
+      fi
     fi
     render_card_into card width="$colw" title="${title:-$id}" type="$type" \
       age="$age_text" now="$now_text" path="${machine:-$host}/${lead_name:-–}" \
