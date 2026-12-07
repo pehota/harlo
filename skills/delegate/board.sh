@@ -55,13 +55,14 @@ epoch_of_stamp() {
 # ---- pure: phase -> column, warning, age text -----------------------------------
 
 # Set the variable named <var> to the column key of a task:
-# plan|doing|checking|needs|done|hidden. No fork.
+# plan|doing|checking|needs|done|hidden. No fork. A queued task (chained, not
+# launched yet) is in Plan.
 # Args: <var> <phase word> <minutes since Status Updated or "">
 # Done shows only while Updated is within DONE_DAYS; an unknown word is Doing.
 column_of_into() {
   local phase="$2" age="$3"
   case "$phase" in
-    plan)                                         printf -v "$1" plan ;;
+    plan|queued)                                  printf -v "$1" plan ;;
     verify|check|review)                          printf -v "$1" checking ;;
     paused)                                       printf -v "$1" needs ;;
     done)
@@ -80,11 +81,12 @@ column_of() {
 
 # Set the variable named <var> to yes when a card gets the ⚠ sign: the task is
 # neither done nor paused (a paused lead always exits after its need-you ping)
+# nor queued (it has no lead yet)
 # and either its lead is gone or Status Updated is older than STALE_MIN. No fork.
 # Args: <var> <phase word> <lead live|gone> <minutes since Status Updated or "">
 warn_of_into() {
   local phase="$2" lead="$3" age="$4"
-  case "$phase" in done|paused) printf -v "$1" no; return ;; esac
+  case "$phase" in done|paused|queued) printf -v "$1" no; return ;; esac
   [ "$lead" = live ] || { printf -v "$1" yes; return; }
   case "$age" in ''|*[!0-9]*) printf -v "$1" no; return ;; esac
   if [ "$age" -gt "$STALE_MIN" ]; then printf -v "$1" yes; else printf -v "$1" no; fi

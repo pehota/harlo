@@ -110,6 +110,7 @@ done
 for w in verify check review; do
   assert_eq checking "$(column_of "$w" 5)" "$w -> Checking"
 done
+assert_eq plan     "$(column_of queued 5)"    "queued -> Plan"
 assert_eq needs  "$(column_of paused 5)"       "paused -> Needs you"
 assert_eq doing  "$(column_of whatever 5)"     "unknown word -> Doing"
 assert_eq doing  "$(column_of '' '')"          "no Status -> Doing"
@@ -125,6 +126,7 @@ assert_eq yes "$(warn_of implement gone 5)"   "lead gone, unfinished -> warning"
 assert_eq yes "$(warn_of implement live 31)"  "Updated 31 min ago, unfinished -> warning"
 assert_eq no  "$(warn_of implement live 30)"  "Updated exactly 30 min ago -> no warning"
 assert_eq no  "$(warn_of done gone 9000)"     "done never warns (gone, old)"
+assert_eq no  "$(warn_of queued gone 9000)"   "queued never warns (no lead yet is normal)"
 assert_eq no  "$(warn_of paused gone 9000)"   "paused never warns (gone, old)"
 assert_eq yes "$(warn_of '' gone '')"         "no Status, lead gone -> warning"
 assert_eq no  "$(warn_of implement live '')"  "no Updated, lead live -> no warning"
@@ -331,6 +333,19 @@ check_date_flavour "$DATE_FLAVOUR"
 if [ "$DATE_FLAVOUR" = gnu ]; then PATH="$BSD_DIR:$PATH" check_date_flavour bsd; fi
 detect_date_flavour
 rm -rf "$BSD_DIR" "$FLAVOUR_HC" "$FLAVOUR_TASKS"
+
+# ---- split shape: one task in plan, one queued behind it (empty Lead:, After:) -> both in Plan, no warning
+SPLIT_TASKS="$(mktemp -d)"; SPLIT_HC="$(mktemp -d)"
+printf '#!/bin/bash\necho "{\\"terminals\\":[{\\"name\\":\\"t-b-1-first\\",\\"state\\":\\"live\\"}]}"\n' > "$SPLIT_HC/hc"; chmod +x "$SPLIT_HC/hc"
+STAMP="$(stamp_of_epoch $(($(date +%s) - 120 * 60)))"
+mkdir -p "$SPLIT_TASKS/b-1-first" "$SPLIT_TASKS/b-2-second"
+printf '# b-1-first Title of first\n\nStatus: plan | Now: n | Updated: %s\nType: build | Iteration: 0/8 | Lead: t-b-1-first | Ping: t1\n' "$STAMP" > "$SPLIT_TASKS/b-1-first/task.md"
+printf '# b-2-second Title of second\n\nStatus: queued | Now: waits | Updated: %s\nType: build | Iteration: 0/8 | Lead:  | Ping: t1\nRepo: /r | Worktree: /w | After: b-1-first\n' "$STAMP" > "$SPLIT_TASKS/b-2-second/task.md"
+split_frame="$(DELEGATIONS_DIR="$SPLIT_TASKS" PATH="$SPLIT_HC:$PATH" board_frame 160 2>/dev/null)"
+assert_has "Title of second" "$split_frame" "split shape: queued task is on the board"
+assert_lacks "⚠ Title of second" "$split_frame" "split shape: queued task has no warning even when old with no lead"
+assert_has "⚠ Title of first" "$split_frame" "split shape: the plan task next to it still warns when old"
+rm -rf "$SPLIT_TASKS" "$SPLIT_HC"
 
 # ---- sort_rows: newest Updated first, bad stamps last, ties by id -----------------------
 row() { printf '%s' "$1${US}T${US}build${US}l${US}doing${US}$2${US}n${US}${US}"; }

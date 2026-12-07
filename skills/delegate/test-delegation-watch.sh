@@ -99,6 +99,21 @@ assert_action clear "done, recent change -> clear"                 $HEALTHY prog
 assert_action clear "working, recent change -> clear"            $HEALTHY
 assert_action clear "healthy after a ping ends the episode"      $HEALTHY pinged=yes
 
+# ---- chain start: a queued task (empty Lead:, After: <pred>) waits for its predecessor ----
+# Q: a queued task whose predecessor exists; each case overrides the pred facts.
+Q="status=queued lead= predexists=yes predstatus=done prednow=all-green predworking=no"
+assert_action start-next "pred done, lead gone -> start-next"                      $Q
+assert_action start-next "pred done, lead finished -> start-next"                  $Q predworking=no
+assert_action wait "pred done, lead still working -> wait"                         $Q predworking=yes
+assert_action wait "pred in plan -> wait"                                          $Q predstatus=plan
+assert_action wait "pred paused (needs the user) -> wait, never skip"              $Q predstatus=paused
+assert_action wait "pred implementing -> wait"                                     $Q predstatus=implement
+assert_action chain-cancel "pred done with Now stopped -> chain-cancel"            $Q prednow=stopped
+assert_action chain-cancel "pred done, never launched -> chain-cancel"             $Q prednow="cancelled, b-0 stopped, never launched"
+assert_action chain-cancel "no pred task.md -> chain-cancel"                       $Q predexists=no predstatus= prednow=
+assert_action wait "queued with no pred facts yet is not skip"                     status=queued lead= predexists=yes
+assert_action skip "a plan task (no Lead:) still skips"                            status=plan lead=
+
 # ---- wait_draining: waits the interval, discards hc notes typed into stdin ----
 # Lines are queued in a file before the call. Interval is 2s, not 1s: the loop
 # checks whole seconds, so with 1s a second-boundary crossing between computing
@@ -235,6 +250,118 @@ assert_eq "yes" "$(grep -q 'ping.sh to t5 refused' "$SESS_DIR/err" && echo yes)"
 assert_eq "" "$([ -f "$WATCH_DIR/t-old.pinged" ] && echo yes)" "ping: refusal does not mark the episode pinged"
 PATH="$OLD_PATH"; DELEGATIONS_DIR="$OLD_DELEGATIONS_DIR"
 rm -rf "$SESS_DIR"
+
+# ---- start_next / chain_cancel: real temp git repo, stub hc and launch.sh -----
+CH="$(mktemp -d)" || exit 1
+git init -q "$CH/repo"
+git -C "$CH/repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$CH/repo" branch build/b-1-first
+mkdir -p "$CH/bin"
+# stub hc: `get` reports the predecessor's lead working when STUB_PRED=live, `send` is logged
+cat > "$CH/bin/hc" <<'HCSTUB'
+#!/bin/bash
+case "$1" in
+  get) if [ "${STUB_PRED:-gone}" = live ]; then echo '{"state":"live","status":{"state":"working"}}'; else echo '{"error":"unknown"}'; fi ;;
+  send) echo "$HC_SESSION $*" >> "$CH_DIR/sent" ;;
+esac
+HCSTUB
+chmod +x "$CH/bin/hc"
+export CH_DIR="$CH"
+OLD_PATH="$PATH"; PATH="$CH/bin:$PATH"
+OLD_DELEGATIONS_DIR="$DELEGATIONS_DIR"; DELEGATIONS_DIR="$CH/d"; export DELEGATIONS_DIR
+WATCH_DIR="$CH/.watch"; mkdir -p "$WATCH_DIR" "$CH/d"
+
+# make_chain <pred Status value> [type]: b-1-first (pred) and b-2-second (queued after it)
+make_chain() {
+  git -C "$CH/repo" worktree remove --force "$CH/wt" 2>/dev/null; git -C "$CH/repo" branch -D build/b-2-second >/dev/null 2>&1
+  rm -rf "$CH/d" "$CH/wt"; mkdir -p "$CH/d/b-1-first" "$CH/d/b-2-second"
+  printf '# b-1-first\n\nStatus: %s\nType: build | Iteration: 0/8 | Lead: t-b-1-first | Ping: t5 | Ping-session: mine\n' "$1" > "$CH/d/b-1-first/task.md"
+  printf '# b-2-second\n\nStatus: queued | Now: waits | Next: start | Blocked on: - | Updated: 2026-01-01 00:00\nType: %s | Iteration: 0/8 | Lead:  | Ping: t5 | Ping-session: mine\nRepo: %s/repo | Worktree: %s/wt | After: b-1-first\n' "${2:-build}" "$CH" "$CH" > "$CH/d/b-2-second/task.md"
+  printf '#!/bin/bash\necho ran >> "%s/launched"\n' "$CH" > "$CH/d/b-2-second/launch.sh"
+  rm -f "$CH/launched" "$CH/sent"
+}
+# one watcher pass over the queued task: read, classify, act (what main does)
+chain_cycle() {
+  read_task "$CH/d/b-2-second"
+  CYCLE_ACTION="$(classify status="$T_STATUS" lead="$T_LEAD" term="$T_TERM" prog="$T_PROG" recent="$T_RECENT" \
+    predexists="$T_PRED_EXISTS" predstatus="$T_PRED_STATUS" prednow="$T_PRED_NOW" predworking="$T_PRED_WORKING")"
+  act "$CYCLE_ACTION" >/dev/null 2>&1
+}
+nxt_status() { status_line < "$CH/d/b-2-second/task.md"; }
+launched() { wc -l < "$CH/launched" 2>/dev/null | tr -d ' '; }
+assert_has() { case "$2" in *"$1"*) ok "$3" ;; *) bad "$3: '$1' not in '$2'" ;; esac; }
+
+make_chain "implement | Now: x"
+STUB_PRED=live chain_cycle
+assert_eq wait "$CYCLE_ACTION" "chain: pred still implementing -> wait"
+assert_eq "" "$(cat "$CH/launched" 2>/dev/null)" "chain: no launch while pred is implementing"
+make_chain "done | Now: all green"
+STUB_PRED=live chain_cycle
+assert_eq wait "$CYCLE_ACTION" "chain: pred done but lead still working -> wait"
+assert_eq "" "$(cat "$CH/launched" 2>/dev/null)" "chain: no launch while pred lead is working"
+assert_eq "" "$(git -C "$CH/repo" branch --list build/b-2-second)" "chain: no branch while waiting"
+
+make_chain "done | Now: all green"
+STUB_PRED=gone chain_cycle
+assert_eq start-next "$CYCLE_ACTION" "chain: pred done, lead gone -> start-next"
+assert_eq yes "$(git -C "$CH/repo" merge-base --is-ancestor build/b-1-first build/b-2-second && echo yes)" "chain: build/<next> is based on build/<pred>"
+assert_eq yes "$([ -d "$CH/wt" ] && echo yes)" "chain: worktree made at Worktree:"
+assert_eq "t-b-2-second" "$(task_field "$CH/d/b-2-second/task.md" Lead)" "chain: Lead: written into the Type: line"
+assert_eq "build" "$(task_field "$CH/d/b-2-second/task.md" Type)" "chain: Type: line otherwise intact"
+assert_eq "mine" "$(task_field "$CH/d/b-2-second/task.md" Ping-session)" "chain: Ping-session: intact after the Lead: write"
+assert_eq "plan" "$(status_word "$(nxt_status)")" "chain: Status is plan"
+assert_has "Now: chain start after b-1-first" "$(nxt_status)" "chain: Status Now names the predecessor"
+assert_eq 1 "$(launched)" "chain: launch.sh ran once"
+chain_cycle
+assert_eq 1 "$(launched)" "chain: next pass does not launch again (Status is plan, Lead set)"
+
+# research: no worktree
+make_chain "done | Now: all green" research
+STUB_PRED=gone chain_cycle
+assert_eq "" "$([ -d "$CH/wt" ] && echo yes)" "chain: research task gets no worktree"
+assert_eq 1 "$(launched)" "chain: research task launched"
+
+# failure: worktree add fails (branch already exists) -> paused + ping, no launch
+make_chain "done | Now: all green"
+git -C "$CH/repo" branch build/b-2-second
+STUB_PRED=gone chain_cycle
+assert_eq paused "$(status_word "$(nxt_status)")" "chain failure: worktree add fails -> Status paused"
+assert_has "chain start failed" "$(nxt_status)" "chain failure: Now says chain start failed"
+assert_eq "" "$(cat "$CH/launched" 2>/dev/null)" "chain failure: launch.sh not run"
+assert_has "mine send t5 chain start failed" "$(cat "$CH/sent")" "chain failure: the user is pinged"
+chain_cycle
+assert_eq skip "$CYCLE_ACTION" "chain failure: paused task is skipped, no loop"
+
+# failure: launch.sh missing, and launch.sh exits non-zero
+make_chain "done | Now: all green"; rm "$CH/d/b-2-second/launch.sh"
+STUB_PRED=gone chain_cycle
+assert_eq paused "$(status_word "$(nxt_status)")" "chain failure: missing launch.sh -> paused"
+assert_has "launch.sh" "$(nxt_status)" "chain failure: Now names launch.sh"
+make_chain "done | Now: all green"; printf '#!/bin/bash\nexit 3\n' > "$CH/d/b-2-second/launch.sh"
+STUB_PRED=gone chain_cycle
+assert_eq paused "$(status_word "$(nxt_status)")" "chain failure: launch.sh exit != 0 -> paused"
+assert_has "mine send t5" "$(cat "$CH/sent")" "chain failure: launch failure pings"
+
+# cancel: pred stopped, pred never launched, pred missing
+make_chain "done | Now: stopped"
+STUB_PRED=gone chain_cycle
+assert_eq chain-cancel "$CYCLE_ACTION" "chain cancel: pred stopped"
+assert_eq done "$(status_word "$(nxt_status)")" "chain cancel: Status done"
+assert_has "cancelled, b-1-first stopped, never launched" "$(nxt_status)" "chain cancel: Now names the predecessor and why"
+assert_eq 1 "$(wc -l < "$CH/sent" | tr -d ' ')" "chain cancel: pinged once"
+chain_cycle
+assert_eq skip "$CYCLE_ACTION" "chain cancel: done task is skipped, no second ping"
+make_chain "done | Now: cancelled, b-0 stopped, never launched"
+STUB_PRED=gone chain_cycle
+assert_has "cancelled, b-1-first never launched, never launched" "$(nxt_status)" "chain cancel: pred never launched"
+make_chain "done | Now: x"; rm "$CH/d/b-1-first/task.md"
+STUB_PRED=gone chain_cycle
+assert_has "cancelled, b-1-first missing, never launched" "$(nxt_status)" "chain cancel: pred task.md missing"
+assert_eq 0 "$(git -C "$CH/repo" branch --list build/b-2-second | wc -l | tr -d ' ')" "chain cancel: no branch made"
+
+git -C "$CH/repo" worktree prune
+PATH="$OLD_PATH"; DELEGATIONS_DIR="$OLD_DELEGATIONS_DIR"
+rm -rf "$CH"
 
 echo
 echo "test-delegation-watch: $PASS passed, $FAIL failed"

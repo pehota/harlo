@@ -73,6 +73,9 @@ task_md b-4-done-2 "done"
 task_md b-7-amb implement
 task_md b-6-legacy "done"
 task_md b-7-amb-2 "done"
+# a chained task: queued, empty Lead:, After: on the Repo line; its leads session never lists a lead for it
+mkdir -p "$TMP/d/b-8-next"
+printf '# b-8-next Task\n\nStatus: queued | Now: waits for b-1-done | Updated: 2026-12-06 20:00\nType: build | Iteration: 0/8 | Lead:  | Ping: t9\nRepo: /r | Worktree: /w | After: b-1-done\n' > "$TMP/d/b-8-next/task.md"
 
 run_hook() {  # args: <hook JSON>; prints exit code, hc calls go to HC_LOG
   : > "$HC_LOG"; : > "$HC_LOG.sessions"
@@ -88,6 +91,8 @@ assert_eq "leads kill t-b-1-done|leads kill t-b-4-done-2|default kill t-b-6-lega
 assert_eq 2 "$(grep -c '^ls' "$HC_LOG")" "sweep lists leads once per session"
 assert_eq "leads ls --json --label role=lead|default ls --json --label role=lead" "$(grep ' ls ' "$HC_LOG.sessions" | paste -sd'|' -)" "sweep asks the leads session, then the default session, for role=lead terminals"
 assert_eq "" "$(cat "$TMP/out")" "sweep prints nothing on stdout"
+assert_eq "no" "$(DELEGATIONS_DIR="$TMP/d" task_done b-8-next)" "queued task is not done: its lead is never swept"
+assert_eq "no" "$(done_kill queued)" "queued -> no kill"
 
 run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"done: b-1-done"}' >/dev/null
 assert_eq 2 "$(grep -c '^ls' "$HC_LOG")" "done ping sweeps with one hc ls per session"

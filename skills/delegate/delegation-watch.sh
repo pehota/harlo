@@ -31,6 +31,13 @@
 #   done-lead cleanup    close-done-leads.sh (/delegate skill's UserPromptSubmit hook)
 # A lead that stops with a recent file change needs no ping: /goal keeps it going.
 #
+# A chained task (Status queued, empty Lead:, After: <pred> on the Repo line) has no
+# lead yet: once its predecessor is done and that lead has stopped working, the
+# watcher makes its worktree on top of the predecessor's branch (build tasks),
+# writes the lead name and runs the task folder's launch.sh (see start_next). A
+# predecessor that was stopped, never launched or is gone cancels the chain.
+# A queued task never skips: the watcher stays alive while the predecessor is paused.
+#
 # Shape: read_task (impure) -> classify (pure, one action word) -> act (impure).
 # Sourcing this file only defines the functions; main runs only when executed,
 # so test-delegation-watch.sh can drive classify with fixture values.
@@ -105,7 +112,13 @@ once_per_episode() {
 #   pinged  yes|no, a ping was sent this episode
 #   deadc   consecutive checks with the terminal not live (from dead_count)
 #   started yes|no, this lead was seen working, idle or done    nostartc  consecutive never-started checks (from nostart_count)
+#   predexists yes|no, the predecessor's task.md exists (queued only)   predstatus  its phase word
+#   prednow  its Now: text    predworking  yes|no, its lead's terminal is live and working
 # Output: one word, first matching row of the §3.6 state table:
+#   start-next   queued (chained) task: predecessor done, Now not stopped or never launched,
+#              its lead not working
+#   chain-cancel queued task: no predecessor task.md, or it is done with Now stopped or never launched
+#   wait       queued task, anything else (predecessor not done, or its lead still working)
 #   skip       Status done or paused, or no Lead:
 #   dead       terminal not live on 2 checks in a row (once per episode);
 #              none on the first (the handoff window or a one-off empty hc get)
@@ -118,6 +131,7 @@ once_per_episode() {
 #              by lead-hooks.sh)
 classify() {
   local status="" lead="" term="" prog="" recent="no" pinged="no" deadc=0 started="no" nostartc=0
+  local predexists="no" predstatus="" prednow="" predworking="no"
   local kv
   for kv in "$@"; do
     case "$kv" in
@@ -126,11 +140,25 @@ classify() {
       recent=*) recent="${kv#*=}" ;;  pinged=*) pinged="${kv#*=}" ;;
       deadc=*)  deadc="${kv#*=}" ;;  started=*) started="${kv#*=}" ;;
       nostartc=*) nostartc="${kv#*=}" ;;
+      predexists=*) predexists="${kv#*=}" ;;  predstatus=*) predstatus="${kv#*=}" ;;
+      prednow=*) prednow="${kv#*=}" ;;        predworking=*) predworking="${kv#*=}" ;;
     esac
   done
   case "$deadc" in ''|*[!0-9]*) deadc=0 ;; esac
   case "$nostartc" in ''|*[!0-9]*) nostartc=0 ;; esac
 
+  # 0 queued (chained): before skip, so the watcher stays alive while the predecessor is paused
+  if [ "$status" = queued ]; then
+    if [ "$predexists" != yes ]; then echo chain-cancel; return; fi
+    if [ "$predstatus" = "done" ]; then
+      case "$prednow" in
+        stopped*|*"never launched"*) echo chain-cancel ;;
+        *) if [ "$predworking" = yes ]; then echo wait; else echo start-next; fi ;;
+      esac
+      return
+    fi
+    echo wait; return
+  fi
   # 1 skip: finished or paused task, or no lead to watch
   if [ "$status" = "done" ] || [ "$status" = paused ] || [ -z "$lead" ]; then echo skip; return; fi
   # 2 dead: the lead's terminal is gone on 2 checks in a row; on the first, wait
@@ -158,11 +186,13 @@ classify() {
 }
 
 # ---- impure: read one task folder -------------------------------------------------
-# Args: <task dir>. Sets T_ID T_STATUS_LINE T_STATUS T_LEAD T_PING T_RESTART
-# T_TERM T_PROG T_RECENT T_SESSION. Calls hc only when there is a lead to ask about.
+# Args: <task dir>. Sets T_DIR T_ID T_STATUS_LINE T_STATUS T_LEAD T_PING T_RESTART
+# T_TERM T_PROG T_RECENT T_SESSION, and for a queued task T_PRED T_PRED_EXISTS T_PRED_STATUS
+# T_PRED_NOW T_PRED_WORKING. Calls hc only when there is a lead to ask about.
 read_task() {
   local dir="${1%/}" task json
   task="$(cat "$dir/task.md")"
+  T_DIR="$dir"
   T_ID="$(basename "$dir")"
   T_STATUS_LINE="$(printf '%s\n' "$task" | status_line)"
   T_STATUS="$(status_word "$T_STATUS_LINE")"
@@ -173,6 +203,7 @@ read_task() {
   T_SESSION="$HARLO_LEADS_SESSION"
   [ -n "$(task_field "$dir/task.md" Ping-session)" ] || T_SESSION=default
   T_TERM="missing"; T_PROG=""; T_RECENT="no"
+  [ "$T_STATUS" = queued ] && read_pred "$dir"
   [ -n "$T_LEAD" ] || return 0
   [ "$T_STATUS" = "done" ] || [ "$T_STATUS" = paused ] && return 0
   # hc get prints an error object (no .state) for an unknown name.
@@ -182,6 +213,29 @@ read_task() {
   [ -n "$T_TERM" ] || T_TERM="missing"
   # skip the build worktree (node_modules, implementor edits): the lead's own files are the signal
   [ -n "$(find "$dir" -path "$dir/worktree" -prune -o -type f -mmin -"$SPIN_MIN" -print 2>/dev/null | head -n 1)" ] && T_RECENT="yes"
+  return 0
+}
+
+# Gathers the predecessor facts of a queued task (After: on its Repo line) into
+# T_PRED T_PRED_EXISTS T_PRED_STATUS T_PRED_NOW T_PRED_WORKING.
+# Args: <task dir>
+read_pred() {
+  local pred_md pred_line pred_lead="" json
+  T_PRED="$(task_field "$1/task.md" After)"
+  T_PRED_EXISTS=no; T_PRED_STATUS=""; T_PRED_NOW=""; T_PRED_WORKING=no
+  pred_md="$DELEGATIONS_DIR/$T_PRED/task.md"
+  [ -n "$T_PRED" ] && [ -f "$pred_md" ] || return 0
+  T_PRED_EXISTS=yes
+  pred_line="$(status_line < "$pred_md")"
+  T_PRED_STATUS="$(status_word "$pred_line")"
+  T_PRED_NOW="${pred_line#*Now: }"; T_PRED_NOW="${T_PRED_NOW%% | *}"
+  [ "$T_PRED_NOW" != "$pred_line" ] || T_PRED_NOW=""
+  pred_lead="$(header_field Lead < "$pred_md")"
+  [ -n "$pred_lead" ] || return 0
+  json="$(hc_for_task "$pred_md" get "$pred_lead" --json 2>/dev/null)"
+  [ "$(printf '%s' "$json" | jq -r '.state // ""' 2>/dev/null)" = live ] \
+    && [ "$(printf '%s' "$json" | jq -r '.status.state // ""' 2>/dev/null)" = working ] \
+    && T_PRED_WORKING=yes
   return 0
 }
 
@@ -201,13 +255,58 @@ ping() {
   fi
 }
 
+# Replaces the Status: line of the task just read. Args: <phase> <Now text> <Next text>
+set_status() {
+  local line="Status: $1 | Now: $2 | Next: $3 | Blocked on: - | Updated: $(date '+%Y-%m-%d %H:%M')"
+  awk -v new="$line" '/^Status:/ && !done { print new; done = 1; next } { print }' "$T_DIR/task.md" > "$T_DIR/task.md.tmp" \
+    && cat "$T_DIR/task.md.tmp" > "$T_DIR/task.md"
+  rm -f "$T_DIR/task.md.tmp"
+}
+
+# Chain start failed: pause the task so it never loops, ping the user. Args: <short error>
+chain_failed() {
+  local err
+  err="$(printf '%s' "$1" | head -n 1 | tr '|' '/' | cut -c1-100)"
+  set_status paused "chain start failed: $err" "-"
+  ping "chain start failed: $T_ID after $T_PRED: $err"
+}
+
+# Starts a queued task whose predecessor is done: a build task gets its worktree
+# on build/<pred>, then Lead: and Status are written and launch.sh runs.
+start_next() {
+  local type repo worktree out
+  type="$(header_field Type < "$T_DIR/task.md")"
+  if [ "$type" = build ]; then
+    repo="$(task_field "$T_DIR/task.md" Repo)"; worktree="$(task_field "$T_DIR/task.md" Worktree)"
+    out="$(git -C "$repo" worktree add -b "build/$T_ID" "$worktree" "build/$T_PRED" 2>&1)" \
+      || { chain_failed "worktree add: $out"; return; }
+  fi
+  [ -f "$T_DIR/launch.sh" ] || { chain_failed "no launch.sh in $T_DIR"; return; }
+  sed -E "/^Type:/ s/Lead: *(\\||\$)/Lead: t-$T_ID \\1/" "$T_DIR/task.md" > "$T_DIR/task.md.tmp" && cat "$T_DIR/task.md.tmp" > "$T_DIR/task.md"
+  rm -f "$T_DIR/task.md.tmp"
+  set_status plan "chain start after $T_PRED" plan
+  out="$(bash "$T_DIR/launch.sh" 2>&1)" || { chain_failed "launch.sh exit $?: $out"; return; }
+  echo "$(date '+%F %T') $T_ID: chain started after $T_PRED"
+}
+
+# Cancels a queued task whose predecessor was stopped, never launched or is gone.
+chain_cancel() {
+  local why=stopped
+  [ "$T_PRED_EXISTS" = yes ] || why=missing
+  case "$T_PRED_NOW" in *"never launched"*) why="never launched" ;; esac
+  set_status done "cancelled, $T_PRED $why, never launched" "-"
+  ping "chain cancelled: $T_ID, $T_PRED $why, never launched"
+}
+
 act() {
   local action="$1" base="$WATCH_DIR/$T_ID"
   case "$action" in
     skip)           rm -f "$base.pinged" "$base.dead" "$base.nostart" "$base.started" ;;
     clear)          rm -f "$base.pinged" "$base.dead" "$base.nostart" ;;
     dead|ping-spin|ping-stalled|not-started) ping "$(ping_text "$action" "$T_ID" "$T_STATUS_LINE" "$T_RESTART" "$T_LEAD" "$T_SESSION")" ;;
-    none)           : ;;
+    start-next)     start_next ;;
+    chain-cancel)   chain_cancel ;;
+    wait|none)      : ;;
     *)              echo "$(date '+%F %T') $T_ID: unknown action '$action'" >&2 ;;
   esac
 }
@@ -274,7 +373,8 @@ main() {
         [ -f "$WATCH_DIR/$T_ID.pinged" ] && pinged="yes"
       fi
       action="$(classify status="$T_STATUS" lead="$T_LEAD" term="$T_TERM" prog="$T_PROG" \
-        recent="$T_RECENT" pinged="$pinged" deadc="$deadc" started="$started" nostartc="$nostartc")"
+        recent="$T_RECENT" pinged="$pinged" deadc="$deadc" started="$started" nostartc="$nostartc" \
+        predexists="${T_PRED_EXISTS:-no}" predstatus="${T_PRED_STATUS:-}" prednow="${T_PRED_NOW:-}" predworking="${T_PRED_WORKING:-no}")"
       act "$action"
       [ "$action" = skip ] || active=1
     done
