@@ -1,7 +1,7 @@
 # <id> <task title>
 
 Status: plan | Now: <what I am doing> | Next: <next step> | Blocked on: - | Updated: <YYYY-MM-DD HH:MM>
-Type: research | Iteration: 0/8 | Lead: t-<id> | Ping: <target> | Ping-session: <session> | Meeting: auto
+Type: research | Iteration: 0/8 | Lead: t-<id> | Ping: <target> | Ping-session: <session> | Meeting: auto | Created: <YYYY-MM-DD HH:MM>
 Repo: - | Worktree: -
 
 ## Goal (the user's words)
