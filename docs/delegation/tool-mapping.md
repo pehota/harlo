@@ -220,7 +220,7 @@ All files, no scripts. Smallest shape.
 | Role files (5) | `~/Work/mine/harlo/agents/{lead,researcher,refuter,implementor,verifier}.md` | See table below. `~/.claude/agents` is empty today |
 | Links into `~/.claude` | `ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate`; `ln -s ~/Work/mine/harlo/agents/<role>.md ~/.claude/agents/<role>.md` per role | Sources stay in the harlo repo; Claude Code reads the links |
 | State folder | `~/.harlo/delegations/<id>/` (task.md, report.md, scratch) | All delegation state and temp files, nothing elsewhere |
-| Trusted folder | `~/.harlo/delegations` | Trust once (open question 2) |
+| Trusted folder | `~/.harlo/delegations` | Trust once (open question 2); `/delegate` checks it before every launch |
 | hc templates | optional | Skip: `hc run` with `claude --agent <role>` is one line |
 
 ### `/delegate` skill
@@ -260,7 +260,17 @@ Steps:
 5. Ask only if step 3 found two readings or a blocker only he can fix. His answer is appended to
    `## Goal (his words)`; goal.txt does not change. Declined: `Status: done | Now: declined, never
    launched`, no launch.
-6. Start the watcher first if not live (`--no-parent`), then run the `hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block only (§4: `Delegated <id>: <title>`, Done when, the Done means table (build: with the Check column), `Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act).
+6. Check that `~/.harlo/delegations` is trusted (`launch-checks.sh trust`: `~/.claude.json`
+   `.projects[<abs path>].hasTrustDialogAccepted`). Not trusted: no launch, `Status: done | Now:
+   delegations folder not trusted, never launched`, and he runs `claude` in that folder once, accepts,
+   and delegates again. Without it a build lead stops at the "Adding a new directory" dialog for its
+   `--add-dir` task folder: the terminal is live, `.status` stays null and the watcher takes no action.
+7. Start the watcher first if not live (`--no-parent`), then run the `hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block only (§4: `Delegated <id>: <title>`, Done when, the Done means table (build: with the Check column), `Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act).
+8. Success means the lead works, not that its terminal is live: `launch-checks.sh started t-<id>` re-reads
+   `hc get` on each `hc events` line, for at most 60 s (`START_WAIT_SEC`), until `.status.state` is
+   `working` or `done` (exit 0). `blocked`, `error`, an exited terminal or no status in time is a failed
+   launch: he gets the lead's screen (`hc read`) and, while the terminal is live, `hc attach t-<id>`
+   instead of retry lines. The check never answers a dialog and never kills; task.md stays as it is.
 
 /goal template: one fixed text for every task, under 4,000 chars. It does not repeat his words; it
 points at task.md. Because the evaluator reads only the transcript, the lead quotes Done when and
@@ -511,7 +521,7 @@ Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed th
 ## 11. Open questions
 
 1. **/goal as the first message via hc.** Docs confirm a positional `/goal` only for `-p`. **Rec:** one scratch test `hc run --bg --name goaltest claude "/goal print OK then stop"`; if it fails, `/delegate` starts plain `claude --agent lead`, waits for idle (`hc wait`/`hc get`), then `hc send`s the /goal.
-2. **Folder trust.** An untrusted cwd silently disables /goal and hooks. **Rec:** trust `~/.harlo/delegations` once by hand before the first task; research leads run in `~/.harlo/delegations/<id>`; build leads run in `~/.harlo/delegations/<id>/worktree`, whose trust is the repo's (`~/.claude.json` `.projects[<repo>].hasTrustDialogAccepted`, carried over from the main checkout to linked worktrees). `/delegate` checks it before a build launch; if unset he opens `claude` in the repo once.
+2. **Folder trust.** An untrusted cwd silently disables /goal and hooks. **Rec:** trust `~/.harlo/delegations` once by hand before the first task; research leads run in `~/.harlo/delegations/<id>`; build leads run in `~/.harlo/delegations/<id>/worktree`, whose trust is the repo's (`~/.claude.json` `.projects[<repo>].hasTrustDialogAccepted`, carried over from the main checkout to linked worktrees). `/delegate` checks `~/.harlo/delegations` before every launch and the repo before a build launch; if unset he opens `claude` in that folder once.
 3. **hc status for a headless lead.** Claude state comes from the `herdr-agent-state.sh` SessionStart hook and was seen on a herdr-app pane only. **Rec:** one scratch `hc run --bg claude` + `hc get`; if no state, the board relies on the task file `Status:` line.
 4. **Connectors in subagents.** A role with a `tools` allowlist gets MCP tools only when listed. **Rec:** list connector read tools explicitly in `researcher.md` and test one call; if it fails, the lead does org lookups and passes results in the brief.
 5. **Ping target.** The lead needs his session's hc name. **Rec:** he names his main session (e.g. `me`) once; `/delegate` writes it into the /goal and task file. (Superseded: see PoC status; `/delegate` uses `$HC_TERMINAL_ID`.)

@@ -56,8 +56,8 @@ implementors before verifying"). A fix round uses a fresh implementor with the b
 ```mermaid
 flowchart TD
   A["/delegate build: his words"] --> B["skill: Done when + Done means<br/>(Proves + Check per row), worktree plan"]
-  B --> W["skill: trust check, fetch, worktree build/id from origin/main, repo scan"]
-  W --> C["launch lead in the worktree, print info block"]
+  B --> W["skill: trust checks (delegations folder, repo), fetch, worktree build/id from origin/main, repo scan"]
+  W --> C["launch lead in the worktree, check it works, print info block"]
   C --> E["implementor: change code"]
   E --> F["check runner: every row command, result + diff hash"]
   F -->|a row fails| E
@@ -209,7 +209,10 @@ the exit conditions (long-running.md).
 ## 9. Worktree lifecycle
 
 1. `/delegate`, before the launch (SKILL.md step 7):
-   - Trust precheck: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
+   - Delegations folder trust, for research too: `launch-checks.sh trust`
+     ([tool-mapping.md](tool-mapping.md), `/delegate` skill step 6). It covers the build lead's
+     `--add-dir` task folder.
+   - Repo trust precheck: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
      Not `true`: he opens `claude` in the repo once and accepts (and approves the repo's `.mcp.json`
      servers, if any). Trust and that approval are keyed on the main checkout and carry over to
      linked worktrees (probes 1-2).

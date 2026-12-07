@@ -221,6 +221,8 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 
 **Lifecycle:** /delegate starts it **before launching the lead**, if `hc get delegation-watch --json` is not live, and waits until `.state` is `live`. It runs in its own hc terminal started with `--no-parent` (from /delegate or a lead handoff it would otherwise be a child of his session or of a lead): no hc note from the watcher, exit or crash, reaches him. A dead watcher is restarted by the next /delegate or the next lead handoff. It is the parent of every lead (D11). Children end with their parent unless `--outlive-parent`; leads carry that flag, so a watcher crash does not kill them. Until a restart, leads run unwatched. Between checks it reads and discards its terminal input (`read -t`, not `sleep`), so hc notes typed into it never fill the pty input. It never kills a terminal.
 
+**Never started:** a live lead with no `.status` (stopped at a startup dialog) gets no ping from the watcher. `/delegate` catches it for the first launch ([tool-mapping.md](tool-mapping.md), `/delegate` skill step 8); a successor or restart launch has no such check.
+
 **Exit when idle:** it exits when no task is active. Active = a task folder with a `Lead:` and Status not done/paused. A paused lead still idle survives the watcher's exit through `--outlive-parent`. When his answer resumes a paused task, the lead first checks the watcher is live and restarts it as in handoff step 4 (it exits while every task is paused).
 
 **Config block** (top of the script, one place; each overridable by an env var of the same name):
