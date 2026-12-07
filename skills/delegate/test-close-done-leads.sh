@@ -22,6 +22,8 @@ assert_eq() {
 
 # ---- done-kill guard (pure) --------------------------------------------------
 assert_eq yes "$(done_kill "done")" "done -> kill"
+assert_eq yes "$(done_kill landed)" "landed -> kill"
+assert_eq no "$(done_kill launching)" "launching -> no kill"
 assert_eq no "$(done_kill paused)" "paused -> no kill"
 assert_eq no "$(done_kill implement)" "unfinished build -> no kill"
 assert_eq no "$(done_kill research)" "unfinished research -> no kill"
@@ -54,7 +56,7 @@ case "$1" in
   ls)
     # the default session holds one legacy lead of a done task
     if [ "$HC_SESSION" = default ]; then echo '{"terminals":[{"name":"t-b-6-legacy","state":"live"}]}'; exit 0; fi
-    echo '{"terminals":[{"name":"t-b-1-done","state":"live"},{"name":"t-b-1-done-1","state":"exited"},{"name":"t-b-2-open","state":"live"},{"name":"t-b-3-paused","state":"live"},{"name":"t-b-4-done-2","state":"live"},{"name":"t-b-9-missing","state":"live"},{"name":"t-b-7-amb-2","state":"live"}]}'
+    echo '{"terminals":[{"name":"t-b-1-done","state":"live"},{"name":"t-b-1-done-1","state":"exited"},{"name":"t-b-2-open","state":"live"},{"name":"t-b-3-paused","state":"live"},{"name":"t-b-4-done-2","state":"live"},{"name":"t-b-9-missing","state":"live"},{"name":"t-b-7-amb-2","state":"live"},{"name":"t-b-10-landed","state":"live"},{"name":"t-b-11-launching","state":"live"}]}'
   ;;
 esac
 exit 0
@@ -72,6 +74,8 @@ task_md b-3-paused paused
 task_md b-4-done-2 "done"
 task_md b-7-amb implement
 task_md b-6-legacy "done"
+task_md b-10-landed landed
+task_md b-11-launching launching
 task_md b-7-amb-2 "done"
 # a chained task: queued, empty Lead:, After: on the Repo line; its leads session never lists a lead for it
 mkdir -p "$TMP/d/b-8-next"
@@ -86,8 +90,8 @@ run_hook() {  # args: <hook JSON>; prints exit code, hc calls go to HC_LOG
 kills() { grep '^kill' "$HC_LOG" | sort | tr '\n' ' '; }
 
 assert_eq 0 "$(run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"anything"}')" "prompt exits 0"
-assert_eq "kill t-b-1-done kill t-b-4-done-2 kill t-b-6-legacy " "$(kills)" "sweep kills live leads of done tasks only, in both sessions"
-assert_eq "leads kill t-b-1-done|leads kill t-b-4-done-2|default kill t-b-6-legacy" "$(grep ' kill ' "$HC_LOG.sessions" | paste -sd'|' -)" "sweep kills in the session the lead was listed in"
+assert_eq "kill t-b-1-done kill t-b-10-landed kill t-b-4-done-2 kill t-b-6-legacy " "$(kills)" "sweep kills live leads of done and landed tasks only (not launching), in both sessions"
+assert_eq "leads kill t-b-1-done|leads kill t-b-4-done-2|leads kill t-b-10-landed|default kill t-b-6-legacy" "$(grep ' kill ' "$HC_LOG.sessions" | paste -sd'|' -)" "sweep kills in the session the lead was listed in"
 assert_eq 2 "$(grep -c '^ls' "$HC_LOG")" "sweep lists leads once per session"
 assert_eq "leads ls --json --label role=lead|default ls --json --label role=lead" "$(grep ' ls ' "$HC_LOG.sessions" | paste -sd'|' -)" "sweep asks the leads session, then the default session, for role=lead terminals"
 assert_eq "" "$(cat "$TMP/out")" "sweep prints nothing on stdout"
