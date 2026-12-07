@@ -31,6 +31,7 @@ ends once the lead is running.
   and stop: without it the lead has nowhere to send the done ping. Also capture this session's hc
   session name with Bash: `echo ${HC_SESSION:-default}` (the ping session). Terminal ids are unique
   only per session, and the leads run in their own session, so `ping.sh` needs both to reach the user.
+- If the user's words name several units of work, read Several units (below) first: one task per unit.
 
 ## 2. Pick the task id
 
@@ -205,7 +206,7 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
 ## 8. Start the watcher, then launch
 
 The watcher `delegation-watch` notices a lead that died or hangs (works, but no task file changes)
-and pings the user; it does nothing else and never kills a terminal. Every other check runs from a hook
+and pings the user; it also starts queued chained tasks (Several units) and never kills a terminal. Every other check runs from a hook
 at its event: the lead's own hooks come with its `--settings` file (below), and the user's session closes
 done tasks' leads through `close-done-leads.sh`, this skill's UserPromptSubmit hook (frontmatter;
 nothing to install; it runs on the user's prompts after this one, limits in
@@ -362,3 +363,38 @@ test, a bug, a security hole, a spec violation, scope creep).
 
 - Blocking: offer the user a re-round. One ask, with a safe rec.
 - Otherwise: add it to the skipped list. Never ask.
+
+## Several units
+
+Applies only when the user's words name several units of work (several tickets, or tasks listed
+separately). One unit stays one task: steps 1-10 as written.
+
+Make one task per unit, each with its own id (step 2), task.md, goal.txt, Done when, Done means and
+lead. Decide how they run; never ask:
+
+- **"one lead"** in the user's words: keep everything in one task (the single-task flow).
+  **"parallel"**: parallel, whatever the lookup says.
+- Otherwise decide from the words and a repo lookup (the files each unit touches; does one build on
+  another). **Independent**: parallel. Each task gets its own worktree and branch from origin/main
+  (step 7) and its own launch (step 8). **Dependent or overlapping**: chained, in the order they
+  build on each other.
+
+**Chained.** The first task launches as today. Each later task is set up without a lead or a worktree:
+
+- `Repo: <repo> | Worktree: <path> | After: <previous id>` on the Repo line.
+- `Status: queued | Now: waiting for <previous id> | Next: plan | Blocked on: <previous id> | Updated: <time>`.
+- `Lead:` left empty (`Lead: | Ping: ...`). Build: no worktree yet; the watcher makes it from
+  `build/<previous id>` once the previous task is done.
+- `~/.harlo/delegations/<id>/launch.sh`: the repo setup step 7 named (build, run in the worktree) and
+  the step 8 launch line for this task, `<id>` filled in.
+
+The watcher runs `launch.sh` once the previous task is done and its lead has stopped working, so
+each later lead starts with a fresh context. If the first launch fails, set each queued task of the
+chain to `Status: done | Now: cancelled, <first id> never launched` so nothing starts later.
+
+**Step 9, several tasks:** print one info block per task (Done when, Done means table, stop line),
+with one line above them: `Parallel: <why>` or `Chained: <id1> -> <id2>: <why>`. A queued task's
+stop line is `Starts after <previous id> is done. Stopping <previous id> cancels it.`
+
+**Step 10, several tasks:** each lead pings on its own, done and need-you per task; handle each ping as
+step 10 says.
