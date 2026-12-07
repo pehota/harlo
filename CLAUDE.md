@@ -17,7 +17,8 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   tasks' leads; nothing to install),
   `lead-settings.json` (the lead's `--settings`: auto-compact plus the lead
   hooks), `run-checks.sh` (runs a build task's Done means
-  checks), `context-used.sh` (handoff trigger), `board.sh` (kanban board of
+  checks), `launch-checks.sh` (`/delegate`'s trust check before the launch and
+  its did-the-lead-start check after it), `context-used.sh` (handoff trigger), `board.sh` (kanban board of
   the tasks in the terminal: `bash skills/delegate/board.sh`; redraws every 10 s in place (changed lines only; full repaint on the first frame and after a resize; no screen clear),
   `q` quits, `DELEGATIONS_DIR` overrides the task folder; columns Plan | Doing |
   Checking | Needs you | Done (last 3 days); a task that is neither done nor paused gets a ⚠ when its

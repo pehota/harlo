@@ -164,12 +164,26 @@ declines or cancels, stop and do not launch; leave the task folder as a record, 
 line set to `Status: done | Now: declined, never launched`, so the watcher does not report a dead
 lead for it.
 
-## 7. Build: trust, worktree, repo scan (research skips this)
+## 7. Trust; build: worktree and repo scan
 
-Before the watcher and the launch. The lead runs with its cwd in the repo's worktree, so the repo's
-own settings, hooks, skills, agents and CLAUDE.md load natively.
+Before the watcher and the launch.
 
-- **Trust**: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
+**Research and build: the delegations folder is trusted.**
+
+```
+bash ${CLAUDE_SKILL_DIR}/launch-checks.sh trust
+```
+
+Exit not 0: do not launch. Set the task's Status line to
+`Status: done | Now: delegations folder not trusted, never launched` (as in step 6, so the watcher
+does not report a dead lead; the folder stays as a record). Ask him to run `claude` in
+`~/.harlo/delegations` once, accept trust, quit, and /delegate again. Then stop. Never edit
+`~/.claude.json` yourself.
+
+The rest of this step is build only. The lead runs with its cwd in the repo's worktree, so the
+repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
+
+- **Repo trust**: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
   Not `true`: stop and ask him to open `claude` in the repo once and accept trust (and approve the
   repo's `.mcp.json` servers, if it has one). Trust and that approval are read from the main
   checkout and carry over to the worktree.
@@ -244,9 +258,19 @@ hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label tas
   repo whose own tests push (to a local fixture) fails those checks under the fence.
   `probe-push-deny.sh` in this folder checks it in the lead and in a subagent.
 
+Then, for both types, confirm the lead started working (a live terminal is not enough: a lead stopped
+at a dialog is live too):
+
+```
+bash ${CLAUDE_SKILL_DIR}/launch-checks.sh started t-<id>
+```
+
+It waits up to 60 s for the lead to report that it works. Exit not 0: a failed launch (step 9). Never
+answer a dialog on the lead's screen and never kill its terminal: both are his.
+
 ## 9. Tell him
 
-**Launch succeeded** (hc returned without error and the lead is started): print exactly this info
+**Launch succeeded** (hc returned without error and `launch-checks.sh started` exited 0): print exactly this info
 block, plus for a build the repo-scan warnings from step 7 as a short list under it, and nothing else: no /goal, paths or internals; the only ids are the task id and the lead name in the stop line. It is for him to
 judge, not to approve.
 
@@ -271,3 +295,8 @@ any need-you `reply:` line).
 **Launch failed** (hc error, or the watcher or the lead did not start): this is a case where he
 must act. Show the hc error output and the exact lines from step 8 (with `<id>` and the skill
 folder filled in) so he can retry them.
+
+If the lead's terminal is up but `launch-checks.sh started` failed (it says `terminal live`), do not
+give him lines to retry: the name is taken. Say the launch failed, show the script's output with the
+lead's screen as it is, and that he can look and answer there with `hc attach t-<id>`. Leave task.md
+as it is.

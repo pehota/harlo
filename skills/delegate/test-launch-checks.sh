@@ -1,0 +1,135 @@
+#!/bin/bash
+#
+# test-launch-checks.sh — unit tests for launch-checks.sh (no real hc needed).
+# Sources the script (main does not run when sourced) and asserts the pure
+# start verdict, then runs both subcommands as a script: `trust` against a
+# fixture ~/.claude.json, `started` with a fake `hc` on PATH that logs its
+# calls. Exits non-zero on any failure.
+
+set -u
+cd "$(dirname "$0")" || exit 1
+. ./launch-checks.sh || { echo "cannot source launch-checks.sh" >&2; exit 1; }
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "ok   - $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
+
+assert_eq() {
+  local expected="$1" got="$2" desc="$3"
+  if [ "$got" = "$expected" ]; then ok "$desc (=$got)"; else bad "$desc: expected '$expected' got '$got'"; fi
+}
+assert_has() {
+  local needle="$1" hay="$2" desc="$3"
+  case "$hay" in *"$needle"*) ok "$desc" ;; *) bad "$desc: '$needle' not in '$hay'" ;; esac
+}
+
+# ---- start verdict (pure): <hc .state> <hc .status.state> ---------------------
+assert_eq started "$(start_verdict live working)" "live working -> started"
+assert_eq started "$(start_verdict live "done")" "live, turn finished -> started"
+assert_eq wait "$(start_verdict live "")" "live without status (startup or a dialog) -> wait"
+assert_eq wait "$(start_verdict live idle)" "idle, nothing worked yet -> wait"
+assert_eq failed "$(start_verdict live blocked)" "blocked -> failed"
+assert_eq failed "$(start_verdict live error)" "error -> failed"
+assert_eq failed "$(start_verdict finished "")" "exited -> failed"
+assert_eq failed "$(start_verdict missing "")" "no such terminal -> failed"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# ---- trust, run as a script against a fixture ~/.claude.json ------------------
+run_trust() {  # args: <claude.json content>; sets OUT and CODE
+  printf '%s\n' "$1" > "$TMP/.claude.json"
+  OUT="$(HOME="$TMP" bash ./launch-checks.sh trust 2>&1)"
+  CODE=$?
+}
+
+run_trust "{\"projects\":{\"$TMP/.harlo/delegations\":{\"hasTrustDialogAccepted\":true}}}"
+assert_eq 0 "$CODE" "trusted delegations folder -> exit 0"
+
+run_trust "{\"projects\":{\"$TMP/.harlo/delegations\":{\"hasTrustDialogAccepted\":false}}}"
+assert_eq 1 "$CODE" "trust not accepted -> exit 1"
+assert_has "not trusted: $TMP/.harlo/delegations" "$OUT" "untrusted output names the folder"
+
+run_trust "{\"projects\":{\"$TMP/.harlo/delegations/r-1-x\":{\"hasTrustDialogAccepted\":true}}}"
+assert_eq 1 "$CODE" "only a task folder trusted -> exit 1"
+
+run_trust 'not json'
+assert_eq 1 "$CODE" "unreadable claude.json -> exit 1"
+
+# ---- started, run as a script with a fake hc ----------------------------------
+mkdir -p "$TMP/bin"
+HC_LOG="$TMP/hc.log"
+# Fake hc. HC_GETS holds one `<state> <status>` line per `get` call, the last one
+# repeating; `-` means status null. `events` prints HC_EVENTS lines, then stays
+# open (HC_EVENTS_OPEN=1) or ends.
+cat > "$TMP/bin/hc" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$HC_LOG"
+case "$1" in
+  get)
+    n="$(grep -c '^get' "$HC_LOG")"
+    line="$(sed -n "${n}p" "$HC_GETS")"
+    [ -n "$line" ] || line="$(tail -n 1 "$HC_GETS")"
+    read -r state status <<< "$line"
+    if [ "$state" = missing ]; then echo '{"error":{"message":"no such terminal"}}'; exit 1; fi
+    if [ "$status" = "-" ]; then status=null; else status="{\"app\":\"claude-code\",\"state\":\"$status\"}"; fi
+    echo "{\"name\":\"t-r-1-x\",\"state\":\"$state\",\"status\":$status,\"turn\":0}"
+    ;;
+  events)
+    i=0
+    while [ "$i" -lt "$HC_EVENTS" ]; do echo '{"method":"event"}'; i=$((i + 1)); done
+    [ "$HC_EVENTS_OPEN" = 1 ] && exec sleep 4
+    ;;
+  read) echo "Adding a new directory:" ;;
+esac
+exit 0
+EOF
+chmod +x "$TMP/bin/hc"
+
+run_started() {  # args: <gets> <event lines> <stream stays open 0|1>; sets OUT, CODE, SECS
+  : > "$HC_LOG"
+  printf '%b\n' "$1" > "$TMP/gets"
+  local begin
+  begin="$(date +%s)"
+  OUT="$(PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" HC_GETS="$TMP/gets" HC_EVENTS="$2" HC_EVENTS_OPEN="$3" \
+    START_WAIT_SEC=2 bash ./launch-checks.sh started t-r-1-x 2>&1)"
+  CODE=$?
+  SECS=$(( $(date +%s) - begin ))
+}
+only_reads() {  # args: <desc>; the check never answers a dialog and never kills
+  assert_eq "" "$(grep -vE '^(get|events|read) ' "$HC_LOG")" "$1: only get, events and read are called"
+}
+
+run_started 'live working' 1 1
+assert_eq 0 "$CODE" "already working -> exit 0"
+assert_has "started: t-r-1-x" "$OUT" "says started"
+only_reads "healthy"
+
+run_started 'live -\nlive -\nlive working' 3 1
+assert_eq 0 "$CODE" "working after some events -> exit 0"
+assert_eq 3 "$(grep -c '^get' "$HC_LOG")" "re-checks once per event and stops at working"
+
+run_started 'live -' 1 1
+assert_eq 1 "$CODE" "live terminal that never reports (dialog) -> exit 1"
+if [ "$SECS" -le 3 ]; then ok "wait is bounded by START_WAIT_SEC (=${SECS}s)"; else bad "wait not bounded: ${SECS}s"; fi
+assert_has "not started: t-r-1-x" "$OUT" "says not started"
+assert_has "Adding a new directory:" "$OUT" "shows the lead's screen"
+assert_eq "read t-r-1-x" "$(grep '^read' "$HC_LOG")" "reads the lead's screen once"
+only_reads "dialog"
+
+run_started 'finished -' 1 1
+assert_eq 1 "$CODE" "exited lead -> exit 1"
+if [ "$SECS" -le 1 ]; then ok "exited lead fails at once"; else bad "exited lead waited ${SECS}s"; fi
+
+run_started 'live -' 0 0
+assert_eq 1 "$CODE" "event stream ends with no status -> exit 1"
+
+run_started 'live -\nlive working' 1 0
+assert_eq 0 "$CODE" "last look after the stream ends still counts"
+
+OUT="$(bash ./launch-checks.sh started 2>&1)"
+assert_eq 2 "$?" "started without a name -> usage, exit 2"
+
+echo "# pass=$PASS fail=$FAIL"
+[ "$FAIL" -eq 0 ]
