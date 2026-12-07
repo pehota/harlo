@@ -305,7 +305,9 @@ Build tasks (Type: build)
      repo's log uses them).
   2. `git -C <worktree> fetch origin`, then `git -C <worktree> rebase origin/main`. A conflict:
      resolve it if it is mechanical and reversible and log it, else `git rebase --abort` and send a
-     need-you ping.
+     need-you ping. A task.md with `After: <pred-id>` on its `Repo:` line is chained: rebase onto
+     `build/<pred-id>` (local, no fetch) instead, since origin/main would copy the predecessor's
+     commits and break the stack.
   3. Run the checks again on the rebased tree and quote the line. A failing row: a fresh
      implementor with that row, a reviewer round-2 reconfirm of its fix (within the 2-round cap,
      else need-you), commit, then this step again.
@@ -318,7 +320,7 @@ Build tasks (Type: build)
   7. Set Status: done and send the done ping.
   Never push, never remove the worktree or the branch: the user lands it first.
 - Done ping (build), quoted here, then end your turn:
-    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass (<v> PROXY), reviewer PASS round <n>. <k> polish skipped (task file). Land: git -C <repo> rebase build/<id> && git -C <repo> push. Worktree: <path> (remove after landing: git -C <repo> worktree remove <path>)"
+    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass (<v> PROXY), reviewer PASS round <n>. <k> polish skipped (task file). Land: git -C <repo> rebase build/<id> && git -C <repo> push (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it). Worktree: <path> (remove after landing: git -C <repo> worktree remove <path>)"
 - Need the user (build) only for a blocker only the user can fix (credentials, access, the user's call such as a
   breaking change or removing an affordance), a rebase conflict that is not mechanical, a check
   row still failing after 2 fix attempts, blocking findings past round 2, or the exit conditions.
