@@ -135,7 +135,7 @@ Ping: bash ~/.claude/skills/delegate/ping.sh <id> "<text>".
   at its exit.
 
 Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-template.md`) to
-`~/.harlo/delegations/<id>/task.md` and fill: title, Status line (`plan`), Type `research`,
+`~/.harlo/delegations/<id>/task.md` and fill: title, Status line (`launching`: the lead's terminal does not exist until step 8; the board shows it as setting up and the watcher skips it), Type `research`,
 `Meeting:` on the Type line (`yes` when the user asks for a meeting or debate, `no` when they say not to hold one, otherwise leave `auto`), `Created: <YYYY-MM-DD HH:MM>` at the end of the Type line (the current local time, the moment the task file is written; chained tasks too; the board's total time counts from it), `Iteration: 0/8` (or the cap the user's words name), `Lead: t-<id>`, `Ping: <target>` and `Ping-session: <session>` (the ping session from step 1; both go on the same header line as
 `Ping:`, `... | Ping: <target> | Ping-session: <session>`; only the `hc send` destination for done / need-you / blocked / dead / no-progress pings, which `ping.sh` reads), Goal (the user's words, verbatim: do not
 polish them into your own), Done when, the Done means table, Stop point
@@ -269,6 +269,8 @@ HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-par
   repo whose own tests push (to a local fixture) fails those checks under the fence.
   `probe-push-deny.sh` in this folder checks it in the lead and in a subagent.
 
+Right after `hc run` returns without error, set the task's Status word to `plan` (`Status: plan | Now: lead starting | ...`, Updated now): the lead's terminal is up, so the board and the watcher judge it as a lead from here on. If `hc run` fails, leave `launching`: the board shows `setup stuck` after 15 minutes (step 9). A queued chained task is set to `plan` by the watcher when it starts it.
+
 Then, for both types, confirm the lead started working (a live terminal is not enough: a lead stopped
 at a dialog is live too):
 
@@ -325,7 +327,7 @@ cover delegated tasks and override any global rule that has you ask the user abo
 report to the user:
 
 - The outcome, in one or two lines.
-- Build: the commit (branch `build/<id>` and the Land line from the ping). Research: the report path.
+- Build: the commit (branch `build/<id>` and the Land line from the ping: `bash ~/.claude/skills/delegate/land.sh <id>`; the user lands it by asking this session "land <id>", which runs it; land.sh rebases onto local main, removes the worktree and never pushes). Chained: land the predecessor first, or this branch, which includes it. Research: the report path.
 - How each Done means row was verified: from task.md Findings and Verdict; a build also from
   `checks.md`. Mark every PROXY row as PROXY.
 - Polish as a plain "skipped" list, one line each: what, and why it was skipped. Source: task.md

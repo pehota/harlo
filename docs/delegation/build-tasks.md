@@ -13,7 +13,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
    approval step, one info block (Done when + Done means with the check for each row), stop line.
 2. **Worktree by default,** one per task, on branch `build/<id>` from up-to-date `origin/main`,
    unless the repo's or his instructions say otherwise. Optimised for parallel runs.
-3. **Stops when all changes are committed** on that branch (one commit per logical bundle), rebased onto current main, working tree clean. He lands it on main and pushes.
+3. **Stops when all changes are committed** on that branch (one commit per logical bundle), rebased onto current main, working tree clean. He lands it on main with `land.sh` (§9) and pushes.
    Prod verification is a separate flow, later (§10).
 4. **dod's quality parts are ported into the harness,** not called as a plugin: Done when / Done
    means with Proves (already in), a **check runner** that runs every row's command and binds the
@@ -28,7 +28,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 
 | # | Decision | Why |
 |---|---|---|
-| B1 | Stop point: all changes committed on `build/<id>` (one commit per logical bundle, his commit rule), rebased onto current `main`, working tree clean. Push, landing on main and prod checks are his. | His words (2026-12-05): "the build initially could also stop at the commit". Push = deploy stays his. |
+| B1 | Stop point: all changes committed on `build/<id>` (one commit per logical bundle, his commit rule), rebased onto current `main`, working tree clean. Push and prod checks are his; he lands on local main by asking his session "land <id>", which runs `land.sh` (§9). | His words (2026-12-05): "the build initially could also stop at the commit". Push = deploy stays his. |
 | B2 | Worktree by default unless the repo's CLAUDE.md / docs or his instructions say otherwise. Path `~/.harlo/delegations/<id>/worktree`, branch `build/<id>`, created by `/delegate` before the launch from `origin/main` after a fetch. The lead's cwd is this worktree (§9). | He optimises for parallel runs; two leads on one checkout collide. Outside the repo so no ignored folder appears in it. Nested in the task folder so one path holds a task's state; the watcher's spin check skips it, so its file scan stays small. As the cwd, the repo's own settings, hooks, skills, agents and CLAUDE.md load natively for the lead and every subagent. |
 | B3 | Port dod's quality-ensuring parts into the harness (§5); do not depend on the dod plugin. | His call: the quality parts belong to the harness. |
 | B4 | Polish rules (§6): breaks test, blocking-only fixes, reconfirm-only round 2, cap 2, diff-only scope, polish default skip. | His constant pain: endless advisory and polish fixes (sessions: [appendix-raw-findings.md](appendix-raw-findings.md) row 233, "review rounds generate advisory floods he must approve"). |
@@ -58,7 +58,7 @@ implementors before verifying"). A fix round uses a fresh implementor with the b
 flowchart TD
   A["/delegate build: his words"] --> B["skill: Done when + Done means<br/>(Proves + Check per row), worktree plan"]
   B --> W["skill: trust checks (delegations folder, repo), fetch, worktree build/id from origin/main, repo scan"]
-  W --> C["launch lead in the worktree, check it works, print info block"]
+  W --> C["launch lead in the worktree (Status launching until its terminal is up, then plan), check it works, print info block"]
   C --> E["implementor: change code"]
   E --> F["check runner: every row command, result + diff hash"]
   F -->|a row fails| E
@@ -70,6 +70,7 @@ flowchart TD
   J --> K
   H -->|no blocking| K["lead: commit, rebase onto main, check runner once more"]
   K --> L["done ping"]
+  L --> M["he asks his session: land id; land.sh rebases main onto build/id, removes the worktree: landed"]
 ```
 
 Before the first role, every task (build and research) passes the triage (§4.1). When the triage says `meeting`, the build meeting (§4.2) sits between plan and implement; the flow above is unchanged otherwise.
@@ -84,6 +85,8 @@ Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the tr
 | check | check runner; a failing row → fresh implementor with that row → check runner again; verifier for `verifier:` rows; a row not met loops the same way |
 | review | reviewer round 1 (whole diff); blocking → fresh implementor (blocking list only) → check runner → reviewer round 2, given the round-1 blocking list and the fix implementor's Changed list as the fix |
 | commit | commit, fetch, rebase, check runner, `--hash`, `git status`, quote the verifier evidence and the reviewer PASS from task.md (an earlier lead ran them; the /goal evaluator reads only the current conversation), Status: done, done ping |
+
+Status phases of a build task: `launching` (task.md written, the lead's terminal not up yet: the board shows `… setting up` in Plan, `⧗ setup stuck → check /delegate` after 15 min; the watcher skips it), then `plan` and the phases above, then `done` (the lead's commit is ready; a build waits in Needs you as `✓ → land: ask your session`, never hidden), then `landed` (written only by `land.sh`; Done column, hidden after 3 days). `done` and `landed` both count as finished for the watcher, the chain and the done-lead sweep. A task that never launched, was declined or was stopped is `done` with that in Now and stays in Done: there is nothing to land.
 
 ### 4.1 Triage (both task types)
 
@@ -246,8 +249,7 @@ Wrong? Stop it: HC_SESSION=leads hc send t-b-1205-csv-export "stop". I'll ping y
 ```
 done: b-1205-csv-export Fix the CSV export timeout. Done when: <sentence>.
 checks 4/4 pass (1 PROXY: local app), reviewer PASS round 1. 3 polish skipped (task file).
-Land: git -C <repo> rebase build/b-1205-csv-export && git -C <repo> push
-Worktree: ~/.harlo/delegations/b-1205-csv-export/worktree (remove after landing: git -C <repo> worktree remove <path>)
+Land: bash ~/.claude/skills/delegate/land.sh b-1205-csv-export
 ```
 
 **Need-you pings** only for: a blocker only he can fix (credentials, access, a his-call decision
@@ -305,11 +307,20 @@ the exit conditions (long-running.md).
    onto the local `build/<pred>` (no fetch) instead: origin/main would copy the predecessor's commits and
    break the stack. The done ping's Land line then says `build/<id>` contains `build/<pred>`'s commits, so
    land `build/<pred>` first or land this branch, which includes it.
-5. The worktree is never removed by the harness: closing a lead terminal (the successor's
-   SessionStart hook for handoff leftovers, the /delegate skill's done-lead sweep for a done task,
+5. The lead and the watcher never remove the worktree: closing a lead terminal (the successor's
+   SessionStart hook for handoff leftovers, the /delegate skill's done-lead sweep for a done or landed task,
    [long-running.md](long-running.md) §3.6) leaves the worktree and `build/<id>` as they are. He lands it first (his rule: never delete a
-   worktree before its work is transplanted), then removes it with
-   `git -C <repo> worktree remove <path>`; the done ping gives the command.
+   worktree before its work is transplanted) by asking his main session "land <id>", which runs
+   `bash ~/.claude/skills/delegate/land.sh <id>` (the done ping's Land line). `land.sh` reads
+   Type, Status, Repo and Worktree from task.md and, in the repo's main checkout, runs
+   `git rebase build/<id>` (main moves onto the branch: trunk-based, never a merge), then
+   `git worktree remove` (the branch stays), sets `Status: landed | Now: landed on main, not pushed`
+   and prints the push command. It never pushes. It refuses loudly and changes nothing when task.md
+   is missing, the task is not a build, its Status is not `done`, the main checkout is dirty or not on
+   `main`, the task worktree is dirty, or the rebase conflicts (aborted, main unchanged). Chained
+   tasks are landed one by one; landing a task does not mark its predecessor.
+   `migrate-landed.sh [--apply] <dir>` is the one-time catch-up: a done build whose worktree path is
+   gone becomes `landed` (dry run by default).
 6. The watcher's spin check and `/delegate`'s earlier-task lookup skip `worktree/`, so repo files
    (`node_modules`, implementor edits) are neither progress nor search hits.
 
@@ -335,7 +346,6 @@ never share a checkout.
 | Prod verification flow (after his push: watch the pipeline, verifier on the literal target vs a baseline) | He asks for it; tool-mapping §5 has the sketch |
 | Pre-existing failure check (run a failing check at the base in a temp worktree) | A real run blames a change for an old failure |
 | **Good-enough bar** (a per-task quality level: e.g. prototype vs production, setting which rows and which reviewer lenses apply) | He decides to explore it ("for later", 2026-12-05) |
-| Landing automation (fast-forward main from the branch, remove the worktree) | He finds the land step tedious |
 
 ---
 
