@@ -49,7 +49,7 @@ stamp_of_epoch() {
 # The shape is checked here because GNU date also takes "tomorrow" and "".
 epoch_of_stamp() {
   [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}$ ]] || { echo ""; return; }
-  if [ "$DATE_FLAVOUR" = gnu ]; then date -d "$1" +%s 2>/dev/null; else date -j -f '%Y-%m-%d %H:%M' "$1" +%s 2>/dev/null; fi
+  if [ "$DATE_FLAVOUR" = gnu ]; then date -d "$1" +%s 2>/dev/null; else date -j -f '%Y-%m-%d %H:%M:%S' "$1:00" +%s 2>/dev/null; fi
 }
 
 # ---- pure: phase -> column, warning, age text -----------------------------------

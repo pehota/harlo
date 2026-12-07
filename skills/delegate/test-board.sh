@@ -222,8 +222,9 @@ assert_eq "${ESC}[1;1Ha${ESC}[K${ESC}[2;1Hb${ESC}[K${ESC}[3;1H${ESC}[J" "$(paint
 assert_eq "${ESC}[2;1Hc${ESC}[K" "$(paint_frame $'a\nb' $'a\nc' no)" "paint_frame: diff writes changed rows only"
 assert_lacks "${ESC}[2J" "$(paint_frame $'a' $'a' yes)" "paint_frame: full never clears the screen"
 
-# ---- date flavours: GNU (this box, if Linux) and a BSD stand-in --------------------------
-# A BSD-style date: -j -f and -r like macOS, -d rejected. Wraps the real GNU date.
+# ---- date flavours: the host's own date, plus a BSD stand-in when the host date is GNU -----
+# A BSD-style date: -j -f and -r like macOS, -d rejected. Wraps the real GNU date, so the
+# stand-in pass runs only on a GNU host; on macOS the native pass already covers BSD.
 REAL_DATE="$(command -v date)"
 BSD_DIR="$(mktemp -d)"
 cat > "$BSD_DIR/date" <<STUB
@@ -283,7 +284,7 @@ check_date_flavour() {
   unset TZ
 }
 check_date_flavour "$DATE_FLAVOUR"
-PATH="$BSD_DIR:$PATH" check_date_flavour bsd
+if [ "$DATE_FLAVOUR" = gnu ]; then PATH="$BSD_DIR:$PATH" check_date_flavour bsd; fi
 detect_date_flavour
 rm -rf "$BSD_DIR" "$FLAVOUR_HC" "$FLAVOUR_TASKS"
 
