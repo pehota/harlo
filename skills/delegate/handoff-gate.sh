@@ -118,6 +118,9 @@ handoffs_noprog() {
     END { print ((rows >= 2 && prev == cur) ? "yes" : "no") }'
 }
 
+# HARLO_LEADS_SESSION lives in hc-session.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
+
 # ---- gate (pure) -----------------------------------------------------------------
 
 # Print the successor number m of a lead name t-<id>-<m>; 0 for t-<id> (the
@@ -168,12 +171,29 @@ decide() {
   exit 2
 }
 
+# A lead must not call `hc send` itself: it would hit the default session and
+# not the user's ping or the leads session. Applies only in the leads session
+# (hc sets HC_SESSION in every terminal): a legacy lead in the default session
+# is not blocked. Exits 2 when <cmd> has `hc send`
+# as a word (not `hc_leads send`). Allowed: the whole command is one ping.sh call
+# with the text as one quoted argument (double-quoted: no `$` or backtick, so no
+# substitution can hide a send); a ping text may quote a reply line with `hc send`.
+block_bare_send() {
+  [ "${HC_SESSION:-}" = "$HARLO_LEADS_SESSION" ] || return 0
+  local ping_call='^[[:space:]]*(bash[[:space:]]+)?[^[:space:]]*ping\.sh[[:space:]]+[^[:space:]]+[[:space:]]+('"'"'[^'"'"']*'"'"'|"[^"$`]*")[[:space:]]*$'
+  [[ "$1" =~ $ping_call ]] && return 0
+  printf '%s\n' "$1" | grep -qE '(^|[^A-Za-z0-9_./-])hc +send\b' || return 0
+  echo 'hc send blocked by handoff-gate.sh: to ping the user run `bash ~/.claude/skills/delegate/ping.sh <task-id> "<text>"`; for a lead-to-lead send (re-arm, stop-forward) run `. ~/.claude/skills/delegate/hc-session.sh && hc_leads send <lead> "<text>"`.' >&2
+  exit 2
+}
+
 # Hook mode: stdin is the PreToolUse JSON; acts only on a lead launch.
 hook() {
   local cmd id name
   command -v jq >/dev/null || { echo "handoff-gate: jq not on PATH, launch allowed" >&2; exit 0; }
   # one line: a launch may be split with `\` continuations
   cmd="$(jq -r '.tool_input.command // empty' | sed 's/\\$//' | tr '\n' ' ')"
+  block_bare_send "$cmd"
   case "$cmd" in *"hc run"*) ;; *) exit 0 ;; esac
   case "$cmd" in *"--label role=lead"*) ;; *) exit 0 ;; esac
   id="$(printf '%s\n' "$cmd" | sed -n 's/.*--label task=\([^ ]*\).*/\1/p')"

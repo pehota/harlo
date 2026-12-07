@@ -28,7 +28,9 @@ ends once the lead is running.
   are supported for now, and stop. The other roles do not exist yet.
 - Resolve the ping target with Bash: `echo $HC_TERMINAL_ID`. That is this session's hc terminal,
   so the lead's pings land here. If it is empty, tell the user /delegate must run inside an hc terminal,
-  and stop: without it the lead has nowhere to send the done ping.
+  and stop: without it the lead has nowhere to send the done ping. Also capture this session's hc
+  session name with Bash: `echo ${HC_SESSION:-default}` (the ping session). Terminal ids are unique
+  only per session, and the leads run in their own session, so `ping.sh` needs both to reach the user.
 
 ## 2. Pick the task id
 
@@ -99,12 +101,12 @@ step 1.
 ```
 /goal Deliver the research task in ~/.harlo/delegations/<id>/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
-Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
+Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
-Ping: hc send <target>.
+Ping: bash ~/.claude/skills/delegate/ping.sh <id> "<text>".
 ```
 
 For a build, goal.txt is this fixed text instead (same fill, same rules below). The three exits are
@@ -113,12 +115,12 @@ spelled out, because the evaluator sees only this text:
 ```
 /goal Deliver the build task in ~/.harlo/delegations/<id>/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
-Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed) and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or more commits on build/<id>, rebased onto current main, and git status there is clean; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
+Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed) and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or more commits on build/<id>, rebased onto current main, and git status there is clean; task.md says Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
 Stop at: the commit. Never push, never touch the main checkout.
-Ping: hc send <target>.
+Ping: bash ~/.claude/skills/delegate/ping.sh <id> "<text>".
 ```
 
 - The /goal is the same for every task of a type and does not repeat the user's words: those live in task.md, and
@@ -133,8 +135,8 @@ Ping: hc send <target>.
 
 Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-template.md`) to
 `~/.harlo/delegations/<id>/task.md` and fill: title, Status line (`plan`), Type `research`,
-`Iteration: 0/8` (or the cap the user's words name), `Lead: t-<id>`, `Ping: <target>` (only the
-`hc send` destination for done / need-you / blocked / dead / no-progress pings), Goal (the user's words, verbatim: do not
+`Iteration: 0/8` (or the cap the user's words name), `Lead: t-<id>`, `Ping: <target>` and `Ping-session: <session>` (the ping session from step 1; both go on the same header line as
+`Ping:`, `... | Ping: <target> | Ping-session: <session>`; only the `hc send` destination for done / need-you / blocked / dead / no-progress pings, which `ping.sh` reads), Goal (the user's words, verbatim: do not
 polish them into your own), Done when, the Done means table, Stop point
 `report ready (nothing published; send only the pings to me)`, the `## Restart` line with `<id>`
 filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line), and any lookup findings.
@@ -208,24 +210,29 @@ at its event: the lead's own hooks come with its `--settings` file (below), and 
 done tasks' leads through `close-done-leads.sh`, this skill's UserPromptSubmit hook (frontmatter;
 nothing to install; it runs on the user's prompts after this one, limits in
 docs/delegation/tool-mapping.md, Hooks). Every lead is launched as the watcher's child, so it must be live first. Check it with
-`hc get delegation-watch --json`. If `.state` is not `live`, start it:
+`HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc get delegation-watch --json` (the watcher and the leads run in the leads session, whose name `hc-session.sh` prints). If `.state` is not `live`, start it:
 
 ```
-hc run --bg --no-parent --name delegation-watch bash ${CLAUDE_SKILL_DIR}/delegation-watch.sh
+HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --no-parent --name delegation-watch bash ${CLAUDE_SKILL_DIR}/delegation-watch.sh
 ```
 
 `--no-parent`: started from this session, the watcher would otherwise have it as parent, and its exit
 or crash note would land here. No hc note from the watcher reaches the user; a dead watcher is restarted
 by the next /delegate or the next lead handoff.
 
-Then re-check `hc get delegation-watch --json` until `.state` is `live` (a few checks; do not use a
+Then re-check `HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc get delegation-watch --json` until `.state` is `live` (a few checks; do not use a
 bare sleep loop). If it does not come up, treat it as a failed launch (step 9).
+
+Hint only, never kill it: if `HC_SESSION=default hc get delegation-watch --json` shows `.state` live, an old
+watcher from before the leads session runs old code in the default session and can send false `dead:` pings.
+Tell the user once; once no legacy task (task.md without `Ping-session:`) is active, the user can stop it with
+`HC_SESSION=default hc kill delegation-watch`.
 
 Then run exactly this line (the /goal is read from goal.txt, so the launch line stays the same for
 every task):
 
 ```
-hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id> claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id> claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 
 - `env HARLO_LEAD=t-<id>`: the lead's own name, set for its process only (never exported), so
@@ -245,7 +252,7 @@ For a build, run this line instead (same as above but `type=build`, `--cwd` the 
 `--add-dir` the task folder and a git push fence in `env`):
 
 ```
-hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 
 - `--cwd <worktree>`: the repo's `.claude/` settings and hooks load only from the cwd; subagents
@@ -285,25 +292,27 @@ Done when: <the Done when sentence>
 |---|---|
 | <row> | <part of Done when it proves> |
 
-Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you.
+Wrong? Stop it: HC_SESSION=leads hc send t-<id> "stop". I'll ping you when it's done or needs you.
 ```
+
+The `HC_SESSION=leads` prefix on every command shown to the user is the leads session name `hc-session.sh` prints (`leads` by default); the user's own session is not that one.
 
 For a build, the table has the Check column too (`| Done means | Proves | Check |`); the rest of
 the block is the same. The table rows are the ones in task.md, word for word. `t-<id>` is the first lead, which plans the
 task, so it is the lead while the user reads this block, the moment the user is most likely to spot a wrong
 Done when. After its first handoff the lead is `t-<id>-<n>`; a "stop" sent to the old name then
-fails with an hc error instead of vanishing (the live name is in `hc ls --label task=<id>` and in
+fails with an hc error instead of vanishing (the live name is in `HC_SESSION=leads hc ls --label task=<id>` and in
 any need-you `reply:` line).
 
 **Launch failed** (hc error, or the watcher or the lead did not start): this is a case where the user
 must act. Show the hc error output and the exact lines from step 8 (with `<id>` and the skill
 folder filled in) so the user can retry them. If the lead exited at once (`launch-checks.sh started` says
 `not started: ... (terminal finished` or `terminal missing`), also show the script's output with the
-`hc read` of the screen, which shows why it exited. Leave task.md as it is.
+`HC_SESSION=leads hc read` of the screen, which shows why it exited. Leave task.md as it is.
 
 If the lead's terminal is up but `launch-checks.sh started` failed (it says `terminal live`), do not
 give the user lines to retry: the name is taken. Say the launch failed, show the script's output with the
-lead's screen as it is, and that the user can look and answer there with `hc attach t-<id>`. Leave task.md
+lead's screen as it is, and that the user can look and answer there with `HC_SESSION=leads hc attach t-<id>`. Leave task.md
 as it is.
 
 ## 10. When the ping comes back

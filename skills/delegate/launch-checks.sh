@@ -19,6 +19,9 @@
 
 set -u
 
+# hc_for_task, session_for_task live in hc-session.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
+
 START_WAIT_SEC="${START_WAIT_SEC:-60}"   # longest wait for the lead's first work
 
 # ---- pure ------------------------------------------------------------------------
@@ -41,6 +44,15 @@ self_and_parents() {
   echo /
 }
 
+# Prints the task.md of the lead <name> (t-<id> or t-<id>-<n>), or nothing.
+# Args: <name>
+lead_task_md() {
+  local dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}" id="${1#t-}"
+  [ -f "$dir/$id/task.md" ] && { echo "$dir/$id/task.md"; return; }
+  [ -f "$dir/${id%-*}/task.md" ] && echo "$dir/${id%-*}/task.md"
+  return 0
+}
+
 # ---- impure ----------------------------------------------------------------------
 check_trust() {
   local dir="$HOME/.harlo/delegations" real path trusted=false
@@ -57,7 +69,7 @@ check_trust() {
 # Asks hc about the lead. Args: <name>. Sets L_TERM L_PROG L_VERDICT.
 look() {
   local json
-  json="$(hc get "$1" --json 2>/dev/null)"
+  json="$(hc_for_task "$L_TASK_MD" get "$1" --json 2>/dev/null)"
   L_TERM="$(printf '%s' "$json" | jq -r '.state // "missing"' 2>/dev/null)"
   L_PROG="$(printf '%s' "$json" | jq -r '.status.state // ""' 2>/dev/null)"
   [ -n "$L_TERM" ] || L_TERM=missing
@@ -68,8 +80,9 @@ look() {
 # until the verdict is in or START_WAIT_SEC is over. No sleep, no polling.
 wait_started() {
   local name="$1" end left events_pid
+  L_TASK_MD="$(lead_task_md "$name")"
   end=$(( $(date +%s) + START_WAIT_SEC ))
-  exec 3< <(exec hc events --terminal "$name" 2>/dev/null)
+  exec 3< <(HC_SESSION="$(session_for_task "$L_TASK_MD")" exec hc events --terminal "$name" 2>/dev/null)
   events_pid="${!:-}"   # empty on bash 3.2; the stream then ends on its next write
   while left=$(( end - $(date +%s) )); [ "$left" -gt 0 ]; do
     read -t "$left" -r _ <&3 || break
@@ -86,7 +99,7 @@ wait_started() {
     return 0
   fi
   echo "not started: $name (terminal $L_TERM, status ${L_PROG:-none}). Its screen:"
-  hc read "$name"
+  hc_for_task "$L_TASK_MD" read "$name"
   return 1
 }
 

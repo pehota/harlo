@@ -10,8 +10,8 @@
 # The status and header parsers live in handoff-gate.sh (sourced through
 # delegation-watch.sh). A frame costs a fixed number of process starts, however
 # many task folders pile up: one awk pass over every task.md (task_rows, which
-# also drops done tasks older than DONE_DAYS), one `hc ls --json` for every
-# lead's liveness, and per visible card one date call. The layout itself runs
+# also drops done tasks older than DONE_DAYS), one `hc ls --json` per hc session
+# (leads, plus default for legacy leads) for every lead's liveness, and per visible card one date call. The layout itself runs
 # in the shell, no forks.
 #
 # Shape: read tasks (impure) -> pure layout (column_of, warn_of, wrap_text,
@@ -377,14 +377,23 @@ layout_board() {
 
 # ---- impure: read the tasks, draw ---------------------------------------------------------
 
-# Print the names of the live hc terminals, one per line: one `hc ls --json`
-# for the whole frame. hc or jq failing, or bad JSON, prints nothing (every
-# lead then reads as gone).
-live_lead_names() {
+# Print the names of the live hc terminals of one hc session, one per line.
+# hc or jq failing, or bad JSON, prints nothing. Args: <hc session>
+live_names_in() {
   local names
-  names="$(set -o pipefail; hc ls --json 2>/dev/null \
+  names="$(set -o pipefail; HARLO_LEADS_SESSION="$1" hc_leads ls --json 2>/dev/null \
     | jq -r '.terminals[] | select(.state=="live") | .name // empty' 2>/dev/null)" || return 0
   [ -z "$names" ] || printf '%s\n' "$names"
+}
+
+# Print the names of the live hc terminals, one per line: one `hc ls --json`
+# per session for the whole frame, the leads session plus the default session
+# (leads launched before the leads session existed still live there). hc or jq
+# failing, or bad JSON, prints nothing for that session (its leads then read
+# as gone).
+live_lead_names() {
+  live_names_in "$HARLO_LEADS_SESSION"
+  live_names_in default
 }
 
 # Set the variable named <var> to live when <lead name> is a line of <live

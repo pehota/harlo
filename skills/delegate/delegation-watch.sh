@@ -5,16 +5,17 @@
 # of their own.
 # Design: docs/delegation/long-running.md §3.6 (state table, config, inputs).
 #
-# Runs in its own hc terminal `delegation-watch`, started by /delegate before
-# the first lead:
-#   hc run --bg --no-parent --name delegation-watch bash <skill dir>/delegation-watch.sh
+# Runs in its own hc terminal `delegation-watch` in the leads hc session (see
+# hc-session.sh), started by /delegate before the first lead:
+#   HC_SESSION="$(bash <skill dir>/hc-session.sh)" hc run --bg --no-parent --name delegation-watch bash <skill dir>/delegation-watch.sh
 # It stays the --parent of every lead (D11): his session must never be a
 # lead's parent, or planned handoff exits would land in his conversation.
 # No parent itself: no hc note from it reaches anyone; a dead watcher is
 # restarted by the next /delegate or the next lead handoff.
 # Every CHECK_EVERY_MIN minutes it reads each task folder under DELEGATIONS_DIR
-# that holds a task.md, asks hc about the lead in `Lead:` (hc get), and pings
-# the `Ping:` terminal once per episode when the lead is dead (terminal not
+# that holds a task.md, asks hc about the lead in `Lead:` (hc_for_task: leads
+# session, or the default session for a legacy task without `Ping-session:`), and pings
+# the `Ping:` terminal (through ping.sh) once per episode when the lead is dead (terminal not
 # live on 2 checks in a row; the ping carries the Restart line), hung
 # (working, but no task-folder file changed in SPIN_MIN), stalled (idle,
 # no task-folder file changed in SPIN_MIN) or never started (terminal live, but
@@ -46,6 +47,8 @@ WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.pinged, <id>.dead (con
 # ---- pure parsers (stdin = task.md) -------------------------------------------
 # status_line, status_word and header_field live in handoff-gate.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || { echo "cannot source handoff-gate.sh" >&2; exit 1; }
+# hc_for_task, task_field, HARLO_LEADS_SESSION live in hc-session.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || { echo "cannot source hc-session.sh" >&2; exit 1; }
 
 # Print the first command line of the `## Restart` section (the `(...)` hint
 # line and blank lines are skipped). Prints nothing if there is none.
@@ -56,14 +59,14 @@ restart_line() {
 }
 
 # Print the ping text for a ping action: he gets the context to act on.
-# Args: <action> <id> <status line> <restart command or ""> <lead>
+# Args: <action> <id> <status line> <restart command or ""> <lead> <lead's hc session, default the leads session>
 ping_text() {
-  local action="$1" id="$2" status="$3" restart="$4" lead="${5:-}"
+  local action="$1" id="$2" status="$3" restart="$4" lead="${5:-}" session="${6:-$HARLO_LEADS_SESSION}"
   case "$action" in
     dead)      printf 'dead: %s, last Status: %s. Restart: %s\n' "$id" "$status" "${restart:-no Restart line in task.md}" ;;
     ping-spin) printf 'no progress: %s, last Status: %s\n' "$id" "$status" ;;
     ping-stalled) printf 'stalled: %s, last Status: %s\n' "$id" "$status" ;;
-    not-started)  printf 'not started: %s, lead %s is live but never started working (likely at a dialog), last Status: %s. Look: hc attach %s\n' "$id" "$lead" "$status" "$lead" ;;
+    not-started)  printf 'not started: %s, lead %s is live but never started working (likely at a dialog), last Status: %s. Look: HC_SESSION=%s hc attach %s\n' "$id" "$lead" "$status" "$session" "$lead" ;;
   esac
 }
 
@@ -156,7 +159,7 @@ classify() {
 
 # ---- impure: read one task folder -------------------------------------------------
 # Args: <task dir>. Sets T_ID T_STATUS_LINE T_STATUS T_LEAD T_PING T_RESTART
-# T_TERM T_PROG T_RECENT. Calls hc only when there is a lead to ask about.
+# T_TERM T_PROG T_RECENT T_SESSION. Calls hc only when there is a lead to ask about.
 read_task() {
   local dir="${1%/}" task json
   task="$(cat "$dir/task.md")"
@@ -166,11 +169,14 @@ read_task() {
   T_LEAD="$(printf '%s\n' "$task" | header_field Lead)"
   T_PING="$(printf '%s\n' "$task" | header_field Ping)"
   T_RESTART="$(printf '%s\n' "$task" | restart_line)"
+  # the lead's hc session, for the user's attach command: legacy tasks (no Ping-session:) live in default
+  T_SESSION="$HARLO_LEADS_SESSION"
+  [ -n "$(task_field "$dir/task.md" Ping-session)" ] || T_SESSION=default
   T_TERM="missing"; T_PROG=""; T_RECENT="no"
   [ -n "$T_LEAD" ] || return 0
   [ "$T_STATUS" = "done" ] || [ "$T_STATUS" = paused ] && return 0
   # hc get prints an error object (no .state) for an unknown name.
-  json="$(hc get "$T_LEAD" --json 2>/dev/null)"
+  json="$(hc_for_task "$dir/task.md" get "$T_LEAD" --json 2>/dev/null)"
   T_TERM="$(printf '%s' "$json" | jq -r '.state // "missing"' 2>/dev/null)"
   T_PROG="$(printf '%s' "$json" | jq -r '.status.state // ""' 2>/dev/null)"
   [ -n "$T_TERM" ] || T_TERM="missing"
@@ -187,11 +193,11 @@ ping() {
     echo "$(date '+%F %T') $T_ID: no Ping: in task.md, cannot send: $text" >&2
     return 1
   fi
-  if hc send "$T_PING" "$text" >/dev/null; then
+  if bash "$(dirname "${BASH_SOURCE[0]}")/ping.sh" "$T_ID" "$text" >/dev/null; then
     touch "$WATCH_DIR/$T_ID.pinged"
     echo "$(date '+%F %T') $T_ID: pinged $T_PING: $text"
   else
-    echo "$(date '+%F %T') $T_ID: hc send to $T_PING refused: $text" >&2
+    echo "$(date '+%F %T') $T_ID: ping.sh to $T_PING refused: $text" >&2
   fi
 }
 
@@ -200,7 +206,7 @@ act() {
   case "$action" in
     skip)           rm -f "$base.pinged" "$base.dead" "$base.nostart" "$base.started" ;;
     clear)          rm -f "$base.pinged" "$base.dead" "$base.nostart" ;;
-    dead|ping-spin|ping-stalled|not-started) ping "$(ping_text "$action" "$T_ID" "$T_STATUS_LINE" "$T_RESTART" "$T_LEAD")" ;;
+    dead|ping-spin|ping-stalled|not-started) ping "$(ping_text "$action" "$T_ID" "$T_STATUS_LINE" "$T_RESTART" "$T_LEAD" "$T_SESSION")" ;;
     none)           : ;;
     *)              echo "$(date '+%F %T') $T_ID: unknown action '$action'" >&2 ;;
   esac

@@ -21,6 +21,8 @@ DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 
 # The task.md parsers (status_line, header_field) live in handoff-gate.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 0
+# hc_leads, task_field, HARLO_LEADS_SESSION live in hc-session.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 0
 
 # ---- leftover guard (pure) -------------------------------------------------------
 # Print the live lead terminals to kill: every name except self, but nothing
@@ -35,15 +37,22 @@ leftover_targets() {
 
 # ---- impure ----------------------------------------------------------------------
 
-# Print this lead's task id: its hc label task=<id>, or nothing.
+# Print this lead's task id: its hc label task=<id>, or nothing. The lead is
+# in the leads session, or in the default session when launched before the
+# leads session existed (its task.md has no Ping-session:, so it is not known yet).
 task_id() {
-  hc get "$HARLO_LEAD" --json 2>/dev/null | jq -r '.labels.task // empty' 2>/dev/null
+  local session id=""
+  for session in "$HARLO_LEADS_SESSION" default; do
+    id="$(HARLO_LEADS_SESSION="$session" hc_leads get "$HARLO_LEAD" --json 2>/dev/null | jq -r '.labels.task // empty' 2>/dev/null)"
+    [ -z "$id" ] || break
+  done
+  printf '%s\n' "$id"
 }
 
-# Print the names of live terminals labelled task=<id> role=lead.
-# Args: <task id>
+# Print the names of live terminals labelled task=<id> role=lead, in the
+# session of the task. Args: <task.md> <task id>
 live_leads() {
-  hc ls --json --label "task=$1" --label role=lead 2>/dev/null \
+  hc_for_task "$1" ls --json --label "task=$2" --label role=lead 2>/dev/null \
     | jq -r '.terminals[] | select(.state=="live") | .name // empty' 2>/dev/null
 }
 
@@ -57,13 +66,13 @@ start() {
     echo "lead-hooks start: no task.md for $HARLO_LEAD (task '$id'), nothing closed" >&2
     exit 0
   fi
-  while IFS= read -r name; do [ -n "$name" ] && names+=("$name"); done <<< "$(live_leads "$id")"
+  while IFS= read -r name; do [ -n "$name" ] && names+=("$name"); done <<< "$(live_leads "$file" "$id")"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    if hc kill "$name" >/dev/null 2>&1; then
+    if hc_for_task "$file" kill "$name" >/dev/null 2>&1; then
       echo "lead-hooks start: $id: closed leftover lead $name" >&2
     else
-      echo "lead-hooks start: $id: hc kill $name failed" >&2
+      echo "lead-hooks start: $id: kill of $name failed" >&2
     fi
   done <<< "$(leftover_targets "$(header_field Lead < "$file")" "$HARLO_LEAD" ${names[@]+"${names[@]}"})"
   exit 0
@@ -84,8 +93,8 @@ blocked() {
     echo "lead-hooks blocked: $id: no Ping: in task.md, no ping" >&2
     exit 0
   fi
-  hc send "$ping" "blocked: $id, last Status: $(status_line < "$file")" >/dev/null 2>&1 \
-    || echo "lead-hooks blocked: $id: hc send to $ping failed" >&2
+  bash "$(dirname "${BASH_SOURCE[0]}")/ping.sh" "$id" "blocked: $id, last Status: $(status_line < "$file")" >/dev/null 2>&1 \
+    || echo "lead-hooks blocked: $id: ping to $ping failed" >&2
   exit 0
 }
 

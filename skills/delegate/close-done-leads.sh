@@ -6,7 +6,8 @@
 # it is live in his session once /delegate has been used in it.
 #
 # On every prompt (so also on a lead's `done: <id>` ping) it sweeps: ONE
-# `hc ls --json --label role=lead` call, maps each live lead terminal to its
+# `hc ls --json --label role=lead` call per hc session (the leads session, plus
+# the default session for leads launched before the leads session existed), maps each live lead terminal to its
 # task by name (`t-<id>` or `t-<id>-<n>`; `hc ls --json` terminals carry no
 # labels), reads Status: only for those tasks, and kills the live leads of
 # done tasks (covers "stop"-ed tasks too, which send no done ping).
@@ -23,6 +24,8 @@ DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 
 # The task.md parsers (status_line, status_word) live in handoff-gate.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 0
+# hc_leads, HARLO_LEADS_SESSION live in hc-session.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 0
 
 # ---- pure ------------------------------------------------------------------------
 
@@ -69,25 +72,34 @@ task_done() {
   done_kill "$(status_word "$(status_line < "$file")")"
 }
 
-# Close the live lead terminals of done tasks: one `hc ls`, then a kill per
-# live lead whose task is done. Folders without a task.md are not tasks.
+# Close the live lead terminals of done tasks in one hc session: one `hc ls`,
+# then a kill per live lead whose task is done. Args: <hc session> <task id>...
+sweep_session() {
+  local session="$1" name id
+  shift
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    id="$(lead_task "$name" "$@")"
+    { [ -n "$id" ] && [ "$(task_done "$id")" = yes ]; } || continue
+    if HARLO_LEADS_SESSION="$session" hc_leads kill "$name" >/dev/null 2>&1; then
+      echo "close-done-leads: closed lead $name (task done, session $session)" >&2
+    else
+      echo "close-done-leads: kill of $name failed (session $session)" >&2
+    fi
+  done <<< "$(HARLO_LEADS_SESSION="$session" hc_leads ls --json --label role=lead 2>/dev/null \
+    | jq -r '.terminals[] | select(.state=="live") | .name // empty' 2>/dev/null)"
+}
+
+# Sweep the leads session and the default session (legacy leads). Folders
+# without a task.md are not tasks.
 sweep() {
-  local file ids=() name id
+  local file ids=()
   for file in "$DELEGATIONS_DIR"/*/task.md; do
     [ -f "$file" ] && ids+=("$(basename "$(dirname "$file")")")
   done
   [ ${#ids[@]} -gt 0 ] || return 0
-  while IFS= read -r name; do
-    [ -n "$name" ] || continue
-    id="$(lead_task "$name" "${ids[@]}")"
-    { [ -n "$id" ] && [ "$(task_done "$id")" = yes ]; } || continue
-    if hc kill "$name" >/dev/null 2>&1; then
-      echo "close-done-leads: closed lead $name (task done)" >&2
-    else
-      echo "close-done-leads: hc kill $name failed" >&2
-    fi
-  done <<< "$(hc ls --json --label role=lead 2>/dev/null \
-    | jq -r '.terminals[] | select(.state=="live") | .name // empty' 2>/dev/null)"
+  sweep_session "$HARLO_LEADS_SESSION" "${ids[@]}"
+  sweep_session default "${ids[@]}"
 }
 
 main() {

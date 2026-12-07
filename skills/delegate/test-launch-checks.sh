@@ -82,6 +82,7 @@ HC_LOG="$TMP/hc.log"
 cat > "$TMP/bin/hc" <<'EOF'
 #!/bin/bash
 echo "$*" >> "$HC_LOG"
+echo "$HC_SESSION" >> "$HC_LOG.sessions"
 case "$1" in
   get)
     n="$(grep -c '^get' "$HC_LOG")"
@@ -103,13 +104,18 @@ exit 0
 EOF
 chmod +x "$TMP/bin/hc"
 
-run_started() {  # args: <gets> <event lines> <stream stays open 0|1>; sets OUT, CODE, SECS
-  : > "$HC_LOG"
+# task folders: t-r-1-x launched into the leads session, t-r-2-old is a legacy task
+mkdir -p "$TMP/deleg/r-1-x" "$TMP/deleg/r-2-old"
+printf '# r-1-x T\n\nStatus: working | Ping-session: leads\n' > "$TMP/deleg/r-1-x/task.md"
+printf '# r-2-old T\n\nStatus: working\n' > "$TMP/deleg/r-2-old/task.md"
+
+run_started() {  # args: <gets> <event lines> <stream stays open 0|1> [lead name]; sets OUT, CODE, SECS
+  : > "$HC_LOG"; : > "$HC_LOG.sessions"
   printf '%b\n' "$1" > "$TMP/gets"
   local begin
   begin="$(date +%s)"
   OUT="$(PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" HC_GETS="$TMP/gets" HC_EVENTS="$2" HC_EVENTS_OPEN="$3" \
-    START_WAIT_SEC=2 bash ./launch-checks.sh started t-r-1-x 2>&1)"
+    DELEGATIONS_DIR="$TMP/deleg" START_WAIT_SEC=2 bash ./launch-checks.sh started "${4:-t-r-1-x}" 2>&1)"
   CODE=$?
   SECS=$(( $(date +%s) - begin ))
 }
@@ -133,6 +139,14 @@ assert_has "not started: t-r-1-x" "$OUT" "says not started"
 assert_has "Adding a new directory:" "$OUT" "shows the lead's screen"
 assert_eq "read t-r-1-x" "$(grep '^read' "$HC_LOG")" "reads the lead's screen once"
 only_reads "dialog"
+assert_eq "leads" "$(sort -u "$HC_LOG.sessions")" "get, events and read all run in the leads session"
+
+run_started 'live -' 1 1 t-r-2-old
+assert_eq 1 "$CODE" "legacy lead at a dialog -> exit 1"
+assert_eq "default" "$(sort -u "$HC_LOG.sessions")" "legacy task (no Ping-session): get, events and read run in the default session"
+
+run_started 'live working' 1 1 t-r-1-x-2
+assert_eq "leads" "$(sort -u "$HC_LOG.sessions")" "successor t-<id>-<n> finds its task, runs in the leads session"
 
 run_started 'finished -' 1 1
 assert_eq 1 "$CODE" "exited lead -> exit 1"

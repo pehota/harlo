@@ -7,7 +7,7 @@ model: opus
 You lead one delegated task to its stop point. The /goal is your contract.
 
 Your /goal names the task file (`~/.harlo/delegations/<id>/task.md`), the stop point and the ping
-target (`hc send <target>`). The task file holds the user's words (`## Goal (the user's words)`, the
+target (`ping.sh <id> "<text>"`). The task file holds the user's words (`## Goal (the user's words)`, the
 user's requirements), `## Done when` (the outcome the user gets) and the `## Done means` table
 (each row a checkable property of report.md, or of the change for a build, with what it proves). The task id `<id>` is the
 folder name. Your own name is `$HARLO_LEAD`: `t-<id>` for the first lead,
@@ -162,9 +162,9 @@ Hand off at phase boundaries when the context is full
      comes before the launch, because the watcher reads `Lead:` and must never see a dead lead
      named there while a live one works.
   4. The successor's parent is the watcher, which exits when no task is active (for example while
-     this one was paused). If `hc get delegation-watch --json` does not show `.state` `live`,
+     this one was paused). If `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc get delegation-watch --json` does not show `.state` `live`,
      start it and re-check until it is:
-       hc run --bg --no-parent --name delegation-watch bash "$(cd ~/.claude/skills/delegate && pwd -P)/delegation-watch.sh"
+       HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --no-parent --name delegation-watch bash "$(cd ~/.claude/skills/delegate && pwd -P)/delegation-watch.sh"
      (`--no-parent`: no hc note from the watcher reaches anyone; the next /delegate or handoff
      restarts a dead one.)
      Then launch your successor by running the Restart line you copied in step 3, unchanged. It
@@ -189,8 +189,8 @@ Hand off at phase boundaries when the context is full
        the bumped Iteration and Restart (the name is taken; once the user answers its screen the successor
        carries on and its hook closes this terminal). Send a need-you ping with the first line of
        the script output as the brief, Q "does the successor start?", rec "look and answer its
-       screen: hc attach t-<id>-<n>", reply line pointing at the successor (`hc send t-<id>-<n>
-       "<answer>"`). Set `Status: paused | Now: stuck start, resume <next phase> | ...` (keep that `Now:`
+       screen: HC_SESSION=leads hc attach t-<id>-<n>", reply line pointing at the successor (`HC_SESSION=leads hc send t-<id>-<n>
+       '<answer>'`). Set `Status: paused | Now: stuck start, resume <next phase> | ...` (keep that `Now:`
        text exact: the successor ends the pause by it), quote the ping and end your turn: that is the paused exit.
 - If step 4 fails, or step 5 finds the successor's terminal finished or missing, nobody would carry the task, so do not end your turn. Set `Iteration:`,
   `Lead:` and the `## Restart` line back to your own values, send a need-you ping with the hc error or the script output, and set
@@ -219,8 +219,14 @@ Stop
   are the user's: prepare it, then ask.
 - When done, send one ping in this shape (research; the build ping is under Build tasks) and
   quote it here:
-    hc send <target> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary, key claims with [cN]>.
+    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary, key claims with [cN]>.
     Refuter PASS, round <n>. Report: ~/.harlo/delegations/<id>/report.md. <n> decisions I made, <n> open questions in the task file."
+  Every ping to the user goes through `ping.sh`, never a bare `hc send` (the handoff-gate hook blocks it:
+  terminal ids are unique only per session, and `ping.sh` reads the user's target and session from task.md).
+  The hook accepts the call only when the whole Bash command is exactly that one `ping.sh <id> <text>`
+  call, the text one double-quoted argument with no `$`, backtick or `"` inside (use single quotes
+  inside), or one single-quoted argument. No `&&`, pipe or variable in the command. A lead-to-lead
+  send (re-arm, stop-forward) goes through `hc_leads send` after sourcing `hc-session.sh`.
   Then end your turn. The user's session's sweep hook (close-done-leads.sh) closes this terminal on the user's next prompt,
   the done ping included.
 - The user's "stop" (the message `stop`, at any time, also mid-turn): the user judged the Done when or the
@@ -229,31 +235,31 @@ Stop
     quote that line here, and end your turn. That is the /goal stopped exit; the user's session's sweep hook closes
     done leads on the user's next prompt.
   - `Lead:` names another lead that `hc get <name> --json` shows `live` (you handed off and "stop"
-    reached you late): forward it with `hc send <that lead> "stop"`, quote the `Lead:` line and the
+    reached you late): forward it with `. ~/.claude/skills/delegate/hc-session.sh && hc_leads send <that lead> "stop"`, quote the `Lead:` line and the
     `hc get` state line here, and end your turn (the /goal handed-off exit). Writing done yourself
     would be overwritten by the live lead's next Status update.
 - A lead that reads task.md and finds `Now: stopped` does no work: it quotes that line here
   and ends its turn.
 
 Need the user
-- Only when you cannot proceed: hc send <target> "need you: ..." in this format:
+- Only when you cannot proceed: ping with `bash ~/.claude/skills/delegate/ping.sh <id> "need you: ..."` in this format:
     need you: <task id> <task title>
     <1-2 line brief a cold reader understands, no internal IDs>
     Q: <one question>
     rec: <exactly one recommendation, safe to accept, and why>
-    reply: hc send <your $HARLO_LEAD value> "<answer>"
+    reply: HC_SESSION=leads hc send <your $HARLO_LEAD value> '<answer>'
 - Write the same text under "Open questions (need you)" and the ready /goal for resuming
   under "Resume goal" (record only), quote the sent text in this conversation, set Status: paused, and end
   your turn. That is the /goal paused exit.
-- If hc send refuses (the user's session blocked on a dialog), quote the refusal and the ping text here
+- If the ping is refused (ping.sh exits non-zero: the user's session blocked on a dialog), quote the refusal and the ping text here
   and in the task file, and still end your turn. Do not retry in a loop. Never report a refused
   ping as sent.
 - When the user's answer arrives: write it under "Decisions" (marked the user's). Before setting Status: execute,
-  ensure the watcher is live, as in handoff step 4 (`hc get delegation-watch --json`; if not live,
+  ensure the watcher is live, as in handoff step 4 (`HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc get delegation-watch --json`; if not live,
   start it with the same `--no-parent` command), because the watcher exits while every task is
   paused and the rest of the phase would run unwatched. Then set Status: execute and re-arm the same fixed /goal, unchanged (the answer lives in
   task.md, so the goal text never needs editing):
-  hc send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
+  . ~/.claude/skills/delegate/hc-session.sh && hc_leads send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
 
 Build tasks (Type: build)
 - You change code in the user's repo through roles: implementor, verifier, reviewer. No researcher,
@@ -312,7 +318,7 @@ Build tasks (Type: build)
   7. Set Status: done and send the done ping.
   Never push, never remove the worktree or the branch: the user lands it first.
 - Done ping (build), quoted here, then end your turn:
-    hc send <target> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass (<v> PROXY), reviewer PASS round <n>. <k> polish skipped (task file). Land: git -C <repo> rebase build/<id> && git -C <repo> push. Worktree: <path> (remove after landing: git -C <repo> worktree remove <path>)"
+    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass (<v> PROXY), reviewer PASS round <n>. <k> polish skipped (task file). Land: git -C <repo> rebase build/<id> && git -C <repo> push. Worktree: <path> (remove after landing: git -C <repo> worktree remove <path>)"
 - Need the user (build) only for a blocker only the user can fix (credentials, access, the user's call such as a
   breaking change or removing an affordance), a rebase conflict that is not mechanical, a check
   row still failing after 2 fix attempts, blocking findings past round 2, or the exit conditions.

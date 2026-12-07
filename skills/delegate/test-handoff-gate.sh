@@ -137,7 +137,7 @@ hook_json() { jq -n --arg c "$1" '{tool_name:"Bash",tool_input:{command:$c}}'; }
 # Run the gate in hook mode. Sets RC, OUT, ERR.
 run_hook() {
   local errf="$FIX_DIR/err"
-  OUT="$(hook_json "$1" | DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$errf")"; RC=$?
+  OUT="$(hook_json "$1" | HC_SESSION="${HOOK_SESSION-leads}" DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"
 }
 
@@ -151,6 +151,42 @@ assert_eq "0||" "$RC|$OUT|$ERR" "hook: lead launch within the cap -> exit 0, sil
 
 run_hook "hc run --bg --name impl-1 --label task=$ID --label role=implementor claude --agent implementor"
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: non-lead hc run -> ignored, exit 0, silent"
+
+# bare `hc send` is blocked, naming ping.sh and hc_leads
+run_hook 'hc send t5q "x"'
+assert_eq "2|" "$RC|$OUT" "hook: bare hc send -> exit 2"
+assert_has 'ping.sh <task-id> "<text>"' "$ERR" "hook: hc send block names ping.sh"
+assert_has "hc_leads send" "$ERR" "hook: hc send block names hc_leads"
+run_hook 'HC_SESSION=default hc send t5q x'
+assert_eq 2 "$RC" "hook: hc send with HC_SESSION prefix -> exit 2"
+# a legacy lead runs in the default session (or none): not blocked
+HOOK_SESSION=default run_hook 'hc send t5q "x"'
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: bare hc send in the default session -> exit 0"
+HOOK_SESSION= run_hook 'hc send t5q "x"'
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: bare hc send with HC_SESSION empty -> exit 0"
+run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "x"'
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: ping.sh call passes"
+run_hook '. ~/.claude/skills/delegate/hc-session.sh && hc_leads send t-b-1 x'
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: hc_leads send passes"
+run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "x" && hc send t5q y'
+assert_eq 2 "$RC" "hook: ping.sh mixed with bare hc send -> exit 2"
+
+run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "Q: go? reply: HC_SESSION=leads hc send t-b-1-1 '"'"'yes'"'"'"'
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: ping.sh with double-quoted reply line naming hc send passes"
+run_hook "bash ~/.claude/skills/delegate/ping.sh b-1 'Q: go? reply: HC_SESSION=leads hc send t-b-1-1 \"yes\"'"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: ping.sh with single-quoted reply line naming hc send passes"
+run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "$(hc send t5q x)"'
+assert_eq 2 "$RC" "hook: ping.sh with substitution hiding hc send -> exit 2"
+run_hook "bash ~/.claude/skills/delegate/ping.sh b-1 'x'; hc send t5q y"
+assert_eq 2 "$RC" "hook: ping.sh then ; hc send -> exit 2"
+
+# the launch line with the HC_SESSION prefix is still gated
+NEW_LAUNCH="HC_SESSION=\"\$(bash \"\$HOME/.claude/skills/delegate/hc-session.sh\")\" $(launch "$ID" 9)"
+run_hook "$NEW_LAUNCH"
+assert_eq 2 "$RC" "hook: HC_SESSION-prefixed lead launch past the cap -> exit 2"
+assert_has "$CAP_CAUSE" "$ERR" "hook: HC_SESSION-prefixed launch -> cap reason"
+run_hook "HC_SESSION=\"\$(bash \"\$HOME/.claude/skills/delegate/hc-session.sh\")\" $(launch "$ID" 8)"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: HC_SESSION-prefixed lead launch within the cap -> exit 0"
 
 run_hook "git status"
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: unrelated command -> ignored, exit 0, silent"

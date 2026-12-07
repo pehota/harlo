@@ -62,6 +62,10 @@ STUB_DIR="$(mktemp -d)"
 cat > "$STUB_DIR/hc" <<'STUB'
 #!/bin/bash
 [ "$1" = ls ] && [ "$2" = --json ] || exit 3
+# the default session holds one legacy lead; every other session is the leads session
+if [ "${HC_SESSION:-}" = default ] && [ -z "${STUB_HC:-}" ]; then
+  echo '{"terminals":[{"name":"t-legacy","state":"live"}]}'; exit 0
+fi
 case "${STUB_HC:-}" in
   fail)    exit 1 ;;
   invalid) echo 'not json' ;;
@@ -71,7 +75,7 @@ esac
 STUB
 chmod +x "$STUB_DIR/hc"
 LIVE="$(PATH="$STUB_DIR:$PATH" live_lead_names)"
-assert_eq "t-live1|t-live2" "$(printf '%s\n' "$LIVE" | paste -sd'|' -)" "live_lead_names: live named terminals only, null and missing names skipped"
+assert_eq "t-live1|t-live2|t-legacy" "$(printf '%s\n' "$LIVE" | paste -sd'|' -)" "live_lead_names: leads session then default session (legacy leads), live named terminals only, null and missing names skipped"
 for mode in fail invalid partial; do
   assert_eq "" "$(STUB_HC=$mode PATH="$STUB_DIR:$PATH" live_lead_names)" "live_lead_names: hc $mode -> empty list"
 done

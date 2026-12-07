@@ -158,7 +158,7 @@ assert_eq "dead: t-a, last Status: research | Now: x. Restart: no Restart line i
 assert_eq "no progress: t-a, last Status: research" "$(ping_text ping-spin t-a research "hc run x")" "ping_text spin has no Restart"
 assert_eq "stalled: t-a, last Status: research" "$(ping_text ping-stalled t-a research "hc run x")" "ping_text stalled has no Restart"
 
-assert_eq "not started: t-a, lead t-a-1 is live but never started working (likely at a dialog), last Status: research | Now: x. Look: hc attach t-a-1" \
+assert_eq "not started: t-a, lead t-a-1 is live but never started working (likely at a dialog), last Status: research | Now: x. Look: HC_SESSION=leads hc attach t-a-1" \
   "$(ping_text not-started t-a "research | Now: x" "" t-a-1)" "ping_text not-started names the lead and how to look"
 
 # act skip / clear: end the episode (clear <id>.pinged and <id>.dead)
@@ -197,6 +197,44 @@ read_task "$SPIN_DIR/t-s"
 assert_eq yes "$T_RECENT" "read_task: fresh file in the task folder -> recent"
 unset -f hc
 rm -rf "$SPIN_DIR"
+
+# read_task session: a task with Ping-session: is asked in the leads session, a
+# legacy task (no Ping-session:) in the default session, so a lead still running
+# there is not reported dead. The hc function prints the session it ran in.
+SESS_DIR="$(mktemp -d)" || exit 1
+mkdir -p "$SESS_DIR/t-new" "$SESS_DIR/t-old"
+printf 'Status: build\nType: build | Lead: t-new | Ping: t5 | Ping-session: mine\n' > "$SESS_DIR/t-new/task.md"
+printf 'Status: build\nType: build | Lead: t-old | Ping: t5\n' > "$SESS_DIR/t-old/task.md"
+hc() { printf '{"state":"live","status":{"state":"%s"}}\n' "$HC_SESSION"; }
+read_task "$SESS_DIR/t-new"
+assert_eq "leads" "$T_PROG" "read_task: task with Ping-session: asks the leads session"
+assert_eq "leads" "$T_SESSION" "read_task: task with Ping-session: attach hint names the leads session"
+read_task "$SESS_DIR/t-old"
+assert_eq "default" "$T_PROG" "read_task: legacy task asks the default session"
+assert_eq "default" "$T_SESSION" "read_task: legacy task attach hint names the default session"
+unset -f hc
+
+# ping goes through ping.sh: the task's Ping-session:, and the refusal is logged
+mkdir -p "$SESS_DIR/bin"
+printf '#!/bin/bash\necho "$HC_SESSION $*" >> "$SESS_DIR/sent"\n[ -z "${HC_FAIL:-}" ]\n' > "$SESS_DIR/bin/hc"
+chmod +x "$SESS_DIR/bin/hc"
+export SESS_DIR
+OLD_PATH="$PATH"; PATH="$SESS_DIR/bin:$PATH"
+OLD_DELEGATIONS_DIR="$DELEGATIONS_DIR"; DELEGATIONS_DIR="$SESS_DIR"; export DELEGATIONS_DIR
+WATCH_DIR="$SESS_DIR/.watch"; mkdir -p "$WATCH_DIR"
+T_ID=t-new; T_PING=t5
+ping "stalled: t-new" >/dev/null
+assert_eq "mine send t5 stalled: t-new" "$(cat "$SESS_DIR/sent")" "ping: sent through ping.sh to the Ping-session: session"
+T_ID=t-old; T_PING=t5
+ping "stalled: t-old" >/dev/null
+assert_eq "default send t5 stalled: t-old" "$(tail -n 1 "$SESS_DIR/sent")" "ping: legacy task pings the default session"
+assert_eq "yes" "$([ -f "$WATCH_DIR/t-old.pinged" ] && echo yes)" "ping: success marks the episode pinged"
+rm -f "$WATCH_DIR/t-old.pinged"
+HC_FAIL=1 ping "stalled: t-old" >/dev/null 2>"$SESS_DIR/err"
+assert_eq "yes" "$(grep -q 'ping.sh to t5 refused' "$SESS_DIR/err" && echo yes)" "ping: refusal is logged"
+assert_eq "" "$([ -f "$WATCH_DIR/t-old.pinged" ] && echo yes)" "ping: refusal does not mark the episode pinged"
+PATH="$OLD_PATH"; DELEGATIONS_DIR="$OLD_DELEGATIONS_DIR"
+rm -rf "$SESS_DIR"
 
 echo
 echo "test-delegation-watch: $PASS passed, $FAIL failed"

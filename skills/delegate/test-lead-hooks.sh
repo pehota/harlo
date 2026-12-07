@@ -40,27 +40,30 @@ HC_LOG="$TMP/hc.log"
 cat > "$TMP/bin/hc" <<'EOF'
 #!/bin/bash
 echo "$*" >> "$HC_LOG"
+echo "$HC_SESSION $*" >> "$HC_LOG.sessions"
 case "$1" in
-  get)  printf '{"labels":{"task":"%s","role":"lead"}}\n' "$FAKE_TASK" ;;
+  get)  # FAKE_GET_SESSION: the only session that knows this lead
+        [ "$HC_SESSION" = "${FAKE_GET_SESSION:-leads}" ] && printf '{"labels":{"task":"%s","role":"lead"}}\n' "$FAKE_TASK" ;;
   ls)   printf '%s\n' "$FAKE_LS" ;;
 esac
 exit 0
 EOF
 chmod +x "$TMP/bin/hc"
 
+TASK_SESSION_FIELD=" | Ping-session: mine"   # a task launched into the leads session; "" = legacy task
 task_md() {  # write the fixture task.md; args: <Lead: value>
   cat > "$TMP/d/b-1-x/task.md" <<EOF
 # b-1-x Some task
 
 Status: implement | Now: step 2 | Next: step 3 | Blocked on: - | Updated: 2026-12-06 20:00
-Type: build | Iteration: 1/8 | Lead: $1 | Ping: t9
+Type: build | Iteration: 1/8 | Lead: $1 | Ping: t9$TASK_SESSION_FIELD
 EOF
 }
 
 run_hook() {  # args: <mode> <HARLO_LEAD>; prints exit code, hc calls go to HC_LOG
-  : > "$HC_LOG"
+  : > "$HC_LOG"; : > "$HC_LOG.sessions"
   echo '{"hook_event_name":"x"}' | PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" HARLO_LEAD="$2" \
-    DELEGATIONS_DIR="$TMP/d" FAKE_TASK="$FAKE_TASK" FAKE_LS="$FAKE_LS" \
+    DELEGATIONS_DIR="$TMP/d" FAKE_TASK="$FAKE_TASK" FAKE_LS="$FAKE_LS" FAKE_GET_SESSION="${FAKE_GET_SESSION:-leads}" \
     bash ./lead-hooks.sh "$1" >"$TMP/out" 2>/dev/null
   echo $?
 }
@@ -72,6 +75,16 @@ task_md t-b-1-x-1
 assert_eq 0 "$(run_hook start t-b-1-x-1)" "start exits 0"
 assert_eq "kill t-b-1-x" "$(grep '^kill' "$HC_LOG")" "start kills the live leftover only (not self, not exited)"
 assert_eq "" "$(cat "$TMP/out")" "start prints nothing on stdout"
+assert_eq "leads get t-b-1-x-1 --json|leads ls --json --label task=b-1-x --label role=lead|leads kill t-b-1-x" "$(paste -sd'|' - < "$HC_LOG.sessions")" "start asks and kills in the leads session"
+
+# legacy lead: still in the default session, its task.md has no Ping-session:
+TASK_SESSION_FIELD=""
+task_md t-b-1-x-1
+FAKE_GET_SESSION=default
+assert_eq 0 "$(run_hook start t-b-1-x-1)" "legacy start exits 0"
+assert_eq "default kill t-b-1-x" "$(grep ' kill ' "$HC_LOG.sessions")" "legacy start finds the lead and kills the leftover in the default session"
+FAKE_GET_SESSION=leads
+TASK_SESSION_FIELD=" | Ping-session: mine"
 
 task_md t-b-1-x
 assert_eq 0 "$(run_hook start t-b-1-x-1)" "start with Lead: != self exits 0"
@@ -86,8 +99,18 @@ assert_eq "" "$(grep '^kill' "$HC_LOG")" "start with no task.md kills nothing"
 
 FAKE_TASK=b-1-x
 assert_eq 0 "$(run_hook blocked t-b-1-x)" "blocked exits 0"
+assert_eq "mine send t9 blocked: b-1-x, last Status: implement | Now: step 2 | Next: step 3 | Blocked on: - | Updated: 2026-12-06 20:00" \
+  "$(grep ' send ' "$HC_LOG.sessions")" "blocked pings through ping.sh, in the user's session from Ping-session:"
 assert_eq "send t9 blocked: b-1-x, last Status: implement | Now: step 2 | Next: step 3 | Blocked on: - | Updated: 2026-12-06 20:00" \
   "$(grep '^send' "$HC_LOG")" "blocked sends the status line to Ping:"
+
+# legacy task: no Ping-session: -> the ping goes to the default session
+TASK_SESSION_FIELD=""
+task_md t-b-1-x
+FAKE_GET_SESSION=default
+run_hook blocked t-b-1-x >/dev/null
+assert_eq "default send" "$(grep ' send ' "$HC_LOG.sessions" | cut -d' ' -f1,2)" "legacy blocked pings the default session"
+FAKE_GET_SESSION=leads
 
 FAKE_TASK=b-9-missing
 assert_eq 0 "$(run_hook blocked t-b-1-x)" "blocked with no task.md exits 0"
