@@ -64,7 +64,7 @@ task_rows() {
   local cutoff="$1" f files=()
   shift
   for f in "$@"; do
-    [ -f "$f" ] || continue
+    [ -r "$f" ] || continue
     case "$f" in /*|./*) ;; *) f="./$f" ;; esac     # awk would read `a=b/...` as an assignment
     files+=("$f")
   done

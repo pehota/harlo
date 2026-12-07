@@ -217,6 +217,16 @@ printf '# a=b Eq title\n\nStatus: plan | Updated: 2026-12-07 10:00\n' > "$EMPTY_
 assert_eq "t-empty${US}${US}${US}${US}${US}${US}${US}${US}" "$(task_rows "$CUTOFF" "$EMPTY_DIR/t-empty/task.md")" "rows: empty task.md prints an empty row"
 assert_eq "a=b${US}Eq title${US}${US}${US}plan${US}2026-12-07 10:00${US}${US}${US}" "$(cd "$EMPTY_DIR" && task_rows "$CUTOFF" a=b/task.md)" "rows: relative path under a=b is not an awk assignment"
 rm -rf "$EMPTY_DIR"
+# an unreadable task.md is skipped; awk would abort the whole run on it
+LOCK_DIR="$(mktemp -d)"
+mkdir "$LOCK_DIR/t-ok" "$LOCK_DIR/t-locked"
+printf '# t-ok Ok title\n\nStatus: plan | Updated: 2026-12-07 10:00\n' > "$LOCK_DIR/t-ok/task.md"
+printf '# t-locked Locked title\n\nStatus: plan | Updated: 2026-12-07 10:00\n' > "$LOCK_DIR/t-locked/task.md"
+chmod 000 "$LOCK_DIR/t-locked/task.md"
+LOCK_ROWS="$(task_rows "$CUTOFF" "$LOCK_DIR"/*/task.md 2>/dev/null)"
+chmod 644 "$LOCK_DIR/t-locked/task.md"
+assert_eq "t-ok${US}Ok title${US}${US}${US}plan${US}2026-12-07 10:00${US}${US}${US}" "$LOCK_ROWS" "rows: unreadable task.md is skipped, readable task keeps its row"
+rm -rf "$LOCK_DIR"
 
 echo
 echo "test-handoff-gate: $PASS passed, $FAIL failed"

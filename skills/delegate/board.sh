@@ -427,7 +427,7 @@ term_height() {
 }
 
 # Print the whole frame (board, blank line, footer) for a terminal of <width>
-# x <height>, without writing to the terminal. Slow (hc per task), so callers
+# x <height>, without writing to the terminal. One awk pass and one hc ls, so callers
 # build it first and only then paint. Never taller than height - 1 rows.
 # Args: <width> <height>
 build_frame() {
