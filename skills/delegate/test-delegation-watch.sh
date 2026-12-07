@@ -3,7 +3,7 @@
 # test-delegation-watch.sh — pure unit tests for delegation-watch.sh (no hc needed).
 # Sources the watcher (main does not run when sourced) and asserts `classify`
 # for one case per row of the state table in docs/delegation/long-running.md
-# §3.6, plus the restart_line, ping_text and dead_count helpers that feed it.
+# §3.6, plus the restart_line, ping_text, dead_count and nostart_count helpers that feed it.
 # Exits non-zero on any failure.
 
 # $HEALTHY is unquoted on purpose: it splits into key=value args.
@@ -64,6 +64,24 @@ assert_action none "status blocked -> none"         $HEALTHY prog=blocked
 assert_action none "status error -> none"           $HEALTHY prog=error
 assert_action none "null status -> none"            $HEALTHY prog=
 assert_action none "unknown program state -> none"  $HEALTHY prog=weird
+
+# ---- not-started: live terminal, null or blocked, lead never seen started -----
+assert_action not-started "null status, never started, 2nd check -> not-started"  $HEALTHY prog= started=no nostartc=2
+assert_action not-started "blocked, never started, 2nd check -> not-started"      $HEALTHY prog=blocked started=no nostartc=2
+assert_action none "never started, 1st check (lead still starting) -> none"       $HEALTHY prog= started=no nostartc=1
+assert_action none "never started, already pinged -> none"                        $HEALTHY prog= started=no nostartc=3 pinged=yes
+assert_action none "blocked after it started -> none (lead-hooks.sh pings)"       $HEALTHY prog=blocked started=yes nostartc=0
+assert_action none "null status after it started -> none"                         $HEALTHY prog= started=yes nostartc=5
+assert_action clear "working lead is not never-started"                           $HEALTHY started=no nostartc=2
+assert_action dead "dead wins over never-started"                                 $HEALTHY term=finished prog= deadc=2 started=no nostartc=2
+
+# nostart_count: consecutive live-but-never-started checks
+assert_eq 1 "$(nostart_count 0 live '' no)"        "nostart_count: first null check -> 1"
+assert_eq 2 "$(nostart_count 1 live blocked no)"   "nostart_count: second blocked check -> 2"
+assert_eq 1 "$(nostart_count '' live '' no)"       "nostart_count: no previous count -> 1"
+assert_eq 0 "$(nostart_count 1 live working no)"   "nostart_count: working resets -> 0"
+assert_eq 0 "$(nostart_count 1 live blocked yes)"  "nostart_count: blocked after start -> 0"
+assert_eq 0 "$(nostart_count 1 missing '' no)"     "nostart_count: terminal not live -> 0"
 
 # ---- spin / hung -------------------------------------------------------------
 assert_action ping-spin "working, no file changed -> ping-spin"  $HEALTHY recent=no
@@ -140,15 +158,29 @@ assert_eq "dead: t-a, last Status: research | Now: x. Restart: no Restart line i
 assert_eq "no progress: t-a, last Status: research" "$(ping_text ping-spin t-a research "hc run x")" "ping_text spin has no Restart"
 assert_eq "stalled: t-a, last Status: research" "$(ping_text ping-stalled t-a research "hc run x")" "ping_text stalled has no Restart"
 
+assert_eq "not started: t-a, lead t-a-1 is live but never started working (likely at a dialog), last Status: research | Now: x. Look: hc attach t-a-1" \
+  "$(ping_text not-started t-a "research | Now: x" "" t-a-1)" "ping_text not-started names the lead and how to look"
+
 # act skip / clear: end the episode (clear <id>.pinged and <id>.dead)
 WATCH_DIR="$(mktemp -d)" || exit 1
 T_ID=t-d
-for f in pinged dead; do echo 1 > "$WATCH_DIR/t-d.$f"; done
+for f in pinged dead nostart started; do echo 1 > "$WATCH_DIR/t-d.$f"; done
 act skip
 assert_eq "" "$(find "$WATCH_DIR" -type f)" "act skip: clears episode files"
-for f in pinged dead; do echo 1 > "$WATCH_DIR/t-d.$f"; done
+for f in pinged dead nostart started; do echo 1 > "$WATCH_DIR/t-d.$f"; done
 act clear
-assert_eq "" "$(find "$WATCH_DIR" -type f)" "act clear: clears episode files"
+assert_eq "started" "$(cd "$WATCH_DIR" && ls | sed 's/^t-d\.//')" "act clear: clears episode files, keeps .started"
+
+# lead_started: records a started lead, a new lead name starts fresh
+T_LEAD=t-d-1; T_TERM=live; T_PROG=""
+rm -f "$WATCH_DIR"/t-d.*
+assert_eq no "$(lead_started)" "lead_started: null status, never seen -> no"
+T_PROG=working
+assert_eq yes "$(lead_started)" "lead_started: working -> yes"
+T_PROG=blocked
+assert_eq yes "$(lead_started)" "lead_started: blocked after it worked -> yes"
+T_LEAD=t-d-2; T_PROG=""
+assert_eq no "$(lead_started)" "lead_started: new lead name after a handoff starts fresh -> no"
 rm -rf "$WATCH_DIR"
 
 # read_task spin check: a fresh file only under worktree/ is not progress, a fresh file in the task folder is

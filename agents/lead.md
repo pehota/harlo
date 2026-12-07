@@ -175,11 +175,22 @@ Hand off at phase boundaries when the context is full
      because a lead never pushes, research or build; `--settings .../lead-settings.json` loads the
      lead hooks (handoff gate, leftover kill at start, blocked ping). A build line also carries
      `--add-dir` for the task folder.
-  5. Check it is up: `hc get t-<id>-<n> --json` shows `.state` `live`. Then end your turn: that is
-     the /goal handed-off exit, so quote the `Lead:` line and the `hc get` state line here first.
-     Your successor carries on from task.md; its SessionStart hook closes this terminal.
-- If step 4 or 5 fails, nobody would carry the task, so do not end your turn. Set `Iteration:`,
-  `Lead:` and the `## Restart` line back to your own values, send a need-you ping with the hc error, and set
+  5. Check it works, not just that it is live (a live terminal can sit at a dialog):
+       bash "$(cd ~/.claude/skills/delegate && pwd -P)/launch-checks.sh" started t-<id>-<n>
+     It waits up to 60 s. Never answer a dialog on the successor's screen and never kill it.
+     - Exit 0: quote its `started: ...` line and the `Lead:` line here, then end your turn: that is
+       the /goal handed-off exit. Your successor carries on from task.md; its SessionStart hook
+       closes this terminal.
+     - Fails and its output says the terminal is finished or missing: nobody carries the task, see
+       "If step 4 or 5 fails".
+     - Fails with the terminal live (stuck, for example at a dialog): keep `Lead:` = the successor and
+       the bumped Iteration and Restart (the name is taken; once he answers its screen the successor
+       carries on and its hook closes this terminal). Send a need-you ping with the first line of
+       the script output as the brief, Q "does the successor start?", rec "look and answer its
+       screen: hc attach t-<id>-<n>", reply line pointing at the successor (`hc send t-<id>-<n>
+       "<answer>"`). Set Status: paused, quote the ping and end your turn: that is the paused exit.
+- If step 4 fails, or step 5 finds the successor's terminal finished or missing, nobody would carry the task, so do not end your turn. Set `Iteration:`,
+  `Lead:` and the `## Restart` line back to your own values, send a need-you ping with the hc error or the script output, and set
   `Status: paused`.
 - Never hand off after Status: done or paused; the task has stopped.
 

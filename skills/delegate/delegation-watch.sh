@@ -1,7 +1,8 @@
 #!/bin/bash
 #
 # delegation-watch.sh — liveness watcher for delegated lead agents: it catches
-# only a dead, hung or stalled lead, the cases that send no event of their own.
+# only a dead, hung, stalled or never-started lead, the cases that send no event
+# of their own.
 # Design: docs/delegation/long-running.md §3.6 (state table, config, inputs).
 #
 # Runs in its own hc terminal `delegation-watch`, started by /delegate before
@@ -15,8 +16,11 @@
 # that holds a task.md, asks hc about the lead in `Lead:` (hc get), and pings
 # the `Ping:` terminal once per episode when the lead is dead (terminal not
 # live on 2 checks in a row; the ping carries the Restart line), hung
-# (working, but no task-folder file changed in SPIN_MIN) or stalled (idle,
-# no task-folder file changed in SPIN_MIN). It never kills a
+# (working, but no task-folder file changed in SPIN_MIN), stalled (idle,
+# no task-folder file changed in SPIN_MIN) or never started (terminal live, but
+# no status or blocked on 2 checks in a row and the watcher never saw that lead
+# working, idle or done: likely stopped at a trust dialog, where the lead's hooks
+# are not loaded). It never kills a
 # terminal. It exits when no task is active (Lead: set, Status not done/paused).
 #
 # The other checks run from hooks at their event:
@@ -36,7 +40,8 @@ set -u
 CHECK_EVERY_MIN="${CHECK_EVERY_MIN:-5}"            # loop interval
 SPIN_MIN="${SPIN_MIN:-30}"                         # working or idle, no file changed this long => ping
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
-WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.pinged, <id>.dead (consecutive dead checks)
+WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.pinged, <id>.dead (consecutive dead checks),
+                                                   # <id>.nostart (consecutive never-started checks), <id>.started (lead name seen started)
 
 # ---- pure parsers (stdin = task.md) -------------------------------------------
 # status_line, status_word and header_field live in handoff-gate.sh.
@@ -51,13 +56,14 @@ restart_line() {
 }
 
 # Print the ping text for a ping action: he gets the context to act on.
-# Args: <action> <id> <status line> <restart command or "">
+# Args: <action> <id> <status line> <restart command or ""> <lead>
 ping_text() {
-  local action="$1" id="$2" status="$3" restart="$4"
+  local action="$1" id="$2" status="$3" restart="$4" lead="${5:-}"
   case "$action" in
     dead)      printf 'dead: %s, last Status: %s. Restart: %s\n' "$id" "$status" "${restart:-no Restart line in task.md}" ;;
     ping-spin) printf 'no progress: %s, last Status: %s\n' "$id" "$status" ;;
     ping-stalled) printf 'stalled: %s, last Status: %s\n' "$id" "$status" ;;
+    not-started)  printf 'not started: %s, lead %s is live but never started working (likely at a dialog), last Status: %s. Look: hc attach %s\n' "$id" "$lead" "$status" "$lead" ;;
   esac
 }
 
@@ -67,6 +73,19 @@ dead_count() {
   local prev="$1" term="$2"
   case "$prev" in ''|*[!0-9]*) prev=0 ;; esac
   if [ "$term" = live ]; then echo 0; else echo $((prev + 1)); fi
+}
+
+# Consecutive never-started checks: previous + 1 while the terminal is live,
+# the lead has no status (null) or is blocked, and the watcher never saw this
+# lead started; 0 otherwise. Args: <previous count or ""> <hc .state> <hc .status.state> <started yes|no>
+nostart_count() {
+  local prev="$1" term="$2" prog="$3" started="$4"
+  case "$prev" in ''|*[!0-9]*) prev=0 ;; esac
+  if [ "$term" = live ] && [ "$started" != yes ] && { [ -z "$prog" ] || [ "$prog" = blocked ]; }; then
+    echo $((prev + 1))
+  else
+    echo 0
+  fi
 }
 
 # A ping row fires once per episode; after that the row means "wait".
@@ -82,27 +101,32 @@ once_per_episode() {
 #   recent  yes|no, a task-folder file changed in SPIN_MIN
 #   pinged  yes|no, a ping was sent this episode
 #   deadc   consecutive checks with the terminal not live (from dead_count)
+#   started yes|no, this lead was seen working, idle or done    nostartc  consecutive never-started checks (from nostart_count)
 # Output: one word, first matching row of the §3.6 state table:
 #   skip       Status done or paused, or no Lead:
 #   dead       terminal not live on 2 checks in a row (once per episode);
 #              none on the first (the handoff window or a one-off empty hc get)
+#   not-started  terminal live, status null or blocked, lead never seen started, on 2 checks
+#              in a row (once per episode); none on the first (a lead still starting)
 #   ping-spin  working, no file changed in SPIN_MIN (once per episode)
 #   ping-stalled  idle or done (turn finished), no file changed in SPIN_MIN (once per episode)
 #   clear      working, idle or done, a file changed (ends the episode)
 #   none       anything else: blocked, error, unknown (blocked is pinged
 #              by lead-hooks.sh)
 classify() {
-  local status="" lead="" term="" prog="" recent="no" pinged="no" deadc=0
+  local status="" lead="" term="" prog="" recent="no" pinged="no" deadc=0 started="no" nostartc=0
   local kv
   for kv in "$@"; do
     case "$kv" in
       status=*) status="${kv#*=}" ;;  lead=*)   lead="${kv#*=}" ;;
       term=*)   term="${kv#*=}" ;;    prog=*)   prog="${kv#*=}" ;;
       recent=*) recent="${kv#*=}" ;;  pinged=*) pinged="${kv#*=}" ;;
-      deadc=*)  deadc="${kv#*=}" ;;
+      deadc=*)  deadc="${kv#*=}" ;;  started=*) started="${kv#*=}" ;;
+      nostartc=*) nostartc="${kv#*=}" ;;
     esac
   done
   case "$deadc" in ''|*[!0-9]*) deadc=0 ;; esac
+  case "$nostartc" in ''|*[!0-9]*) nostartc=0 ;; esac
 
   # 1 skip: finished or paused task, or no lead to watch
   if [ "$status" = "done" ] || [ "$status" = paused ] || [ -z "$lead" ]; then echo skip; return; fi
@@ -111,17 +135,22 @@ classify() {
     if [ "$deadc" -ge 2 ]; then once_per_episode "$pinged" dead; else echo none; fi
     return
   fi
-  # 3-4 working: hung without file changes, or healthy (ends the episode)
+  # 3 never started: live terminal, no status or blocked, never seen working; on the first check wait
+  if [ "$started" != yes ] && { [ -z "$prog" ] || [ "$prog" = blocked ]; }; then
+    if [ "$nostartc" -ge 2 ]; then once_per_episode "$pinged" not-started; else echo none; fi
+    return
+  fi
+  # 4-5 working: hung without file changes, or healthy (ends the episode)
   if [ "$prog" = working ]; then
     if [ "$recent" = yes ]; then echo clear; else once_per_episode "$pinged" ping-spin; fi
     return
   fi
-  # 5-6 idle or done (turn finished): stalled without file changes, or just between turns (ends the episode)
+  # 6-7 idle or done (turn finished): stalled without file changes, or just between turns (ends the episode)
   if [ "$prog" = idle ] || [ "$prog" = "done" ]; then
     if [ "$recent" = yes ]; then echo clear; else once_per_episode "$pinged" ping-stalled; fi
     return
   fi
-  # 7 blocked, error or unknown
+  # 8 blocked (started), error or unknown
   echo none
 }
 
@@ -169,8 +198,9 @@ ping() {
 act() {
   local action="$1" base="$WATCH_DIR/$T_ID"
   case "$action" in
-    skip|clear)     rm -f "$base.pinged" "$base.dead" ;;
-    dead|ping-spin|ping-stalled) ping "$(ping_text "$action" "$T_ID" "$T_STATUS_LINE" "$T_RESTART")" ;;
+    skip)           rm -f "$base.pinged" "$base.dead" "$base.nostart" "$base.started" ;;
+    clear)          rm -f "$base.pinged" "$base.dead" "$base.nostart" ;;
+    dead|ping-spin|ping-stalled|not-started) ping "$(ping_text "$action" "$T_ID" "$T_STATUS_LINE" "$T_RESTART" "$T_LEAD")" ;;
     none)           : ;;
     *)              echo "$(date '+%F %T') $T_ID: unknown action '$action'" >&2 ;;
   esac
@@ -182,6 +212,22 @@ count_dead() {
   local file="$WATCH_DIR/$T_ID.dead" prev=""
   [ -f "$file" ] && prev="$(cat "$file")"
   dead_count "$prev" "$T_TERM" | tee "$file"
+}
+
+# ---- impure: never-started tracking, kept in <id>.started and <id>.nostart ----------
+# Records the lead name once it is seen working, idle or done, so a new lead
+# name after a handoff starts fresh. Prints yes|no: was this lead seen started.
+lead_started() {
+  local file="$WATCH_DIR/$T_ID.started"
+  case "$T_PROG" in working|idle|done) [ "$T_TERM" = live ] && printf '%s' "$T_LEAD" > "$file" ;; esac
+  if [ -f "$file" ] && [ "$(cat "$file")" = "$T_LEAD" ]; then echo yes; else echo no; fi
+}
+
+# Prints the new consecutive never-started count.
+count_nostart() {
+  local file="$WATCH_DIR/$T_ID.nostart" prev=""
+  [ -f "$file" ] && prev="$(cat "$file")"
+  nostart_count "$prev" "$T_TERM" "$T_PROG" "$1" | tee "$file"
 }
 
 # Waits <secs> (whole seconds: bash 3.2 read -t takes integers) while reading
@@ -206,7 +252,7 @@ main() {
     echo "delegation-watch needs hc and jq on PATH" >&2; exit 1
   fi
   mkdir -p "$WATCH_DIR" || exit 1
-  local dir action active pinged deadc
+  local dir action active pinged deadc started nostartc
   echo "$(date '+%F %T') delegation-watch: checking $DELEGATIONS_DIR every $CHECK_EVERY_MIN min"
   while true; do
     wait_draining $((CHECK_EVERY_MIN * 60))
@@ -214,13 +260,15 @@ main() {
     for dir in "$DELEGATIONS_DIR"/*/; do
       [ -f "$dir/task.md" ] || continue
       read_task "$dir"
-      pinged="no"; deadc=0
+      pinged="no"; deadc=0; started="no"; nostartc=0
       if [ -n "$T_LEAD" ] && [ "$T_STATUS" != "done" ] && [ "$T_STATUS" != paused ]; then
         deadc="$(count_dead)"
+        started="$(lead_started)"
+        nostartc="$(count_nostart "$started")"
         [ -f "$WATCH_DIR/$T_ID.pinged" ] && pinged="yes"
       fi
       action="$(classify status="$T_STATUS" lead="$T_LEAD" term="$T_TERM" prog="$T_PROG" \
-        recent="$T_RECENT" pinged="$pinged" deadc="$deadc")"
+        recent="$T_RECENT" pinged="$pinged" deadc="$deadc" started="$started" nostartc="$nostartc")"
       act "$action"
       [ "$action" = skip ] || active=1
     done

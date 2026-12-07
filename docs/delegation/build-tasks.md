@@ -152,7 +152,7 @@ more commits on build/<id>, rebased onto current main, and git status there is c
 Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text
 are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
-Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
+Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
 Stop at: the commit. Never push, never touch the main checkout.
 Ping: hc send <target>.
@@ -213,8 +213,9 @@ the exit conditions (long-running.md).
      ([tool-mapping.md](tool-mapping.md), `/delegate` skill step 6). It covers the build lead's
      `--add-dir` task folder.
    - Repo trust precheck: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
-     Not `true`: he opens `claude` in the repo once and accepts (and approves the repo's `.mcp.json`
-     servers, if any). Trust and that approval are keyed on the main checkout and carry over to
+     Not `true`: no launch, `Status: done | Now: repo not trusted, never launched`; he opens
+     `claude` in the repo once and accepts (and approves the repo's `.mcp.json` servers, if any)
+     and delegates again. Trust and that approval are keyed on the main checkout and carry over to
      linked worktrees (probes 1-2).
    - `git -C <repo> fetch origin`, then
      `git -C <repo> worktree add -b build/<id> ~/.harlo/delegations/<id>/worktree origin/main`,

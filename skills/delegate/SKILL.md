@@ -101,7 +101,7 @@ step 1.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
 Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
-Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
+Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
 Ping: hc send <target>.
@@ -115,7 +115,7 @@ spelled out, because the evaluator sees only this text:
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
 Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed) and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or more commits on build/<id>, rebased onto current main, and git status there is clean; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
-Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
+Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
 Stop at: the commit. Never push, never touch the main checkout.
 Ping: hc send <target>.
@@ -184,9 +184,12 @@ The rest of this step is build only. The lead runs with its cwd in the repo's wo
 repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
 
 - **Repo trust**: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
-  Not `true`: stop and ask him to open `claude` in the repo once and accept trust (and approve the
-  repo's `.mcp.json` servers, if it has one). Trust and that approval are read from the main
-  checkout and carry over to the worktree.
+  Not `true`: do not launch. Set the task's Status line to
+  `Status: done | Now: repo not trusted, never launched` (as above and in step 6, so the watcher
+  does not report a dead lead; the folder stays as a record). Ask him to open `claude` in the repo
+  once and accept trust (and approve the repo's `.mcp.json` servers, if it has one), and /delegate
+  again. Then stop. Never edit `~/.claude.json` yourself. Trust and that approval are read from the
+  main checkout and carry over to the worktree.
 - **Worktree**: `git -C <repo> fetch origin`, then
   `git -C <repo> worktree add -b build/<id> ~/.harlo/delegations/<id>/worktree origin/main`, unless
   the repo's CLAUDE.md or docs, or his words, name another base. Run the setup the repo docs name
@@ -230,7 +233,7 @@ hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label tas
 - `--parent delegation-watch`: hc types a lead's blocked/error/exit notes into its parent. The lead
   hands off to a fresh copy of itself at a phase boundary when its context is full
   (`context-used.sh`, threshold `CONTEXT_HANDOFF_TOKENS`, default 150000), and each planned exit
-  would otherwise land in this session. The watcher ignores them and pings dead, hung or stalled leads itself.
+  would otherwise land in this session. The watcher ignores them and pings dead, hung, stalled or never-started leads itself.
 - `--outlive-parent`: the lead keeps running if the watcher or this session ends.
 - `--settings "$HOME/.claude/skills/delegate/lead-settings.json"`: the lead's own settings
   ([lead-settings.json](lead-settings.json)). Auto-compact on for the lead only, as a safety net for
@@ -294,7 +297,9 @@ any need-you `reply:` line).
 
 **Launch failed** (hc error, or the watcher or the lead did not start): this is a case where he
 must act. Show the hc error output and the exact lines from step 8 (with `<id>` and the skill
-folder filled in) so he can retry them.
+folder filled in) so he can retry them. If the lead exited at once (`launch-checks.sh started` says
+`not started: ... (terminal finished` or `terminal missing`), also show the script's output with the
+`hc read` of the screen, which shows why it exited. Leave task.md as it is.
 
 If the lead's terminal is up but `launch-checks.sh started` failed (it says `terminal live`), do not
 give him lines to retry: the name is taken. Say the launch failed, show the script's output with the

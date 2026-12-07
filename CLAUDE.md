@@ -9,7 +9,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
 ## Layout
 
 - `skills/delegate/` — the `/delegate` skill, the task file template, the
-  `delegation-watch.sh` watcher (pings dead, hung or stalled leads only), the hook scripts
+  `delegation-watch.sh` watcher (pings dead, hung, stalled or never-started leads only), the hook scripts
   `handoff-gate.sh` (lead PreToolUse: cap and no-progress gate on the handoff
   launch; also holds the task.md parsers), `lead-hooks.sh` (lead SessionStart
   leftover kill, Notification blocked ping), `close-done-leads.sh` (his

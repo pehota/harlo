@@ -1,7 +1,8 @@
 #!/bin/bash
 #
 # launch-checks.sh — the two checks /delegate runs around a lead launch
-# (SKILL.md steps 7 and 8). It only reads: it never answers a dialog and never
+# (SKILL.md steps 7 and 8); `started` is also the lead's handoff step 5 check
+# (agents/lead.md) on its successor. It only reads: it never answers a dialog and never
 # kills a terminal.
 #
 #   launch-checks.sh trust           before the launch: exit 0 when

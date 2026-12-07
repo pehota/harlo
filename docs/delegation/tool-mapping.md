@@ -35,7 +35,7 @@ Claude Code + hc only.
      |  hc's blocked/error/exit notes go to the watcher, not his session; his session gets only
      |  done / need-you / blocked / dead / no-progress pings (long-running.md D11). `env HARLO_LEAD=t-<id>`:
      |  the lead's own name, per process (D13). `--settings .../lead-settings.json`: the lead's hooks (§6 Hooks).
-     |  The watcher only pings dead, hung or stalled leads; hooks close leftover and done leads (D12).
+     |  The watcher only pings dead, hung, stalled or never-started leads; hooks close leftover and done leads (D12).
      |  he sees: "Delegated <id>: <title>", Done when, Done means table, how to stop it (info only)
      v
  LEAD (hc terminal t-<id>, Claude Code, his default auto mode)   <-- he can `hc attach` and steer
@@ -112,7 +112,7 @@ Wrong? Stop it: hc send t-r-1202 "stop". I'll ping you when it's done or needs y
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
 Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
-Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
+Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
 Ping: hc send me.
@@ -266,7 +266,7 @@ Steps:
    delegations folder not trusted, never launched`, and he runs `claude` in that folder once, accepts,
    and delegates again. Without it a build lead stops at the "Adding a new directory" dialog for its
    `--add-dir` task folder: the terminal is live, `.status` stays null and the watcher takes no action.
-7. Start the watcher first if not live (`--no-parent`), then run the `hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block only (§4: `Delegated <id>: <title>`, Done when, the Done means table (build: with the Check column), `Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act).
+7. Start the watcher first if not live (`--no-parent`), then run the `hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block only (§4: `Delegated <id>: <title>`, Done when, the Done means table (build: with the Check column), `Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act); when the lead exited at once, also the `launch-checks.sh started` output with the `hc read` of its screen.
 8. Success means the lead works, not that its terminal is live: `launch-checks.sh started t-<id>` re-reads
    `hc get` on each `hc events` line, for at most 60 s (`START_WAIT_SEC`), until `.status.state` is
    `working` or `done` (exit 0). `blocked`, `error`, an exited terminal or no status in time is a failed
@@ -282,7 +282,7 @@ every Done means row into its conversation at start (and again after a compactio
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
 Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
-Handed-off exit (also counts as met): task.md Lead: names another lead whose hc state live is quoted in this conversation.
+Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
 Ping: hc send <his session>.
@@ -413,8 +413,8 @@ stay out: a judge who debates starts agreeing, and its later verdict is no longe
 
 ### Hooks
 
-Every check with an event runs from a hook at that event; the watcher only pings dead, hung or
-stalled leads. What each script enforces: [long-running.md](long-running.md) §3.6 (checks at their event)
+Every check with an event runs from a hook at that event; the watcher only pings dead, hung, stalled or
+never-started leads. What each script enforces: [long-running.md](long-running.md) §3.6 (checks at their event)
 and §3.5 (the gate). All commands go through `$HOME/.claude/skills/delegate/`, the symlink to
 `skills/delegate/` in this repo.
 
