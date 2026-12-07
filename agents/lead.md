@@ -186,7 +186,7 @@ Hand off at phase boundaries when the context is full
      - Fails and its output says the terminal is finished or missing: nobody carries the task, see
        "If step 4 or 5 fails".
      - Fails with the terminal live (stuck, for example at a dialog): keep `Lead:` = the successor and
-       the bumped Iteration and Restart (the name is taken; once he answers its screen the successor
+       the bumped Iteration and Restart (the name is taken; once the user answers its screen the successor
        carries on and its hook closes this terminal). Send a need-you ping with the first line of
        the script output as the brief, Q "does the successor start?", rec "look and answer its
        screen: hc attach t-<id>-<n>", reply line pointing at the successor (`hc send t-<id>-<n>
