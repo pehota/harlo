@@ -98,7 +98,7 @@ Verdict: proceed | meeting — <why>
 
 Criteria. The default is `proceed`. The verdict is `meeting` only when (a) the task needs two or more kinds of expertise whose answers affect each other, or (b) there are two or more workable designs and no check or source settles the choice. High complexity alone never triggers a meeting: a big task with one clear path is just a longer plan.
 
-`Meeting: auto | yes | no` sits on the `Type:` line of task.md (`/delegate` fills it from his words; default `auto`).
+`Meeting: auto | yes | no` sits on the `Type:` line of task.md (`/delegate` fills it from his words; default `auto`). `Created: <YYYY-MM-DD HH:MM>` ends the same line (`/delegate` writes the current time with the task file); the board's total time counts from it.
 
 | Meeting | Effect |
 |---|---|
@@ -106,7 +106,7 @@ Criteria. The default is `proceed`. The verdict is `meeting` only when (a) the t
 | `yes` | a meeting is held whatever the triage says (he asked for one) |
 | `no` | no triage; the lead writes `Verdict: proceed — Meeting: no` (he said not to hold one) |
 
-The board flags a task whose `## Triage` block has no `Verdict:` line once its phase is past plan: a yellow `⚠ no triage` line under the status line. A task without a `## Triage` heading (made before the triage existed) is never flagged.
+The board flags a task whose `## Triage` block has no `Verdict:` line once its phase is past plan: a yellow `⚠ no triage` on the card's row 1 (unless the task is dead, crashed, paused or prompt). A task without a `## Triage` heading (made before the triage existed) is never flagged.
 
 ### 4.2 Build meeting
 
