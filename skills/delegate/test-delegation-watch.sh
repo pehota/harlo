@@ -359,6 +359,21 @@ STUB_PRED=gone chain_cycle
 assert_has "cancelled, b-1-first missing, never launched" "$(nxt_status)" "chain cancel: pred task.md missing"
 assert_eq 0 "$(git -C "$CH/repo" branch --list build/b-2-second | wc -l | tr -d ' ')" "chain cancel: no branch made"
 
+# ---- chained task goal: SKILL.md step 5's build goal.txt with the chained substitution rebases onto build/<pred-id>
+SKILL_MD="../../skills/delegate/SKILL.md"; LEAD_MD="../../agents/lead.md"
+BUILD_GOAL="$(awk '/^\/goal Deliver the build task/{f=1} f{print} f&&/^```/{exit}' "$SKILL_MD")"
+CH_GOAL_LINE="$(grep '^- \*\*Chained goal' "$SKILL_MD")"
+CH_OLD="$(printf '%s' "$CH_GOAL_LINE" | sed -n 's/.*with `\([^`]*\)` replaced by.*/\1/p')"
+CH_NEW="$(printf '%s' "$CH_GOAL_LINE" | sed -n 's/.*replaced by `\([^`]*\)`.*/\1/p')"
+CH_GOAL="${BUILD_GOAL//"$CH_OLD"/"$CH_NEW"}"
+CH_STOP="$(grep '^- \*\*Chained stop point' "$SKILL_MD")"
+assert_has "rebased onto build/<pred-id>" "$CH_GOAL" "chained goal: rebases onto build/<pred-id>"
+assert_eq 0 "$(printf '%s' "$CH_GOAL" | grep -c 'current main\|origin/main')" "chained goal: no current main / origin/main"
+assert_eq 1 "$([ "${#CH_GOAL}" -lt 4000 ] && echo 1 || echo 0)" "chained goal: under 4000 chars"
+assert_has "rebased onto build/<pred-id> (nothing pushed)" "$CH_STOP" "chained stop point: names build/<pred-id>"
+assert_has "rebase onto" "$(tr '\n' ' ' < "$LEAD_MD" | tr -s ' ')" "lead.md: has chained rebase sentence"
+assert_has 'rebase onto `build/<pred-id>` (local, no fetch)' "$(tr '\n' ' ' < "$LEAD_MD" | tr -s ' ')" "lead.md: chained rebase names build/<pred-id>"
+
 git -C "$CH/repo" worktree prune
 PATH="$OLD_PATH"; DELEGATIONS_DIR="$OLD_DELEGATIONS_DIR"
 rm -rf "$CH"

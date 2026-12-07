@@ -387,6 +387,8 @@ lead. Decide how they run; never ask:
   `build/<previous id>` once the previous task is done.
 - `~/.harlo/delegations/<id>/launch.sh`: the repo setup step 7 named (build, run in the worktree) and
   the step 8 launch line for this task, `<id>` filled in.
+- **Chained goal.** A chained build task's goal.txt is step 5's build goal.txt with `rebased onto current main` replaced by `rebased onto build/<pred-id>`; nothing else changes.
+- **Chained stop point.** A chained build task's Stop point is `all changes committed on build/<id>, rebased onto build/<pred-id> (nothing pushed)`.
 
 The watcher runs `launch.sh` once the previous task is done and its lead has stopped working, so
 each later lead starts with a fresh context. If the first launch fails, set each queued task of the
