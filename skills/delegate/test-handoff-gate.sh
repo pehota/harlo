@@ -1,0 +1,175 @@
+#!/bin/bash
+#
+# test-handoff-gate.sh — unit tests for handoff-gate.sh (no hc needed).
+# Sources the gate (main does not run when sourced) and asserts the task.md
+# parsers, the pure gate decision (cap, no progress), and the hook and direct
+# modes run as a script against fixture task folders. Exits non-zero on any failure.
+
+set -u
+cd "$(dirname "$0")" || exit 1
+. ./handoff-gate.sh || { echo "cannot source handoff-gate.sh" >&2; exit 1; }
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "ok   - $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
+
+assert_eq() {
+  local expected="$1" got="$2" desc="$3"
+  if [ "$got" = "$expected" ]; then ok "$desc (=$got)"; else bad "$desc: expected '$expected' got '$got'"; fi
+}
+
+# Assert that <text> contains <part>.
+assert_has() {
+  local part="$1" text="$2" desc="$3"
+  case "$text" in *"$part"*) ok "$desc" ;; *) bad "$desc: '$part' not in '$text'" ;; esac
+}
+
+# ---- task.md parsers ---------------------------------------------------------
+TASK_FIXTURE='# r-1204-x Some task
+
+Status: research | Now: spawning researchers | Next: meeting | Blocked on: - | Updated: 2026-12-04 10:00
+Type: research | Iteration: 2/8 | Lead: t-r-1204-x-2 | Ping: t2
+
+## Plan
+Status: is mentioned here too, and Lead: t-wrong | Ping: t-wrong | Iteration: 7/9
+
+## Handoffs
+| n | time | phase | findings | report hash | meeting hash |
+|---|---|---|---|---|---|
+| 1 | 2026-12-04 09:00 | plan | 0 | - | - |
+| 2 | 2026-12-04 10:00 | research | 12 | - | - |
+
+## Restart
+hc run --bg --outlive-parent --parent delegation-watch --name t-r-1204-x-3 ...'
+
+assert_eq "research | Now: spawning researchers | Next: meeting | Blocked on: - | Updated: 2026-12-04 10:00" \
+  "$(printf '%s\n' "$TASK_FIXTURE" | status_line)" "status_line reads the anchored Status: line"
+assert_eq research "$(status_word "research | Now: x")" "status_word drops the pipe"
+assert_eq done "$(status_word "done")" "status_word without pipe"
+assert_eq "" "$(status_word "")" "status_word of empty line"
+assert_eq t-r-1204-x-2 "$(printf '%s\n' "$TASK_FIXTURE" | header_field Lead)" "header_field Lead from the Type: line only"
+assert_eq t2 "$(printf '%s\n' "$TASK_FIXTURE" | header_field Ping)" "header_field Ping from the Type: line only"
+assert_eq 2/8 "$(printf '%s\n' "$TASK_FIXTURE" | header_field Iteration)" "header_field Iteration from the Type: line only"
+assert_eq "" "$(printf 'Type: research | Lead: t-a | Ping: t2\n' | header_field Iteration)" "header_field missing field -> empty"
+assert_eq no "$(printf '%s\n' "$TASK_FIXTURE" | handoffs_noprog)" "handoffs: last 2 rows differ -> no"
+
+handoffs() {  # print a Handoffs section; each arg is "findings report meeting", or "continued"
+  local r n=0 f m h
+  printf '## Handoffs\n| n | time | phase | findings | report hash | meeting hash |\n|---|---|---|---|---|---|\n'
+  for r in "$@"; do
+    if [ "$r" = continued ]; then printf '| - | t | continued (his) | - | - | - |\n'; continue; fi
+    n=$((n + 1)); read -r f h m <<<"$r"
+    printf '| %s | t | p | %s | %s | %s |\n' "$n" "$f" "$h" "$m"
+  done
+  printf '\n## Restart\nline\n'
+}
+assert_eq no  "$(handoffs | handoffs_noprog)" "handoffs: no rows -> no"
+assert_eq no  "$(handoffs "3 abc -" | handoffs_noprog)" "handoffs: one row -> no"
+assert_eq yes "$(handoffs "3 abc m1" "3 abc m1" | handoffs_noprog)" "handoffs: all three equal -> yes"
+assert_eq no  "$(handoffs "3 abc -" "4 abc -" | handoffs_noprog)" "handoffs: findings changed -> no"
+assert_eq no  "$(handoffs "3 abc -" "3 def -" | handoffs_noprog)" "handoffs: report hash changed -> no"
+assert_eq no  "$(handoffs "3 - -" "3 - m1" | handoffs_noprog)" "handoffs: meeting-only phase (meeting hash changed) -> no"
+assert_eq no  "$(handoffs "3 abc m1" "3 abc m2" | handoffs_noprog)" "handoffs: meeting hash changed, rest equal -> no"
+assert_eq yes "$(handoffs "1 - -" "5 abc m1" "5 abc m1" | handoffs_noprog)" "handoffs: only the last 2 rows count"
+assert_eq no  "$(handoffs "3 abc m1" "3 abc m1" continued | handoffs_noprog)" "handoffs: his continue resets -> no"
+assert_eq no  "$(handoffs "3 abc m1" "3 abc m1" continued "3 abc m1" | handoffs_noprog)" "handoffs: 1 equal row after continue -> no"
+assert_eq yes "$(handoffs "3 abc m1" "3 abc m1" continued "3 abc m1" "3 abc m1" | handoffs_noprog)" "handoffs: 2 equal rows after continue -> yes"
+assert_eq no  "$(handoffs "3 abc m1" "3 abc m1" continued "3 abc m1" "4 abc m1" | handoffs_noprog)" "handoffs: progress after continue -> no"
+assert_eq no  "$(handoffs "3 abc m1" continued continued | handoffs_noprog)" "handoffs: continue rows are not data rows -> no"
+assert_eq yes "$(printf '## Handoffs\n| n | time | phase | findings | report hash |\n|---|---|---|---|---|\n| 1 | t | p | 3 | abc |\n| 2 | t | p | 3 | abc |\n' | handoffs_noprog)" "handoffs: old 5-column rows still parse"
+
+# ---- successor_number: m from the successor's --name ---------------------------
+assert_eq 3 "$(successor_number b-1206-x t-b-1206-x-3)"     "successor_number: t-<id>-3 -> 3"
+assert_eq 0 "$(successor_number b-1206-x t-b-1206-x)"       "successor_number: first lead t-<id> -> 0"
+assert_eq 0 "$(successor_number b-1206-x "")"               "successor_number: no name -> 0"
+assert_eq 0 "$(successor_number r-1204-roles-2 t-r-1204-roles-2)" "successor_number: id ending in a digit, no suffix -> 0"
+assert_eq 4 "$(successor_number r-1204-roles-2 t-r-1204-roles-2-4)" "successor_number: id ending in a digit, suffix 4 -> 4"
+
+# ---- gate_reason (pure): stdin task.md, arg successor number ------------------
+task() {  # print a task.md; args: <Iteration value or ""> [handoffs args...]
+  local iter="$1"; shift
+  printf 'Status: build | Now: x\n'
+  if [ -n "$iter" ]; then printf 'Type: build | Iteration: %s | Lead: t-a | Ping: t2\n\n' "$iter"
+  else printf 'Type: build | Lead: t-a | Ping: t2\n\n'; fi
+  handoffs "$@"
+}
+CAP_CAUSE="cap: Iteration would go past the cap"
+NOPROG_CAUSE="no progress: the last 2 handoffs changed nothing"
+
+assert_eq "" "$(task 7/8 | gate_reason 8)" "cap not hit: successor 8 of cap 8 -> allowed"
+r="$(task 8/8 | gate_reason 9)"
+assert_has "$CAP_CAUSE" "$r" "cap hit: successor 9 of cap 8 -> cap reason"
+assert_has "do not hand off" "$r" "reason says do not hand off"
+assert_has "Iteration:, Lead: and the ## Restart line back to your own values" "$r" "reason says to restore Iteration, Lead and Restart"
+assert_has "need-you ping" "$r" "reason says to send a need-you ping"
+assert_has "continue or stop?" "$r" "reason carries the question continue or stop?"
+assert_has "Status: paused" "$r" "reason says Status: paused"
+assert_has "end your turn" "$r" "reason says end your turn"
+assert_has "$CAP_CAUSE" "$(task 11/10 | gate_reason 11)" "raised cap honoured: successor 11 of cap 10 -> blocked"
+assert_eq "" "$(task "" | gate_reason 8)" "missing Iteration: successor 8 within DEFAULT_CAP 8 -> allowed"
+assert_has "$CAP_CAUSE" "$(task "" | gate_reason 9)" "missing Iteration: successor 9 past DEFAULT_CAP 8 -> blocked"
+assert_has "$CAP_CAUSE" "$(task 3/x | gate_reason 9)" "non-numeric cap -> DEFAULT_CAP"
+assert_eq "" "$(task 3 | gate_reason 8)" "Iteration without a cap -> DEFAULT_CAP"
+assert_has "$CAP_CAUSE" "$(DEFAULT_CAP=1; task "" | gate_reason 2)" "DEFAULT_CAP override honoured"
+r="$(task 2/8 "3 abc m1" "3 abc m1" | gate_reason 3)"
+assert_has "$NOPROG_CAUSE" "$r" "no progress: last 2 handoffs equal -> blocked under the cap"
+assert_has "Status: paused" "$r" "no-progress reason carries the instructions"
+assert_eq "" "$(task 2/8 "3 abc m1" "3 abc m1" continued | gate_reason 3)" "continued (his) resets no progress -> allowed"
+assert_eq "" "$(task 2/8 "3 abc m1" "4 abc m1" | gate_reason 3)" "progress, under the cap -> allowed"
+r="$(task 8/8 "3 abc m1" "3 abc m1" | gate_reason 9)"
+assert_has "$CAP_CAUSE" "$r" "cap and no progress both hold -> cap reason first"
+
+# ---- script modes: hook (stdin JSON) and direct (<task.md> [name]) ------------
+GATE="$(pwd)/handoff-gate.sh"
+FIX_DIR="$(mktemp -d)" || exit 1
+ID=b-1206-gate
+mkdir -p "$FIX_DIR/$ID"
+task 8/8 > "$FIX_DIR/$ID/task.md"
+
+# The real launch line shape (task-template.md Restart), successor name t-<id>-<m>.
+launch() {
+  printf 'hc run --bg --outlive-parent --parent delegation-watch --name t-%s-%s --label task=%s --label role=lead --label type=build --cwd ~/.harlo/delegations/%s/worktree env HARLO_LEAD=t-%s-%s CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}" claude --agent lead --settings %s --add-dir=$HOME/.harlo/delegations/%s "$(cat ~/.harlo/delegations/%s/goal.txt)"' \
+    "$1" "$2" "$1" "$1" "$1" "$2" '"$HOME/.claude/skills/delegate/lead-settings.json"' "$1" "$1"
+}
+hook_json() { jq -n --arg c "$1" '{tool_name:"Bash",tool_input:{command:$c}}'; }
+
+# Run the gate in hook mode. Sets RC, OUT, ERR.
+run_hook() {
+  local errf="$FIX_DIR/err"
+  OUT="$(hook_json "$1" | DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"
+}
+
+run_hook "$(launch "$ID" 9)"
+assert_eq 2 "$RC" "hook: lead launch past the cap -> exit 2"
+assert_has "$CAP_CAUSE" "$ERR" "hook: block reason on stderr"
+assert_eq "" "$OUT" "hook: blocked -> nothing on stdout"
+
+run_hook "$(launch "$ID" 8)"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: lead launch within the cap -> exit 0, silent"
+
+run_hook "hc run --bg --name impl-1 --label task=$ID --label role=implementor claude --agent implementor"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: non-lead hc run -> ignored, exit 0, silent"
+
+run_hook "git status"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: unrelated command -> ignored, exit 0, silent"
+
+run_hook "$(launch b-1206-none 9)"
+assert_eq "0|" "$RC|$OUT" "hook: missing task.md -> fail open, exit 0"
+assert_has "task.md" "$ERR" "hook: missing task.md -> stderr note"
+
+run_hook "hc run --bg --name t-x-9 --label role=lead claude --agent lead"
+assert_eq "0|" "$RC|$OUT" "hook: no task label -> fail open, exit 0"
+assert_has "task" "$ERR" "hook: no task label -> stderr note"
+
+ERR="$(bash "$GATE" "$FIX_DIR/$ID/task.md" "t-$ID-9" 2>&1 >/dev/null)"; RC=$?
+assert_eq 2 "$RC" "direct: successor past the cap -> exit 2"
+assert_has "$CAP_CAUSE" "$ERR" "direct: reason on stderr"
+bash "$GATE" "$FIX_DIR/$ID/task.md" "t-$ID-8" >/dev/null 2>&1; RC=$?
+assert_eq 0 "$RC" "direct: successor within the cap -> exit 0"
+rm -rf "$FIX_DIR"
+
+echo
+echo "test-handoff-gate: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

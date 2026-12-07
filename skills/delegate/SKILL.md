@@ -129,7 +129,7 @@ Ping: hc send <target>.
 Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-template.md`) to
 `~/.harlo/delegations/<id>/task.md` and fill: title, Status line (`plan`), Type `research`,
 `Iteration: 0/8` (or the cap his words name), `Lead: t-<id>`, `Ping: <target>` (only the
-`hc send` destination for done / need-you / stalled pings), Goal (his words, verbatim: do not
+`hc send` destination for done / need-you / blocked / dead / no-progress pings), Goal (his words, verbatim: do not
 polish them into your own), Done when, the Done means table, Stop point
 `report ready (nothing published; send only the pings to me)`, the `## Restart` line with `<id>`
 filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line), and any lookup findings.
@@ -180,8 +180,12 @@ own settings, hooks, skills, agents and CLAUDE.md load natively.
 
 ## 8. Start the watcher, then launch
 
-The watcher `delegation-watch` notices a lead that stopped, spins or died, nudges it once and then
-pings him. Every lead is launched as its child, so it must be live first. Check it with
+The watcher `delegation-watch` notices a lead that died or hangs (works, but no task file changes)
+and pings him; it does nothing else and never kills a terminal. Every other check runs from a hook
+at its event: the lead's own hooks come with its `--settings` file (below), and his session closes
+done tasks' leads through `close-done-leads.sh`, which he installs once in his
+`~/.claude/settings.json` (UserPromptSubmit and SessionEnd; snippet in
+docs/delegation/tool-mapping.md, Install). Every lead is launched as the watcher's child, so it must be live first. Check it with
 `hc get delegation-watch --json`. If `.state` is not `live`, start it:
 
 ```
@@ -199,7 +203,7 @@ Then run exactly this line (the /goal is read from goal.txt, so the launch line 
 every task):
 
 ```
-hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id> claude --agent lead --settings '{"autoCompactEnabled":true}' "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id> claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 
 - `env HARLO_LEAD=t-<id>`: the lead's own name, set for its process only (never exported), so
@@ -207,16 +211,19 @@ hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label tas
 - `--parent delegation-watch`: hc types a lead's blocked/error/exit notes into its parent. The lead
   hands off to a fresh copy of itself at a phase boundary when its context is full
   (`context-used.sh`, threshold `CONTEXT_HANDOFF_TOKENS`, default 150000), and each planned exit
-  would otherwise land in this session. The watcher ignores them and reports real stalls itself.
+  would otherwise land in this session. The watcher ignores them and pings dead, hung or stalled leads itself.
 - `--outlive-parent`: the lead keeps running if the watcher or this session ends.
-- `--settings '{"autoCompactEnabled":true}'`: auto-compact on for the lead only, as a safety net for
-  one huge phase; his own sessions keep it off.
+- `--settings "$HOME/.claude/skills/delegate/lead-settings.json"`: the lead's own settings
+  ([lead-settings.json](lead-settings.json)). Auto-compact on for the lead only, as a safety net for
+  one huge phase; his own sessions keep it off. Its hooks: the handoff gate (`handoff-gate.sh`
+  blocks a successor launch past the Iteration cap or without progress), the leftover kill at start
+  (`lead-hooks.sh start`) and the blocked ping on a permission prompt (`lead-hooks.sh blocked`).
 
 For a build, run this line instead (same as above but `type=build`, `--cwd` the worktree,
 `--add-dir` the task folder and a git push fence in `env`):
 
 ```
-hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings '{"autoCompactEnabled":true}' --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 
 - `--cwd <worktree>`: the repo's `.claude/` settings and hooks load only from the cwd; subagents

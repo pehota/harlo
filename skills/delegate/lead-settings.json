@@ -1,0 +1,29 @@
+{
+  "autoCompactEnabled": true,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/handoff-gate.sh\"" }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/lead-hooks.sh\" start" }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/lead-hooks.sh\" blocked" }
+        ]
+      }
+    ]
+  }
+}

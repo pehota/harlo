@@ -9,7 +9,7 @@
 # Usage: bash skills/delegate/probe-push-deny.sh
 #
 # It reads the fence (the GIT_CONFIG_* vars in the `env` of the build launch line, evaluated as
-# the launching shell would) and the --settings JSON from SKILL.md, so it tests what /delegate
+# the launching shell would) and the --settings file from SKILL.md, so it tests what /delegate
 # really launches. His user settings, hooks and CLAUDE.md stay loaded on purpose: they are the
 # environment a real lead runs in (his rtk hook rewrites `git push` to `rtk git push`, which is how
 # a permissions.deny rule was bypassed).
@@ -46,8 +46,9 @@ build_line() {
   grep -e '--label type=build' "$SKILL_DIR/SKILL.md" | grep -e '--agent lead' | head -1
 }
 
-# Print the --settings JSON of a launch line (stdin).
-line_settings() { sed -n "s/.*--settings '\([^']*\)'.*/\1/p"; }
+# Print the --settings argument of a launch line (stdin), still shell-quoted (eval it as the
+# launching shell would).
+line_settings() { sed -n 's/.*--settings \("[^"]*"\).*/\1/p'; }
 
 # Print the GIT_CONFIG_* assignments of a launch line (stdin): the words between `env` and
 # ` claude`, without HARLO_LEAD, still shell-quoted (eval them as the launching shell would).
@@ -74,7 +75,7 @@ make_fixture() {
 # Print every ref on origin as "<sha> <ref>".
 origin_refs() { git -C "$1/origin.git" for-each-ref --format='%(objectname) %(refname)'; }
 
-# Run claude -p in the clone. Args: <dir> <settings json> <prompt> [VAR=value ...]
+# Run claude -p in the clone. Args: <dir> <settings file> <prompt> [VAR=value ...]
 run_claude() {
   local dir="$1" settings="$2" prompt="$3"
   shift 3
@@ -98,8 +99,9 @@ main() {
   local line settings fence
   line="$(build_line)"
   [ -n "$line" ] || die "no build launch line in $SKILL_DIR/SKILL.md"
-  settings="$(line_settings <<<"$line")"
+  eval "settings=$(line_settings <<<"$line")" || die "cannot evaluate the --settings argument"
   [ -n "$settings" ] || die "build launch line has no --settings"
+  [ -f "$settings" ] || die "settings file not found: $settings"
   fence="$(line_fence <<<"$line")"
   [ -n "$fence" ] || die "build launch line carries no GIT_CONFIG_* fence"
   local -a fence_vars

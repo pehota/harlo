@@ -27,7 +27,7 @@ Task file
   you may be a fresh lead taking over mid-task, and the Plan, Findings, Decisions and Handoffs
   there are all you know. `Lead:` should match `$HARLO_LEAD`. If it names another terminal
   that `hc get <name> --json` shows `live`, another lead owns the task: do not work and end your
-  turn (the watcher closes this terminal). That is the /goal handed-off exit, so quote the
+  turn (a later lead's SessionStart hook or the done-lead cleanup closes this terminal). That is the /goal handed-off exit, so quote the
   `Lead:` line and the `hc get` state line here first. If that terminal is gone, you are a restart: set
   `Lead:` to your own name, `Iteration:` to the suffix number of `$HARLO_LEAD` (`t-<id>-<k>` is k,
   a bare `t-<id>` is 0), and the `## Restart` line to your name +1 (both in `--name` and
@@ -150,7 +150,7 @@ Hand off at phase boundaries when the context is full
      (or `-` if there is no report yet), and `shasum ~/.harlo/delegations/<id>/meeting.md | cut -c1-12`
      (or `-` if there is no meeting.md):
        | n | time | phase | findings | report hash | meeting hash |
-     A build fills the same columns, by position (the watcher compares them), with the count of
+     A build fills the same columns, by position (the handoff gate compares them), with the count of
      `Verdict:` lines in task.md, the `diff <h>` value of `run-checks.sh --hash <worktree>`, and
      `shasum ~/.harlo/delegations/<id>/checks.md | cut -c1-12` (or `-`).
   3. In task.md set `Iteration: n/cap`, `Lead: t-<id>-<n>`, the Status line
@@ -172,17 +172,20 @@ Hand off at phase boundaries when the context is full
      `CONTEXT_HANDOFF_TOKENS=...` passes your threshold on (hc run does not pass your env), so a
      lowered threshold holds across handoffs; the three `GIT_CONFIG_*` vars are the git push fence
      (its pre-push hook refuses every push; the repo's other hooks still run), on every successor
-     because a lead never pushes, research or build. A build line also carries `--add-dir` for the
-     task folder.
+     because a lead never pushes, research or build; `--settings .../lead-settings.json` loads the
+     lead hooks (handoff gate, leftover kill at start, blocked ping). A build line also carries
+     `--add-dir` for the task folder.
   5. Check it is up: `hc get t-<id>-<n> --json` shows `.state` `live`. Then end your turn: that is
      the /goal handed-off exit, so quote the `Lead:` line and the `hc get` state line here first.
-     Your successor carries on from task.md; the watcher closes this terminal at its next check.
+     Your successor carries on from task.md; its SessionStart hook closes this terminal.
 - If step 4 or 5 fails, nobody would carry the task, so do not end your turn. Set `Iteration:`,
   `Lead:` and the `## Restart` line back to your own values, send a need-you ping with the hc error, and set
   `Status: paused`.
 - Never hand off after Status: done or paused; the task has stopped.
 
 Exit conditions (checked in handoff step 1)
+- handoff-gate.sh (a PreToolUse hook from lead-settings.json) enforces both at the launch: it blocks
+  the successor launch and its block reason says what to do. Check them yourself all the same.
 - Iteration cap: if the current Iteration already equals the cap (default 8, or the cap his words
   named), do not hand off. A loop with no stop runs forever.
 - No progress: if the row you would add in step 2 has the same Findings count, report hash and
@@ -194,7 +197,7 @@ Exit conditions (checked in handoff step 1)
   set Status: paused, and end your turn. His "continue" raises the cap (`Iteration: n/<new cap>`)
   or clears the no-progress check; log it under "Decisions" (marked his) and re-arm as under
   "Need him". His "stop" is the stop rule under Stop. On a "continue" after a no-progress ping, first append this row to `## Handoffs`
-  (the watcher counts only rows after it, so the next equal row does not ping him again):
+  (the handoff gate counts only rows after it, so the next equal row does not ping him again):
     | - | <time> | continued (his) | - | - | - |
 
 Stop
@@ -204,13 +207,13 @@ Stop
   quote it here:
     hc send <target> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary, key claims with [cN]>.
     Refuter PASS, round <n>. Report: ~/.harlo/delegations/<id>/report.md. <n> decisions I made, <n> open questions in the task file."
-  Then end your turn. The watcher closes this terminal once the task has been done for a grace
-  period (CLOSE_AFTER_DONE_MIN, 10 min), so he can still look at it.
+  Then end your turn. His session's done-ping hook (close-done-leads.sh) closes this terminal when
+  the done ping arrives.
 - His "stop" (the message `stop`, at any time, also mid-turn): he judged the Done when or the
   Done means wrong, or no longer wants the task. Stop work at once, no ping needed (he sent it):
   - `Lead:` is you: set `Status: done | Now: stopped by him | Next: - | Blocked on: - | Updated: <time>`,
-    quote that line here, and end your turn. That is the /goal stopped exit; the watcher closes
-    this terminal after its grace.
+    quote that line here, and end your turn. That is the /goal stopped exit; his session's hook closes
+    done leads at its end (SessionEnd).
   - `Lead:` names another lead that `hc get <name> --json` shows `live` (you handed off and "stop"
     reached you late): forward it with `hc send <that lead> "stop"`, quote the `Lead:` line and the
     `hc get` state line here, and end your turn (the /goal handed-off exit). Writing done yourself
