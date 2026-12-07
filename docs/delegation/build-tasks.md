@@ -149,13 +149,13 @@ Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<
 and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every
 verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or
 more commits on build/<id>, rebased onto current main, and git status there is clean; task.md says
-Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text
+Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text
 are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
 Stop at: the commit. Never push, never touch the main checkout.
-Ping: hc send <target>.
+Ping: bash ~/.claude/skills/delegate/ping.sh <id> "<text>".
 ```
 
 The three exits are written out in full, word for word as in the research /goal: the evaluator
@@ -166,7 +166,7 @@ sees only goal.txt. `/delegate` writes this text to goal.txt (SKILL.md step 5).
 `## Restart` line is the same with `t-<id>-1`, plus `CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}"` in `env` (a lowered threshold passes on to every successor; the first launch leaves it out), and it is the one source of a successor's launch
 (lead.md runs it as written):
 ```
-hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 - `--cwd` the worktree: Claude Code loads project settings (`.claude/settings.json` hooks,
   permissions, env; `settings.local.json`), project skills and agents, CLAUDE.md and `.mcp.json`
@@ -188,7 +188,7 @@ Done when: you can export a 50k-row report without a timeout, with nothing else 
 |---|---|---|
 | ... | ... | ... |
 
-Wrong? Stop it: hc send t-b-1205-csv-export "stop". I'll ping you when it's done or needs you.
+Wrong? Stop it: HC_SESSION=leads hc send t-b-1205-csv-export "stop". I'll ping you when it's done or needs you.
 ```
 
 **Done ping:**

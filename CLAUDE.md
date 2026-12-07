@@ -8,7 +8,12 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
 
 ## Layout
 
-- `skills/delegate/` — the `/delegate` skill, the task file template, the
+- `skills/delegate/` — the `/delegate` skill, the task file template, `hc-session.sh` (the one home of the
+  hc session leads and the watcher run in, `leads`, overridable via `HARLO_LEADS_SESSION`; sourced it gives
+  `hc_leads`, `hc_for_task`, `task_field`, executed it prints the name), `ping.sh` (`<task-id> <text>`: pings
+  the user via `hc send`, reading `Ping` and `Ping-session` from task.md; leads never call `hc send` bare,
+  the `handoff-gate.sh` hook blocks it, and a test fails on a bare `hc` call in these scripts; a task.md
+  without `Ping-session` is a legacy task in the default session), the
   `delegation-watch.sh` watcher (pings dead, hung, stalled or never-started leads only), the hook scripts
   `handoff-gate.sh` (lead PreToolUse: cap and no-progress gate on the handoff
   launch; also holds the task.md parsers), `lead-hooks.sh` (lead SessionStart
@@ -27,6 +32,8 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   their tests. Symlinked as `~/.claude/skills/delegate`.
 - `agents/{lead,researcher,refuter,implementor,verifier,reviewer}.md` — the
   roles. Each symlinked into `~/.claude/agents/`.
+- View the leads: `HC_SESSION=leads hc` (picker), `HC_SESSION=leads hc ls`, `HC_SESSION=leads hc attach t-<id>`;
+  a fish alias such as `alias hcl 'HC_SESSION=leads hc'` shortens it.
 - Edit them here; the symlinks make the change live. Do not move or rename
   these paths, or the symlinks break.
 - Runtime state (task files, reports, watcher state) lives outside the repo in

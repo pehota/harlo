@@ -30,6 +30,7 @@ Claude Code + hc only.
      v
    hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=<type> \
           env HARLO_LEAD=t-<id> claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "/goal Deliver the research task in <id>/task.md ... | stop at ... | ping: me"
+     |  every hc call here runs in the leads session (§6 Leads session): HC_SESSION="$(bash .../hc-session.sh)" hc ...
      |  watcher first: hc run --bg --no-parent --name delegation-watch bash .../delegation-watch.sh
      |  --outlive-parent: the lead survives the /delegate session ending. --parent delegation-watch:
      |  hc's blocked/error/exit notes go to the watcher, not his session; his session gets only
@@ -80,7 +81,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 |---|---|---|
 | 1 | Draft | `/delegate` skill: id `r-1202`, type research. Looks up repo docs and earlier task files (`grep -ril oxfmt ~/.harlo/delegations`). Derives Done when and the Done means table from his words, writes the fixed /goal (template in §6) and creates `~/.harlo/delegations/r-1202/task.md` from the template |
 | 2 | Ask only if needed | His words have one reading and no blocker only he can fix, so no question. (Two readings that lead to different research, or a login, grant or paid source only he can give, would be one AskUserQuestion: brief, question, one rec) |
-| 3 | Start, info | `hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_LEAD=t-r-1202 claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
+| 3 | Start, info | `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_LEAD=t-r-1202 claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
 | 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
@@ -266,7 +267,7 @@ Steps:
    delegations folder not trusted, never launched`, and he runs `claude` in that folder once, accepts,
    and delegates again. Without it a build lead stops at the "Adding a new directory" dialog for its
    `--add-dir` task folder: the terminal is live, `.status` stays null and the watcher takes no action.
-7. Start the watcher first if not live (`--no-parent`), then run the `hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block only (§4: `Delegated <id>: <title>`, Done when, the Done means table (build: with the Check column), `Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act); when the lead exited at once, also the `launch-checks.sh started` output with the `hc read` of its screen.
+7. Start the watcher first if not live (`--no-parent`), then run the `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block only (§4: `Delegated <id>: <title>`, Done when, the Done means table (build: with the Check column), `Wrong? Stop it: HC_SESSION=leads hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act); when the lead exited at once, also the `launch-checks.sh started` output with the `hc read` of its screen.
 8. Success means the lead works, not that its terminal is live: `launch-checks.sh started t-<id>` re-reads
    `hc get` on each `hc events` line, for at most 60 s (`START_WAIT_SEC`), until `.status.state` is
    `working` or `done` (exit 0). `blocked`, `error`, an exited terminal or no status in time is a failed
@@ -381,7 +382,7 @@ Need the user
   ping as sent.
 - When his answer arrives: write it under "Decisions" (marked the user's), set Status: execute, and
   re-arm the same fixed /goal, unchanged:
-  hc send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
+  `. ~/.claude/skills/delegate/hc-session.sh && hc_leads send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)"` (returns immediately and sets the goal even mid-turn; no need to end the turn first).
 ```
 
 What qualifies as "need you" is PARKED. Only this format is defined.
@@ -433,6 +434,40 @@ and §3.5 (the gate). All commands go through `$HOME/.claude/skills/delegate/`, 
 - Nothing runs at session end. A lead whose task finishes after his last prompt stays live until a later session runs /delegate and a prompt, or he runs `hc kill <name>`.
 - /clear and /resume remove the skill hook until he runs /delegate again.
 - Why not SessionEnd or his `settings.json`: SessionEnd does not fire from skill frontmatter (probe, claude 2.1.337), and `${CLAUDE_SKILL_DIR}` is not expanded in hook commands, so the command uses `$HOME/.claude/skills/delegate/`.
+
+### Leads session
+
+Leads and the watcher run in their own hc session, `leads`, not in his. His `hc` picker then lists only his
+own terminals. Terminal ids are unique only per session, so a bare `hc send <id>` from the leads session
+could land on a different terminal than the one meant.
+
+- The name lives once, in `skills/delegate/hc-session.sh`: `HARLO_LEADS_SESSION`, default `leads`
+  (tests set it to a scratch session). Sourced, it defines `hc_leads` (hc against the leads session),
+  `hc_for_task <task.md> ...` (leads session, or `default` for a legacy task) and `task_field`. Executed, it
+  prints the name, for launch lines: `HC_SESSION="$(bash <skill dir>/hc-session.sh)" hc run ...`.
+- Pings to him go through `skills/delegate/ping.sh <task-id> <text>`. It reads `Ping:` (his terminal) and
+  `Ping-session:` (his hc session) from the task.md header and runs `HC_SESSION=<session> hc send <target> <text>`.
+  `/delegate` captures both in step 1 (`$HC_TERMINAL_ID`, `${HC_SESSION:-default}`) and writes them to task.md.
+  It exits non-zero, loud, when task.md or the target is missing or hc refuses.
+- The lead's PreToolUse hook (`handoff-gate.sh`) blocks a bare `hc send`: pings to him use `ping.sh`,
+  lead-to-lead sends (re-arm, stop-forward) use `hc_leads send`. A ping is accepted only as the whole Bash
+  command, exactly one `ping.sh <id> <text>` call with the text one quoted argument (double-quoted: no `$`,
+  backtick or `"`; or single-quoted). A test (`test-hc-session.sh`) fails on a bare `hc` call in any
+  `skills/delegate/*.sh` outside `hc-session.sh`, `ping.sh`, `handoff-gate.sh` and the tests.
+- Legacy tasks (task.md without `Ping-session:`) stay in the `default` session: the watcher, `close-done-leads.sh`
+  and `lead-hooks.sh` query `default` for them, and the board lists both sessions.
+
+**Cutover (stale default-session watcher).** A `delegation-watch` started before the leads session existed keeps running old code in the `default` session. It can send false `dead:` pings for leads-session leads, because it looks them up in `default`. The new watcher (leads session) already watches legacy tasks in `default` too. Once no legacy task (task.md without `Ping-session:`) is active, stop the old watcher with `HC_SESSION=default hc kill delegation-watch`. `/delegate` only hints at a live default-session watcher (`HC_SESSION=default hc get delegation-watch --json`); it never kills it.
+
+Look at the leads:
+
+```
+HC_SESSION=leads hc            # picker
+HC_SESSION=leads hc ls --label role=lead
+HC_SESSION=leads hc attach t-<id>
+```
+
+Suggested fish alias (not installed by this repo): `alias hcl 'HC_SESSION=leads hc'`, then `hcl`, `hcl ls`, `hcl attach t-<id>`.
 
 ## 7. Steering vs fencing
 
