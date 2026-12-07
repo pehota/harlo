@@ -240,6 +240,21 @@ assert_eq "b-1207-no-title${US}${US}build${US}t-live1${US}implement${US}2026-12-
   "$(row_of b-1207-no-title)" "rows: no title gives an empty title"
 assert_eq "" "$(row_of b-1207-no-taskmd)" "rows: folder without task.md gives no row"
 assert_eq "21" "$(printf '%s\n' "$ROWS" | wc -l | tr -d ' ')" "rows: 25 folders - 1 without task.md - 3 hidden done = 21 rows"
+# Old done builds that wait for landing stay; old landed, never-landing done builds and old research drop.
+OLD_DIR="$(mktemp -d)"
+old_task() {   # <id> <phase> <type> <Now>: Updated 10 days before the cutoff
+  mkdir -p "$OLD_DIR/$1"
+  printf '# %s T\n\nStatus: %s | Now: %s | Updated: 2026-11-27 12:00\nType: %s | Lead: t-x\n' "$1" "$2" "$4" "$3" > "$OLD_DIR/$1/task.md"
+}
+old_task old-build    done   build    "committed abc"
+old_task old-stopped  done   build    "stopped by him"
+old_task old-never    done   build    "declined, never launched"
+old_task old-research done   research "report ready"
+old_task old-landed   landed build    "landed on main"
+old_task old-launch   launching build  "setting up"
+OLD_ROWS="$(task_rows "$CUTOFF" "$OLD_DIR"/*/task.md | cut -d "$US" -f1 | paste -sd' ' -)"
+assert_eq "old-build old-launch" "$OLD_ROWS" "rows: old done build kept; old landed, stopped, never launched and research dropped"
+rm -rf "$OLD_DIR"
 assert_eq "" "$(task_rows "$CUTOFF" "$BOARD_FIX/none-*/task.md")" "rows: unmatched glob gives no rows"
 assert_eq "" "$(task_rows "$CUTOFF")" "rows: no files gives no rows"
 # a read of a row keeps empty fields in place (tab would collapse them)

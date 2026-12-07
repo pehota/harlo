@@ -55,8 +55,10 @@ header_field() {
 # of tasks. Each field follows the single-task parser of the same name
 # (title_of, status_value and open_field in board.sh; status_line, status_word
 # and header_field above); a missing value is an empty field.
-# A done task whose Updated is a strict `YYYY-MM-DD HH:MM` stamp at or before
-# <cutoff> (same format, compared as text) prints no row; every other stamp,
+# A done or landed task whose Updated is a strict `YYYY-MM-DD HH:MM` stamp at or
+# before <cutoff> (same format, compared as text) prints no row, except a done
+# build still waiting to land (type not research, Now not `stopped*` and not
+# `*never launched*`); every other stamp,
 # loose or malformed, is kept for the caller to judge. Paths that are not files
 # (an unmatched glob) are skipped; no files, no rows.
 # Args: <cutoff YYYY-MM-DD HH:MM> <task.md>...
@@ -94,8 +96,10 @@ task_rows() {
         s = status[f]; phase = s
         if (match(s, /[ |]/)) phase = substr(s, 1, RSTART - 1)
         upd = value(s, "Updated")
-        if (phase == "done" && upd ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]$/ && (upd "") <= (cutoff "")) continue
-        print id, title[f], type[f], lead[f], phase, upd, value(s, "Now"), q[f], rec[f]
+        now = value(s, "Now")
+        waits = (phase == "done" && type[f] != "research" && now !~ /^stopped/ && now !~ /never launched/)
+        if ((phase == "done" || phase == "landed") && !waits && upd ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]$/ && (upd "") <= (cutoff "")) continue
+        print id, title[f], type[f], lead[f], phase, upd, now, q[f], rec[f]
       }
     }' "${files[@]}"
 }

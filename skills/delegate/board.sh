@@ -7,12 +7,16 @@
 # Draws one card per task folder under DELEGATIONS_DIR that holds a task.md, in
 # the column of its Status phase word: Plan | Doing | Checking | Needs you |
 # Done (last DONE_DAYS days). Redraws itself every REFRESH_SEC seconds until q.
+# A launching task (phase launching: /delegate is setting it up) is in Plan, dim, and
+# turns yellow after LAUNCH_STALE_MIN. A done build that is not stopped or never
+# launched waits for landing: Needs you, magenta, and never ages off the board. A
+# landed task is in Done, dim, and ages off like any done task.
 # A card has 4 rows: step (sign and Now, or → next action, age right-aligned), title,
 # type, <machine>/<lead> (render_card_into).
 # The status and header parsers live in handoff-gate.sh (sourced through
 # delegation-watch.sh). A frame costs a fixed number of process starts, however
 # many task folders pile up: one awk pass over every task.md (task_rows, which
-# also drops done tasks older than DONE_DAYS), one `hc ls --json` per hc session
+# also drops done and landed tasks older than DONE_DAYS), one `hc ls --json` per hc session
 # (leads, plus default for legacy leads) for every lead's liveness, hc status and
 # machine, and per visible card one date call (plus one task_field call for a
 # queued card's After:). The layout itself runs in the shell, no forks.
@@ -30,6 +34,7 @@ set -u
 REFRESH_SEC="${REFRESH_SEC:-10}"   # redraw interval
 DONE_DAYS="${DONE_DAYS:-3}"        # done tasks stay on the board this long
 STALE_MIN="${STALE_MIN:-30}"       # hc working and Status not updated this long => "no progress"
+LAUNCH_STALE_MIN="${LAUNCH_STALE_MIN:-15}"   # launching and Status not updated this long => "setup stuck"
 USE_COLOR="${USE_COLOR:-yes}"      # no = plain text, no ANSI (set to no when stdout is not a terminal)
 FIELD_SEP=$'\x1f'                  # separates the fields of a live-lead line
 COLUMN_SEP=" | "                   # plain width, 3 chars; column_width and layout_board agree on it
@@ -59,28 +64,46 @@ epoch_of_stamp() {
 
 # ---- pure: phase -> column, state, age text -----------------------------------
 
+# Succeed when a task is a done build that waits for landing: phase done, type not
+# research, Now not `stopped*` and not `*never launched*` (the match delegation-watch.sh
+# makes at chain-cancel). Args: <phase word> <type> <Now>
+waits_for_landing() {
+  [ "$1" = done ] && [ "$2" != research ] || return 1
+  case "$3" in stopped*|*"never launched"*) return 1 ;; esac
+  return 0
+}
+
 # Set the variable named <var> to the column key of a task:
-# plan|doing|checking|needs|done|hidden. No fork. A queued task (chained, not
-# launched yet) is in Plan.
-# Args: <var> <phase word> <minutes since Status Updated or "">
-# Done shows only while Updated is within DONE_DAYS; an unknown word is Doing.
+# plan|doing|checking|needs|done|hidden. No fork. A queued or launching task (not
+# launched yet) is in Plan. A done build that waits for landing is in Needs you,
+# whatever its age.
+# Args: <var> then key=value: phase (Status phase word), age (minutes since Status
+# Updated or ""), type (build|research), now (Status Now text)
+# Done and landed show only while Updated is within DONE_DAYS; an unknown word is Doing.
 column_of_into() {
-  local phase="$2" age="$3"
+  local __var="$1" phase="" age="" type="" now="" kv
+  shift
+  for kv in "$@"; do
+    case "$kv" in
+      phase=*) phase="${kv#*=}" ;; age=*) age="${kv#*=}" ;; type=*) type="${kv#*=}" ;; now=*) now="${kv#*=}" ;;
+    esac
+  done
+  if waits_for_landing "$phase" "$type" "$now"; then printf -v "$__var" needs; return; fi
   case "$phase" in
-    plan|queued)                                  printf -v "$1" plan ;;
-    verify|check|review)                          printf -v "$1" checking ;;
-    paused)                                       printf -v "$1" needs ;;
-    done)
-      case "$age" in ''|*[!0-9]*) printf -v "$1" hidden; return ;; esac
-      if [ "$age" -lt $((DONE_DAYS * 1440)) ]; then printf -v "$1" done; else printf -v "$1" hidden; fi ;;
-    *)                                            printf -v "$1" doing ;;
+    plan|queued|launching)                        printf -v "$__var" plan ;;
+    verify|check|review)                          printf -v "$__var" checking ;;
+    paused)                                       printf -v "$__var" needs ;;
+    done|landed)
+      case "$age" in ''|*[!0-9]*) printf -v "$__var" hidden; return ;; esac
+      if [ "$age" -lt $((DONE_DAYS * 1440)) ]; then printf -v "$__var" done; else printf -v "$__var" hidden; fi ;;
+    *)                                            printf -v "$__var" doing ;;
   esac
 }
 
-# Print the column key of a task (see column_of_into). Args: <phase word> <minutes or "">
+# Print the column key of a task (see column_of_into). Args key=value.
 column_of() {
   local col
-  column_of_into col "$1" "$2"
+  column_of_into col "$@"
   echo "$col"
 }
 
@@ -90,22 +113,32 @@ column_of() {
 # Args: <var> then key=value:
 #   phase  Status phase word        lead  live|gone       hc  hc status of the live lead
 #   age    minutes since Updated    type  build|research  pred  After: of a queued task
-# done, paused and queued come from the phase; a task in any other phase is
+#   now    Status Now text (a done build is told to land unless it was stopped or never launched)
+# done, landed, launching, paused and queued come from the phase (launching is yellow
+# once age passes LAUNCH_STALE_MIN); a task in any other phase is
 # judged by its lead: gone = dead, hc error = crashed, blocked = prompt, idle or
 # done = stopped, working (or no status) = working, or no progress when Updated
 # is older than STALE_MIN.
 state_of_into() {
-  local __var="$1" phase="" lead=gone hc="" age="" type="" pred="" kv rank sign text
+  local __var="$1" phase="" lead=gone hc="" age="" type="" pred="" now="" kv rank sign text
   shift
   for kv in "$@"; do
     case "$kv" in
       phase=*) phase="${kv#*=}" ;; lead=*) lead="${kv#*=}" ;; hc=*)   hc="${kv#*=}" ;;
       age=*)   age="${kv#*=}" ;;   type=*) type="${kv#*=}" ;; pred=*) pred="${kv#*=}" ;;
+      now=*)   now="${kv#*=}" ;;
     esac
   done
-  if [ "$phase" = done ]; then
+  if waits_for_landing "$phase" "$type" "$now"; then rank=1; sign="✓"; text="done → land: ask your session"
+  elif [ "$phase" = done ]; then
     rank=4; sign="✓"; text="done → land the commit"
     [ "$type" != research ] || text="done → read the report"
+  elif [ "$phase" = landed ]; then rank=4; sign="✓"; text="landed"
+  elif [ "$phase" = launching ]; then
+    rank=4; sign="…"; text="setting up"
+    case "$age" in ''|*[!0-9]*) ;; *)
+      if [ "$age" -gt "$LAUNCH_STALE_MIN" ]; then rank=2; sign="⧗"; text="setup stuck → check /delegate"; fi ;;
+    esac
   elif [ "$phase" = paused ]; then rank=1; sign="?"; text="needs you → answer the ping"
   elif [ "$phase" = queued ]; then rank=4; sign="·"; text="queued → starts after ${pred:-its predecessor}"
   elif [ "$lead" != live ]; then rank=0; sign="✖"; text="dead → restart from task.md"
@@ -338,8 +371,11 @@ render_card_into() {
   [ -z "$state" ] || IFS="$FIELD_SEP" read -r rank sign text <<< "$state"
   # Row 1: the text. Signs ? ! ⊘ ✖ ✓ say what I must do (the part from → on); ▶ ■ ⧗ say what the lead is doing.
   case "$sign" in
-    '?'|'!'|⊘|✖|✓) text="${text#*→ }"; text="→ $text" ;;
+    '?'|'!'|⊘|✖) text="${text#*→ }"; text="→ $text" ;;
+    ✓) case "$text" in *"→ "*) text="→ ${text#*→ }" ;; esac ;;   # landed has no next action
     ·) if [ -n "$now" ]; then text="$now"; else text="${text#*→ }"; fi ;;   # queued: its Now, else "starts after <pred>"
+    …) ;;                                                       # launching: always the state text, whatever Now says
+    ⧗) case "$text" in "setup stuck"*) ;; *) [ -z "$now" ] || text="$now" ;; esac ;;
     *) [ -z "$now" ] || text="$now" ;;
   esac
   if [ "$notriage" = yes ] && { [ -z "$rank" ] || [ "$rank" -ge 2 ]; }; then rank=2; sign="⚠"; text="no triage"; fi
@@ -598,7 +634,7 @@ board_frame_into() {
   [ -n "$rows" ] || { layout_board_into "$__frame_var" width="$width" "$@"; return; }
   while IFS=$'\x1f' read -r id title type lead_name phase updated now_text q rec; do
     age="$(minutes_since "$updated" "$now_epoch")"
-    column_of_into col "$phase" "$age"
+    column_of_into col phase="$phase" age="$age" type="$type" now="$now_text"
     [ "$col" != hidden ] || continue
     lead_info_into info "$live_info" "$lead_name"
     if [ -n "$info" ]; then
@@ -609,12 +645,12 @@ board_frame_into() {
     fi
     pred=""
     [ "$phase" != queued ] || pred="$(task_field "$DELEGATIONS_DIR/$id/task.md" After)"
-    state_of_into state phase="$phase" lead="$lead" hc="$hc_status" age="$age" type="$type" pred="$pred"
+    state_of_into state phase="$phase" lead="$lead" hc="$hc_status" age="$age" type="$type" pred="$pred" now="$now_text"
     rank="${state%%"$FIELD_SEP"*}"
-    # The flag shows once the task is past plan (plan, queued and no Status never flag).
+    # The flag shows once the task is past plan (plan, queued, launching and no Status never flag).
     notriage=no
     case "$phase" in
-      ''|plan|queued) ;;
+      ''|plan|queued|launching) ;;
       *) case "$no_triage_tasks" in *"$nl$DELEGATIONS_DIR/$id/task.md$nl"*) notriage=yes ;; esac ;;
     esac
     # A queued task shows no time; a card with no lead shows – for it. The total runs from
@@ -625,12 +661,12 @@ board_frame_into() {
     age_text=""
     if [ "$phase" != queued ]; then
       end_epoch="$now_epoch"
-      [ "$phase" != done ] || end_epoch="$(epoch_of_stamp "$updated")"
+      [ "$phase" != done ] && [ "$phase" != landed ] || end_epoch="$(epoch_of_stamp "$updated")"
       start_epoch="$(epoch_of_stamp "$(task_field "$DELEGATIONS_DIR/$id/task.md" Created)")"
       # ponytail: one date fork per legacy card (no Created) per frame; done ones leave the board after 3 days, open ones keep the cost until they end
       [ -n "$start_epoch" ] || start_epoch="$(date -r "$DELEGATIONS_DIR/$id/goal.txt" +%s 2>/dev/null)"
       minutes_between_into total "$start_epoch" "$end_epoch"
-      if [ "$phase" = done ]; then
+      if [ "$phase" = done ] || [ "$phase" = landed ]; then
         [ -z "$total" ] || fmt_total_into age_text "$total"
       else
         fmt_time_into age_text "$age" "$total"

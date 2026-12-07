@@ -111,23 +111,41 @@ for dir in fixtures/board/*/; do
   assert_eq "$want" "$got" "task_rows == single parsers: $id"
 done
 
-# ---- column_of: phase word (+ minutes since Updated) -> column --------------------
-assert_eq plan     "$(column_of plan 5)"      "plan -> Plan"
+# ---- column_of: phase word, minutes since Updated, type, Now -> column --------------------
+assert_eq plan     "$(column_of phase=plan age=5)"      "plan -> Plan"
 for w in research meeting report implement execute commit; do
-  assert_eq doing "$(column_of "$w" 5)" "$w -> Doing"
+  assert_eq doing "$(column_of phase="$w" age=5)" "$w -> Doing"
 done
 for w in verify check review; do
-  assert_eq checking "$(column_of "$w" 5)" "$w -> Checking"
+  assert_eq checking "$(column_of phase="$w" age=5)" "$w -> Checking"
 done
-assert_eq plan     "$(column_of queued 5)"    "queued -> Plan"
-assert_eq needs  "$(column_of paused 5)"       "paused -> Needs you"
-assert_eq doing  "$(column_of whatever 5)"     "unknown word -> Doing"
-assert_eq doing  "$(column_of '' '')"          "no Status -> Doing"
-assert_eq done   "$(column_of done 5)"         "done just now -> Done"
-assert_eq done   "$(column_of done 4319)"      "done 3 days minus 1 min ago -> Done"
-assert_eq hidden "$(column_of done 4320)"      "done 3 days ago -> hidden"
-assert_eq hidden "$(column_of done 20000)"     "done older -> hidden"
-assert_eq hidden "$(column_of done '')"        "done, no Updated -> hidden"
+assert_eq plan     "$(column_of phase=queued age=5)"    "queued -> Plan"
+assert_eq needs  "$(column_of phase=paused age=5)"       "paused -> Needs you"
+assert_eq doing  "$(column_of phase=whatever age=5)"     "unknown word -> Doing"
+assert_eq doing  "$(column_of phase='' age='')"          "no Status -> Doing"
+assert_eq done   "$(column_of phase=done age=5 now=stopped)"         "done just now -> Done"
+assert_eq done   "$(column_of phase=done age=4319 now=stopped)"      "done 3 days minus 1 min ago -> Done"
+assert_eq hidden "$(column_of phase=done age=4320 now=stopped)"      "done 3 days ago -> hidden"
+assert_eq hidden "$(column_of phase=done age=20000 now=stopped)"     "done older -> hidden"
+assert_eq hidden "$(column_of phase=done age= now=stopped)"        "done, no Updated -> hidden"
+# launching sits in Plan; a done build that was not stopped or never launched waits in Needs you, whatever its age
+assert_eq plan    "$(column_of phase=launching age=5)"                           "launching -> Plan"
+assert_eq plan    "$(column_of phase=launching age=500)"                         "launching, stuck -> Plan"
+assert_eq needs   "$(column_of phase=done age=5 type=build now='committed abc')" "done build -> Needs you"
+assert_eq needs   "$(column_of phase=done age=20000 type=build now='committed abc')" "done build 14 days old -> still Needs you"
+assert_eq needs   "$(column_of phase=done age= type=build now='committed abc')" "done build, no Updated -> Needs you"
+assert_eq needs   "$(column_of phase=done age=5 now='committed abc')"           "done, no type -> build, Needs you"
+assert_eq done    "$(column_of phase=done age=5 type=build now='stopped by him')" "done build, Now stopped -> Done"
+assert_eq done    "$(column_of phase=done age=5 type=build now='declined, never launched')" "done build, declined never launched -> Done"
+assert_eq done    "$(column_of phase=done age=5 type=build now='cancelled, b-1 never launched')" "done build, never launched -> Done"
+assert_eq hidden  "$(column_of phase=done age=4320 type=build now='stopped by him')" "done build, stopped, 3 days -> hidden"
+assert_eq hidden  "$(column_of phase=done age=4320 type=build now='never launched')" "done build, never launched, 3 days -> hidden"
+assert_eq done    "$(column_of phase=done age=5 type=research now='report ready')" "done research -> Done"
+assert_eq hidden  "$(column_of phase=done age=4320 type=research now='report ready')" "done research, 3 days -> hidden"
+assert_eq done    "$(column_of phase=landed age=5 type=build)"                   "landed -> Done"
+assert_eq done    "$(column_of phase=landed age=4319 type=build)"                "landed 3 days minus 1 min -> Done"
+assert_eq hidden  "$(column_of phase=landed age=4320 type=build)"                "landed 3 days -> hidden"
+assert_eq hidden  "$(column_of phase=landed age= type=build)"                    "landed, no Updated -> hidden"
 
 # ---- state_of: one test per state: rank, sign, text (and the colour a card gives it) ---------
 CE=$'\033'
@@ -151,12 +169,28 @@ expect_state stopped-done 2 "■" "stopped → read screen, nudge"         "stop
 expect_state no-progress  2 "⧗" "no progress 30m → read screen"        "no progress 30m → read screen"    33 phase=implement lead=live hc=working age=31
 expect_state working      3 "▶" "working"                              "working"                          32 phase=implement lead=live hc=working age=30
 expect_state queued       4 "·" "queued → starts after b-1-first"      "starts after b-1-first"           2  phase=queued lead=gone pred=b-1-first
-expect_state done-build   4 "✓" "done → land the commit"               "→ land the commit"                2  phase=done lead=gone type=build age=5
 expect_state done-research 4 "✓" "done → read the report"              "→ read the report"                2  phase=done lead=gone type=research age=5
 assert_eq "0${FS}✖${FS}dead → restart from task.md" "$(state_of phase=implement lead=gone hc=working age=1)" "state: gone lead is dead whatever its hc status"
-assert_eq "4${FS}✓${FS}done → land the commit" "$(state_of phase=done lead=gone hc=error)" "state: done wins over everything"
+assert_eq "4${FS}✓${FS}done → land the commit" "$(state_of phase=done lead=gone hc=error now=stopped)" "state: done wins over everything"
 assert_eq "4${FS}·${FS}queued → starts after its predecessor" "$(state_of phase=queued lead=gone)" "state: queued without After: still reads"
 assert_eq "2${FS}⧗${FS}no progress 45m → read screen" "$(STALE_MIN=45 state_of phase=implement lead=live hc=working age=46)" "state: STALE_MIN sets the no-progress limit and its text"
+# a launching card shows its state text on row 1 even with a Now
+LC="$(render_card width=40 title=T type=build age=5m now='creating the worktree' path=p state="4${FS}…${FS}setting up")"
+assert_eq "${CE}[2m… setting up 5m${CE}[0m" "$(printf '%s\n' "$LC" | sed -n 1p | sed 's/  *5m/ 5m/')" "card: launching row 1 is … setting up (dim), not Now"
+LC="$(render_card width=40 title=T type=build age=20m now='creating the worktree' path=p state="2${FS}⧗${FS}setup stuck → check /delegate")"
+assert_eq "${CE}[33m⧗ setup stuck → check /delegate 20m${CE}[0m" "$(printf '%s\n' "$LC" | sed -n 1p | sed 's/  *20m/ 20m/')" "card: stuck launching row 1 is ⧗ setup stuck → check /delegate (yellow), not Now"
+# launching, landed, done builds that wait for landing
+expect_state launching       4 "…" "setting up"                          "setting up"                       2  phase=launching lead=gone age=5
+expect_state launching-15m   4 "…" "setting up"                          "setting up"                       2  phase=launching lead=gone age=15
+expect_state launching-stuck 2 "⧗" "setup stuck → check /delegate"       "setup stuck → check /delegate"    33 phase=launching lead=gone age=16
+expect_state landed          4 "✓" "landed"                              "landed"                           2  phase=landed lead=gone type=build age=5
+expect_state done-land       1 "✓" "done → land: ask your session"      "→ land: ask your session"         35 phase=done lead=gone type=build now="committed abc" age=5
+expect_state done-stopped    4 "✓" "done → land the commit"              "→ land the commit"                2  phase=done lead=gone type=build now="stopped by him" age=5
+expect_state done-declined   4 "✓" "done → land the commit"              "→ land the commit"                2  phase=done lead=gone type=build now="declined, never launched" age=5
+expect_state done-research-now 4 "✓" "done → read the report"            "→ read the report"                2  phase=done lead=gone type=research now="committed abc" age=5
+assert_eq "1${FS}✓${FS}done → land: ask your session" "$(state_of phase=done lead=live hc=working type=build now=x)" "state: a launching-free done build waits for landing whatever the lead"
+assert_eq "4${FS}…${FS}setting up" "$(state_of phase=launching lead=live hc=error age=1)" "state: launching is never judged by its lead"
+assert_eq "2${FS}⧗${FS}setup stuck → check /delegate" "$(LAUNCH_STALE_MIN=5 state_of phase=launching lead=gone age=6)" "state: LAUNCH_STALE_MIN sets the stuck limit"
 color_of_into C 4
 assert_eq "${CE}[2m" "$C" "color: dim is SGR 2"
 card="$(USE_COLOR=no render_card width=40 title=T type=build age=1m state="0${FS}✖${FS}dead → restart from task.md" path=m/l)"
@@ -232,8 +266,8 @@ assert_has "▶ working" "$(row "$card" 1)" "card row 1: an empty Now falls back
 card="$(render_card width=40 title=T type=build age=1m now='waiting on his call' path=p state="1${FS}?${FS}needs you → answer the ping")"
 assert_has "? → answer the ping" "$(row "$card" 1)" "card row 1: paused shows → next action, not the Now text"
 assert_lacks "waiting" "$card" "card row 1: paused hides the Now text"
-card="$(render_card width=40 title=T type=build age=2d now='finished the work' path=p state="4${FS}✓${FS}done → land the commit")"
-assert_has "✓ → land the commit" "$(row "$card" 1)" "card row 1: done shows → next action"
+card="$(render_card width=40 title=T type=build age=2d now='finished the work' path=p state="4${FS}✓${FS}done → land: ask your session")"
+assert_has "✓ → land: ask your session" "$(row "$card" 1)" "card row 1: done shows → next action"
 assert_has " 2d" "$(row "$card" 1)" "card row 1: done shows its age"
 card="$(render_card width=40 title=T type=build age=1m now='x' path=p state="2${FS}■${FS}stopped → read screen, nudge")"
 assert_has "■ x" "$(row "$card" 1)" "card row 1: stopped shows the Now text"
@@ -394,6 +428,9 @@ check_date_flavour() {
   make_task b-2-stale implement "$(stamp_of_epoch $(($(date +%s) - 45 * 60)))" t-live1
   make_task b-3-done1d done "$(stamp_of_epoch $(($(date +%s) - 86400)))" t-gone
   make_task b-4-done5d done "$(stamp_of_epoch $(($(date +%s) - 5 * 86400)))" t-gone
+  sed -i.bak 's/Now: now text/Now: stopped by him/' "$FLAVOUR_TASKS/b-4-done5d/task.md"; rm -f "$FLAVOUR_TASKS/b-4-done5d/task.md.bak"
+  make_task b-5-land5d done "$(stamp_of_epoch $(($(date +%s) - 5 * 86400)))" t-gone
+  make_task b-6-landed5d landed "$(stamp_of_epoch $(($(date +%s) - 5 * 86400)))" t-gone
   board_frame() { local f; board_frame_into f "$@"; printf '%s' "$f"; }   # print form for env-prefixed calls
   err_file="$(mktemp)"
   frame="$(DELEGATIONS_DIR="$FLAVOUR_TASKS" PATH="$FLAVOUR_HC:$PATH" board_frame 160 2>"$err_file")"
@@ -404,7 +441,9 @@ check_date_flavour() {
   assert_match '⧗ now text +45m' "$frame" "$flavour date: stale card age 45m on row 1"
   assert_eq 1 "$(printf '%s' "$frame" | grep -o '⧗' | wc -l | tr -d ' ')" "$flavour date: only the stale card reads no progress"
   assert_has "b-3-done1d" "$frame" "$flavour date: done 1 day ago is shown"
-  assert_lacks "b-4-done5d" "$frame" "$flavour date: done 5 days ago is hidden"
+  assert_lacks "b-4-done5d" "$frame" "$flavour date: done 5 days ago (stopped) is hidden"
+  assert_has "b-5-land5d" "$frame" "$flavour date: done build waiting to land stays after 5 days"
+  assert_lacks "b-6-landed5d" "$frame" "$flavour date: landed 5 days ago is hidden"
   unset TZ
 }
 check_date_flavour "$DATE_FLAVOUR"
@@ -481,7 +520,7 @@ STATE_FRAME="$(DELEGATIONS_DIR="$STATE_TASKS" PATH="$STATE_BIN:$PATH" frame_of 3
 assert_eq "leads|default" "$(paste -sd'|' "$HC_CALLS")" "whole board: one hc ls per session, none per card"
 for want in "✖ → restart from task.md" "! → read screen, restart" "? → answer the ping" \
             "⊘ → attach, answer it" "■ now text" "⧗ now text" \
-            "▶ now text" "· now text" "✓ → land the commit" "✓ → read the report"; do
+            "▶ now text" "· now text" "✓ → land: ask your session" "✓ → read the report"; do
   assert_has "$want" "$STATE_FRAME" "whole board: a card reads '$want'"
 done
 assert_lacks "⚠" "$STATE_FRAME" "whole board: no ⚠ anywhere"
@@ -510,7 +549,7 @@ assert_lacks "$CE" "$PLAIN_FRAME" "no tty: the frame has no ANSI escape"
 assert_match '✖ → restart from task.md 3h' "$PLAIN_FRAME" "no tty: row 1 keeps sign, text and age"
 assert_match '▶ now text 1m' "$PLAIN_FRAME" "no tty: a working card keeps its Now and age"
 assert_match '▶ now text 1m \(2h05\)' "$PLAIN_FRAME" "no tty: row 1 shows <age> (<total>), total from Created"
-assert_match '✓ → land the commit 4h30' "$PLAIN_FRAME" "done card: only the total, stopped at Updated (300 - 30 min)"
+assert_match '✓ → land: ask your session 4h30' "$PLAIN_FRAME" "done card: only the total, stopped at Updated (300 - 30 min)"
 assert_match '✓ → read the report 9h20' "$PLAIN_FRAME" "done research card: only the total, stopped at Updated"
 assert_lacks "30m (4h30)" "$PLAIN_FRAME" "done card: no age before the total"
 # Legacy tasks (no Created): goal.txt's mtime is the start; a done card with no start shows no time.
@@ -521,8 +560,8 @@ STATE_TASKS="$LEGACY_TASKS" state_task b-olddead implement 200 t-dead build
 touch -t "$(stamp_of_epoch $(($(date +%s) - 90 * 60)) | tr -d ' :-')" "$LEGACY_TASKS/b-oldgoal/goal.txt"
 touch -t "$(stamp_of_epoch $(($(date +%s) - 300 * 60)) | tr -d ' :-')" "$LEGACY_TASKS/b-olddead/goal.txt"
 LEGACY_FRAME="$(USE_COLOR=no DELEGATIONS_DIR="$LEGACY_TASKS" PATH="$STATE_BIN:$PATH" frame_of 300 2>/dev/null)"
-assert_match '✓ → land the commit 1h10' "$LEGACY_FRAME" "legacy done card: total from goal.txt's mtime to Updated (90 - 20 min)"
-assert_match '✓ → land the commit *(\||$)' "$LEGACY_FRAME" "legacy done card with no start: no time"
+assert_match '✓ → land: ask your session 1h10' "$LEGACY_FRAME" "legacy done card: total from goal.txt's mtime to Updated (90 - 20 min)"
+assert_match '✓ → land: ask your session *(\||$)' "$LEGACY_FRAME" "legacy done card with no start: no time"
 assert_lacks "25m" "$LEGACY_FRAME" "legacy done card with no start: never the growing age"
 assert_match '✖ → restart from task.md 3h \(5h00\)' "$LEGACY_FRAME" "legacy open card: age (total from goal.txt's mtime)"
 assert_match '✖ → restart from task.md 3h$|✖ → restart from task.md 3h ' "$PLAIN_FRAME" "no Created: the age shows alone"
@@ -536,6 +575,33 @@ PIPED="$(DELEGATIONS_DIR="$STATE_TASKS" PATH="$STATE_BIN:$PATH" bash ./board.sh 
 assert_lacks "$CE" "$PIPED" "no tty: board.sh printing into a pipe has no ANSI escape"
 assert_has "✖ → restart" "$PIPED" "no tty: board.sh printing into a pipe keeps the sign and text"
 rm -rf "$STATE_TASKS" "$STATE_BIN" "$STATE_TASKS.calls"
+
+# ---- launching and landed cards on one frame -----------------------------------------------------
+LL_TASKS="$(mktemp -d)"; LL_HC="$(mktemp -d)"
+printf '#!/bin/bash\necho '"'"'{"terminals":[]}'"'"'\n' > "$LL_HC/hc"; chmod +x "$LL_HC/hc"
+ll_task() {   # <id> <phase> <minutes ago> <type> <Now>
+  mkdir -p "$LL_TASKS/$1"
+  printf '# %s Title of %s\n\nStatus: %s | Now: %s | Updated: %s\nType: %s | Iteration: 0/8 | Lead: \n' \
+    "$1" "$1" "$2" "$5" "$(stamp_of_epoch $(($(date +%s) - $3 * 60)))" "$4" > "$LL_TASKS/$1/task.md"
+}
+ll_task b-fresh  launching 5   build "creating the worktree"
+ll_task b-stuck  launching 20  build "creating the worktree"
+# /delegate copies task-template.md: its ## Triage block has no Verdict: line until the lead triages
+for t in b-fresh b-stuck; do printf '\n' >> "$LL_TASKS/$t/task.md"; sed -n '/^## Triage$/,/^## Decisions I made$/{/^## Decisions I made$/!p;}' task-template.md >> "$LL_TASKS/$t/task.md"; done
+ll_task b-landed landed    30  build "landed on main"
+ll_task b-old    landed    6000 build "landed on main"
+ll_task b-land   done      6000 build "committed abc"
+LL_FRAME="$(USE_COLOR=no DELEGATIONS_DIR="$LL_TASKS" PATH="$LL_HC:$PATH" frame_of 300 2>/dev/null)"
+assert_match '… setting up' "$LL_FRAME" "launching card: row 1 is the state text, not Now"
+assert_match '⧗ setup stuck → check /delegate +20m' "$LL_FRAME" "launching card older than 15 min: stuck text and age, not Now"
+assert_lacks "creating the worktree" "$LL_FRAME" "launching cards never show their Now"
+assert_lacks "no triage" "$LL_FRAME" "launching card with an empty ## Triage never shows the no-triage flag"
+assert_match '✓ landed' "$LL_FRAME" "landed card: sign and text, no arrow"
+assert_lacks "→ landed" "$LL_FRAME" "landed card: no next action"
+assert_lacks "b-old" "$LL_FRAME" "landed card older than 3 days is hidden"
+assert_has "✓ → land: ask your session" "$LL_FRAME" "done build 4 days old still shown, waiting to land"
+assert_lacks "✖" "$LL_FRAME" "launching card is never dead"
+rm -rf "$LL_TASKS" "$LL_HC"
 
 # ---- triage flag: "⚠ no triage" when ## Triage has no Verdict: and the phase is past plan ---------
 TRIAGE_TASKS="$(mktemp -d)"; TRIAGE_HC="$(mktemp -d)"
@@ -551,10 +617,12 @@ triage_frame() {
 FLAG='⚠ no triage'
 NO_VERDICT=$'## Plan\n\n## Triage\n(hint)\n\n## Decisions I made'
 assert_has "$FLAG" "$(triage_frame implement "$NO_VERDICT")" "triage: Triage heading, no Verdict, phase implement -> flagged"
-for ph in research meeting report verify check review commit execute done; do
+for ph in research meeting report verify check review commit execute; do
   assert_has "$FLAG" "$(triage_frame $ph "$NO_VERDICT")" "triage: phase $ph without a Verdict -> flagged"
 done
 assert_lacks "$FLAG" "$(triage_frame paused "$NO_VERDICT")" "triage: a paused task (my turn) shows → next action, not the flag"
+assert_lacks "$FLAG" "$(triage_frame done "$NO_VERDICT")" "triage: a done build waiting to land (my turn) shows → next action, not the flag"
+assert_has "✓ → land: ask your session" "$(triage_frame done "$NO_VERDICT")" "triage: a done build without a Verdict still reads land"
 assert_has "? → answer the ping" "$(triage_frame paused "$NO_VERDICT")" "triage: a paused task without a Verdict still reads paused"
 assert_lacks "$FLAG" "$(triage_frame implement $'## Triage\nVerdict: no meeting, small change\n\n## Decisions I made')" "triage: a Verdict under Triage -> no flag"
 assert_lacks "$FLAG" "$(triage_frame implement $'## Plan\n\n## Decisions I made')" "triage: no Triage heading (legacy) -> no flag"
