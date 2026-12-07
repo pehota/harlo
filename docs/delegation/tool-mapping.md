@@ -307,7 +307,7 @@ on the Repo line, `Status: queued | Now: waiting for <pred id> | Blocked on: <pr
 ([long-running.md](long-running.md) §3.6, Chain start), so each later lead has a fresh context. If the
 first launch fails, every queued task of the chain is set to `Status: done | Now: cancelled, <first id>
 never launched`. Stopping a queued task = stopping its predecessor. The board shows a queued task in
-Plan with row 1 its Now text, or `starts after <pred id>` when Now is empty (no `→`).
+Plan with row 1 its Now text, or `starts after <pred id>` when Now is empty (no `→`). A done build that was stopped, declined or never launched is in Done as dim `✗ <Now up to its first comma>` (e.g. `✗ declined`), no `→`.
 
 The info block (step 9) prints one block per task, with one line above them: `Parallel: <why>` or
 `Chained: <id1> -> <id2>: <why>`. A queued task's stop line is `Starts after <pred id> is done.

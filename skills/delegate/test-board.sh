@@ -171,7 +171,7 @@ expect_state working      3 "▶" "working"                              "workin
 expect_state queued       4 "·" "queued → starts after b-1-first"      "starts after b-1-first"           2  phase=queued lead=gone pred=b-1-first
 expect_state done-research 4 "✓" "done → read the report"              "→ read the report"                2  phase=done lead=gone type=research age=5
 assert_eq "0${FS}✖${FS}dead → restart from task.md" "$(state_of phase=implement lead=gone hc=working age=1)" "state: gone lead is dead whatever its hc status"
-assert_eq "4${FS}✓${FS}done → land the commit" "$(state_of phase=done lead=gone hc=error now=stopped)" "state: done wins over everything"
+assert_eq "4${FS}✗${FS}stopped" "$(state_of phase=done lead=gone hc=error now=stopped)" "state: done wins over everything"
 assert_eq "4${FS}·${FS}queued → starts after its predecessor" "$(state_of phase=queued lead=gone)" "state: queued without After: still reads"
 assert_eq "2${FS}⧗${FS}no progress 45m → read screen" "$(STALE_MIN=45 state_of phase=implement lead=live hc=working age=46)" "state: STALE_MIN sets the no-progress limit and its text"
 # a launching card shows its state text on row 1 even with a Now
@@ -185,8 +185,14 @@ expect_state launching-15m   4 "…" "setting up"                          "sett
 expect_state launching-stuck 2 "⧗" "setup stuck → check /delegate"       "setup stuck → check /delegate"    33 phase=launching lead=gone age=16
 expect_state landed          4 "✓" "landed"                              "landed"                           2  phase=landed lead=gone type=build age=5
 expect_state done-land       1 "✓" "done → land: ask your session"      "→ land: ask your session"         35 phase=done lead=gone type=build now="committed abc" age=5
-expect_state done-stopped    4 "✓" "done → land the commit"              "→ land the commit"                2  phase=done lead=gone type=build now="stopped by him" age=5
-expect_state done-declined   4 "✓" "done → land the commit"              "→ land the commit"                2  phase=done lead=gone type=build now="declined, never launched" age=5
+expect_state done-stopped    4 "✗" "stopped by him"                      "stopped by him"                       2  phase=done lead=gone type=build now="stopped by him" age=5
+expect_state done-declined   4 "✗" "declined"                            "declined"                         2  phase=done lead=gone type=build now="declined, never launched" age=5
+expect_state done-untrusted  4 "✗" "repo not trusted"                    "repo not trusted"                 2  phase=done lead=gone type=build now="repo not trusted, never launched" age=5
+expect_state done-cancelled  4 "✗" "cancelled"                           "cancelled"                        2  phase=done lead=gone type=build now="cancelled, b-1 never launched" age=5
+# row 1 of a rendered ✗ card keeps the state text whatever Now says; row 3 is still the type
+card="$(render_card width=40 title=T type=build now='stopped by him' path=p state="4${FS}✗${FS}stopped")"
+assert_eq "${CE}[2m✗ stopped${CE}[0m" "$(printf '%s\n' "$card" | sed -n 1p)" "card: a done build with nothing to land shows ✗ <short status>, not the full Now"
+assert_eq "${CE}[38;5;244mbuild${CE}[0m" "$(printf '%s\n' "$card" | sed -n 3p)" "card: that card's row 3 is still the type"
 expect_state done-research-now 4 "✓" "done → read the report"            "→ read the report"                2  phase=done lead=gone type=research now="committed abc" age=5
 assert_eq "1${FS}✓${FS}done → land: ask your session" "$(state_of phase=done lead=live hc=working type=build now=x)" "state: a launching-free done build waits for landing whatever the lead"
 assert_eq "4${FS}…${FS}setting up" "$(state_of phase=launching lead=live hc=error age=1)" "state: launching is never judged by its lead"
@@ -287,7 +293,7 @@ NT="⚠ no triage"
 card="$(render_card width=30 title=T type=build age=5m now=x path=p state="$WORKING" notriage=yes)"
 assert_eq "${CE}[33m$(pad_to "$NT" 27) 5m${CE}[0m" "$(row "$card" 1)" "card row 1: no triage replaces a working step, yellow"
 assert_eq 4 "$(printf '%s\n' "$card" | wc -l | tr -d ' ')" "card: the triage flag adds no row"
-card="$(render_card width=30 title=T type=build age=5m now=x path=p state="4${FS}✓${FS}done → land the commit" notriage=yes)"
+card="$(render_card width=30 title=T type=build age=5m now=x path=p state="4${FS}✗${FS}stopped" notriage=yes)"
 assert_has "$NT" "$(row "$card" 1)" "card row 1: no triage beats done"
 card="$(render_card width=30 title=T type=build age=5m now=x path=p state="0${FS}✖${FS}dead → restart from task.md" notriage=yes)"
 assert_has "✖ → restart from task.md" "$(row "$card" 1)" "card row 1: a dead task with a skipped triage still shows ✖"

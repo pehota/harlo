@@ -9,7 +9,8 @@
 # Done (last DONE_DAYS days). Redraws itself every REFRESH_SEC seconds until q.
 # A launching task (phase launching: /delegate is setting it up) is in Plan, dim, and
 # turns yellow after LAUNCH_STALE_MIN. A done build that is not stopped or never
-# launched waits for landing: Needs you, magenta, and never ages off the board. A
+# launched waits for landing: Needs you, magenta, and never ages off the board; one
+# that was is in Done, dim, as ✗ and its Now up to the first comma (✗ stopped by him, ✗ declined). A
 # landed task is in Done, dim, and ages off like any done task.
 # A card has 4 rows: step (sign and Now, or → next action, age right-aligned), title,
 # type, <machine>/<lead> (render_card_into).
@@ -113,7 +114,7 @@ column_of() {
 # Args: <var> then key=value:
 #   phase  Status phase word        lead  live|gone       hc  hc status of the live lead
 #   age    minutes since Updated    type  build|research  pred  After: of a queued task
-#   now    Status Now text (a done build is told to land unless it was stopped or never launched)
+#   now    Status Now text (a done build waits for landing unless it was stopped or never launched; then the card says why: the Now up to its first comma, e.g. declined)
 # done, landed, launching, paused and queued come from the phase (launching is yellow
 # once age passes LAUNCH_STALE_MIN); a task in any other phase is
 # judged by its lead: gone = dead, hc error = crashed, blocked = prompt, idle or
@@ -131,8 +132,8 @@ state_of_into() {
   done
   if waits_for_landing "$phase" "$type" "$now"; then rank=1; sign="✓"; text="done → land: ask your session"
   elif [ "$phase" = done ]; then
-    rank=4; sign="✓"; text="done → land the commit"
-    [ "$type" != research ] || text="done → read the report"
+    rank=4; sign="✓"; text="done → read the report"
+    [ "$type" = research ] || { sign="✗"; text="${now%%,*}"; }   # a build with nothing to land: its Now up to the first comma
   elif [ "$phase" = landed ]; then rank=4; sign="✓"; text="landed"
   elif [ "$phase" = launching ]; then
     rank=4; sign="…"; text="setting up"
@@ -351,7 +352,7 @@ triage_missing_files() {
 #   state is state_of's "<rank>US<sign>US<text>"
 #   notriage=yes shows "⚠ no triage" (yellow) in row 1 unless the state is rank 0 or 1
 # Rows: 1 "<sign> <text>" in the urgency colour with the time (age text, e.g. "12m (2h05)"; a done card the total only, e.g. "2h05") right-aligned (text is the
-# Now text for working, stopped, no-progress and queued cards, "→ <next action>" for dead,
+# Now text for working, stopped, no-progress and queued cards, the state text (the Now up to its first comma) for a done build with nothing to land (✗), "→ <next action>" for dead,
 # crashed, paused, prompt and done cards; an empty Now falls back to the state text
 # (queued: "starts after <pred>", no →); a text too long for the line is cut and ends in …), 2 title, 3 type in grey 244,
 # 4 path in dim. USE_COLOR=no drops every colour code and cuts nothing: row 1 wraps
@@ -373,6 +374,7 @@ render_card_into() {
   case "$sign" in
     '?'|'!'|⊘|✖) text="${text#*→ }"; text="→ $text" ;;
     ✓) case "$text" in *"→ "*) text="→ ${text#*→ }" ;; esac ;;   # landed has no next action
+    ✗) ;;                                                       # a done build with nothing to land: always the state text (stopped, declined), whatever Now says
     ·) if [ -n "$now" ]; then text="$now"; else text="${text#*→ }"; fi ;;   # queued: its Now, else "starts after <pred>"
     …) ;;                                                       # launching: always the state text, whatever Now says
     ⧗) case "$text" in "setup stuck"*) ;; *) [ -z "$now" ] || text="$now" ;; esac ;;
