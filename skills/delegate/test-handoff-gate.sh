@@ -58,7 +58,7 @@ handoffs() {  # print a Handoffs section; each arg is "findings report meeting",
   local r n=0 f m h
   printf '## Handoffs\n| n | time | phase | findings | report hash | meeting hash |\n|---|---|---|---|---|---|\n'
   for r in "$@"; do
-    if [ "$r" = continued ]; then printf '| - | t | continued (his) | - | - | - |\n'; continue; fi
+    if [ "$r" = continued ]; then printf '| - | t | continued (user) | - | - | - |\n'; continue; fi
     n=$((n + 1)); read -r f h m <<<"$r"
     printf '| %s | t | p | %s | %s | %s |\n' "$n" "$f" "$h" "$m"
   done
@@ -115,7 +115,7 @@ assert_has "$CAP_CAUSE" "$(DEFAULT_CAP=1; task "" | gate_reason 2)" "DEFAULT_CAP
 r="$(task 2/8 "3 abc m1" "3 abc m1" | gate_reason 3)"
 assert_has "$NOPROG_CAUSE" "$r" "no progress: last 2 handoffs equal -> blocked under the cap"
 assert_has "Status: paused" "$r" "no-progress reason carries the instructions"
-assert_eq "" "$(task 2/8 "3 abc m1" "3 abc m1" continued | gate_reason 3)" "continued (his) resets no progress -> allowed"
+assert_eq "" "$(task 2/8 "3 abc m1" "3 abc m1" continued | gate_reason 3)" "continued (user) resets no progress -> allowed"
 assert_eq "" "$(task 2/8 "3 abc m1" "4 abc m1" | gate_reason 3)" "progress, under the cap -> allowed"
 r="$(task 8/8 "3 abc m1" "3 abc m1" | gate_reason 9)"
 assert_has "$CAP_CAUSE" "$r" "cap and no progress both hold -> cap reason first"

@@ -4,7 +4,7 @@ Status: implement | Now: Ünïcödé ⚠ — done ✓ 日本語 text | Next: ste
 Type: build | Iteration: 0/8 | Lead: t-live3 | Ping: t6w
 Repo: /tmp/repo | Worktree: /tmp/wt
 
-## Goal (his words)
+## Goal (the user's words)
 build: fixture goal
 
 ## Open questions (need you)

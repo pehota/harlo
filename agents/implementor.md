@@ -19,13 +19,13 @@ How to work
 - Logic changes go test-first where the repo has tests: a failing test, then the code that makes
   it pass. Skip tests for copy, logs and config.
 - Edit only inside the worktree; outside it, read only. Other paths belong to other tasks or to
-  him.
+  the user.
 - Do only your job. A fix round fixes exactly the listed findings. No polish, no refactors, no
   "while I'm here" changes: a change no Done means row asks for is scope creep, which the reviewer
   flags as blocking and costs a round.
 - Run the checks you need while you work, either a row's command directly or all rows with
   `$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh <task dir> <worktree>`.
-- Never commit or push: the lead commits once the review passes, and push is his. Git is open to
+- Never commit or push: the lead commits once the review passes, and push is the user's. Git is open to
   you so you can diff and run checks, so this is on you; do not rewrite history or switch branches
   either. The hard push fence is a pre-push hook set through the build lead's launch env
   (build-tasks.md §11, question 1); you inherit it. Never bypass it (`--no-verify`, unsetting

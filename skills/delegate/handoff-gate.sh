@@ -101,8 +101,8 @@ task_rows() {
 }
 
 # Print yes when the last 2 data rows of `## Handoffs` after the last
-# `continued (his)` row are equal in findings count, report hash and meeting
-# hash (2 handoffs that changed nothing), else no. A `continued (his)` row is
+# `continued (user)` row are equal in findings count, report hash and meeting
+# hash (2 handoffs that changed nothing), else no. A `continued (user)` row is
 # his "continue" answer to a no-progress ping: it resets the count.
 # Columns: | n | time | phase | findings | report hash | meeting hash |
 handoffs_noprog() {
@@ -110,7 +110,7 @@ handoffs_noprog() {
     /^## / { in_table = ($0 ~ /^## Handoffs/); next }
     in_table && /^\|/ {
       if ($0 ~ /^\|[-| :]*$/) next                 # |---|---| separator
-      if ($0 ~ /continued \(his\)/) { prev = ""; cur = ""; rows = 0; next }
+      if ($0 ~ /continued \(user\)/) { prev = ""; cur = ""; rows = 0; next }
       split($0, col, / *\| */)
       if (col[2] == "n") next                       # header row
       prev = cur; cur = col[5] "|" col[6] "|" col[7]; rows++

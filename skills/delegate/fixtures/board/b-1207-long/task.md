@@ -4,7 +4,7 @@ Status: implement | Now: A long Now text that also wraps across several rows, wi
 Type: build | Iteration: 0/8 | Lead: t-live2 | Ping: t6w
 Repo: /tmp/repo | Worktree: /tmp/wt
 
-## Goal (his words)
+## Goal (the user's words)
 build: fixture goal
 
 ## Open questions (need you)

@@ -11,29 +11,29 @@ hooks:
 
 # /delegate
 
-His words: $ARGUMENTS
+The user's words: $ARGUMENTS
 
-You turn his words into a task with a Done when and a Done means table, and start a lead agent in
-a background hc terminal; you ask him only what only he can settle. The lead then works alone and pings him only when done or when it needs him. Your job
+You turn the user's words into a task with a Done when and a Done means table, and start a lead agent in
+a background hc terminal; you ask the user only what only the user can settle. The lead then works alone and pings the user only when done or when it needs the user. Your job
 ends once the lead is running.
 
 ## 1. Check the type and the ping target
 
-- Read the type from his words. This PoC supports two types:
+- Read the type from the user's words. This PoC supports two types:
   - **research**: answer a question with a sourced report.
-  - **build**: his words start with `build:` or clearly ask to change code in a repo. The lead
-    changes the code in a worktree and stops at the commit; push stays his.
+  - **build**: the user's words start with `build:` or clearly ask to change code in a repo. The lead
+    changes the code in a worktree and stops at the commit; push stays the user's.
 
-  If he asks for anything else (triage, design, comms, review), tell him only research and build
+  If the user asks for anything else (triage, design, comms, review), tell the user only research and build
   are supported for now, and stop. The other roles do not exist yet.
 - Resolve the ping target with Bash: `echo $HC_TERMINAL_ID`. That is this session's hc terminal,
-  so the lead's pings land here. If it is empty, tell him /delegate must run inside an hc terminal,
+  so the lead's pings land here. If it is empty, tell the user /delegate must run inside an hc terminal,
   and stop: without it the lead has nowhere to send the done ping.
 
 ## 2. Pick the task id
 
 Research `r-<MMDD>-<slug>`, e.g. `r-1203-oxfmt-vs-prettier`; build `b-<MMDD>-<slug>`, e.g.
-`b-1205-csv-export`. The slug is a few lowercase words from his
+`b-1205-csv-export`. The slug is a few lowercase words from the user's
 question, joined by `-`, at most 19 characters, so the longest lead name `t-<id>-<n>` stays within
 hc's 32 character limit (`a-z 0-9 - _`) even with a collision suffix: each self-handoff starts a
 new lead terminal with a `-<n>` suffix (1-8). If `~/.harlo/delegations/<id>` already
@@ -41,14 +41,14 @@ exists, add `-2`, `-3` (up to `-9`).
 
 ## 3. Look up before asking
 
-Never ask him what a lookup answers. Check, in order:
+Never ask the user what a lookup answers. Check, in order:
 
 - Earlier task files: `grep -il '<keyword>' ~/.harlo/delegations/*/task.md ~/.harlo/delegations/*/report.md` for related
   goals, findings and decisions. Reuse what is there. Search `~/.harlo/delegations/*/task.md` and
   `report.md` only, never the whole tree: a task folder holds a worktree.
-- Repo docs, when his words name a repo or the current folder is one.
+- Repo docs, when the user's words name a repo or the current folder is one.
 - Connectors (Jira, Confluence, Microsoft 365, ...) for org and people facts.
-- Build: the repo. The one his words name, else the current folder's git top-level
+- Build: the repo. The one the user's words name, else the current folder's git top-level
   (`git rev-parse --show-toplevel`); take its absolute path. Read its CLAUDE.md, README,
   package.json scripts, Makefile and test config to find the real test, build, typecheck and lint
   commands for the Check column (step 4). No repo found: a blocker to ask about (step 6).
@@ -57,25 +57,25 @@ Note what you found; it goes into the task file under Findings as known context.
 
 ## 4. Derive Done when and Done means
 
-His words are the requirements. The outcome is a research report that meets them. Derive two
-things from his words (modelled on the dod plugin's `works_when` and `proves`):
+The user's words are the requirements. The outcome is a research report that meets them. Derive two
+things from the user's words (modelled on the dod plugin's `works_when` and `proves`):
 
-- **Done when**: one sentence, "It's done when you can <decision or action he can take> from the
-  report." The outcome for him, in plain words: no file names, roles, verdicts or other internals.
+- **Done when**: one sentence, "It's done when you can <decision or action the user can take> from the
+  report." The outcome for the user, in plain words: no file names, roles, verdicts or other internals.
   Example: "It's done when you can decide whether to move our formatter from prettier to oxfmt
   from the report."
 - **Done means**: a table `| Done means | Proves |`. Each row is a checkable property of report.md
-  taken from his words: coverage (each topic he named), sources, comparisons, constraints on the
+  taken from the user's words: coverage (each topic the user named), sources, comparisons, constraints on the
   recommendation. `Proves` names the part of Done when the row proves. No process rows (refuter
   verdict, Status line, ping): the /goal carries those for every task.
 
 **Build** differs in three places:
 
 - The outcome is a change in the repo, not a report. **Done when**: "It's done when you can <what
-  he can do once the change lands>." Example: "It's done when you can export a 50k-row report
+  the user can do once the change lands>." Example: "It's done when you can export a 50k-row report
   without a timeout, with nothing else broken."
 - **Done means** is a table `| Done means | Proves | Check |`. Each row is a property of the
-  change from his words (behaviour, nothing else broken, builds clean), not of a report.
+  change from the user's words (behaviour, nothing else broken, builds clean), not of a report.
 - Each row's **Check** is either a real command from the repo, run in the worktree (pass = exit 0),
   e.g. `pnpm test -- export.spec.ts`, or `verifier: <what to observe>` for behaviour no command
   covers, e.g. `verifier: run the app locally, click Export on /reports, file downloads (PROXY)`.
@@ -84,11 +84,11 @@ things from his words (modelled on the dod plugin's `works_when` and `proves`):
   (`verifier: no test or build command in the repo; ...`). Escape a literal `|` in a cell as `\|`
   (`a \|\| b`); the check runner unescapes it.
 
-Clarity test: could two careful researchers read his words and answer different questions (build:
-could two careful engineers make different changes)? Only then is there something to ask him
-(step 6). Also note any blocker only he can fix: a login, a
-connector or access grant, a paid source. Derive both from his words and your lookups; do not probe
-access. Anything else you decide yourself, so the lead starts without waiting on him.
+Clarity test: could two careful researchers read the user's words and answer different questions (build:
+could two careful engineers make different changes)? Only then is there something to ask the user
+(step 6). Also note any blocker only the user can fix: a login, a
+connector or access grant, a paid source. Derive both from the user's words and your lookups; do not probe
+access. Anything else you decide yourself, so the lead starts without waiting on the user.
 
 ## 5. Write the /goal and the task file
 
@@ -102,7 +102,7 @@ Start or continue from task.md: read it first; it is the only memory. Its Done w
 Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
-Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
+Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
 Ping: hc send <target>.
 ```
@@ -116,12 +116,12 @@ Start or continue from task.md: read it first; it is the only memory. Its Done w
 Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed) and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or more commits on build/<id>, rebased onto current main, and git status there is clean; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
-Stopped exit (also counts as met): he sent "stop"; task.md says Status: done | Now: stopped by him, and that line is quoted in this conversation.
+Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
 Stop at: the commit. Never push, never touch the main checkout.
 Ping: hc send <target>.
 ```
 
-- The /goal is the same for every task of a type and does not repeat his words: those live in task.md, and
+- The /goal is the same for every task of a type and does not repeat the user's words: those live in task.md, and
   the lead quotes Done when and the Done means rows into its conversation at start, because the
   /goal evaluator reads only the conversation.
 - The same goal.txt starts the first lead, every successor after a self-handoff and any restart,
@@ -133,8 +133,8 @@ Ping: hc send <target>.
 
 Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-template.md`) to
 `~/.harlo/delegations/<id>/task.md` and fill: title, Status line (`plan`), Type `research`,
-`Iteration: 0/8` (or the cap his words name), `Lead: t-<id>`, `Ping: <target>` (only the
-`hc send` destination for done / need-you / blocked / dead / no-progress pings), Goal (his words, verbatim: do not
+`Iteration: 0/8` (or the cap the user's words name), `Lead: t-<id>`, `Ping: <target>` (only the
+`hc send` destination for done / need-you / blocked / dead / no-progress pings), Goal (the user's words, verbatim: do not
 polish them into your own), Done when, the Done means table, Stop point
 `report ready (nothing published; send only the pings to me)`, the `## Restart` line with `<id>`
 filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line), and any lookup findings.
@@ -147,19 +147,19 @@ its Check column (step 4); Stop point
 `## Restart` line: delete the research Restart line and the `(build: ...)` note line, keep the build one (its `--cwd` and
 `--add-dir`), so task.md has exactly one, with `<id>` filled in.
 
-## 6. Ask only what only he can settle
+## 6. Ask only what only the user can settle
 
-Ask nothing by default: he sees Done when and the Done means table in the info block (step 9) and
+Ask nothing by default: the user sees Done when and the Done means table in the info block (step 9) and
 stops the lead if they are wrong. Ask one AskUserQuestion only when step 4 found either:
 
-- two readings of his words that lead to different research, or
-- a blocker only he can fix (login, access grant, paid source).
+- two readings of the user's words that lead to different research, or
+- a blocker only the user can fix (login, access grant, paid source).
 
-Shape: a 1-2 line brief with the context he needs, the question, and exactly one recommended
+Shape: a 1-2 line brief with the context the user needs, the question, and exactly one recommended
 option, safe to accept. Batch both kinds into that one question.
 
-Append his answer verbatim under `## Goal (his words)` (the refuter reads that section, not
-Decisions) and re-derive Done when and Done means in task.md; goal.txt stays as it is. If he
+Append the user's answer verbatim under `## Goal (the user's words)` (the refuter reads that section, not
+Decisions) and re-derive Done when and Done means in task.md; goal.txt stays as it is. If the user
 declines or cancels, stop and do not launch; leave the task folder as a record, with the Status
 line set to `Status: done | Now: declined, never launched`, so the watcher does not report a dead
 lead for it.
@@ -176,7 +176,7 @@ bash ${CLAUDE_SKILL_DIR}/launch-checks.sh trust
 
 Exit not 0: do not launch. Set the task's Status line to
 `Status: done | Now: delegations folder not trusted, never launched` (as in step 6, so the watcher
-does not report a dead lead; the folder stays as a record). Ask him to run `claude` in
+does not report a dead lead; the folder stays as a record). Ask the user to run `claude` in
 `~/.harlo/delegations` once, accept trust, quit, and /delegate again. Then stop. Never edit
 `~/.claude.json` yourself.
 
@@ -186,16 +186,16 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
 - **Repo trust**: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
   Not `true`: do not launch. Set the task's Status line to
   `Status: done | Now: repo not trusted, never launched` (as above and in step 6, so the watcher
-  does not report a dead lead; the folder stays as a record). Ask him to open `claude` in the repo
+  does not report a dead lead; the folder stays as a record). Ask the user to open `claude` in the repo
   once and accept trust (and approve the repo's `.mcp.json` servers, if it has one), and /delegate
   again. Then stop. Never edit `~/.claude.json` yourself. Trust and that approval are read from the
   main checkout and carry over to the worktree.
 - **Worktree**: `git -C <repo> fetch origin`, then
   `git -C <repo> worktree add -b build/<id> ~/.harlo/delegations/<id>/worktree origin/main`, unless
-  the repo's CLAUDE.md or docs, or his words, name another base. Run the setup the repo docs name
+  the repo's CLAUDE.md or docs, or the user's words, name another base. Run the setup the repo docs name
   (install deps) in it. `Worktree:` in task.md is already filled (step 5).
 - **Repo scan**: read `<repo>/.claude/settings.json`, `settings.local.json` and `.claude/agents/`.
-  Warn him in the info block (step 9); do not block on: `permissions` deny or ask rules, or `Stop`
+  Warn the user in the info block (step 9); do not block on: `permissions` deny or ask rules, or `Stop`
   hooks, that could block `hc`, writes under `~/.harlo`, or git; repo agents named like a harlo role
   (lead, implementor, verifier, reviewer, refuter, researcher): the repo agent shadows harlo's.
   E.g. `jq '{deny:.permissions.deny,ask:.permissions.ask,stop:.hooks.Stop}' <file>`.
@@ -203,10 +203,10 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
 ## 8. Start the watcher, then launch
 
 The watcher `delegation-watch` notices a lead that died or hangs (works, but no task file changes)
-and pings him; it does nothing else and never kills a terminal. Every other check runs from a hook
-at its event: the lead's own hooks come with its `--settings` file (below), and his session closes
+and pings the user; it does nothing else and never kills a terminal. Every other check runs from a hook
+at its event: the lead's own hooks come with its `--settings` file (below), and the user's session closes
 done tasks' leads through `close-done-leads.sh`, this skill's UserPromptSubmit hook (frontmatter;
-nothing to install; it runs on his prompts after this one, limits in
+nothing to install; it runs on the user's prompts after this one, limits in
 docs/delegation/tool-mapping.md, Hooks). Every lead is launched as the watcher's child, so it must be live first. Check it with
 `hc get delegation-watch --json`. If `.state` is not `live`, start it:
 
@@ -215,7 +215,7 @@ hc run --bg --no-parent --name delegation-watch bash ${CLAUDE_SKILL_DIR}/delegat
 ```
 
 `--no-parent`: started from this session, the watcher would otherwise have it as parent, and its exit
-or crash note would land here. No hc note from the watcher reaches him; a dead watcher is restarted
+or crash note would land here. No hc note from the watcher reaches the user; a dead watcher is restarted
 by the next /delegate or the next lead handoff.
 
 Then re-check `hc get delegation-watch --json` until `.state` is `live` (a few checks; do not use a
@@ -237,7 +237,7 @@ hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label tas
 - `--outlive-parent`: the lead keeps running if the watcher or this session ends.
 - `--settings "$HOME/.claude/skills/delegate/lead-settings.json"`: the lead's own settings
   ([lead-settings.json](lead-settings.json)). Auto-compact on for the lead only, as a safety net for
-  one huge phase; his own sessions keep it off. Its hooks: the handoff gate (`handoff-gate.sh`
+  one huge phase; the user's own sessions keep it off. Its hooks: the handoff gate (`handoff-gate.sh`
   blocks a successor launch past the Iteration cap or without progress), the leftover kill at start
   (`lead-hooks.sh start`) and the blocked ping on a permission prompt (`lead-hooks.sh blocked`).
 
@@ -253,7 +253,7 @@ hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label tas
 - `--add-dir=$HOME/.harlo/delegations/<id>`: task.md and the reports stay writable. Keep the `=`
   form and an absolute path: `--add-dir <dir> "<goal>"` reads the goal as a second dir.
 
-- `GIT_CONFIG_*=... core.hooksPath ... git-hooks`: push is his. The env points git's hooks at
+- `GIT_CONFIG_*=... core.hooksPath ... git-hooks`: push is the user's. The env points git's hooks at
   [git-hooks/](git-hooks/), whose `pre-push` refuses every push, whatever the command form (an rtk
   rewrite, `git -C`, a URL, a remote pushurl); every other hook runs the repo's own hook, so its
   pre-commit and commit-msg still apply. The lead's Bash and its subagents inherit the env. It
@@ -269,12 +269,12 @@ bash ${CLAUDE_SKILL_DIR}/launch-checks.sh started t-<id>
 ```
 
 It waits up to 60 s for the lead to report that it works. Exit not 0: a failed launch (step 9). Never
-answer a dialog on the lead's screen and never kill its terminal: both are his.
+answer a dialog on the lead's screen and never kill its terminal: both are the user's.
 
-## 9. Tell him
+## 9. Tell the user
 
 **Launch succeeded** (hc returned without error and `launch-checks.sh started` exited 0): print exactly this info
-block, plus for a build the repo-scan warnings from step 7 as a short list under it, and nothing else: no /goal, paths or internals; the only ids are the task id and the lead name in the stop line. It is for him to
+block, plus for a build the repo-scan warnings from step 7 as a short list under it, and nothing else: no /goal, paths or internals; the only ids are the task id and the lead name in the stop line. It is for the user to
 judge, not to approve.
 
 ```
@@ -290,18 +290,18 @@ Wrong? Stop it: hc send t-<id> "stop". I'll ping you when it's done or needs you
 
 For a build, the table has the Check column too (`| Done means | Proves | Check |`); the rest of
 the block is the same. The table rows are the ones in task.md, word for word. `t-<id>` is the first lead, which plans the
-task, so it is the lead while he reads this block, the moment he is most likely to spot a wrong
+task, so it is the lead while the user reads this block, the moment the user is most likely to spot a wrong
 Done when. After its first handoff the lead is `t-<id>-<n>`; a "stop" sent to the old name then
 fails with an hc error instead of vanishing (the live name is in `hc ls --label task=<id>` and in
 any need-you `reply:` line).
 
-**Launch failed** (hc error, or the watcher or the lead did not start): this is a case where he
+**Launch failed** (hc error, or the watcher or the lead did not start): this is a case where the user
 must act. Show the hc error output and the exact lines from step 8 (with `<id>` and the skill
-folder filled in) so he can retry them. If the lead exited at once (`launch-checks.sh started` says
+folder filled in) so the user can retry them. If the lead exited at once (`launch-checks.sh started` says
 `not started: ... (terminal finished` or `terminal missing`), also show the script's output with the
 `hc read` of the screen, which shows why it exited. Leave task.md as it is.
 
 If the lead's terminal is up but `launch-checks.sh started` failed (it says `terminal live`), do not
-give him lines to retry: the name is taken. Say the launch failed, show the script's output with the
-lead's screen as it is, and that he can look and answer there with `hc attach t-<id>`. Leave task.md
+give the user lines to retry: the name is taken. Say the launch failed, show the script's output with the
+lead's screen as it is, and that the user can look and answer there with `hc attach t-<id>`. Leave task.md
 as it is.

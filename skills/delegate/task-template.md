@@ -4,16 +4,16 @@ Status: plan | Now: <what I am doing> | Next: <next step> | Blocked on: - | Upda
 Type: research | Iteration: 0/8 | Lead: t-<id> | Ping: <target>
 Repo: - | Worktree: -
 
-## Goal (his words)
-<his words, verbatim>
+## Goal (the user's words)
+<the user's words, verbatim>
 
 ## Done when
-It's done when you can <decision or action he can take> from the report.
+It's done when you can <decision or action the user can take> from the report.
 
 ## Done means
 | Done means | Proves |
 |---|---|
-| <checkable property of report.md, from his words> | <the part of Done when it proves> |
+| <checkable property of report.md, from the user's words> | <the part of Done when it proves> |
 
 (build: rows are properties of the change and add a `| Check |` column: a command, pass = exit 0, or `verifier: <what to observe>`)
 
