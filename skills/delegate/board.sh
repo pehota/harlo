@@ -581,7 +581,7 @@ sort_rows() {
 board_frame_into() {
   local __frame_var="$1" width="$2" colw now_epoch cutoff live_info rows host nl=$'\n'
   local id title type lead_name phase updated now_text q rec   # q and rec are read, not shown
-  local age lead col card age_text end_epoch total info session hc_status machine pred state rank ci i notriage no_triage_tasks
+  local age lead col card age_text end_epoch start_epoch total info session hc_status machine pred state rank ci i notriage no_triage_tasks
   local -a bucket=()
   shift 2
   local c_plan="" c_doing="" c_checking="" c_needs="" c_done=""
@@ -618,15 +618,20 @@ board_frame_into() {
       *) case "$no_triage_tasks" in *"$nl$DELEGATIONS_DIR/$id/task.md$nl"*) notriage=yes ;; esac ;;
     esac
     # A queued task shows no time; a card with no lead shows – for it. The total runs from
-    # the Created field to now, or to Updated once the task is done; a done card shows only
-    # the total (the age alone when the total is unknown).
+    # the task start to now, or to Updated once the task is done. The start is the Created
+    # field, else goal.txt's mtime (/delegate writes it once, at the start; legacy tasks).
+    # A done card shows only the total, and no time when the start is unknown: its age
+    # would keep growing after the task ended.
     age_text=""
     if [ "$phase" != queued ]; then
       end_epoch="$now_epoch"
       [ "$phase" != done ] || end_epoch="$(epoch_of_stamp "$updated")"
-      minutes_between_into total "$(epoch_of_stamp "$(task_field "$DELEGATIONS_DIR/$id/task.md" Created)")" "$end_epoch"
-      if [ "$phase" = done ] && [ -n "$total" ]; then
-        fmt_total_into age_text "$total"
+      start_epoch="$(epoch_of_stamp "$(task_field "$DELEGATIONS_DIR/$id/task.md" Created)")"
+      # ponytail: one date fork per legacy card per frame; fine until legacy tasks age out (3 days)
+      [ -n "$start_epoch" ] || start_epoch="$(date -r "$DELEGATIONS_DIR/$id/goal.txt" +%s 2>/dev/null)"
+      minutes_between_into total "$start_epoch" "$end_epoch"
+      if [ "$phase" = done ]; then
+        [ -z "$total" ] || fmt_total_into age_text "$total"
       else
         fmt_time_into age_text "$age" "$total"
       fi

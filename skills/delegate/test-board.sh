@@ -513,6 +513,18 @@ assert_match '▶ now text 1m \(2h05\)' "$PLAIN_FRAME" "no tty: row 1 shows <age
 assert_match '✓ → land the commit 4h30' "$PLAIN_FRAME" "done card: only the total, stopped at Updated (300 - 30 min)"
 assert_match '✓ → read the report 9h20' "$PLAIN_FRAME" "done research card: only the total, stopped at Updated"
 assert_lacks "30m (4h30)" "$PLAIN_FRAME" "done card: no age before the total"
+# Legacy tasks (no Created): goal.txt's mtime is the start; a done card with no start shows no time.
+LEGACY_TASKS="$STATE_TASKS.legacy"
+STATE_TASKS="$LEGACY_TASKS" state_task b-oldgoal done 20 t-gone build
+STATE_TASKS="$LEGACY_TASKS" state_task b-nostart done 25 t-gone build
+STATE_TASKS="$LEGACY_TASKS" state_task b-olddead implement 200 t-dead build
+touch -t "$(stamp_of_epoch $(($(date +%s) - 90 * 60)) | tr -d ' :-')" "$LEGACY_TASKS/b-oldgoal/goal.txt"
+touch -t "$(stamp_of_epoch $(($(date +%s) - 300 * 60)) | tr -d ' :-')" "$LEGACY_TASKS/b-olddead/goal.txt"
+LEGACY_FRAME="$(USE_COLOR=no DELEGATIONS_DIR="$LEGACY_TASKS" PATH="$STATE_BIN:$PATH" frame_of 300 2>/dev/null)"
+assert_match '✓ → land the commit 1h10' "$LEGACY_FRAME" "legacy done card: total from goal.txt's mtime to Updated (90 - 20 min)"
+assert_match '✓ → land the commit *(\||$)' "$LEGACY_FRAME" "legacy done card with no start: no time"
+assert_lacks "25m" "$LEGACY_FRAME" "legacy done card with no start: never the growing age"
+assert_match '✖ → restart from task.md 3h \(5h00\)' "$LEGACY_FRAME" "legacy open card: age (total from goal.txt's mtime)"
 assert_match '✖ → restart from task.md 3h$|✖ → restart from task.md 3h ' "$PLAIN_FRAME" "no Created: the age shows alone"
 assert_lacks "500" "$PLAIN_FRAME" "queued: no total"
 assert_match '· now text *(\||$)' "$PLAIN_FRAME" "queued: no time at all"
