@@ -36,7 +36,7 @@ Claude Code + hc only.
      |  hc's blocked/error/exit notes go to the watcher, not his session; his session gets only
      |  done / need-you / blocked / dead / no-progress pings (long-running.md D11). `env HARLO_LEAD=t-<id>`:
      |  the lead's own name, per process (D13). `--settings .../lead-settings.json`: the lead's hooks (§6 Hooks).
-     |  The watcher only pings dead, hung, stalled or never-started leads; hooks close leftover and done leads (D12).
+     |  The watcher only pings dead, hung, stalled or never-started leads and starts queued chained tasks (Several units); hooks close leftover and done leads (D12).
      |  he sees: "Delegated <id>: <title>", Done when, Done means table, how to stop it (info only)
      v
  LEAD (hc terminal t-<id>, Claude Code, his default auto mode)   <-- he can `hc attach` and steer
@@ -274,6 +274,37 @@ Steps:
    launch: he gets the lead's screen (`hc read`) and, while the terminal is live, `hc attach t-<id>`
    instead of retry lines. The check never answers a dialog and never kills; task.md stays as it is.
 
+**Several units.** When his words name several units of work (several tickets, or tasks listed
+separately), steps 1-8 run per unit: one task each, with its own id, task.md, goal.txt, Done when, Done
+means and lead. One unit stays one task, unchanged. How they run is decided, never asked:
+
+- `one lead` in his words keeps everything in one task. `parallel` forces parallel.
+- Otherwise from his words and a repo lookup (the files each unit touches, whether one builds on
+  another). Independent: **parallel**, each task with its own worktree from `origin/main` and its own
+  launch. Dependent or overlapping: **chained**, in build order.
+
+```mermaid
+flowchart LR
+  A["/delegate: several units"] --> B{"independent?"}
+  B -->|yes| P["parallel: each task launched now,<br/>worktree from origin/main"]
+  B -->|no| C["chained: first task launched now"]
+  C --> Q["later tasks: Status queued,<br/>no lead, no worktree, launch.sh"]
+  Q -->|"watcher: predecessor done, its lead not working"| S["worktree from build/pred, launch.sh,<br/>fresh lead"]
+  Q -->|"predecessor stopped or never launched"| X["cancelled (done, never launched)"]
+```
+
+A queued task is written without a lead or worktree: `Repo: <repo> | Worktree: <path> | After: <pred id>`
+on the Repo line, `Status: queued | Now: waiting for <pred id> | Blocked on: <pred id>`, empty `Lead:`, and
+`<task folder>/launch.sh` (the repo setup and this task's launch line). The watcher starts it
+([long-running.md](long-running.md) §3.6, Chain start), so each later lead has a fresh context. If the
+first launch fails, every queued task of the chain is set to `Status: done | Now: cancelled, <first id>
+never launched`. Stopping a queued task = stopping its predecessor. The board shows a queued task in
+Plan, with no warning sign.
+
+The info block (step 7) prints one block per task, with one line above them: `Parallel: <why>` or
+`Chained: <id1> -> <id2>: <why>`. A queued task's stop line is `Starts after <pred id> is done.
+Stopping <pred id> cancels it.` Each lead pings on its own, done and need-you per task.
+
 /goal template: one fixed text for every task, under 4,000 chars. It does not repeat his words; it
 points at task.md. Because the evaluator reads only the transcript, the lead quotes Done when and
 every Done means row into its conversation at start (and again after a compaction re-read).
@@ -416,7 +447,7 @@ stay out: a judge who debates starts agreeing, and its later verdict is no longe
 ### Hooks
 
 Every check with an event runs from a hook at that event; the watcher only pings dead, hung, stalled or
-never-started leads. What each script enforces: [long-running.md](long-running.md) §3.6 (checks at their event)
+never-started leads and starts queued chained tasks. What each script enforces: [long-running.md](long-running.md) §3.6 (checks at their event)
 and §3.5 (the gate). All commands go through `$HOME/.claude/skills/delegate/`, the symlink to
 `skills/delegate/` in this repo.
 
@@ -512,7 +543,7 @@ push would happen.
 | Stop a ping from steering his session | The ping arrives as a user prompt in his Claude session, which will act on it. If his session is working it lands as a tagged message inserted mid-turn (not lost, not duplicated); his session's Claude will see it. Prefix `done:` / `need you:` is the only cue |
 | Enforce rounds, verdict-before-done or stop point | Steered only. Measured, then fenced on evidence (§7) |
 | Stop a judge from editing through Bash | Refuter has no Bash. Verifier has Bash for checks; steered not to edit |
-| Isolate parallel tasks on one repo | One worktree per build task ([build-tasks.md §9](build-tasks.md)); research tasks share nothing |
+| Isolate parallel tasks on one repo | One worktree per build task ([build-tasks.md §9](build-tasks.md)); research tasks share nothing. Overlapping units are chained instead: the later worktree branches from the earlier task's branch |
 | Stop a lead by a fixed name | The info block's stop line names `t-<id>`, the first lead. After its first handoff the lead is `t-<id>-<n>` and a send to `t-<id>` fails with an hc error; he finds the live name with `hc ls --label task=<id>` or in a need-you `reply:` line (§6 Stop command) |
 | Survive the lead dying mid-task | The `delegation-watch` watcher pings him once; he or `/delegate` restarts a fresh lead with the Restart line in the task file (no `--resume`). See [long-running.md](long-running.md) §3.3, §3.6 |
 | Wall-time budget | None. Visible only on the board |
@@ -586,7 +617,7 @@ Research PoC built from §4 and §6.
 |---|---|
 | `skills/delegate/SKILL.md` | `/delegate`: research and build types, ids `r-<MMDD>-<slug>` / `b-<MMDD>-<slug>`, lookups, Done when + Done means from his words, fixed /goal into `goal.txt`, task.md, a question only on two readings or a his-only blocker, launch, info block |
 | `skills/delegate/task-template.md` | Task file sections as in the §4 sample |
-| `skills/delegate/board.sh` | Terminal kanban board of the task files (`bash board.sh`, `q` quits): one card per task in the column of its `Status:` phase: Plan, Doing, Checking, Needs you, Done (last 3 days). Redraws every 10 s in place: only changed lines are rewritten, a full repaint on the first frame and after a resize, no screen clear, and a key redraws at once; `DELEGATIONS_DIR` overrides the folder. Each column scrolls on its own: `←`/`→` or `h`/`l` pick a column (header marked `▶`), `↑`/`↓` or `j`/`k` scroll it one line; a column that does not fit shows `↑ N more` / `↓ N more`. Cards run newest `Updated:` first (no or bad `Updated:` at the bottom). With no tty it prints every card uncut. A task that is neither done nor paused gets a ⚠ when its lead is gone or `Status:` is older than 30 min. Read-only; reads every task file in one awk pass (`task_rows` in `handoff-gate.sh`, which also drops done tasks older than 3 days) and every lead's liveness from one `hc ls --json`, so a frame costs the same however many task folders pile up |
+| `skills/delegate/board.sh` | Terminal kanban board of the task files (`bash board.sh`, `q` quits): one card per task in the column of its `Status:` phase: Plan, Doing, Checking, Needs you, Done (last 3 days). Redraws every 10 s in place: only changed lines are rewritten, a full repaint on the first frame and after a resize, no screen clear, and a key redraws at once; `DELEGATIONS_DIR` overrides the folder. Each column scrolls on its own: `←`/`→` or `h`/`l` pick a column (header marked `▶`), `↑`/`↓` or `j`/`k` scroll it one line; a column that does not fit shows `↑ N more` / `↓ N more`. Cards run newest `Updated:` first (no or bad `Updated:` at the bottom). With no tty it prints every card uncut. A queued (chained, not started) task sits in Plan and never gets the ⚠. A task that is neither done, paused nor queued gets a ⚠ when its lead is gone or `Status:` is older than 30 min. Read-only; reads every task file in one awk pass (`task_rows` in `handoff-gate.sh`, which also drops done tasks older than 3 days) and every lead's liveness from one `hc ls --json`, so a frame costs the same however many task folders pile up |
 | `agents/lead.md` | Lead (opus), research shape, the §6 lead instructions |
 | `agents/researcher.md` | Researcher (sonnet), returns JSON claims |
 | `agents/refuter.md` | Refuter (opus), returns findings and `Verdict: PASS\|FAIL`, writes nothing |

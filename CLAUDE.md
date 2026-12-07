@@ -14,7 +14,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   the user via `hc send`, reading `Ping` and `Ping-session` from task.md; leads never call `hc send` bare,
   the `handoff-gate.sh` hook blocks it, and a test fails on a bare `hc` call in these scripts; a task.md
   without `Ping-session` is a legacy task in the default session), the
-  `delegation-watch.sh` watcher (pings dead, hung, stalled or never-started leads only), the hook scripts
+  `delegation-watch.sh` watcher (pings dead, hung, stalled or never-started leads; starts queued chained tasks), the hook scripts
   `handoff-gate.sh` (lead PreToolUse: cap and no-progress gate on the handoff
   launch; also holds the task.md parsers), `lead-hooks.sh` (lead SessionStart
   leftover kill, Notification blocked ping), `close-done-leads.sh` (his
@@ -26,8 +26,8 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   its did-the-lead-start check after it), `context-used.sh` (handoff trigger), `board.sh` (kanban board of
   the tasks in the terminal: `bash skills/delegate/board.sh`; redraws every 10 s in place (changed lines only; full repaint on the first frame and after a resize; no screen clear; a key redraws at once),
   `q` quits, each column scrolls on its own: `←`/`→` or `h`/`l` pick a column (header marked `▶`), `↑`/`↓` or `j`/`k` scroll it one line,
-  a column that does not fit shows `↑ N more` / `↓ N more`; cards newest Updated first (no or bad Updated last); with no tty it prints every card uncut, `DELEGATIONS_DIR` overrides the task folder; columns Plan | Doing |
-  Checking | Needs you | Done (last 3 days); a task that is neither done nor paused gets a ⚠ when its
+  a column that does not fit shows `↑ N more` / `↓ N more`; cards newest Updated first (no or bad Updated last); with no tty it prints every card uncut, `DELEGATIONS_DIR` overrides the task folder; columns Plan (also queued tasks) | Doing |
+  Checking | Needs you | Done (last 3 days); a task that is neither done, paused nor queued gets a ⚠ when its
   lead is gone or Status is older than 30 min), `git-hooks/` (the push fence: `pre-push` refuses every push) and
   their tests. Symlinked as `~/.claude/skills/delegate`.
 - `agents/{lead,researcher,refuter,implementor,verifier,reviewer}.md` — the

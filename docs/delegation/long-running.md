@@ -218,13 +218,13 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 
 ### 3.6 Watcher `delegation-watch` and checks at their event
 
-**The split.** Every check that has an event runs from a hook at that event. The watcher keeps only the cases with no event: a dead lead, a hung lead, a stalled lead and a lead that never started.
+**The split.** Every check that has an event runs from a hook at that event. The watcher keeps only the cases with no event: a dead lead, a hung lead, a stalled lead and a lead that never started, plus the start of a queued chained task (below).
 
 **Lifecycle:** /delegate starts it **before launching the lead**, if `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc get delegation-watch --json` is not live, and waits until `.state` is `live`. It runs in its own hc terminal started with `--no-parent` (from /delegate or a lead handoff it would otherwise be a child of his session or of a lead): no hc note from the watcher, exit or crash, reaches him. A dead watcher is restarted by the next /delegate or the next lead handoff. It is the parent of every lead (D11). Children end with their parent unless `--outlive-parent`; leads carry that flag, so a watcher crash does not kill them. Until a restart, leads run unwatched. **Cutover:** a `delegation-watch` started before the leads session existed keeps running old code in the `default` session and can send false `dead:` pings for leads-session leads. The new watcher (leads session) already watches legacy tasks in `default`. Once no legacy task (task.md without `Ping-session:`) is active, stop the old one with `HC_SESSION=default hc kill delegation-watch`; `/delegate` only hints at it (`HC_SESSION=default hc get delegation-watch --json`), never kills it. Between checks it reads and discards its terminal input (`read -t`, not `sleep`), so hc notes typed into it never fill the pty input. It never kills a terminal.
 
 **Never started:** a live lead stopped at a startup dialog (trust prompt) has no hooks loaded, so `lead-hooks.sh blocked` never pings. The watcher pings it (row 3): terminal live, `.status.state` null or blocked, and the watcher never saw that lead name working, idle or done, on 2 consecutive checks. `/delegate` also checks the first launch ([tool-mapping.md](tool-mapping.md), `/delegate` skill step 8); the watcher covers successor and restart launches too. A lead that did start and is then blocked stays with `lead-hooks.sh blocked` (no double ping).
 
-**Exit when idle:** it exits when no task is active. Active = a task folder with a `Lead:` and Status not done/paused. A paused lead still idle survives the watcher's exit through `--outlive-parent`. When his answer resumes a paused task, the lead first checks the watcher is live and restarts it as in handoff step 4 (it exits while every task is paused).
+**Exit when idle:** it exits when no task is active. Active = a task folder with a `Lead:` and Status not done/paused, or Status `queued` (a queued task has no lead yet, and stays active while its predecessor is paused). A paused lead still idle survives the watcher's exit through `--outlive-parent`. When his answer resumes a paused task, the lead first checks the watcher is live and restarts it as in handoff step 4 (it exits while every task is paused).
 
 **Config block** (top of the script, one place; each overridable by an env var of the same name):
 
@@ -251,6 +251,7 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 
 | # | State | Condition | Action | Then |
 |---|---|---|---|---|
+| 0 | queued (chained) | Status `queued` (empty `Lead:`, `After: <pred>` on the `Repo:` line); checked before skip, so the watcher stays alive while the predecessor is paused. Predecessor facts: its task.md exists, its Status word, its `Now:`, and whether its lead's terminal is live and `.status.state` working | `chain-cancel` when the predecessor has no task.md, or is `done` with `Now:` starting `stopped` or containing `never launched`. `start-next` when the predecessor is `done` (not stopped, not never launched) and its lead is not working. Otherwise `wait` | see Chain start |
 | 1 | skip | Status `done` or `paused`, or no `Lead:` | nothing; remove `.watch/<id>.pinged`, `.dead`, `.nostart` and `.started` | not counted as active |
 | 2 | dead | `.state` not `live` (finished or missing) on 2 consecutive checks (`.dead`); on the first check nothing (it can be the handoff window or a one-off empty `hc get`) | ping: `"dead: <id>, last Status: <line>. Restart: <command>"`, the command from the `## Restart` section (`no Restart line in task.md` if absent) | once per episode (`.pinged`) |
 | 3 | not started (`not-started`) | `.state` live, `.status.state` null or blocked, lead name not in `.started`, on 2 consecutive checks (`.nostart`); on the first check nothing (a lead still starting; healthy leads go null to working in under 1 s) | ping: `"not started: <id>, lead <lead> is live but never started working (likely at a dialog), last Status: <line>. Look: hc attach <lead>"` | once per episode. Seeing the lead working, idle or done writes `.started` and resets `.nostart` |
@@ -269,7 +270,18 @@ read_task <dir>  ──► facts ──► classify <facts> ──► action ─
 hc get --json                (no I/O; state table above)      hc send / .watch files
 ```
 
-`classify` takes plain values and prints one action word (`skip|dead|not-started|ping-spin|ping-stalled|clear|none`). The script runs `main` only when executed, not when sourced, so `test-delegation-watch.sh` sources it and drives `classify` with a case table (one case per row above).
+`classify` takes plain values and prints one action word (`start-next|chain-cancel|wait|skip|dead|not-started|ping-spin|ping-stalled|clear|none`). The script runs `main` only when executed, not when sourced, so `test-delegation-watch.sh` sources it and drives `classify` with a case table (one case per row above).
+
+**Chain start** (row 0). A chained task is one of several units the user named that build on each other ([tool-mapping.md](tool-mapping.md), `/delegate` skill, Several units). `/delegate` writes it without a lead or a worktree: `Status: queued`, empty `Lead:`, `After: <pred id>` on the `Repo:` line, and `launch.sh` in the task folder (the repo setup and the step 8 launch line for this task). The watcher is the starter, so no new process exists. The gate is "the predecessor is done for real and its lead no longer working": the lead sets `Status: done`, sends the done ping, then ends its turn, so a lead that is not working has sent it. A predecessor stopped (`Now: stopped`) or never launched is not done for real.
+
+| Action | What the watcher does |
+|---|---|
+| `start-next` | Build: `git -C <repo> worktree add -b build/<id> <Worktree> build/<pred>` (the branch stacks on the predecessor's commits). Then writes `Lead: t-<id>` and `Status: plan | Now: chain start after <pred>`, runs `launch.sh`. The new lead has a fresh context. Research: no worktree step |
+| failure (worktree add, no `launch.sh`, `launch.sh` exits non-zero) | `Status: paused | Now: chain start failed: <error>` and a ping `chain start failed: <id> after <pred>: <error>`; paused is skipped, so it never loops |
+| `chain-cancel` | `Status: done | Now: cancelled, <pred> <stopped\|never launched\|missing>, never launched` and a ping `chain cancelled: ...`. This is the way to stop a queued task: stop its predecessor |
+| `wait` | nothing |
+
+Start latency is up to `CHECK_EVERY_MIN` after the predecessor's done ping.
 
 **Checks at their event** (the lead's hooks live in `skills/delegate/lead-settings.json`, passed with `--settings` on every lead launch line; his session's hook lives in the `/delegate` skill's `SKILL.md` frontmatter, nothing to install: [tool-mapping.md](tool-mapping.md), Hooks. Hook commands use `$HOME/.claude/skills/delegate/`, the symlink to this repo):
 

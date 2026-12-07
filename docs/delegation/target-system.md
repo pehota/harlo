@@ -318,6 +318,7 @@ Example: "/goal fix X, report when live on prod, only bring blockers". Stop poin
 
 - **Must absorb:** several concurrent tasks (share and max to be re-measured; old figures unsourced), tasks up to 13 days long. WIP cap: **he sets it.**
 - **He routes nothing.** Coordination runs through C1 (dependency field, notify-on-done). No peer-to-peer by session name.
+- **Several units in one request:** `/delegate` splits them into one task each. Independent units run in parallel. Dependent or overlapping units are chained: the later task waits (`queued`, no lead, no worktree) until its predecessor is done, then starts with a fresh context on a branch stacked on the predecessor's. "one lead" in his words keeps one task; "parallel" forces parallel.
 - **Isolation:** one workspace per task. Shared resources are declared on C1, which shows conflicts before they happen.
 - **He addresses tasks, not sessions.** Opening a task loads its record. Closing the view loses nothing.
 

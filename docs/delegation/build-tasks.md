@@ -86,6 +86,8 @@ Phases for self-handoff (long-running.md D1, D14): plan, implement, check, revie
 `header_field` (in `handoff-gate.sh`, used by the watcher and the hooks; reads only the `Type:` line) is unaffected. The Done means table adds a
 `Check` column; research tables keep two columns.
 
+**Chained build task.** The user named several units that overlap, so `/delegate` made one task each and chained them ([tool-mapping.md](tool-mapping.md), `/delegate` skill, Several units). A later task has `After: <pred id>` on its `Repo:` line (`Repo: <path> | Worktree: <path> | After: <pred id>`), `Status: queued`, an empty `Lead:` and no worktree yet; `launch.sh` in its folder holds the repo setup and launch line. The watcher makes the worktree and starts the lead once the predecessor is done ([long-running.md](long-running.md) §3.6, Chain start).
+
 **Handoffs row (build).** Same six columns by position, since the no-progress check (the lead's,
 and `handoff-gate.sh` at the successor launch, [long-running.md](long-running.md) §3.5)
 compares columns 4-6: count of `Verdict:` lines in task.md, the `run-checks.sh --hash` value, and
@@ -237,6 +239,7 @@ the exit conditions (long-running.md).
      rules, or `Stop` hooks, in the repo's `settings.json` / `settings.local.json` that touch `hc`,
      `~/.harlo` or git; repo agents named like a harlo role (lead, implementor, verifier,
      reviewer, refuter, researcher) shadow harlo's (the probe showed this).
+   A chained task (`After:`) gets no worktree here: the watcher makes it when the predecessor is done, `git -C <repo> worktree add -b build/<id> <path> build/<pred>`, so the branch stacks on the predecessor's.
    The lead never creates a worktree: if `Worktree:` is missing or its path does not exist it sends
    a need-you ping. A successor or restart reuses the path.
    Taking over while Status is implement or a check fix, it always quotes `git -C <worktree> status --short`
@@ -249,7 +252,10 @@ the exit conditions (long-running.md).
 4. At the stop point: commit everything (one commit per logical bundle), `git rebase origin/main` (fetch first), check runner once more on the
    rebased tree. A rebase conflict: resolved if mechanical and reversible (logged), else `git rebase --abort`
    and a need-you ping. A row failing after the rebase: fresh implementor with that row, reviewer
-   round-2 reconfirm of the fix (within the cap), commit, check runner again.
+   round-2 reconfirm of the fix (within the cap), commit, check runner again. A chained task rebases
+   onto the local `build/<pred>` (no fetch) instead: origin/main would copy the predecessor's commits and
+   break the stack. The done ping's Land line then says `build/<id>` contains `build/<pred>`'s commits, so
+   land `build/<pred>` first or land this branch, which includes it.
 5. The worktree is never removed by the harness: closing a lead terminal (the successor's
    SessionStart hook for handoff leftovers, the /delegate skill's done-lead sweep for a done task,
    [long-running.md](long-running.md) §3.6) leaves the worktree and `build/<id>` as they are. He lands it first (his rule: never delete a
