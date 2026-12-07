@@ -1,7 +1,7 @@
 # <id> <task title>
 
 Status: plan | Now: <what I am doing> | Next: <next step> | Blocked on: - | Updated: <YYYY-MM-DD HH:MM>
-Type: research | Iteration: 0/8 | Lead: t-<id> | Ping: <target> | Ping-session: <session>
+Type: research | Iteration: 0/8 | Lead: t-<id> | Ping: <target> | Ping-session: <session> | Meeting: auto
 Repo: - | Worktree: -
 
 ## Goal (the user's words)
@@ -21,6 +21,9 @@ It's done when you can <decision or action the user can take> from the report.
 report ready (nothing published; send only the pings to me)
 
 ## Plan
+
+## Triage
+(meeting: auto | yes | no)
 
 ## Decisions I made
 (if a meeting was held, meeting.md next to this file records the positions; the decision is here)

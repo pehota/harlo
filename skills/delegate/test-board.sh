@@ -450,6 +450,34 @@ assert_lacks "$CE" "$PIPED" "no tty: board.sh printing into a pipe has no ANSI e
 assert_has "✖ dead" "$PIPED" "no tty: board.sh printing into a pipe keeps the sign and text"
 rm -rf "$STATE_TASKS" "$STATE_BIN" "$STATE_TASKS.calls"
 
+# ---- triage flag: "⚠ no triage" when ## Triage has no Verdict: and the phase is past plan ---------
+TRIAGE_TASKS="$(mktemp -d)"; TRIAGE_HC="$(mktemp -d)"
+printf '#!/bin/bash\necho '"'"'{"terminals":[{"name":"t-tri","state":"live","status":"working"}]}'"'"'\n' > "$TRIAGE_HC/hc"; chmod +x "$TRIAGE_HC/hc"
+# Print the frame of a board holding one task: <phase> <body after the header>
+triage_frame() {
+  rm -rf "$TRIAGE_TASKS"; mkdir -p "$TRIAGE_TASKS/b-tri"
+  printf '# b-tri Title of tri\n\nStatus: %s | Now: now text | Updated: %s\nType: build | Iteration: 0/8 | Lead: t-tri | Ping: t1\n\n%s\n' \
+    "$1" "$(stamp_of_epoch $(($(date +%s) - 60)))" "$2" > "$TRIAGE_TASKS/b-tri/task.md"
+  USE_COLOR=no DELEGATIONS_DIR="$TRIAGE_TASKS" PATH="$TRIAGE_HC:$PATH" board_frame_into TF 300 2>/dev/null
+  printf '%s' "$TF"
+}
+FLAG='⚠ no triage'
+NO_VERDICT=$'## Plan\n\n## Triage\n(hint)\n\n## Decisions I made'
+assert_has "$FLAG" "$(triage_frame implement "$NO_VERDICT")" "triage: Triage heading, no Verdict, phase implement -> flagged"
+for ph in research meeting report verify check review commit execute paused done; do
+  assert_has "$FLAG" "$(triage_frame $ph "$NO_VERDICT")" "triage: phase $ph without a Verdict -> flagged"
+done
+assert_lacks "$FLAG" "$(triage_frame implement $'## Triage\nVerdict: no meeting, small change\n\n## Decisions I made')" "triage: a Verdict under Triage -> no flag"
+assert_lacks "$FLAG" "$(triage_frame implement $'## Plan\n\n## Decisions I made')" "triage: no Triage heading (legacy) -> no flag"
+assert_lacks "$FLAG" "$(triage_frame plan "$NO_VERDICT")" "triage: phase plan without a Verdict -> no flag"
+assert_lacks "$FLAG" "$(triage_frame queued "$NO_VERDICT")" "triage: phase queued without a Verdict -> no flag"
+assert_has "$FLAG" "$(triage_frame implement $'## Triage\n\n## Verdict\nVerdict: PASS\n')" "triage: Verdict: PASS under ## Verdict does not clear the flag"
+assert_has "$FLAG" "$(triage_frame implement $'## Triage\n\n## Verdict\nVerdict: PASS\n\n## Plan\n')" "triage: a Verdict in a later section does not clear the flag"
+assert_lacks "$CE" "$(triage_frame implement "$NO_VERDICT")" "triage: no tty -> the flag has no colour"
+TF="$(USE_COLOR=yes DELEGATIONS_DIR="$TRIAGE_TASKS" PATH="$TRIAGE_HC:$PATH" bash -c '. ./board.sh; board_frame_into f 300; printf %s "$f"' 2>/dev/null)"
+assert_has "$CE[33m$FLAG" "$TF" "triage: the flag is yellow"
+rm -rf "$TRIAGE_TASKS" "$TRIAGE_HC"
+
 # ---- sort_rows: newest Updated first, bad stamps last, ties by id -----------------------
 row() { printf '%s' "$1${US}T${US}build${US}l${US}doing${US}$2${US}n${US}${US}"; }
 sorted_ids() { printf '%s\n' "$1" | sort_rows | cut -d "$US" -f1 | tr '\n' ' '; }

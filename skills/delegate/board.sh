@@ -266,17 +266,31 @@ open_field() {
 open_question() { open_field q; }
 open_rec()      { open_field rec; }
 
+# Print the path of every task.md among the args that has a `## Triage` heading
+# and no `Verdict:` line between that heading and the next `## ` heading (the
+# `## Verdict` section's `Verdict: PASS` lines do not count). One awk for any
+# number of files. Args: task.md paths
+triage_missing_files() {
+  awk '
+    function flush() { if (has && !got) print file }
+    FNR == 1 { flush(); file = FILENAME; has = 0; got = 0; sec = 0 }
+    /^## / { sec = ($0 ~ /^## Triage( |$)/); if (sec) has = 1; next }
+    sec && /^Verdict:/ { got = 1 }
+    END { flush() }' "$@"
+}
+
 # ---- pure: card and board layout -----------------------------------------------------
 
 # Set the variable named <var> to one card, wrapped to a column width, one line
 # per row. No fork. Args: <var> then key=value:
 #   width title type lead(live|gone) age(12m) now path state paused(yes|no) q rec
 #   state is state_of's "<rank>US<sign>US<text>"; q and rec show only on paused cards
-# Order: title, status line (sign, text, coloured by urgency), type/lead/age, Now,
+#   notriage=yes adds the line "⚠ no triage" (yellow) under the status line
+# Order: title, status line (sign, text, coloured by urgency), triage flag, type/lead/age, Now,
 # Q and rec, path last in dim. USE_COLOR=no drops every colour code.
 render_card_into() {
   local __var="$1" __card="" __paths="" __status="" line rank sign text color end=""
-  local width=20 title="" type="" lead="" age="" now="" path="" state="" paused=no q="" rec="" kv
+  local width=20 title="" type="" lead="" age="" now="" path="" state="" paused=no q="" rec="" notriage=no kv
   shift
   for kv in "$@"; do
     case "$kv" in
@@ -285,7 +299,7 @@ render_card_into() {
       age=*)   age="${kv#*=}" ;;     now=*)    now="${kv#*=}" ;;
       path=*)  path="${kv#*=}" ;;    state=*)  state="${kv#*=}" ;;
       paused=*) paused="${kv#*=}" ;; q=*)      q="${kv#*=}" ;;
-      rec=*)   rec="${kv#*=}" ;;
+      rec=*)   rec="${kv#*=}" ;;     notriage=*) notriage="${kv#*=}" ;;
     esac
   done
   wrap_text_into __card "$width" "$title"
@@ -294,6 +308,13 @@ render_card_into() {
     wrap_text_into __status "$width" "$sign $text"
     color=""
     if [ "$USE_COLOR" != no ]; then color_of_into color "$rank"; end=$'\033[0m'; fi
+    while IFS= read -r line; do __card="$__card$color$line$end"$'\n'; done <<< "${__status%$'\n'}"
+  fi
+  if [ "$notriage" = yes ]; then
+    __status=""
+    wrap_text_into __status "$width" "⚠ no triage"
+    color=""; end=""
+    if [ "$USE_COLOR" != no ]; then color_of_into color 2; end=$'\033[0m'; fi
     while IFS= read -r line; do __card="$__card$color$line$end"$'\n'; done <<< "${__status%$'\n'}"
   fi
   wrap_text_into __card "$width" "$type $lead $age"
@@ -518,7 +539,7 @@ sort_rows() {
 board_frame_into() {
   local __frame_var="$1" width="$2" colw now_epoch cutoff live_info rows host leads_tasks nl=$'\n'
   local id title type lead_name phase updated now_text q rec
-  local age lead col card age_text paused info session hc_status machine path_lead pred state rank ci i
+  local age lead col card age_text paused info session hc_status machine path_lead pred state rank ci i notriage no_triage_tasks
   local -a bucket=()
   shift 2
   local c_plan="" c_doing="" c_checking="" c_needs="" c_done=""
@@ -531,6 +552,8 @@ board_frame_into() {
   host="$(hostname -s)"
   # Tasks launched into the leads session carry Ping-session:; one grep names them all.
   leads_tasks="$nl$(grep -l '^Type:.*Ping-session: *[^ |]' "$DELEGATIONS_DIR"/*/task.md 2>/dev/null)$nl"
+  # Task files with a Triage heading and no Verdict under it; one awk names them all.
+  no_triage_tasks="$nl$(triage_missing_files "$DELEGATIONS_DIR"/*/task.md 2>/dev/null)$nl"
   rows="$(task_rows "$cutoff" "$DELEGATIONS_DIR"/*/task.md | sort_rows)"
   [ -n "$rows" ] || { layout_board_into "$__frame_var" width="$width" "$@"; return; }
   while IFS=$'\x1f' read -r id title type lead_name phase updated now_text q rec; do
@@ -554,10 +577,16 @@ board_frame_into() {
     rank="${state%%"$FIELD_SEP"*}"
     paused=no
     if [ "$phase" = paused ]; then paused=yes; else q=""; rec=""; fi
+    # The flag shows once the task is past plan (plan, queued and no Status never flag).
+    notriage=no
+    case "$phase" in
+      ''|plan|queued) ;;
+      *) case "$no_triage_tasks" in *"$nl$DELEGATIONS_DIR/$id/task.md$nl"*) notriage=yes ;; esac ;;
+    esac
     fmt_age_into age_text "$age"
     render_card_into card width="$colw" title="${title:-$id}" type="$type" \
       lead="$lead" age="$age_text" now="$now_text" path="${machine:-$host}/$session/$path_lead" \
-      state="$state" paused="$paused" q="$q" rec="$rec"
+      state="$state" paused="$paused" q="$q" rec="$rec" notriage="$notriage"
     card="${card%$'\n'}"$'\n'    # a card ends in one newline; add the blank line between cards
     case "$col" in plan) ci=0 ;; doing) ci=1 ;; checking) ci=2 ;; needs) ci=3 ;; *) ci=4 ;; esac
     bucket[ci * 5 + rank]="${bucket[ci * 5 + rank]:-}$card"$'\n'
