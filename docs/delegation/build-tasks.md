@@ -41,7 +41,8 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 
 | Role | File | Does | Never |
 |---|---|---|---|
-| lead | `agents/lead.md` (build section) | Plans, spawns roles, runs the check runner, commits, rebases, pings | Writes code itself; pushes; touches his main checkout |
+| lead | `agents/lead.md` (build section) | Plans, writes the triage, chairs a meeting when the triage says so, spawns roles, runs the check runner, commits, rebases, pings | Writes code itself; pushes; touches his main checkout |
+| researcher | [`agents/researcher.md`](../../agents/researcher.md), sonnet, read-only | Build meetings only: attends with a lens (e.g. "argue from the ops angle"), reads the repo and its docs, returns sourced claims (`path:line` or doc reference), then takes turns | Gives verdicts; edits; attends as a judge |
 | implementor | [`agents/implementor.md`](../../agents/implementor.md), sonnet, no `disallowedTools` (a specifier entry such as `Bash(git push:*)` removes the whole Bash tool from a subagent); never committing or pushing is steered in its prompt, the hard push fence is the git push fence in the build launch line's env (§11 q1) | Edits code in the worktree for one plan step or one blocking-findings list; follows the repo's conventions, test-first for logic; runs the row commands (or `run-checks.sh`) it needs while working; returns files changed, what it ran, what it could not do | Commits, pushes, reviews its own work, applies polish, edits outside the worktree |
 | reviewer | [`agents/reviewer.md`](../../agents/reviewer.md), opus, `disallowedTools: Edit, Write, NotebookEdit` | Fresh context; reads only Goal (the user's words), Done when and Done means from task.md; reviews the diff from `merge-base HEAD origin/main` plus untracked files; labels findings blocking (names what breaks; scope creep and gaps are blocking), polish, or follow-up (untouched code); round 2 reconfirms the round-1 blocking list only; returns `Verdict: PASS\|FAIL` | Edits, runs fixes, reviews code outside the diff |
 | verifier | [`agents/verifier.md`](../../agents/verifier.md), sonnet, `disallowedTools: Edit, Write, NotebookEdit` | Checks the `verifier:` Done-means rows the lead names by exercising the behaviour on the local target (app, CLI, browser via Chrome DevTools MCP); returns per row what it did, what it observed and met/not met (PROXY); cleans up what it started; scratch files go in the task folder, not the worktree (they would change the diff hash) | Edits; reports a local check as more than `PROXY` |
@@ -71,15 +72,61 @@ flowchart TD
   K --> L["done ping"]
 ```
 
-Phases for self-handoff (long-running.md D1, D14): plan, implement, check, review, commit. At each phase boundary the lead runs `context-used.sh` and hands off only when its context is at or above the threshold or the check fails; otherwise it carries on into the next phase itself.
+Before the first role, every task (build and research) passes the triage (§4.1). When the triage says `meeting`, the build meeting (§4.2) sits between plan and implement; the flow above is unchanged otherwise.
+
+Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the triage asks for one), implement, check, review, commit. At each phase boundary the lead runs `context-used.sh` and hands off only when its context is at or above the threshold or the check fails; otherwise it carries on into the next phase itself.
 
 | Phase | Runs (no handoff inside a phase, so loops use no iterations) |
 |---|---|
 | plan | plan steps covering every Done means row (the worktree and repo setup exist already, §9) |
+| meeting | only when the triage verdict is `meeting` (§4.2): lensed researchers, then rounds; the outcome goes into the Plan. No start ping |
 | implement | one fresh implementor per plan step, one at a time |
 | check | check runner; a failing row → fresh implementor with that row → check runner again; verifier for `verifier:` rows; a row not met loops the same way |
 | review | reviewer round 1 (whole diff); blocking → fresh implementor (blocking list only) → check runner → reviewer round 2, given the round-1 blocking list and the fix implementor's Changed list as the fix |
 | commit | commit, fetch, rebase, check runner, `--hash`, `git status`, quote the verifier evidence and the reviewer PASS from task.md (an earlier lead ran them; the /goal evaluator reads only the current conversation), Status: done, done ping |
+
+### 4.1 Triage (both task types)
+
+The last step of the plan phase, before the lead spawns its first role: it writes a `## Triage` block into task.md, exactly four lines.
+
+```
+Complexity: low | high — <why>
+Expertise: <area>, <area>, ...
+Open design choices with no check to settle them: <list or ->
+Verdict: proceed | meeting — <why>
+```
+
+Criteria. The default is `proceed`. The verdict is `meeting` only when (a) the task needs two or more kinds of expertise whose answers affect each other, or (b) there are two or more workable designs and no check or source settles the choice. High complexity alone never triggers a meeting: a big task with one clear path is just a longer plan.
+
+`Meeting: auto | yes | no` sits on the `Type:` line of task.md (`/delegate` fills it from his words; default `auto`).
+
+| Meeting | Effect |
+|---|---|
+| `auto` | the triage decides, as above |
+| `yes` | a meeting is held whatever the triage says (he asked for one) |
+| `no` | no triage; the lead writes `Verdict: proceed — Meeting: no` (he said not to hold one) |
+
+The board flags a task whose `## Triage` block has no `Verdict:` line once its phase is past plan: a yellow `⚠ no triage` line under the status line. A task without a `## Triage` heading (made before the triage existed) is never flagged.
+
+### 4.2 Build meeting
+
+A meeting decides HOW (design, approach), never WHAT (scope). A scope, product or breaking-change question stays a need-you ping.
+
+```mermaid
+flowchart LR
+  T["triage: Verdict meeting<br/>(or Meeting: yes)"] --> E["evidence: one researcher per lens<br/>reads repo + docs, sourced claims"]
+  E --> F["lead copies claims to Findings [c1]..[cN]"]
+  F --> R["rounds, cap 3<br/>(meeting.md, lead chairs)"]
+  R --> D["lead decides"]
+  D --> P["outcome into Plan +<br/>Decisions I made with dissent"]
+  P --> I["implement"]
+```
+
+- **Attendees** are researchers (no new role), each briefed with a lens, read-only, on the repo and its docs. Judges (reviewer, verifier) never attend, so their later verdicts stay independent.
+- **Evidence first.** One researcher per lens returns sourced claims; the lead copies them under `## Findings` as [c1]..[cN].
+- **Rounds** run as in [tool-mapping.md](tool-mapping.md) "Team and meetings": same `meeting.md` header and format, round cap 3, same stop and decide rules. The lead chairs and decides.
+- **Outcome.** The lead updates the Plan with it and logs it under "Decisions I made", with any dissent (who, why). Then implement starts.
+- **Status and pings.** The lead sets `Status:` and the hc label `phase=meeting`, so the board shows it under Doing. No ping when a meeting starts. The done ping gains `meeting: <one-line outcome>.` (left out when no meeting was held).
 
 **Task file fields (build).** A line below the `Type:` line, `Repo: <path> | Worktree: <path>`
 (`-` for research; `/delegate` fills both for a build). Its own line, so
@@ -91,8 +138,10 @@ Phases for self-handoff (long-running.md D1, D14): plan, implement, check, revie
 **Handoffs row (build).** Same six columns by position, since the no-progress check (the lead's,
 and `handoff-gate.sh` at the successor launch, [long-running.md](long-running.md) §3.5)
 compares columns 4-6: count of `Verdict:` lines in task.md, the `run-checks.sh --hash` value, and
-`shasum checks.md` (or `-`). Each phase changes at least one: implement the diff hash, check
-checks.md, review the verdict count.
+the hash of `checks.md` and `meeting.md` together
+(`cat checks.md meeting.md 2>/dev/null | shasum | cut -c1-12`; a missing file is skipped, `-` if
+neither exists). Each phase changes at least one: implement the diff hash, check checks.md,
+review the verdict count, meeting meeting.md.
 
 **Launch label.** The handoff and Restart lines carry `--label type=<Type>` (`type=build` for a
 build).

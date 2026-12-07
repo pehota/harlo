@@ -200,7 +200,7 @@ lead is told not to claim done without the verdict; no code stops it.
 | Lead cwd | `~/.harlo/delegations/<id>` | `~/.harlo/delegations/<id>/worktree`, the repo's linked worktree on `build/<id>`: Claude Code loads the repo's settings, hooks, permissions, env, project skills, agents, CLAUDE.md and `.mcp.json` for the lead and every subagent. `--add-dir=$HOME/.harlo/delegations/<id>` gives access to task.md and scratch files. Trust is the repo's (carries over from the main checkout) |
 | Workspace | none | A worktree per task on `build/<id>`, made by `/delegate` before the launch from `origin/main`, unless the repo's docs or his words say otherwise ([build-tasks.md §9](build-tasks.md)) |
 | Baseline | none | `verifier` captures the failing state on the literal target first (prod URL via Chrome DevTools MCP or WebFetch; `curl` is denied by his settings). Written under `## Findings` as baseline |
-| Pipeline | researchers, refuter | implementor -> fresh review by a second subagent (or `/dod:verify`) -> fix (max 2 rounds) -> verifier |
+| Pipeline | researchers, refuter (a meeting when the triage asks: lensed researchers, then rounds) | implementor -> fresh review by a second subagent (or `/dod:verify`) -> fix (max 2 rounds) -> verifier |
 | Existing fence | none | dod plugin's Stop gate runs in git repos as today |
 | Before push | n/a | Local or staging check is written as `PROXY`, never done |
 | Push | n/a | **Stays his.** Precondition for every build task: the lead is launched with the git push fence (open question 6). Lead commits locally, then `hc send me "need you: commit abc ready on main. Push? rec: push, verifier PROXY ok"`, quotes it, writes `Status: paused`, and ends its turn. The /goal paused exit counts as met, so /goal stops driving the lead |
@@ -423,14 +423,15 @@ What qualifies as "need you" is PARKED. Only this format is defined.
 ### Team and meetings
 
 **Team boundary.** The lead's team is the roles in `~/Work/mine/harlo/agents` (today lead,
-researcher, refuter). It picks roles by their frontmatter `description`, which states each role's
+researcher, refuter, and for builds implementor, verifier, reviewer). The researcher also serves build meetings, briefed with a lens. It picks roles by their frontmatter `description`, which states each role's
 expertise and limits in 1-2 lines. It uses another installed agent type only when no team role
 fits, and logs which and why under "Decisions I made". Reason: the team roles carry the sourcing
 and independence rules; a generic agent does not.
 
-**Meetings.** The lead convenes one when a conclusion needs combined expertise no single role has,
-or when two roles' outputs conflict (a role flagging "conflicts with X" or "needs Y's input"
-counts). It logs "Meeting convened: <question>, why" under "Decisions I made".
+**Triage (both task types).** The last step of the plan phase, before the first role: the lead writes a four-line `## Triage` block into task.md (`Complexity`, `Expertise`, `Open design choices with no check to settle them`, `Verdict: proceed | meeting`). The default is `proceed`. The verdict is `meeting` only when the task needs 2+ kinds of expertise whose answers affect each other, or has 2+ workable designs and no check or source settles the choice; complexity alone never triggers one. `Meeting: auto | yes | no` on the `Type:` line overrides it (`yes` always holds one, `no` skips the triage and writes `Verdict: proceed — Meeting: no`). The board flags a task past plan whose Triage block has no `Verdict:` with `⚠ no triage`. Detail: [build-tasks.md §4.1](build-tasks.md).
+
+**Meetings.** The lead convenes one when the triage verdict is `meeting` (or `Meeting: yes`), when a conclusion needs combined expertise no single role has, or when two roles' outputs conflict (a role flagging "conflicts with X" or "needs Y's input"
+counts). A triage meeting is held even when no outputs conflict: in research the research runs first, then the meeting with the sub-questions as lenses (one participant per lens). In a build the meeting sits between plan and implement and decides HOW, never WHAT; attendees are researchers with a lens, reading the repo and its docs ([build-tasks.md §4.2](build-tasks.md)). It logs "Meeting convened: <question>, why" under "Decisions I made". The done ping carries `meeting: <one-line outcome>` when one was held.
 
 | Step | Rule |
 |---|---|
@@ -440,7 +441,7 @@ counts). It logs "Meeting convened: <question>, why" under "Decisions I made".
 | Sources | A source first cited in a meeting turn is copied into Findings as a new [cN] before the report uses it: the report uses findings only and every claim needs its [cN] |
 | Stop | First of: consensus; a full round with no new argument (stalemate); round cap |
 | Decide | Consensus: record it. Stalemate or cap: the lead decides against his goal and the done means. Reversible and within the goal: decide, log under "Decisions I made" with the dissent (who, why). Irreversible, outside the goal, or his call (push, scope, product): need-you ping with both positions and the lead's rec |
-| Judges | The refuter never attends; it checks the outcome afterwards |
+| Judges | The refuter (research) and the reviewer and verifier (build) never attend; they check the outcome afterwards |
 
 Why the lead decides: it holds the goal and the done means and argues no position, and he wants
 autonomy on reversible choices with the dissent kept visible so he can overturn it. Why judges
@@ -618,8 +619,8 @@ Research PoC built from §4 and §6.
 | File | Role |
 |---|---|
 | `skills/delegate/SKILL.md` | `/delegate`: research and build types, ids `r-<MMDD>-<slug>` / `b-<MMDD>-<slug>`, lookups, Done when + Done means from his words, fixed /goal into `goal.txt`, task.md, a question only on two readings or a his-only blocker, launch, info block |
-| `skills/delegate/task-template.md` | Task file sections as in the §4 sample |
-| `skills/delegate/board.sh` | Terminal kanban board of the task files (`bash board.sh`, `q` quits): one card per task in the column of its `Status:` phase: Plan, Doing, Checking, Needs you, Done (last 3 days). Redraws every 10 s in place: only changed lines are rewritten, a full repaint on the first frame and after a resize, no screen clear, and a key redraws at once; `DELEGATIONS_DIR` overrides the folder. Each column scrolls on its own: `←`/`→` or `h`/`l` pick a column (header marked `▶`), `↑`/`↓` or `j`/`k` scroll it one line; a column that does not fit shows `↑ N more` / `↓ N more`. With no tty it prints every card uncut. Each card has a status line `<sign> <state> → <next action>` (`✖` dead, `!` crashed, `?` paused, `⊘` prompt, `■` stopped, `⧗` no progress over 30 min, `▶` working, `·` queued, `✓` done) coloured by urgency (red broken, magenta needs you, yellow check, green working, dim queued or done), and a `<machine>/<workspace>/<lead>` path line. Within a column cards sort by urgency, then newest `Updated:` (no or bad `Updated:` last). With no tty the sign and text stay, without colour. A queued (chained, not started) task sits in Plan as `·`. Read-only; reads every task file in one awk pass (`task_rows` in `handoff-gate.sh`, which also drops done tasks older than 3 days) and every lead's liveness from one `hc ls --json`, so a frame costs the same however many task folders pile up |
+| `skills/delegate/task-template.md` | Task file sections as in the §4 sample, plus `Meeting: auto` at the end of the `Type:` line and an empty `## Triage` after `## Plan` |
+| `skills/delegate/board.sh` | Terminal kanban board of the task files (`bash board.sh`, `q` quits): one card per task in the column of its `Status:` phase: Plan, Doing, Checking, Needs you, Done (last 3 days). Redraws every 10 s in place: only changed lines are rewritten, a full repaint on the first frame and after a resize, no screen clear, and a key redraws at once; `DELEGATIONS_DIR` overrides the folder. Each column scrolls on its own: `←`/`→` or `h`/`l` pick a column (header marked `▶`), `↑`/`↓` or `j`/`k` scroll it one line; a column that does not fit shows `↑ N more` / `↓ N more`. With no tty it prints every card uncut. A yellow `⚠ no triage` line under the status line marks a task past plan whose `## Triage` block has no `Verdict:` line (a task without the block is exempt). Each card has a status line `<sign> <state> → <next action>` (`✖` dead, `!` crashed, `?` paused, `⊘` prompt, `■` stopped, `⧗` no progress over 30 min, `▶` working, `·` queued, `✓` done) coloured by urgency (red broken, magenta needs you, yellow check, green working, dim queued or done), and a `<machine>/<workspace>/<lead>` path line. Within a column cards sort by urgency, then newest `Updated:` (no or bad `Updated:` last). With no tty the sign and text stay, without colour. A queued (chained, not started) task sits in Plan as `·`. Read-only; reads every task file in one awk pass (`task_rows` in `handoff-gate.sh`, which also drops done tasks older than 3 days) and every lead's liveness from one `hc ls --json`, so a frame costs the same however many task folders pile up |
 | `agents/lead.md` | Lead (opus), research shape, the §6 lead instructions |
 | `agents/researcher.md` | Researcher (sonnet), returns JSON claims |
 | `agents/refuter.md` | Refuter (opus), returns findings and `Verdict: PASS\|FAIL`, writes nothing |
