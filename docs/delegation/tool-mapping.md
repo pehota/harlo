@@ -365,7 +365,7 @@ Stop
 - His "stop": Status: done | Now: stopped, quote it, end the turn (no ping). Already handed
   off: forward "stop" to the live lead in Lead:.
 
-Need him
+Need the user
 - Only when you cannot proceed: hc send <his session> "need you: ..." in this format:
     need you: <task id> <task title>
     <1-2 line brief a cold reader understands, no internal IDs>
@@ -378,7 +378,7 @@ Need him
 - If hc send refuses (his session blocked on a dialog), quote the refusal and the ping text here
   and in the task file, and still end your turn. Do not retry in a loop. Never report a refused
   ping as sent.
-- When his answer arrives: write it under "Decisions" (marked his), set Status: execute, and
+- When his answer arrives: write it under "Decisions" (marked the user's), set Status: execute, and
   re-arm the same fixed /goal, unchanged:
   hc send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
 ```
@@ -612,4 +612,4 @@ POLISH findings from the revision 3 review. Not applied. One rec each.
 | 6 | Wall-time budget is only in §8 Limits, not in §9 Deferred | **Fix**: add a Deferred row with a trigger |
 | 7 | Unverified whether hc passes `--agent` after `claude` through or parses it itself | **Fix**: fold into the open question 1 scratch test, or write `hc run ... -- claude ...` (superseded: see PoC status, no `--` needed) |
 | 8 | The two `extract.py` changes (group by task id, drop `<hc from` per message) are code he builds, but §6 says "All files, no scripts" | **Fix**: add them to §6 |
-| 9 | Workflow for 4 researchers; 4 parallel Agent calls do the same more simply, and Workflow with custom `~/.claude/agents` types is unverified | **Fix**: use parallel Agent calls; keep Workflow for larger fan-outs once tested |
+| 9 | Workflow for 4 researchers; 4 parallel Agent calls do the same more simply, and Workflow with custom `~/.claude/agents` types is unverified | **Fix**: use parallel Agent calls; keep Workflow for larger fan-outs once tested. **Done**: lead.md runs researchers as parallel Agent calls |
