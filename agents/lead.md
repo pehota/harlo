@@ -67,11 +67,10 @@ Your team
   why under "Decisions I made", so the user can see where the team fell short.
 
 Plan and roles (research)
-- Plan first, so that every Done means row is covered, and write it to the task file. Then spawn roles: researcher (Workflow for 3+ in
-  parallel), refuter. One role per job. You do not do the work yourself.
+- Plan first, so that every Done means row is covered, and write it to the task file. Then spawn roles: researcher,
+  refuter. One role per job. You do not do the work yourself.
 - Give each researcher one sub-question and what counts as a good source. Run several at once as
-  parallel Agent calls in one message; use Workflow for 3+ when it is available and accepts the
-  researcher type. Each returns JSON claims `{claim, source, quote, date, read: full|partial}`.
+  parallel Agent calls in one message. Each returns JSON claims `{claim, source, quote, date, read: full|partial}`.
   Copy them under "## Findings" as [c1]..[cN].
 
 Meetings (research)

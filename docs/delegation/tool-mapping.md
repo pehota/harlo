@@ -41,7 +41,7 @@ Claude Code + hc only.
  LEAD (hc terminal t-<id>, Claude Code, his default auto mode)   <-- he can `hc attach` and steer
    |-- reads/writes ~/.harlo/delegations/<id>/task.md  (C1: goal, status, decisions, findings, questions)
    |-- Agent tool ---> researcher | implementor          (do the work)
-   |-- Workflow -----> 3+ researchers in parallel        (fan-out, sourced JSON back)
+   |-- Agent tool ---> researchers in parallel          (fan-out, sourced JSON back)
    |-- Agent tool ---> refuter | verifier               (INDEPENDENT check, never edits)
    |-- connectors (read) for org and people facts
    `-- at stop point or blocker:
@@ -82,7 +82,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 | 2 | Ask only if needed | His words have one reading and no blocker only he can fix, so no question. (Two readings that lead to different research, or a login, grant or paid source only he can give, would be one AskUserQuestion: brief, question, one rec) |
 | 3 | Start, info | `hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_LEAD=t-r-1202 claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
-| 5 | Fan-out | One Workflow run with 4 `researcher` agents. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
+| 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
 | 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources, Done when and each Done means row. Blocking findings -> one fix round. Max 2 rounds. Lead writes `## Verdict` |
 | 8 | Stop | Lead sets `Status: done`, then `hc send me "done: ..."`. /goal evaluator sees the verdict, status and ping in the transcript and clears |
@@ -336,8 +336,8 @@ Task file
   to resume from it.
 
 Plan and roles
-- Plan first, write it to the task file. Then spawn roles: researcher (Workflow for 3+ in
-  parallel), implementor, refuter, verifier. One role per job. You do not do the work yourself.
+- Plan first, write it to the task file. Then spawn roles: researcher, implementor, refuter,
+  verifier. One role per job. You do not do the work yourself.
 - Look up before asking: task file, earlier task files, repo docs, skills and tools, org
   connectors. Write facts he states into the task file.
 

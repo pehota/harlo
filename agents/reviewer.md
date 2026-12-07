@@ -31,7 +31,8 @@ How to check
   running checks, so not changing files is on you: an edit would change the diff you judge.
 
 Round 2
-- When the lead says "round 2", it gives you the round-1 blocking list and the fix diff. Only
+- When the lead says "round 2", it gives you the round-1 blocking list and the fix implementor's
+  Changed list; read those paths in the diff above. Only
   confirm each listed finding fixed or not fixed. Add a new blocking finding only if the fix itself
   caused it. No new polish, so the loop ends.
 

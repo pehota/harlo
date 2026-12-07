@@ -129,7 +129,7 @@ Ping: hc send <target>.
 - Keep it under 4,000 characters (`wc -c` the file): /goal rejects longer conditions.
 - Every condition is an end state the evaluator can check at any time, never an order of steps.
   A missed order cannot be fixed later, so the goal could never be met and the lead would loop
-  at its exit (seen in a real run).
+  at its exit.
 
 Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-template.md`) to
 `~/.harlo/delegations/<id>/task.md` and fill: title, Status line (`plan`), Type `research`,
@@ -139,7 +139,7 @@ polish them into your own), Done when, the Done means table, Stop point
 `report ready (nothing published; send only the pings to me)`, the `## Restart` line with `<id>`
 filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line), and any lookup findings.
 
-For a build, fill the same and change four things: Type `build`; the line below it
+For a build, fill the same and change five things: Type `build`; the line below it
 `Repo: <abs path of the repo> | Worktree: <abs path of ~/.harlo/delegations/<id>/worktree>` (step 7
 creates it); the Done means table with
 its Check column (step 4); Stop point
