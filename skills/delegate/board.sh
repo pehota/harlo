@@ -317,7 +317,7 @@ triage_missing_files() {
 #   width title type(build|research) age(12m, empty = none) now path(<machine>/<lead>) state notriage
 #   state is state_of's "<rank>US<sign>US<text>"
 #   notriage=yes shows "⚠ no triage" (yellow) in row 1 unless the state is rank 0 or 1
-# Rows: 1 "<sign> <text>" in the urgency colour with the time (age text, e.g. "12m (2h05)") right-aligned (text is the
+# Rows: 1 "<sign> <text>" in the urgency colour with the time (age text, e.g. "12m (2h05)"; a done card the total only, e.g. "2h05") right-aligned (text is the
 # Now text for working, stopped, no-progress and queued cards, "→ <next action>" for dead,
 # crashed, paused, prompt and done cards; an empty Now falls back to the state text
 # (queued: "starts after <pred>", no →); a text too long for the line is cut and ends in …), 2 title, 3 type in grey 244,
@@ -627,7 +627,7 @@ board_frame_into() {
       end_epoch="$now_epoch"
       [ "$phase" != done ] || end_epoch="$(epoch_of_stamp "$updated")"
       start_epoch="$(epoch_of_stamp "$(task_field "$DELEGATIONS_DIR/$id/task.md" Created)")"
-      # ponytail: one date fork per legacy card per frame; fine until legacy tasks age out (3 days)
+      # ponytail: one date fork per legacy card (no Created) per frame; done ones leave the board after 3 days, open ones keep the cost until they end
       [ -n "$start_epoch" ] || start_epoch="$(date -r "$DELEGATIONS_DIR/$id/goal.txt" +%s 2>/dev/null)"
       minutes_between_into total "$start_epoch" "$end_epoch"
       if [ "$phase" = done ]; then
