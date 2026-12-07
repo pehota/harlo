@@ -26,9 +26,8 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   its did-the-lead-start check after it), `context-used.sh` (handoff trigger), `board.sh` (kanban board of
   the tasks in the terminal: `bash skills/delegate/board.sh`; redraws every 10 s in place (changed lines only; full repaint on the first frame and after a resize; no screen clear; a key redraws at once),
   `q` quits, each column scrolls on its own: `←`/`→` or `h`/`l` pick a column (header marked `▶`), `↑`/`↓` or `j`/`k` scroll it one line,
-  a column that does not fit shows `↑ N more` / `↓ N more`; cards newest Updated first (no or bad Updated last); with no tty it prints every card uncut, `DELEGATIONS_DIR` overrides the task folder; columns Plan (also queued tasks) | Doing |
-  Checking | Needs you | Done (last 3 days); a task that is neither done, paused nor queued gets a ⚠ when its
-  lead is gone or Status is older than 30 min), `git-hooks/` (the push fence: `pre-push` refuses every push) and
+  a column that does not fit shows `↑ N more` / `↓ N more`; cards sorted by urgency (red, magenta, yellow, green, dim), then newest Updated first (no or bad Updated last); each card has a status line `<sign> <state> → <next action>` (`✖` dead, `!` crashed, `?` paused, `⊘` prompt, `■` stopped, `⧗` no progress over 30 min, `▶` working, `·` queued, `✓` done) coloured by urgency, and a `<machine>/<workspace>/<lead>` path line; with no tty it prints every card uncut, with sign and text but no colour, `DELEGATIONS_DIR` overrides the task folder; columns Plan (also queued tasks) | Doing |
+  Checking | Needs you | Done (last 3 days); `git-hooks/` (the push fence: `pre-push` refuses every push) and
   their tests. Symlinked as `~/.claude/skills/delegate`.
 - `agents/{lead,researcher,refuter,implementor,verifier,reviewer}.md` — the
   roles. Each symlinked into `~/.claude/agents/`.
