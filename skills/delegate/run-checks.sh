@@ -122,11 +122,13 @@ diff_hash() {
 }
 
 # Run each parsed row; fills R_RESULT/R_EXIT (one entry per row) and counts.
-# Output of row i goes to $RUN_TMP/out.<i>. Returns 2 on a row without a
+# Output of row i goes to $RUN_TMP/out.<i>. A row whose command equals an
+# earlier row's reuses that row's result and output instead of running again
+# (counted and listed like any row). Returns 2 on a row without a
 # command: `bash -c ""` exits 0, so it must never be run as a pass.
 # Args: <worktree> <parsed rows file>
 run_rows() {
-  local wt="$1" rows="$2" label check rc i=0
+  local wt="$1" rows="$2" label check rc i=0 j first
   N_PASS=0; N_CMD=0; N_VERIFIER=0; R_RESULT=(); R_EXIT=(); R_LABEL=(); R_CHECK=()
   while IFS="$(printf '\t')" read -r label check; do
     i=$((i + 1))
@@ -136,6 +138,17 @@ run_rows() {
       verifier:*) R_RESULT[i]=verifier; R_EXIT[i]=""; N_VERIFIER=$((N_VERIFIER + 1)); continue ;;
     esac
     N_CMD=$((N_CMD + 1))
+    # Dedupe: the first row with this command ran it; reuse its result.
+    first=""
+    for ((j = 1; j < i; j++)); do
+      [ "${R_CHECK[j]}" = "$check" ] && [ -n "${R_EXIT[j]}" ] && { first=$j; break; }
+    done
+    if [ -n "$first" ]; then
+      R_EXIT[i]="${R_EXIT[first]}"; R_RESULT[i]="${R_RESULT[first]}"
+      cp "$RUN_TMP/out.$first" "$RUN_TMP/out.$i"
+      [ "${R_RESULT[i]}" = pass ] && N_PASS=$((N_PASS + 1))
+      continue
+    fi
     (cd "$wt" && bash -c "$check") < /dev/null > "$RUN_TMP/out.$i" 2>&1
     rc=$?
     R_EXIT[i]="$rc"

@@ -309,6 +309,34 @@ printf 'Row A\t\n' > "$RUN_TMP/rows"
 run_rows "$WT" "$RUN_TMP/rows" 2>/dev/null; rc=$?
 assert_eq 2 "$rc" "run_rows: empty check -> exit 2"
 
+# Rows with an identical command share one run: 4 rows, 1 execution; a distinct
+# command still runs on its own. checks.md lists every row, failures included.
+TASK="$TMP_ROOT/task-dedupe"
+SIDE="$TMP_ROOT/side-effect"; SIDE2="$TMP_ROOT/side-effect-2"
+write_task "$TASK" \
+  "| One | a | \`echo x >> $SIDE\` |" \
+  "| Two | b | \`echo x >> $SIDE\` |" \
+  "| Three | c | \`echo x >> $SIDE\` |" \
+  "| Four | d | \`echo x >> $SIDE\` |" \
+  "| Other | e | \`echo y >> $SIDE2\` |"
+out="$(bash "$RUNNER" "$TASK" "$WT")"; rc=$?
+hafter="$(diff_hash "$WT")"
+assert_eq "0|checks: 5/5 pass, 0 verifier @ diff $hafter" "$rc|$out" "dedupe: 5 rows counted and passed"
+assert_eq 1 "$(wc -l < "$SIDE" | tr -d ' ')" "dedupe: 4 identical rows ran the command once"
+assert_eq 1 "$(wc -l < "$SIDE2" | tr -d ' ')" "dedupe: a distinct command ran separately"
+CHECKS="$(cat "$TASK/checks.md" 2>/dev/null)"
+for label in One Two Three Four Other; do
+  assert_contains "| $label |" "$CHECKS" "dedupe: checks.md lists row $label"
+done
+
+TASK="$TMP_ROOT/task-dedupe-fail"
+write_task "$TASK" '| A | a | `echo boom >&2; exit 3` |' '| B | b | `echo boom >&2; exit 3` |'
+out="$(bash "$RUNNER" "$TASK" "$WT")"; rc=$?
+assert_eq "1|checks: 0/2 pass, 0 verifier @ diff $hafter" "$rc|$out" "dedupe: a shared failure fails every row"
+CHECKS="$(cat "$TASK/checks.md" 2>/dev/null)"
+assert_contains '| B | `echo boom >&2; exit 3` | fail | 3 |' "$CHECKS" "dedupe: the reusing row carries the exit code"
+assert_contains '## Failed: B' "$CHECKS" "dedupe: the reusing row has its failure output section"
+
 TASK="$TMP_ROOT/task-tab"
 write_task "$TASK" "| x${TAB}true # | a | \`false\` |"
 out="$(bash "$RUNNER" "$TASK" "$WT" 2>/dev/null)"; rc=$?
