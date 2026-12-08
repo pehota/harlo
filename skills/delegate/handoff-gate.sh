@@ -191,12 +191,30 @@ block_bare_send() {
   exit 2
 }
 
-# Hook mode: stdin is the PreToolUse JSON; acts only on a lead launch.
+# A harlo role's model comes from its frontmatter; a per-call `model` would
+# override it (b-1206-watch-liveness: 5 Opus implementors). Exits 2 when the
+# subagent tool names one of the 5 roles and sets a non-empty model.
+# Args: <hook JSON>
+block_role_model() {
+  local role_with_model
+  role_with_model="$(printf '%s' "$1" | jq -r 'select((.tool_input.subagent_type // "") | test("^(implementor|verifier|reviewer|researcher|refuter)$")) | .tool_input.model // empty')"
+  [ -n "$role_with_model" ] || return 0
+  echo "subagent spawn blocked by handoff-gate.sh: omit model: the role's frontmatter sets it. Spawn the role again without the model parameter." >&2
+  exit 2
+}
+
+# Hook mode: stdin is the PreToolUse JSON; acts on a role-model override
+# (Agent/Task tool) and on a lead launch or bare send (Bash tool).
 hook() {
-  local cmd id name
+  local input tool cmd id name
   command -v jq >/dev/null || { echo "handoff-gate: jq not on PATH, launch allowed" >&2; exit 0; }
+  input="$(cat)"
+  tool="$(printf '%s' "$input" | jq -r '.tool_name // empty')"
+  case "$tool" in
+    Agent|Task) block_role_model "$input"; exit 0 ;;
+  esac
   # one line: a launch may be split with `\` continuations
-  cmd="$(jq -r '.tool_input.command // empty' | sed 's/\\$//' | tr '\n' ' ')"
+  cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' | sed 's/\\$//' | tr '\n' ' ')"
   block_bare_send "$cmd"
   case "$cmd" in *"hc run"*) ;; *) exit 0 ;; esac
   case "$cmd" in *"--label role=lead"*) ;; *) exit 0 ;; esac

@@ -7,6 +7,12 @@
         "hooks": [
           { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/handoff-gate.sh\"" }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/handoff-gate.sh\"" }
+        ]
       }
     ],
     "SessionStart": [

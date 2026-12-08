@@ -180,6 +180,27 @@ assert_eq 2 "$RC" "hook: ping.sh with substitution hiding hc send -> exit 2"
 run_hook "bash ~/.claude/skills/delegate/ping.sh b-1 'x'; hc send t5q y"
 assert_eq 2 "$RC" "hook: ping.sh then ; hc send -> exit 2"
 
+# Subagent spawns (tool Agent, older name Task): a harlo role with `model` is denied
+agent_json() { jq -n --arg t "$1" --arg s "$2" --arg m "$3" '{tool_name:$t,tool_input:({subagent_type:$s,prompt:"x"} + (if $m == "" then {} else {model:$m} end))}'; }
+run_agent() {
+  local errf="$FIX_DIR/err"
+  OUT="$(agent_json "$1" "$2" "$3" | HC_SESSION=leads DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"
+}
+ROLE_MSG="omit model: the role's frontmatter sets it"
+for role in implementor verifier reviewer researcher refuter; do
+  run_agent Agent "$role" opus
+  assert_eq "2|" "$RC|$OUT" "hook: Agent $role with model -> exit 2"
+  assert_has "$ROLE_MSG" "$ERR" "hook: Agent $role deny message"
+done
+run_agent Task implementor opus
+assert_eq 2 "$RC" "hook: Task implementor with model -> exit 2"
+assert_has "$ROLE_MSG" "$ERR" "hook: Task deny message"
+run_agent Agent implementor ""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent role without model -> exit 0"
+run_agent Agent general-purpose haiku
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent general-purpose with model -> exit 0"
+
 # the launch line with the HC_SESSION prefix is still gated
 NEW_LAUNCH="HC_SESSION=\"\$(bash \"\$HOME/.claude/skills/delegate/hc-session.sh\")\" $(launch "$ID" 9)"
 run_hook "$NEW_LAUNCH"

@@ -16,12 +16,12 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   without `Ping-session` is a legacy task in the default session), the
   `delegation-watch.sh` watcher (pings dead, hung, stalled or never-started leads; starts queued chained tasks), the hook scripts
   `handoff-gate.sh` (lead PreToolUse: cap and no-progress gate on the handoff
-  launch; also holds the task.md parsers), `lead-hooks.sh` (lead SessionStart
+  launch, and a deny for an Agent call that sets `model` on a harlo role; also holds the task.md parsers), `lead-hooks.sh` (lead SessionStart
   leftover kill, Notification blocked ping), `close-done-leads.sh` (his
   UserPromptSubmit hook, wired in SKILL.md frontmatter: sweeps and closes done
   tasks' leads; nothing to install),
   `lead-settings.json` (the lead's `--settings`: auto-compact plus the lead
-  hooks), `run-checks.sh` (runs a build task's Done means
+  hooks, incl. the Agent role-model deny), `run-checks.sh` (runs a build task's Done means
   checks), `launch-checks.sh` (`/delegate`'s trust check before the launch and
   its did-the-lead-start check after it), `context-used.sh` (handoff trigger), `land.sh` (`<id>`: lands a done build on the repo's local main with `git rebase build/<id>`, removes the worktree, sets `Status: landed`, prints the push command, never pushes; refuses and changes nothing on a dirty main or worktree, a conflict, a non-build task or a task not in `done`; the user asks his main session "land <id>"), `migrate-landed.sh` (`[--apply] <dir>`: one-time, sets `landed` on done builds whose worktree is gone; dry run by default), `board.sh` (kanban board of
   the tasks in the terminal: `bash skills/delegate/board.sh`; redraws every 10 s in place (changed lines only; full repaint on the first frame and after a resize; no screen clear; a key redraws at once),

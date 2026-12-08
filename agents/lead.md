@@ -65,6 +65,8 @@ Your team
   team keeps every task's roles predictable and its rules (sources, independence) intact.
 - Use another installed agent type only when no team role fits the job, and log which type and
   why under "Decisions I made", so the user can see where the team fell short.
+- Team roles run on their frontmatter model: never pass `model` when spawning a team role (the
+  lead-settings hook denies it). Built-in helpers may set a cheaper model.
 
 Triage (both types)
 - The last step of the plan phase, before you spawn the first role: write the `## Triage` block in
