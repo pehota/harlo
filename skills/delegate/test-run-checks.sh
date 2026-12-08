@@ -513,6 +513,178 @@ assert_eq 2 "$rc" "--lint: no task.md -> exit 2"
 bash "$RUNNER" --lint >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "--lint: no task dir -> exit 2"
 
+# ---- gate rows: workspace mapping, skips, --baseline, --lint staleness ------------------
+
+# A monorepo: frontend/ and backend/ workspaces plus a root file, all at origin/main.
+GATE_LOG="$TMP_ROOT/gate-log"
+make_gate_repo() {   # <dir>
+  make_repo "$1"
+  mkdir -p "$1/frontend/src" "$1/backend"
+  echo f > "$1/frontend/src/app.ts"; echo b > "$1/backend/main.ts"; echo '{}' > "$1/pnpm-lock.yaml"
+  git -C "$1" add -A && git -C "$1" commit -q -m ws
+  git -C "$1" update-ref refs/remotes/origin/main HEAD
+}
+gate_task() {   # <task dir>: one gate row per workspace, each logging its name
+  write_task "$1" \
+    "| Gate frontend | a | \`gate frontend: echo frontend >> $GATE_LOG\` |" \
+    "| Gate backend | a | \`gate backend: echo backend >> $GATE_LOG\` |" \
+    '| Plain | b | `true` |'
+}
+GW1="$TMP_ROOT/gate-wt"
+make_gate_repo "$GW1"
+
+# One workspace changed: only its gate runs, the other is named as skipped, p/m excludes it.
+echo x >> "$GW1/frontend/src/app.ts"
+TASK="$TMP_ROOT/task-gate1"; gate_task "$TASK"; : > "$GATE_LOG"
+out="$(bash "$RUNNER" "$TASK" "$GW1")"; rc=$?
+hg1="$(diff_hash "$GW1")"
+assert_eq "0|skip: gate backend (no changed file under backend)
+checks: 2/2 pass, 0 verifier @ diff $hg1" "$rc|$out" "gate: change under frontend -> backend skipped and named, p/m excludes it"
+assert_eq "frontend" "$(cat "$GATE_LOG")" "gate: only the mapped workspace's command ran, from the worktree root"
+CHECKS="$(cat "$TASK/checks.md")"
+assert_contains "| Gate backend | \`gate backend: echo backend >> $GATE_LOG\` | skip |" "$CHECKS" "gate: checks.md marks the skipped row skip"
+assert_contains "| Gate frontend | \`gate frontend: echo frontend >> $GATE_LOG\` | pass | 0 |" "$CHECKS" "gate: checks.md marks the run row pass"
+
+# Untracked and committed changes map too; deepest workspace wins.
+git -C "$GW1" commit -q -am f; echo n > "$GW1/backend/new.ts"
+: > "$GATE_LOG"; out="$(bash "$RUNNER" "$TASK" "$GW1")"
+assert_eq "backend
+frontend" "$(sort "$GATE_LOG")" "gate: committed change under frontend plus untracked file under backend -> both run"
+assert_eq "checks: 3/3 pass, 0 verifier @ diff $(diff_hash "$GW1")" "$out" "gate: no skip line when nothing is skipped"
+rm "$GW1/backend/new.ts"
+
+# A root file (lockfile) runs ALL gates.
+git -C "$GW1" reset -q --hard refs/remotes/origin/main
+echo l >> "$GW1/pnpm-lock.yaml"
+: > "$GATE_LOG"; out="$(bash "$RUNNER" "$TASK" "$GW1")"; rc=$?
+assert_eq "0|checks: 3/3 pass, 0 verifier @ diff $(diff_hash "$GW1")" "$rc|$out" "gate: lockfile outside every workspace -> all gates run, no skip"
+assert_eq "backend
+frontend" "$(sort "$GATE_LOG")" "gate: lockfile change ran both workspace gates"
+
+# Nothing changed: every gate skipped, named with the reason.
+git -C "$GW1" checkout -q pnpm-lock.yaml
+out="$(bash "$RUNNER" "$TASK" "$GW1")"; rc=$?
+assert_eq "0|skip: gate frontend (no changed file under frontend)
+skip: gate backend (no changed file under backend)
+checks: 1/1 pass, 0 verifier @ diff $(diff_hash "$GW1")" "$rc|$out" "gate: no change -> both gates skipped with reasons"
+
+# A root gate (.) runs only when a path lies outside the non-root workspaces; nested workspace: deepest wins.
+mkdir -p "$GW1/frontend/e2e"; echo e > "$GW1/frontend/e2e/t.ts"
+TASK="$TMP_ROOT/task-gate-nest"
+write_task "$TASK" \
+  "| G root | a | \`gate .: echo root >> $GATE_LOG\` |" \
+  "| G fe | a | \`gate frontend: echo fe >> $GATE_LOG\` |" \
+  "| G e2e | a | \`gate frontend/e2e: echo e2e >> $GATE_LOG\` |"
+: > "$GATE_LOG"; out="$(bash "$RUNNER" "$TASK" "$GW1")"
+assert_eq "e2e" "$(cat "$GATE_LOG")" "gate: a path under a nested workspace maps to the deepest one only"
+assert_contains "skip: gate . (no changed file outside the workspaces)" "$out" "gate: root gate skipped with its reason"
+assert_contains "skip: gate frontend (no changed file under frontend)" "$out" "gate: parent workspace skipped, the deepest took the path"
+rm -rf "$GW1/frontend/e2e"
+
+# Dedupe still holds: identical gate rows share one run; a gate row also dedupes against its bare command.
+echo x >> "$GW1/frontend/src/app.ts"
+TASK="$TMP_ROOT/task-gate-dedupe"
+write_task "$TASK" \
+  "| One | a | \`gate frontend: echo x >> $GATE_LOG\` |" \
+  "| Two | a | \`gate frontend: echo x >> $GATE_LOG\` |" \
+  "| Three | a | \`echo x >> $GATE_LOG\` |"
+: > "$GATE_LOG"; out="$(bash "$RUNNER" "$TASK" "$GW1")"
+assert_eq 1 "$(wc -l < "$GATE_LOG" | tr -d ' ')" "gate: identical commands in gate rows ran once"
+assert_contains "checks: 3/3 pass" "$out" "gate: deduped gate rows still counted"
+
+# --git-rows keeps a skip row: no exit 2, skip stays out of p/m, skip line printed again.
+TASK="$TMP_ROOT/task-gate-git"
+write_task "$TASK" \
+  "| Gate frontend | a | \`gate frontend: echo frontend >> $GATE_LOG\` |" \
+  "| Gate backend | a | \`gate backend: echo backend >> $GATE_LOG\` |" \
+  '| Reads git | b | `git log --oneline \| grep -q init` |'
+bash "$RUNNER" "$TASK" "$GW1" >/dev/null
+: > "$GATE_LOG"; out="$(bash "$RUNNER" --git-rows "$TASK" "$GW1" 2>&1)"; rc=$?
+assert_eq "0|skip: gate backend (no changed file under backend)
+checks: 2/2 pass, 0 verifier @ diff $(diff_hash "$GW1") (git rows only)" "$rc|$out" "gate git-rows: skip row kept, exit 0, not a full rerun"
+assert_eq 0 "$(wc -l < "$GATE_LOG" | tr -d ' ')" "gate git-rows: a non-git gate row is not rerun"
+assert_contains "| skip |" "$(cat "$TASK/checks.md")" "gate git-rows: checks.md keeps the skip row"
+git -C "$GW1" checkout -q frontend/src/app.ts
+
+# --baseline: every gate row, whatever the diff; non-gate rows not run; baseline.md; no checks.md.
+TASK="$TMP_ROOT/task-baseline"
+write_task "$TASK" \
+  "| Gate frontend | a | \`gate frontend: echo frontend >> $GATE_LOG\` |" \
+  "| Gate backend | a | \`gate backend: echo backend >> $GATE_LOG; exit 5\` |" \
+  "| Plain | b | \`echo plain >> $GATE_LOG\` |"
+: > "$GATE_LOG"; out="$(bash "$RUNNER" --baseline "$TASK" "$GW1")"; rc=$?
+assert_eq "1|baseline: 1/2 pass" "$rc|$out" "baseline: runs both gates on an unchanged tree, prints p/n, exit 1 on a failure"
+assert_eq "frontend
+backend" "$(cat "$GATE_LOG")" "baseline: gate rows only, the plain row did not run"
+BASE="$(cat "$TASK/baseline.md")"
+assert_contains "| Gate backend | \`gate backend: echo backend >> $GATE_LOG; exit 5\` | fail | 5 |" "$BASE" "baseline: baseline.md lists the failing gate with its exit code"
+assert_contains "## Failed: Gate backend" "$BASE" "baseline: baseline.md has the failure output"
+[ ! -f "$TASK/checks.md" ] && ok "baseline: checks.md not written" || bad "baseline: checks.md written"
+bash "$RUNNER" --baseline "$TASK" >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "baseline: missing worktree arg -> exit 2"
+
+# baseline.md: a gate failing at baseline AND now is a skip (not in p/m); passing now counts; no baseline.md = as today.
+FLAG="$TMP_ROOT/gate-flag"; rm -f "$FLAG"
+echo x >> "$GW1/frontend/src/app.ts"; echo x >> "$GW1/backend/main.ts"
+TASK="$TMP_ROOT/task-gate-bl"
+write_task "$TASK" \
+  "| Gate frontend | a | \`gate frontend: echo frontend >> $GATE_LOG\` |" \
+  "| Gate backend | a | \`gate backend: test -f $FLAG\` |" \
+  '| Plain | b | `true` |'
+bash "$RUNNER" "$TASK" "$GW1" >/dev/null; rc=$?
+assert_eq 1 "$rc" "gate baseline: no baseline.md, failing gate -> fail as before"
+bash "$RUNNER" --baseline "$TASK" "$GW1" >/dev/null
+out="$(bash "$RUNNER" "$TASK" "$GW1")"; rc=$?
+assert_eq "0|skip: gate backend (failing on main at baseline, see baseline.md)
+checks: 2/2 pass, 0 verifier @ diff $(diff_hash "$GW1")" "$rc|$out" "gate baseline: failing at baseline and now -> skip line, not in p/m, exit 0"
+assert_contains "| Gate backend | \`gate backend: test -f $FLAG\` | skip |" "$(cat "$TASK/checks.md")" "gate baseline: checks.md marks the row skip"
+out="$(bash "$RUNNER" --git-rows "$TASK" "$GW1" 2>&1)"; rc=$?
+assert_eq "0|skip: gate backend (failing on main at baseline, see baseline.md)
+checks: 2/2 pass, 0 verifier @ diff $(diff_hash "$GW1") (git rows only)" "$rc|$out" "gate baseline git-rows: the baseline skip is kept"
+touch "$FLAG"
+out="$(bash "$RUNNER" "$TASK" "$GW1")"; rc=$?
+assert_eq "0|checks: 3/3 pass, 0 verifier @ diff $(diff_hash "$GW1")" "$rc|$out" "gate baseline: failing at baseline, passing now -> counted as a pass"
+rm -f "$FLAG"
+# A gate that passed at baseline and fails now still fails.
+TASK="$TMP_ROOT/task-gate-bl2"
+write_task "$TASK" "| Gate backend | a | \`gate backend: test ! -f $FLAG\` |"
+bash "$RUNNER" --baseline "$TASK" "$GW1" >/dev/null; touch "$FLAG"
+out="$(bash "$RUNNER" "$TASK" "$GW1")"; rc=$?
+assert_eq "1|checks: 0/1 pass, 0 verifier @ diff $(diff_hash "$GW1")" "$rc|$out" "gate baseline: passed at baseline, fails now -> counted fail"
+rm -f "$FLAG"; git -C "$GW1" checkout -q frontend/src/app.ts backend/main.ts
+
+# --lint: a gate command that no longer resolves in a manifest fails.
+LW="$TMP_ROOT/lint-wt"; mkdir -p "$LW/frontend" "$LW/svc"
+echo '{"scripts":{"lint":"x","frontend:check":"x"}}' > "$LW/package.json"
+echo '{"scripts":{"test":"x"}}' > "$LW/frontend/package.json"
+printf 'build:\n\ttrue\n' > "$LW/svc/Makefile"
+printf 'check:\n  true\n' > "$LW/justfile"
+LT="$TMP_ROOT/lint-gate"; mkdir -p "$LT"
+lint_gate() {   # <check cell>... -> LINT_OUT, LINT_RC for a task whose Worktree is $LW
+  { printf '# t\n\nRepo: /nonexistent | Worktree: %s\n\n## Done means\n\n| Done means | Proves | Check |\n|---|---|---|\n' "$LW"
+    for c in "$@"; do printf '| Gate | a | `%s` |\n' "$c"; done
+  } > "$LT/task.md"
+  LINT_OUT="$(bash "$RUNNER" --lint "$LT")"; LINT_RC=$?
+}
+lint_gate 'gate frontend: pnpm run frontend:check' 'gate frontend: cd frontend && npm run test' 'gate .: just check && cd svc && make build'
+assert_eq "0|" "$LINT_RC|$LINT_OUT" "lint gate: existing scripts and targets resolve, exit 0"
+lint_gate 'gate frontend: cd frontend && pnpm run lint && pnpm run test'
+assert_eq 2 "$LINT_RC" "lint gate: a script missing from that dir's manifest fails, exit 2"
+assert_contains 'fail: row 1 "Gate": gate command not found in a manifest: pnpm run lint (in frontend)' "$LINT_OUT" "lint gate: names the stale segment and its dir"
+lint_gate 'gate svc: cd svc && make deploy'
+assert_contains 'fail: row 1 "Gate": gate command not found in a manifest: make deploy (in svc)' "$LINT_OUT" "lint gate: a missing make target fails"
+lint_gate 'gate .: just nope'
+assert_contains 'fail: row 1 "Gate": gate command not found in a manifest: just nope (in .)' "$LINT_OUT" "lint gate: a missing just target fails"
+lint_gate 'gate frontend: cd nodir && pnpm run test'
+assert_contains 'fail: row 1 "Gate": gate command not found in a manifest: pnpm run test (in nodir)' "$LINT_OUT" "lint gate: a manifest-less dir fails"
+lint_gate 'gate .: echo hi && ./script.sh'
+assert_eq "0|" "$LINT_RC|$LINT_OUT" "lint gate: segments of another form are not checked"
+# Falls back to Repo: when task.md has no Worktree.
+{ printf '# t\n\nRepo: %s\n\n## Done means\n\n| Done means | Proves | Check |\n|---|---|---|\n| Gate | a | `gate .: pnpm run missing` |\n' "$LW"; } > "$LT/task.md"
+out="$(bash "$RUNNER" --lint "$LT")"; rc=$?
+assert_contains "pnpm run missing" "$out" "lint gate: Repo: used when there is no Worktree:"
+assert_eq 2 "$rc" "lint gate: stale command with Repo: only -> exit 2"
+
 bash "$RUNNER" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "usage: no args -> exit 2"
 bash "$RUNNER" "$TMP_ROOT/missing" "$WT" >/dev/null 2>&1; rc=$?

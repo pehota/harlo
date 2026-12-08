@@ -9,6 +9,8 @@
 #                                         after a commit that changed nothing: run only the rows that read git
 #   run-checks.sh --hash <worktree>       print `diff <hash12>` for the current tree
 #   run-checks.sh --lint <task dir>       lint the Check column of <task dir>/task.md
+#   run-checks.sh --baseline <task dir> <worktree>
+#                                         run every gate row, whatever the diff; write <task dir>/baseline.md
 #
 # Reads the Check column of the `## Done means` table in task.md. Runs every
 # command row with `bash -c` in the worktree (pass = exit 0); a `verifier:` row
@@ -16,6 +18,19 @@
 #   checks: <passed>/<command rows> pass, <v> verifier @ diff <hash12>
 # Exit 0 all command rows passed, 1 any failed (or the tree changed during the
 # checks), 2 usage, parse or git error.
+#
+# Gate rows: a Check cell `gate <workspace>: <command>` runs <command> from the
+# worktree root, verbatim. Changed paths = the diff against the merge-base with
+# origin/main plus untracked files. A path under a non-root gate workspace maps
+# to the deepest one; a path under none (lockfile, root config, CI, a root file)
+# runs ALL gates; no finer selection inside a workspace. A gate with no mapped
+# path is `skip` in checks.md and named on stdout before the summary line:
+#   skip: gate <workspace> (<reason>)
+# Skips count in neither p nor m of `checks: p/m pass`. --git-rows keeps a skip
+# row as it is. A gate row that failed in <task dir>/baseline.md (written by --baseline) and
+# fails again is `skip` too, named `skip: gate <ws> (failing on main at baseline, see
+# baseline.md)`; passing now it counts as a pass. --baseline runs only the gate rows of every workspace, prints
+# `baseline: <p>/<n> pass`, exit 0 all passed, 1 any failed.
 #
 # --git-rows runs only the command rows whose command contains `git ` (the
 # dedupe still applies); every other row keeps its Result and Exit from
@@ -28,7 +43,10 @@
 # command that rewrites the tree (--fix, --write, -w with a formatter, pnpm
 # install without --frozen-lockfile); R3 prose mixed into a command (a stray
 # backtick, or verifier: inside it); R4 an inline script (node -e, python -c,
-# a heredoc ...); R5 an empty Done means or Check cell, or no readable table.
+# a heredoc ...); R5 an empty Done means or Check cell, or no readable table;
+# R6 a gate row segment `[cd <dir> &&] <npm|pnpm|yarn|bun> run <s>`, `make <t>`
+# or `just <t>` with no such script or target in the manifest of that dir (the
+# task's Worktree:, else Repo:) (fail).
 # Exit 0 clean or warnings only, 2 any fail or usage error.
 #
 # Shape: table_rows, parse_checks, lint_checks, kept_rows, summary_line, escape_cell (pure) -> diff_hash,
@@ -191,6 +209,41 @@ summary_line() {
   printf '%s\n' "$line"
 }
 
+# Split a gate row's Check cell `gate <workspace>: <command>`: sets G_WS (no
+# leading ./ or trailing /, empty means `.`) and G_CMD; returns 1 for any other
+# cell.
+# Args: <check>
+gate_split() {
+  [[ "$1" =~ ^gate[[:space:]]+([^:[:space:]]+):[[:space:]]*(.+)$ ]] || return 1
+  G_WS="${BASH_REMATCH[1]}"; G_CMD="${BASH_REMATCH[2]}"
+  G_WS="${G_WS#./}"; G_WS="${G_WS%/}"; [ -n "$G_WS" ] || G_WS=.
+}
+
+# Decide which gate workspaces run. Prints one line per distinct workspace, in
+# file order: `run<TAB><ws>` or `skip<TAB><ws><TAB><reason>`.
+# Args: <file: one workspace per line> <file: one changed path per line>
+gate_plan() {
+  awk -F'\t' '
+    NR == FNR { if (!seen[$0]++) order[++n] = $0; next }
+    {
+      best = ""
+      for (i = 1; i <= n; i++) {
+        w = order[i]
+        if (w == ".") continue
+        if (($0 == w || index($0, w "/") == 1) && length(w) > length(best)) best = w
+      }
+      if (best == "") all = 1; else mapped[best] = 1
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        w = order[i]
+        if (all || (w != "." && (w in mapped))) print "run\t" w
+        else if (w == ".") print "skip\t" w "\tno changed file outside the workspaces"
+        else print "skip\t" w "\tno changed file under " w
+      }
+    }' "$1" "$2"
+}
+
 # Print a value made safe for a markdown table cell (| escaped).
 # Args: <text>
 escape_cell() {
@@ -224,6 +277,57 @@ diff_hash() {
   printf '%s\n' "$hash"
 }
 
+# Print the paths changed in the worktree, one per line: the diff against the
+# merge-base with origin/main (renames as delete plus add) and untracked,
+# non-ignored files. Exit 2 when there is no merge-base.
+# Args: <worktree>
+changed_paths() {
+  local wt="$1" base
+  base="$(git -C "$wt" merge-base HEAD origin/main 2>/dev/null)" \
+    || { echo "run-checks: no merge-base of HEAD and origin/main in $wt" >&2; return 2; }
+  git -C "$wt" -c core.quotepath=off diff --name-only --no-renames --no-ext-diff "$base" &&
+    git -C "$wt" -c core.quotepath=off ls-files --others --exclude-standard
+}
+
+# Succeed when <script or target> exists in the manifest of <dir>.
+# Args: <dir> <runner: npm pnpm yarn bun make just> <name>
+manifest_has() {
+  local dir="$1" runner="$2" name="$3"
+  case "$runner" in
+    make) [ -f "$dir/Makefile" ] && grep -Eq "^${name}[[:space:]]*:" "$dir/Makefile" ;;
+    just) [ -f "$dir/justfile" ] && grep -Eq "^${name}([[:space:]].*)?:" "$dir/justfile" ;;
+    *) [ -f "$dir/package.json" ] && jq -e --arg s "$name" '(.scripts // {}) | has($s)' "$dir/package.json" >/dev/null 2>&1 ;;
+  esac
+}
+
+# Lint the gate rows of the `## Done means` table (stdin = task.md): print a
+# `fail:` line per `&&` segment that names a script or target missing from the
+# manifest of its dir. Rows are numbered as in lint_checks. Exit 2 on any fail.
+# Args: <root dir the commands run in>
+lint_gates() {
+  local root="$1" kind label check n=0 rest seg dir bad=0
+  while IFS="$(printf '\t')" read -r kind label check; do
+    [ "$kind" = row ] || continue
+    n=$((n + 1))
+    gate_split "$check" || continue
+    dir=.; rest="$G_CMD"
+    while [ -n "$rest" ]; do
+      seg="${rest%%&&*}"
+      if [ "$seg" = "$rest" ]; then rest=""; else rest="${rest#*&&}"; fi
+      seg="${seg#"${seg%%[![:space:]]*}"}"; seg="${seg%"${seg##*[![:space:]]}"}"
+      if [[ "$seg" =~ ^cd[[:space:]]+([^[:space:]]+)$ ]]; then dir="${BASH_REMATCH[1]}"; continue; fi
+      if [[ "$seg" =~ ^(npm|pnpm|yarn|bun)[[:space:]]+run[[:space:]]+([^[:space:]]+) ]] \
+        || [[ "$seg" =~ ^(make|just)[[:space:]]+([^[:space:]-][^[:space:]]*) ]]; then
+        manifest_has "$root/$dir" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || {
+          printf 'fail: row %d "%s": gate command not found in a manifest: %s (in %s)\n' "$n" "$label" "$seg" "$dir"
+          bad=1
+        }
+      fi
+    done
+  done < <(table_rows)
+  [ "$bad" -eq 0 ] || return 2
+}
+
 # Load <task dir>/checks.md for --git-rows: K_HASH (its header hash) and
 # K_CHECK/K_RESULT/K_EXIT, one entry per table row, K_N rows. Returns 2 with a
 # message when checks.md is missing or unreadable as a table.
@@ -247,10 +351,14 @@ load_kept() {
 # command: `bash -c ""` exits 0, so it must never be run as a pass.
 # With GIT_ONLY=yes (load_kept done, rows matched) a command row that does not
 # read git keeps K_RESULT/K_EXIT of its row instead of running.
+# A gate row listed in $RUN_TMP/bfail (Check cells that failed at baseline) that
+# fails again is `skip` too, not counted, R_WHY says why; passing it counts as a pass.
+# A `gate <ws>:` row runs its command; when $RUN_TMP/skips (`ws<TAB>reason`)
+# names its workspace the row is `skip`, not counted, and R_WHY holds the line.
 # Args: <worktree> <parsed rows file>
 run_rows() {
-  local wt="$1" rows="$2" label check rc i=0 j first
-  N_PASS=0; N_CMD=0; N_VERIFIER=0; R_RESULT=(); R_EXIT=(); R_LABEL=(); R_CHECK=()
+  local wt="$1" rows="$2" label check rc i=0 j first cmd why isgate
+  N_PASS=0; N_CMD=0; N_VERIFIER=0; R_RESULT=(); R_EXIT=(); R_LABEL=(); R_CHECK=(); R_CMD=(); R_WHY=()
   while IFS="$(printf '\t')" read -r label check; do
     i=$((i + 1))
     R_LABEL[i]="$label"; R_CHECK[i]="$check"
@@ -258,13 +366,24 @@ run_rows() {
     case "$check" in
       verifier:*) R_RESULT[i]=verifier; R_EXIT[i]=""; N_VERIFIER=$((N_VERIFIER + 1)); continue ;;
     esac
+    cmd="$check"; isgate=""
+    if gate_split "$check"; then
+      isgate=yes; cmd="$G_CMD"; R_CMD[i]="$cmd"
+      why=""
+      [ -f "$RUN_TMP/skips" ] && why="$(awk -F'\t' -v w="$G_WS" '$1 == w { print $2; exit }' "$RUN_TMP/skips")"
+      if [ -n "$why" ]; then R_RESULT[i]=skip; R_EXIT[i]=""; R_WHY[i]="gate $G_WS ($why)"; continue; fi
+    fi
+    R_CMD[i]="$cmd"
     N_CMD=$((N_CMD + 1))
     # ponytail: the substring `git ` marks a row that reads git history. Ceiling: a
     # command that reads git history inside a script (bash run-tests.sh) keeps its
     # old result. Upgrade path: an explicit per-row marker.
     if [ "${GIT_ONLY:-}" = yes ]; then
-      case "$check" in *"git "*) ;; *)
+      case "$cmd" in *"git "*) ;; *)
         R_RESULT[i]="${K_RESULT[i]}"; R_EXIT[i]="${K_EXIT[i]}"
+        if [ "${R_RESULT[i]}" = skip ]; then   # a baseline skip of the earlier run stays a skip
+          N_CMD=$((N_CMD - 1)); R_WHY[i]="gate $G_WS (failing on main at baseline, see baseline.md)"; continue
+        fi
         printf 'kept from diff %s, output not kept\n' "$K_HASH" > "$RUN_TMP/out.$i"
         [ "${R_RESULT[i]}" = pass ] && N_PASS=$((N_PASS + 1))
         continue ;;
@@ -273,18 +392,23 @@ run_rows() {
     # Dedupe: the first row with this command ran it; reuse its result.
     first=""
     for ((j = 1; j < i; j++)); do
-      [ "${R_CHECK[j]}" = "$check" ] && [ -n "${R_EXIT[j]}" ] && { first=$j; break; }
+      [ "${R_CMD[j]}" = "$cmd" ] && [ -n "${R_EXIT[j]}" ] && { first=$j; break; }
     done
     if [ -n "$first" ]; then
       R_EXIT[i]="${R_EXIT[first]}"; R_RESULT[i]="${R_RESULT[first]}"
       cp "$RUN_TMP/out.$first" "$RUN_TMP/out.$i"
       [ "${R_RESULT[i]}" = pass ] && N_PASS=$((N_PASS + 1))
+      if [ "${R_RESULT[i]}" = skip ]; then N_CMD=$((N_CMD - 1)); R_WHY[i]="${R_WHY[first]}"; fi
       continue
     fi
-    (cd "$wt" && bash -c "$check") < /dev/null > "$RUN_TMP/out.$i" 2>&1
+    (cd "$wt" && bash -c "$cmd") < /dev/null > "$RUN_TMP/out.$i" 2>&1
     rc=$?
     R_EXIT[i]="$rc"
     if [ "$rc" -eq 0 ]; then R_RESULT[i]=pass; N_PASS=$((N_PASS + 1)); else R_RESULT[i]=fail; fi
+    # A gate that failed at baseline and fails now is not this task's: a skip, in neither p nor m.
+    if [ "${R_RESULT[i]}" = fail ] && [ -n "$isgate" ] && [ -s "$RUN_TMP/bfail" ] && grep -Fxq -- "$check" "$RUN_TMP/bfail"; then
+      R_RESULT[i]=skip; R_WHY[i]="gate $G_WS (failing on main at baseline, see baseline.md)"; N_CMD=$((N_CMD - 1))
+    fi
   done < "$rows"
   N_ROWS=$i
 }
@@ -303,14 +427,11 @@ verify_kept() {
   [ "$i" -eq "$K_N" ] || { echo "run-checks: checks.md has $K_N rows, task.md has $i: run the full checks" >&2; return 2; }
 }
 
-# Write checks.md from the run_rows results.
-# Args: <checks.md path> <hash12 after> <hash12 before>
-write_checks() {
-  local file="$1" after="$2" before="$3" i note=""
-  [ "$after" = "$before" ] || note=" (changed during checks, was diff $before)"
-  [ "${GIT_ONLY:-}" = yes ] && note="$note (git rows only, other rows kept from diff $K_HASH)"
+# Print the results table and the failed rows' output from the run_rows results.
+write_table() {
+  local i
+  # shellcheck disable=SC2016  # backticks are markdown, not command substitution
   {
-    printf '# Checks %s @ diff %s%s\n\n' "$(date '+%Y-%m-%d %H:%M')" "$after" "$note"
     printf '| Done means | Check | Result | Exit |\n|---|---|---|---|\n'
     for ((i = 1; i <= N_ROWS; i++)); do
       printf '| %s | `%s` | %s | %s |\n' "$(escape_cell "${R_LABEL[$i]}")" \
@@ -323,16 +444,66 @@ write_checks() {
       tail -n 20 "$RUN_TMP/out.$i" | awk 1   # awk 1: last line always ends in a newline
       printf '```\n'
     done
+  }
+}
+
+# Write checks.md from the run_rows results.
+# Args: <checks.md path> <hash12 after> <hash12 before>
+write_checks() {
+  local file="$1" after="$2" before="$3" note=""
+  [ "$after" = "$before" ] || note=" (changed during checks, was diff $before)"
+  [ "${GIT_ONLY:-}" = yes ] && note="$note (git rows only, other rows kept from diff $K_HASH)"
+  {
+    printf '# Checks %s @ diff %s%s\n\n' "$(date '+%Y-%m-%d %H:%M')" "$after" "$note"
+    write_table
   } > "$file"
 }
 
+# Write baseline.md from the run_rows results of the gate rows.
+# Args: <baseline.md path>
+write_baseline() {
+  { printf '# Baseline %s\n\n' "$(date '+%Y-%m-%d %H:%M')"; write_table; } > "$1"
+}
+
+# Write the gate rows of a parsed rows file to another, in order.
+# Args: <parsed rows file> <out file>
+gate_rows_only() {
+  local label check
+  while IFS="$(printf '\t')" read -r label check; do
+    gate_split "$check" && printf '%s\t%s\n' "$label" "$check"
+  done < "$1" > "$2"
+}
+
+# Write $RUN_TMP/skips for the parsed rows: `ws<TAB>reason` per gate workspace
+# no changed path maps to. Writes nothing when there is no gate row.
+# Args: <worktree> <parsed rows file>
+plan_gates() {
+  local wt="$1" rows="$2" label check
+  : > "$RUN_TMP/ws"
+  while IFS="$(printf '\t')" read -r label check; do
+    gate_split "$check" && printf '%s\n' "$G_WS" >> "$RUN_TMP/ws"
+  done < "$rows"
+  [ -s "$RUN_TMP/ws" ] || return 0
+  changed_paths "$wt" > "$RUN_TMP/changed" || return 2
+  gate_plan "$RUN_TMP/ws" "$RUN_TMP/changed" | awk -F'\t' '$1 == "skip" { print $2 "\t" $3 }' > "$RUN_TMP/skips"
+}
+
+# Write $RUN_TMP/bfail: the Check cell of each row <task dir>/baseline.md lists
+# as fail, one per line. Writes nothing when there is no baseline.md.
+# Args: <task dir>
+load_baseline_fails() {
+  : > "$RUN_TMP/bfail"
+  [ -f "$1/baseline.md" ] || return 0
+  kept_rows < "$1/baseline.md" | awk -F'\t' '$1 == "row" && $3 == "fail" { print $2 }' > "$RUN_TMP/bfail"
+}
+
 usage() {
-  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --git-rows <task dir> <worktree> | run-checks.sh --hash <worktree> | run-checks.sh --lint <task dir>" >&2
+  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --git-rows <task dir> <worktree> | run-checks.sh --hash <worktree> | run-checks.sh --lint <task dir> | run-checks.sh --baseline <task dir> <worktree>" >&2
   exit 2
 }
 
 main() {
-  local task_dir wt before after changed="" gitonly=""
+  local task_dir wt before after changed="" gitonly="" i
   if [ "${1:-}" = --hash ]; then
     [ $# -eq 2 ] || usage
     after="$(diff_hash "$2")" || exit 2
@@ -342,8 +513,28 @@ main() {
   if [ "${1:-}" = --lint ]; then
     [ $# -eq 2 ] || usage
     [ -f "$2/task.md" ] || { echo "run-checks: no task.md in $2" >&2; exit 2; }
-    lint_checks < "$2/task.md"
-    exit $?
+    local root rc=0
+    lint_checks < "$2/task.md" || rc=2
+    # shellcheck source=/dev/null
+    . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh"
+    root="$(task_field "$2/task.md" Worktree)"
+    [ -d "$root" ] || root="$(task_field "$2/task.md" Repo)"
+    lint_gates "$root" < "$2/task.md" || rc=2
+    exit $rc
+  fi
+  if [ "${1:-}" = --baseline ]; then
+    [ $# -eq 3 ] || usage
+    [ -f "$2/task.md" ] || { echo "run-checks: no task.md in $2" >&2; exit 2; }
+    [ -d "$3" ] || { echo "run-checks: no worktree at $3" >&2; exit 2; }
+    RUN_TMP="$(mktemp -d)" || exit 2
+    trap 'rm -rf "$RUN_TMP"' EXIT
+    parse_checks < "$2/task.md" > "$RUN_TMP/all" || exit 2
+    gate_rows_only "$RUN_TMP/all" "$RUN_TMP/rows"
+    run_rows "$3" "$RUN_TMP/rows" || exit 2
+    write_baseline "$2/baseline.md" || exit 2
+    echo "baseline: $N_PASS/$N_CMD pass"
+    [ "$N_PASS" -eq "$N_CMD" ] || exit 1
+    exit 0
   fi
   if [ "${1:-}" = --git-rows ]; then
     [ $# -eq 3 ] || usage
@@ -365,11 +556,16 @@ main() {
     load_kept "$task_dir/checks.md" || exit 2
     verify_kept "$before" "$RUN_TMP/rows" || exit 2
   fi
+  plan_gates "$wt" "$RUN_TMP/rows" || exit 2
+  load_baseline_fails "$task_dir"
   run_rows "$wt" "$RUN_TMP/rows" || exit 2
   after="$(diff_hash "$wt")" || exit 2
   [ "$after" = "$before" ] || changed=yes
 
   write_checks "$task_dir/checks.md" "$after" "$before" || exit 2
+  for ((i = 1; i <= N_ROWS; i++)); do
+    [ "${R_RESULT[$i]}" = skip ] && echo "skip: ${R_WHY[$i]}"
+  done
   summary_line "$N_PASS" "$N_CMD" "$N_VERIFIER" "$after" "$changed" "$gitonly"
   [ "$N_PASS" -eq "$N_CMD" ] && [ -z "$changed" ] || exit 1
   exit 0
