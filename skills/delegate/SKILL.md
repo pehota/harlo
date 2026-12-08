@@ -55,6 +55,12 @@ Never ask the user what a lookup answers. Check, in order:
   (`git rev-parse --show-toplevel`); take its absolute path. Read its CLAUDE.md, README,
   package.json scripts, Makefile and test config to find the real test, build, typecheck and lint
   commands for the Check column (step 4). No repo found: a blocker to ask about (step 6).
+- Build, the repo's gate (the commands that must pass, one per workspace):
+  `bash "$(cd ~/.claude/skills/delegate && pwd -P)/gate-candidates.sh" --gate <repo>`. It reads the
+  repo CLAUDE.md `## Verify` section first (found: no discovery), else the proposal file in
+  `~/.harlo/gate-proposals/`, else discovers the candidates and writes a proposal there. First line
+  `source: ...`, then `- <ws>: <cmd>` per workspace. Fresh proposal: tell the user its file path in the info block
+  (step 9), so he can copy it into his CLAUDE.md as `## Verify`. Write nothing to the repo or worktree.
 
 Note what you found; it goes into the task file under Findings as known context.
 
@@ -82,7 +88,11 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
 - Each row's **Check** is either a real command from the repo, run in the worktree (pass = exit 0),
   e.g. `pnpm test -- export.spec.ts`, or `verifier: <what to observe>` for behaviour no command
   covers, e.g. `verifier: run the app locally, click Export on /reports, file downloads (PROXY)`.
-  Only commands the lookup found in the repo; never invent one. Every build has at least one
+  Only commands the lookup found in the repo; never invent one.
+  Every `- <ws>: <cmd>` line of the gate (step 3) is one mandatory row: label
+  `Gate <ws>: lint, format, typecheck, test, build`, Proves e.g. `whole gate runs`, Check
+  `gate <ws>: <cmd>`. The gate goes into task.md only, never into the worktree or branch. Hand-picked rows
+  only add to the gate rows; never replace or drop one. Every build has at least one
   command row (the repo's tests or build). A repo with none: say so in a verifier row
   (`verifier: no test or build command in the repo; ...`). Escape a literal `|` in a cell as `\|`
   (`a \|\| b`); the check runner unescapes it.

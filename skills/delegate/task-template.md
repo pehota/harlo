@@ -15,7 +15,7 @@ It's done when you can <decision or action the user can take> from the report.
 |---|---|
 | <checkable property of report.md, from the user's words> | <the part of Done when it proves> |
 
-(build: rows are properties of the change and add a `| Check |` column: a command, pass = exit 0, or `verifier: <what to observe>`)
+(build: rows are properties of the change and add a `| Check |` column: a command, pass = exit 0, or `verifier: <what to observe>`; one mandatory row per repo gate line: `| Gate <ws>: lint, format, typecheck, test, build | whole gate runs | gate <ws>: <cmd> |`)
 
 ## Stop point
 report ready (nothing published; send only the pings to me)

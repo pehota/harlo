@@ -310,6 +310,15 @@ Build tasks (Type: build)
     round cap 3, same stop rules. You chair and decide.
   - Update the Plan with the outcome and log it under "Decisions I made" with any dissent. Then
     implement starts.
+- Baseline, once, after the plan (and meeting) and before the first implementor, on the untouched worktree:
+    bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --baseline ~/.harlo/delegations/<id> <worktree>
+  and quote its `baseline: <p>/<n> pass` line. It runs every `gate` row whatever the diff and writes
+  baseline.md. Each gate failing there is RECORDED under "## Findings" as `<row name>: failing on main`
+  with a pointer to baseline.md, then send a need-you ping before implement with two options: fix on
+  main (then rebase the worktree onto origin/main and re-run --baseline), or accept (the row stays;
+  while it still fails, run-checks names it `skip: gate <ws> (failing on main at baseline, ...)` and
+  leaves it out of p/m, so no fix attempt is spent on it; if it passes, it counts as a pass).
+  Ceiling: a new failure inside an already-failing gate is not caught.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
   task file path and the step. Wait for its return before the next spawn, so steps never collide.
 - Taking over (a restart or a successor) while Status is implement or a check fix: always quote
