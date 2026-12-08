@@ -344,7 +344,11 @@ Build tasks (Type: build)
      need-you ping. A task.md with `After: <pred-id>` on its `Repo:` line is chained: rebase onto
      `build/<pred-id>` (local, no fetch) instead, since origin/main would copy the predecessor's
      commits and break the stack.
-  3. Run the checks again on the rebased tree and quote the line. A failing row: a fresh
+  3. Run the checks again on the rebased tree and quote the line. If `--hash` on the committed and
+     rebased tree equals the hash of the last `checks:` line, run
+     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --git-rows ~/.harlo/delegations/<id> <worktree>`
+     instead and quote its line (it exits 2 when checks.md belongs to another tree; then run the
+     full checks). A failing row: a fresh
      implementor with that row, a reviewer round-2 reconfirm of its fix (within the 2-round cap,
      else need-you), commit, then this step again.
   4. Quote `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --hash <worktree>`; its

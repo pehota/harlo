@@ -342,6 +342,102 @@ write_task "$TASK" "| x${TAB}true # | a | \`false\` |"
 out="$(bash "$RUNNER" "$TASK" "$WT" 2>/dev/null)"; rc=$?
 assert_eq "1|checks: 0/1 pass, 0 verifier @ diff $hwt" "$rc|$out" "e2e: tab in label cannot smuggle a command, the real check (false) runs"
 
+# ---- --git-rows ---------------------------------------------------------------------
+
+# The earlier full run, then --git-rows: only rows whose command contains `git `
+# run; the rest keep Result and Exit from checks.md.
+GW="$TMP_ROOT/gwt"
+make_repo "$GW"
+echo change >> "$GW/a.txt"
+hg="$(diff_hash "$GW")"
+GSIDE="$TMP_ROOT/git-side"
+git_rows_task() {   # <dir> <git row command>: a full run first, so checks.md exists
+  write_task "$1" \
+    "| Reads git | a | \`$2\` |" \
+    "| Writes a side file | b | \`echo x >> $GSIDE\` |" \
+    '| Pipe \| row | c | `printf x \| grep -q x` |' \
+    '| Kept fail | d | `exit 4` |' \
+    '| Looks right | e | `verifier: open the page (PROXY)` |'
+  bash "$RUNNER" "$1" "$GW" >/dev/null
+}
+
+TASK="$TMP_ROOT/task-git"
+git_rows_task "$TASK" 'git log --oneline \| grep -q init'
+gside_runs() { wc -l < "$GSIDE" | tr -d ' '; }
+assert_eq 1 "$(gside_runs)" "git-rows setup: the full run executed the side-file row once"
+out="$(bash "$RUNNER" --git-rows "$TASK" "$GW" 2>/dev/null)"; rc=$?
+assert_eq "1|checks: 3/4 pass, 1 verifier @ diff $hg (git rows only)" "$rc|$out" "git-rows: summary line, a kept fail stays fail (exit 1), kept passes count"
+assert_eq 1 "$(gside_runs)" "git-rows: a non-git row is not executed"
+CHECKS="$(cat "$TASK/checks.md")"
+assert_contains "@ diff $hg (git rows only, other rows kept from diff $hg)" "$CHECKS" "git-rows: checks.md header notes the mode"
+assert_contains '| Reads git | `git log --oneline \| grep -q init` | pass | 0 |' "$CHECKS" "git-rows: the git row ran and passed"
+assert_contains '| Pipe \| row | `printf x \| grep -q x` | pass | 0 |' "$CHECKS" "git-rows: an escaped-pipe row keeps its result"
+assert_contains '| Kept fail | `exit 4` | fail | 4 |' "$CHECKS" "git-rows: a failed row keeps its exit code"
+assert_contains '| Looks right | `verifier: open the page (PROXY)` | verifier |' "$CHECKS" "git-rows: the verifier row is kept"
+out="$(bash "$RUNNER" --git-rows "$TASK" "$GW" 2>/dev/null)"; rc=$?
+assert_eq "1|checks: 3/4 pass, 1 verifier @ diff $hg (git rows only)" "$rc|$out" "git-rows: runs again on its own checks.md"
+
+TASK="$TMP_ROOT/task-git-ok"
+write_task "$TASK" '| Reads git | a | `git log -1 --format=%s \| grep -q init` |' '| Plain | b | `true` |'
+bash "$RUNNER" "$TASK" "$GW" >/dev/null
+out="$(bash "$RUNNER" --git-rows "$TASK" "$GW")"; rc=$?
+assert_eq "0|checks: 2/2 pass, 0 verifier @ diff $hg (git rows only)" "$rc|$out" "git-rows: all pass -> exit 0"
+
+TASK="$TMP_ROOT/task-git-runs"
+GSIDE2="$TMP_ROOT/git-side-2"
+write_task "$TASK" "| Reads git | a | \`git log -1 --format=%s >> $GSIDE2\` |"
+bash "$RUNNER" "$TASK" "$GW" >/dev/null
+bash "$RUNNER" --git-rows "$TASK" "$GW" >/dev/null
+assert_eq 2 "$(wc -l < "$GSIDE2" | tr -d ' ')" "git-rows: a git row executes again"
+
+TASK="$TMP_ROOT/task-git-fail"
+git_rows_task "$TASK" 'git log --oneline \| grep -q nothing-like-this'
+out="$(bash "$RUNNER" --git-rows "$TASK" "$GW" 2>/dev/null)"; rc=$?
+assert_eq "1|checks: 2/4 pass, 1 verifier @ diff $hg (git rows only)" "$rc|$out" "git-rows: a failing git row fails the run (exit 1)"
+assert_contains '| Reads git | `git log --oneline \| grep -q nothing-like-this` | fail | 1 |' "$(cat "$TASK/checks.md")" "git-rows: checks.md has the failed git row"
+
+# Refusals: exit 2, no summary line, checks.md untouched, nothing executed.
+TASK="$TMP_ROOT/task-git-none"
+write_task "$TASK" '| Reads git | a | `git log -1` |'
+out="$(bash "$RUNNER" --git-rows "$TASK" "$GW" 2>"$TMP_ROOT/err")"; rc=$?
+assert_eq "2|" "$rc|$out" "git-rows: no checks.md -> exit 2"
+assert_contains "full checks" "$(cat "$TMP_ROOT/err")" "git-rows: no checks.md -> tells to run the full checks"
+
+TASK="$TMP_ROOT/task-git-stale"
+git_rows_task "$TASK" 'git log -1'
+echo more >> "$GW/a.txt"
+before_md="$(cat "$TASK/checks.md")"; runs_before="$(gside_runs)"
+out="$(bash "$RUNNER" --git-rows "$TASK" "$GW" 2>"$TMP_ROOT/err")"; rc=$?
+assert_eq "2|" "$rc|$out" "git-rows: checks.md from another tree -> exit 2"
+assert_contains "full checks" "$(cat "$TMP_ROOT/err")" "git-rows: hash mismatch -> tells to run the full checks"
+assert_eq "$before_md" "$(cat "$TASK/checks.md")" "git-rows: a refusal leaves checks.md as it was"
+assert_eq "$runs_before" "$(gside_runs)" "git-rows: a refusal runs nothing"
+git -C "$GW" checkout -q a.txt; echo change >> "$GW/a.txt"
+
+TASK="$TMP_ROOT/task-git-unstable"
+git_rows_task "$TASK" 'git log -1'
+sed -i.bak "1,/^# Checks/ s/@ diff $hg/@ diff $hg (changed during checks, was diff 000000000000)/" "$TASK/checks.md"
+before_md="$(cat "$TASK/checks.md")"; runs_before="$(gside_runs)"
+out="$(bash "$RUNNER" --git-rows "$TASK" "$GW" 2>"$TMP_ROOT/err")"; rc=$?
+assert_eq "2|" "$rc|$out" "git-rows: checks.md of a run that changed during checks -> exit 2"
+assert_contains "full checks" "$(cat "$TMP_ROOT/err")" "git-rows: a changed-during-checks run -> tells to run the full checks"
+assert_eq "$before_md" "$(cat "$TASK/checks.md")" "git-rows: that refusal leaves checks.md as it was"
+assert_eq "$runs_before" "$(gside_runs)" "git-rows: that refusal runs nothing"
+
+TASK="$TMP_ROOT/task-git-changed"
+git_rows_task "$TASK" 'git log -1'
+write_task "$TASK" \
+  '| Reads git | a | `git log -1` |' \
+  "| Writes a side file | b | \`echo y >> $GSIDE\` |"
+out="$(bash "$RUNNER" --git-rows "$TASK" "$GW" 2>"$TMP_ROOT/err")"; rc=$?
+assert_eq "2|" "$rc|$out" "git-rows: a task.md row that differs from checks.md -> exit 2"
+assert_contains "row 2" "$(cat "$TMP_ROOT/err")" "git-rows: the differing row is named"
+write_task "$TASK" '| Reads git | a | `git log -1` |'
+bash "$RUNNER" --git-rows "$TASK" "$GW" >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "git-rows: a different row count -> exit 2"
+bash "$RUNNER" --git-rows "$TASK" >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "git-rows: missing worktree arg -> exit 2"
+
 # ---- lint_checks / --lint ------------------------------------------------------
 
 LINT_DIR="$PWD/fixtures/run-checks-lint"

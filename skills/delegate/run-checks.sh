@@ -5,6 +5,8 @@
 #
 # Usage:
 #   run-checks.sh <task dir> <worktree>   run the checks of <task dir>/task.md
+#   run-checks.sh --git-rows <task dir> <worktree>
+#                                         after a commit that changed nothing: run only the rows that read git
 #   run-checks.sh --hash <worktree>       print `diff <hash12>` for the current tree
 #   run-checks.sh --lint <task dir>       lint the Check column of <task dir>/task.md
 #
@@ -15,6 +17,12 @@
 # Exit 0 all command rows passed, 1 any failed (or the tree changed during the
 # checks), 2 usage, parse or git error.
 #
+# --git-rows runs only the command rows whose command contains `git ` (the
+# dedupe still applies); every other row keeps its Result and Exit from
+# <task dir>/checks.md. Exit 2, nothing run, when checks.md is missing, its
+# `@ diff <h>` is not the current hash, or a row differs: run the full checks.
+# The line ends ` (git rows only)`; passes kept from the earlier run count.
+#
 # --lint prints `fail:` and `warn:` lines on stdout (all problems, not the first
 # only) and runs nothing. Rules: R1 two rows with the same command (warn); R2 a
 # command that rewrites the tree (--fix, --write, -w with a formatter, pnpm
@@ -23,8 +31,8 @@
 # a heredoc ...); R5 an empty Done means or Check cell, or no readable table.
 # Exit 0 clean or warnings only, 2 any fail or usage error.
 #
-# Shape: table_rows, parse_checks, lint_checks, summary_line, escape_cell (pure) -> diff_hash, run_rows,
-# write_checks (impure). Sourcing this file only defines the functions; main
+# Shape: table_rows, parse_checks, lint_checks, kept_rows, summary_line, escape_cell (pure) -> diff_hash,
+# load_kept, run_rows, write_checks (impure). Sourcing this file only defines the functions; main
 # runs only when executed, so test-run-checks.sh can drive the pure parts.
 
 set -u
@@ -153,12 +161,33 @@ lint_checks() {
     }'
 }
 
+# Read a checks.md (stdin) and print `hash<TAB><hash12>` (its header), then one
+# `row<TAB>check<TAB>result<TAB>exit` line per row of its table, in order. `\|`
+# in a cell is a literal `|`, backticks of the check are stripped.
+kept_rows() {
+  awk '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    /^# Checks/ && !hashed { if (match($0, /@ diff [0-9a-f]+/)) print "hash\t" substr($0, RSTART + 7, RLENGTH - 7); hashed = 1; next }
+    done { next }
+    /^\|[-| :]*$/ { in_table = 1; next }
+    !in_table { next }
+    !/^\|/ { done = 1; next }
+    {
+      s = $0; gsub(/\\[|]/, "\001", s); sub(/^\|/, "", s); sub(/\|$/, "", s)
+      n = split(s, c, "|")
+      for (i = 1; i <= n; i++) { gsub("\001", "|", c[i]); c[i] = trim(c[i]) }
+      if (c[2] ~ /^`.*`$/) c[2] = substr(c[2], 2, length(c[2]) - 2)
+      print "row\t" c[2] "\t" c[3] "\t" c[4]
+    }'
+}
+
 # Print the one-line result.
-# Args: <passed> <command rows> <verifier rows> <hash12> [yes = changed during checks]
+# Args: <passed> <command rows> <verifier rows> <hash12> [yes = changed during checks] [yes = git rows only]
 summary_line() {
-  local passed="$1" total="$2" verifiers="$3" hash="$4" changed="${5:-}"
+  local passed="$1" total="$2" verifiers="$3" hash="$4" changed="${5:-}" gitonly="${6:-}"
   local line="checks: $passed/$total pass, $verifiers verifier @ diff $hash"
   [ "$changed" = yes ] && line="$line (changed during checks)"
+  [ "$gitonly" = yes ] && line="$line (git rows only)"
   printf '%s\n' "$line"
 }
 
@@ -195,11 +224,29 @@ diff_hash() {
   printf '%s\n' "$hash"
 }
 
+# Load <task dir>/checks.md for --git-rows: K_HASH (its header hash) and
+# K_CHECK/K_RESULT/K_EXIT, one entry per table row, K_N rows. Returns 2 with a
+# message when checks.md is missing or unreadable as a table.
+# Args: <checks.md path>
+load_kept() {
+  local file="$1" kind check result code
+  K_HASH=""; K_N=0; K_CHECK=(); K_RESULT=(); K_EXIT=()
+  [ -f "$file" ] || { echo "run-checks: no checks.md in $(dirname "$file"): run the full checks" >&2; return 2; }
+  while IFS="$(printf '\t')" read -r kind check result code; do
+    if [ "$kind" = hash ]; then K_HASH="$check"; continue; fi
+    K_N=$((K_N + 1)); K_CHECK[K_N]="$check"; K_RESULT[K_N]="$result"; K_EXIT[K_N]="$code"
+  done < <(kept_rows < "$file")
+  grep -q '^# Checks.*changed during checks' "$file" && { echo "run-checks: $file is from a run that changed during checks: run the full checks" >&2; return 2; }
+  [ -n "$K_HASH" ] || { echo "run-checks: no diff hash in $file: run the full checks" >&2; return 2; }
+}
+
 # Run each parsed row; fills R_RESULT/R_EXIT (one entry per row) and counts.
 # Output of row i goes to $RUN_TMP/out.<i>. A row whose command equals an
 # earlier row's reuses that row's result and output instead of running again
 # (counted and listed like any row). Returns 2 on a row without a
 # command: `bash -c ""` exits 0, so it must never be run as a pass.
+# With GIT_ONLY=yes (load_kept done, rows matched) a command row that does not
+# read git keeps K_RESULT/K_EXIT of its row instead of running.
 # Args: <worktree> <parsed rows file>
 run_rows() {
   local wt="$1" rows="$2" label check rc i=0 j first
@@ -212,6 +259,17 @@ run_rows() {
       verifier:*) R_RESULT[i]=verifier; R_EXIT[i]=""; N_VERIFIER=$((N_VERIFIER + 1)); continue ;;
     esac
     N_CMD=$((N_CMD + 1))
+    # ponytail: the substring `git ` marks a row that reads git history. Ceiling: a
+    # command that reads git history inside a script (bash run-tests.sh) keeps its
+    # old result. Upgrade path: an explicit per-row marker.
+    if [ "${GIT_ONLY:-}" = yes ]; then
+      case "$check" in *"git "*) ;; *)
+        R_RESULT[i]="${K_RESULT[i]}"; R_EXIT[i]="${K_EXIT[i]}"
+        printf 'kept from diff %s, output not kept\n' "$K_HASH" > "$RUN_TMP/out.$i"
+        [ "${R_RESULT[i]}" = pass ] && N_PASS=$((N_PASS + 1))
+        continue ;;
+      esac
+    fi
     # Dedupe: the first row with this command ran it; reuse its result.
     first=""
     for ((j = 1; j < i; j++)); do
@@ -231,11 +289,26 @@ run_rows() {
   N_ROWS=$i
 }
 
+# Fail (2, message on stderr) unless the loaded checks.md (load_kept) is the
+# earlier run of this very table on the current tree: hash, row count, and the
+# Check cell of each row, by row number.
+# Args: <current hash12> <parsed rows file>
+verify_kept() {
+  local hash="$1" rows="$2" label check i=0
+  [ "$K_HASH" = "$hash" ] || { echo "run-checks: checks.md is @ diff $K_HASH, the tree is diff $hash: run the full checks" >&2; return 2; }
+  while IFS="$(printf '\t')" read -r label check; do
+    i=$((i + 1))
+    [ "${K_CHECK[i]-}" = "$check" ] || { echo "run-checks: row $i (\"$label\") differs from checks.md: run the full checks" >&2; return 2; }
+  done < "$rows"
+  [ "$i" -eq "$K_N" ] || { echo "run-checks: checks.md has $K_N rows, task.md has $i: run the full checks" >&2; return 2; }
+}
+
 # Write checks.md from the run_rows results.
 # Args: <checks.md path> <hash12 after> <hash12 before>
 write_checks() {
   local file="$1" after="$2" before="$3" i note=""
   [ "$after" = "$before" ] || note=" (changed during checks, was diff $before)"
+  [ "${GIT_ONLY:-}" = yes ] && note="$note (git rows only, other rows kept from diff $K_HASH)"
   {
     printf '# Checks %s @ diff %s%s\n\n' "$(date '+%Y-%m-%d %H:%M')" "$after" "$note"
     printf '| Done means | Check | Result | Exit |\n|---|---|---|---|\n'
@@ -254,12 +327,12 @@ write_checks() {
 }
 
 usage() {
-  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --hash <worktree> | run-checks.sh --lint <task dir>" >&2
+  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --git-rows <task dir> <worktree> | run-checks.sh --hash <worktree> | run-checks.sh --lint <task dir>" >&2
   exit 2
 }
 
 main() {
-  local task_dir wt before after changed=""
+  local task_dir wt before after changed="" gitonly=""
   if [ "${1:-}" = --hash ]; then
     [ $# -eq 2 ] || usage
     after="$(diff_hash "$2")" || exit 2
@@ -271,6 +344,10 @@ main() {
     [ -f "$2/task.md" ] || { echo "run-checks: no task.md in $2" >&2; exit 2; }
     lint_checks < "$2/task.md"
     exit $?
+  fi
+  if [ "${1:-}" = --git-rows ]; then
+    [ $# -eq 3 ] || usage
+    GIT_ONLY=yes; gitonly=yes; shift
   fi
   [ $# -eq 2 ] || usage
   task_dir="$1"; wt="$2"
@@ -284,12 +361,16 @@ main() {
   # Hash before and after: a check may edit files, and a pass belongs to one
   # tree only. The line carries the after hash; a difference fails the run.
   before="$(diff_hash "$wt")" || exit 2
+  if [ -n "$gitonly" ]; then
+    load_kept "$task_dir/checks.md" || exit 2
+    verify_kept "$before" "$RUN_TMP/rows" || exit 2
+  fi
   run_rows "$wt" "$RUN_TMP/rows" || exit 2
   after="$(diff_hash "$wt")" || exit 2
   [ "$after" = "$before" ] || changed=yes
 
   write_checks "$task_dir/checks.md" "$after" "$before" || exit 2
-  summary_line "$N_PASS" "$N_CMD" "$N_VERIFIER" "$after" "$changed"
+  summary_line "$N_PASS" "$N_CMD" "$N_VERIFIER" "$after" "$changed" "$gitonly"
   [ "$N_PASS" -eq "$N_CMD" ] && [ -z "$changed" ] || exit 1
   exit 0
 }
