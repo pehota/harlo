@@ -208,6 +208,8 @@ if [ "$rc" -ne 0 ]; then ok "--validate with no gate left fails"; else bad "--va
 # ---- --gate: CLAUDE.md Verify, proposal reuse, discovery, noclobber ---------------
 PROPS="$TMP/proposals"; mkdir -p "$PROPS"
 export GATE_PROPOSALS_DIR="$PROPS"
+# prop <name>: the proposal file of the repo at $TMP/<name>, named after its full physical path
+prop() { local real; real="$(cd "$TMP/$1" && pwd -P)"; echo "$PROPS/$(basename "$real")-$(printf '%s\n' "$real" | shasum | cut -c1-12).md"; }
 LOUD="$TMP/classifier-called"
 export GATE_CLASSIFY_CMD="touch $LOUD; exit 1"
 wired() { if grep -qxF -- "$1" <<<"$out"; then ok "gate line: $1"; else bad "missing gate line: $1 in: $out"; fi; }
@@ -228,30 +230,54 @@ if [ -z "$(ls "$PROPS")" ]; then ok "Verify found: no proposal written"; else ba
 mk_repo reuse
 printf '{ "scripts": { "test": "x" } }\n' > "$TMP/reuse/package.json"
 track reuse
-printf '## Verify\n- .: make check\n\n## Not in the gate\n- .: npm run e2e (e2e)\n' > "$PROPS/reuse.md"
-before="$(cat "$PROPS/reuse.md")"
+printf '## Verify\n- .: make check\n\n## Not in the gate\n- .: npm run e2e (e2e)\n' > "$(prop reuse)"
+before="$(cat "$(prop reuse)")"
 out="$(bash "$CANDIDATES" --gate "$TMP/reuse")"
 wired "- .: make check"
 if grep -q '^source: proposal' <<<"$out"; then ok "source says proposal"; else bad "source line: $out"; fi
 if [ ! -e "$LOUD" ]; then ok "proposal reused: classifier not called"; else bad "classifier called despite proposal"; fi
-assert_eq "$before" "$(cat "$PROPS/reuse.md")" "proposal reused unchanged"
+assert_eq "$before" "$(cat "$(prop reuse)")" "proposal reused unchanged"
 
 export GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json"
 out="$(bash "$CANDIDATES" --gate "$TMP/parts")"
 wired "- .: npm run build && npm run lint && npm run format && npm run typecheck && npm run test"
 if grep -q '^source: discovered' <<<"$out"; then ok "source says discovered"; else bad "source line: $out"; fi
-if grep -q '^## Verify' "$PROPS/parts.md" && grep -q '^## Not in the gate' "$PROPS/parts.md"; then ok "proposal file written with Verify and Not in the gate"; else bad "proposal file: $(cat "$PROPS/parts.md" 2>&1)"; fi
+if grep -q '^## Verify' "$(prop parts)" && grep -q '^## Not in the gate' "$(prop parts)"; then ok "proposal file written with Verify and Not in the gate"; else bad "proposal file: $(cat "$(prop parts)" 2>&1)"; fi
 export GATE_CLASSIFY_CMD="touch $LOUD; exit 1"
 out2="$(bash "$CANDIDATES" --gate "$TMP/parts")"
 assert_eq "$(tail -n +2 <<<"$out")" "$(tail -n +2 <<<"$out2")" "second run reuses the written proposal"
 if [ ! -e "$LOUD" ]; then ok "second run skipped discovery"; else bad "discovery ran again"; fi
 
 # a proposal that appears while the classifier runs is never overwritten
-export GATE_CLASSIFY_CMD="printf '## Verify\n- .: raced\n' > $PROPS/umbrella.md; cat $FIX/gate-haiku-umbrella.json"
+RACED="$(prop umbrella)"
+export GATE_CLASSIFY_CMD="printf '## Verify\n- .: raced\n' > $RACED; cat $FIX/gate-haiku-umbrella.json"
 out="$(bash "$CANDIDATES" --gate "$TMP/umbrella")"
 assert_eq "## Verify
-- .: raced" "$(cat "$PROPS/umbrella.md")" "noclobber: a racing proposal is not overwritten"
+- .: raced" "$(cat "$(prop umbrella)")" "noclobber: a racing proposal is not overwritten"
 wired "- .: raced"
+
+# two repos with the same directory name never share a proposal
+mk_repo one/same; mk_repo two/same
+for r in one/same two/same; do printf '{ "scripts": { "test": "x" } }\n' > "$TMP/$r/package.json"; track "$r"; done
+export GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json"
+bash "$CANDIDATES" --gate "$TMP/one/same" >/dev/null 2>&1
+if [ -f "$(prop one/same)" ]; then ok "proposal named after the full path"; else bad "no proposal at $(prop one/same): $(ls "$PROPS")"; fi
+rm -f "$LOUD"; export GATE_CLASSIFY_CMD="touch $LOUD; exit 1"
+bash "$CANDIDATES" --gate "$TMP/two/same" >/dev/null 2>&1
+if [ -e "$LOUD" ]; then ok "same dir name: discovery runs for the second repo"; else bad "second repo reused the first repo's proposal"; fi
+# names that only flattening would tell apart: mine-api vs mine/api
+mk_repo mine-api; mk_repo mine/api
+for r in mine-api mine/api; do printf '{ "scripts": { "test": "x" } }\n' > "$TMP/$r/package.json"; track "$r"; done
+export GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json"
+bash "$CANDIDATES" --gate "$TMP/mine-api" >/dev/null 2>&1
+rm -f "$LOUD"; export GATE_CLASSIFY_CMD="touch $LOUD; exit 1"
+bash "$CANDIDATES" --gate "$TMP/mine/api" >/dev/null 2>&1
+if [ -e "$LOUD" ]; then ok "mine-api and mine/api do not share a proposal"; else bad "mine/api reused mine-api's proposal"; fi
+# a symlinked path to a repo reuses that repo's proposal
+ln -s "$TMP/one/same" "$TMP/link"
+rm -f "$LOUD"
+out="$(bash "$CANDIDATES" --gate "$TMP/link" 2>/dev/null)"
+if [ ! -e "$LOUD" ] && grep -q '^source: proposal' <<<"$out"; then ok "symlinked path reuses the proposal"; else bad "symlinked path: $out"; fi
 
 # classifier failure and bad JSON fail loud and write nothing
 mk_repo broken
@@ -260,7 +286,7 @@ track broken
 for cmd in "exit 1" "echo not-json"; do
   export GATE_CLASSIFY_CMD="$cmd"
   bash "$CANDIDATES" --gate "$TMP/broken" >/dev/null 2>&1; rc=$?
-  if [ "$rc" -ne 0 ] && [ ! -e "$PROPS/broken.md" ]; then ok "classifier '$cmd' fails loud, no proposal"; else bad "classifier '$cmd': rc=$rc"; fi
+  if [ "$rc" -ne 0 ] && [ ! -e "$(prop broken)" ]; then ok "classifier '$cmd' fails loud, no proposal"; else bad "classifier '$cmd': rc=$rc"; fi
 done
 
 echo "$PASS passed, $FAIL failed"

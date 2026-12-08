@@ -234,8 +234,10 @@ output line says which (`source: ...`), then the `- <ws>: <cmd>` lines:
   workspace's commands joined with ` && ` in the order build, lint, format, typecheck, test
   (duplicates dropped, one `cd <ws> && ` in front for a non-root workspace).
 
-**The proposal file.** Discovery writes `${GATE_PROPOSALS_DIR:-~/.harlo/gate-proposals}/<repo directory
-name>.md`, holding the validated sections above. It is written with noclobber and never overwritten:
+**The proposal file.** Discovery writes `${GATE_PROPOSALS_DIR:-~/.harlo/gate-proposals}/<repo
+directory name>-<hash>.md`, `<hash>` the first 12 hex digits of the sha1 of the repo's full physical
+path (e.g. `api-3f2a9c01b7de.md`): two repos with the same directory name never share a proposal, and
+a symlinked path to the same repo reuses it. It holds the validated sections above. It is written with noclobber and never overwritten:
 a file that exists is reused (a parallel task on the same repo reuses it, and a file that appears while
 discovery runs is used instead of the new one). It is read by the same parser as CLAUDE.md. The info
 block names its path when it is new; the user adopts it by copying the `## Verify` section into the

@@ -26,7 +26,8 @@
 #
 # --gate resolves in order, and prints 'source: ...' first, then the '- <ws>: <cmd>' lines:
 #   1. the repo's CLAUDE.md '## Verify' section (backticks around the command stripped)
-#   2. the proposal file ${GATE_PROPOSALS_DIR:-$HOME/.harlo/gate-proposals}/<repo dir name>.md
+#   2. the proposal file ${GATE_PROPOSALS_DIR:-$HOME/.harlo/gate-proposals}/<dir name>-<hash>.md
+#      (<hash>: the first 12 hex digits of the sha1 of the repo's full physical path)
 #   3. discovery: candidates -> ${GATE_CLASSIFY_CMD:-claude -p --model haiku} (the prompt and
 #      the candidates on stdin, JSON on stdout) -> --validate -> the proposal file, written
 #      with noclobber and never overwritten (a file that appears meanwhile is used instead).
@@ -285,7 +286,9 @@ gate() {
     print_gate "CLAUDE.md ## Verify" "$lines"; return
   fi
   dir="${GATE_PROPOSALS_DIR:-$HOME/.harlo/gate-proposals}"
-  proposal="$dir/$(basename "$PWD").md"
+  # <dir name>-<hash of the full physical path>: two repos never share one, a symlinked path still does.
+  local real; real="$(pwd -P)"
+  proposal="$dir/$(basename "$real")-$(printf '%s\n' "$real" | shasum | cut -c1-12).md"
   if [ -f "$proposal" ] && lines="$(verify_lines "$proposal")" && [ -n "$lines" ]; then
     print_gate "proposal $proposal (reused, no discovery)" "$lines"; return
   fi
