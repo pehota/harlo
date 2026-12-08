@@ -1,0 +1,14 @@
+{"commands": [
+  {"command": "npm run test", "category": "test", "needs_services": false},
+  {"command": "cd packages/web && npm run test", "category": "test", "needs_services": false},
+  {"command": "npm run typecheck", "category": "typecheck", "needs_services": false},
+  {"command": "npm run format", "category": "format", "needs_services": false},
+  {"command": "npm run lint", "category": "lint", "needs_services": false},
+  {"command": "cd packages/web && npm run lint", "category": "lint", "needs_services": false},
+  {"command": "npm run build", "category": "build", "needs_services": false},
+  {"command": "npm run e2e", "category": "e2e", "needs_services": false},
+  {"command": "npm run test:db", "category": "test", "needs_services": true},
+  {"command": "npm run deploy", "category": "other", "needs_services": false},
+  {"command": "npm run invented", "category": "lint", "needs_services": false},
+  {"command": "rm -rf /", "category": "build", "needs_services": false}
+]}

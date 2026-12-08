@@ -1,0 +1,267 @@
+#!/bin/bash
+#
+# test-gate-candidates.sh — tests for gate-candidates.sh. Fixture repos are built at
+# runtime under a scratch dir (never a .git inside this repo). No model call, no
+# write to ~/.harlo/gate-proposals.
+
+set -u
+cd "$(dirname "$0")" || exit 1
+CANDIDATES="$PWD/gate-candidates.sh"
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "ok   - $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
+assert_eq() {
+  if [ "$2" = "$1" ]; then ok "$3"; else bad "$3: expected '$1' got '$2'"; fi
+}
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# mk_repo <name>: an empty git repo at $TMP/<name>; the caller writes files, then tracks <name>.
+mk_repo() { mkdir -p "$TMP/$1"; git -C "$TMP/$1" init -q --template= 2>/dev/null; }
+track() { git -C "$TMP/$1" add -A; }
+tab="$(printf '\t')"
+
+# has <output> <ws> <source> <command> <rule>: one exact candidate line is present.
+has() {
+  if grep -qxF -- "$2${tab}$3${tab}$4${tab}$5" <<<"$1"; then ok "candidate $2 | $3 | $4 | $5"
+  else bad "missing candidate: $2 | $3 | $4 | $5"; fi
+}
+lacks() {
+  if grep -qF -- "$2" <<<"$1"; then bad "unexpected: $2"; else ok "absent: $2"; fi
+}
+
+# ---- single package: npm default, build/test/e2e rules, CI run lines ------------
+mk_repo single
+cat > "$TMP/single/package.json" <<'JSON'
+{ "name": "single", "scripts": { "build": "tsc", "start": "node .", "test": "vitest run", "lint": "eslint .", "e2e": "playwright test" } }
+JSON
+mkdir -p "$TMP/single/.github/workflows"
+cat > "$TMP/single/.github/workflows/ci.yml" <<'YML'
+name: ci
+jobs:
+  verify:
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci
+      - run: |
+          npm run lint
+          npm test
+YML
+printf '{ "scripts": { "test": "ignored" } }\n' > "$TMP/single/untracked.json"
+mkdir -p "$TMP/single/ignored" && printf '{ "scripts": { "zzz": "x" } }\n' > "$TMP/single/ignored/package.json"
+git -C "$TMP/single" add package.json .github
+out="$(bash "$CANDIDATES" "$TMP/single")"
+has "$out" . package.json "npm run build" "script,build-prereq"
+has "$out" . package.json "npm run start" "script,build-prereq"
+has "$out" . package.json "npm run test" "script,test-fallback"
+has "$out" . package.json "npm run lint" "script"
+has "$out" . package.json "npm run e2e" "script,e2e"
+has "$out" . .github/workflows/ci.yml "npm ci" "ci"
+has "$out" . .github/workflows/ci.yml "npm run lint" "ci"
+has "$out" . .github/workflows/ci.yml "npm test" "ci"
+lacks "$out" "zzz"
+
+# ---- lockfile picks the package manager ----------------------------------------
+for pair in "yarn.lock:yarn" "bun.lockb:bun" "bun.lock:bun" "pnpm-lock.yaml:pnpm"; do
+  lock="${pair%%:*}"; pm="${pair##*:}"
+  mk_repo "pm-$lock"
+  printf '{ "scripts": { "test": "t" } }\n' > "$TMP/pm-$lock/package.json"
+  : > "$TMP/pm-$lock/$lock"
+  track "pm-$lock"
+  has "$(bash "$CANDIDATES" "$TMP/pm-$lock")" . package.json "$pm run test" "script,test-fallback"
+done
+
+# ---- pnpm monorepo: workspaces, cd prefix, root lockfile -----------------------
+mk_repo mono
+mkdir -p "$TMP/mono/packages/web" "$TMP/mono/packages/api"
+cat > "$TMP/mono/package.json" <<'JSON'
+{ "name": "mono", "scripts": { "check": "pnpm -r lint", "build": "pnpm -r build" } }
+JSON
+printf '{ "scripts": { "lint": "eslint .", "test": "vitest", "build": "vite build" } }\n' > "$TMP/mono/packages/web/package.json"
+printf '{ "scripts": { "typecheck": "tsc --noEmit" } }\n' > "$TMP/mono/packages/api/package.json"
+printf 'lockfileVersion: 9\n' > "$TMP/mono/pnpm-lock.yaml"
+track mono
+out="$(bash "$CANDIDATES" "$TMP/mono")"
+has "$out" . package.json "pnpm run check" "script"
+has "$out" . package.json "pnpm run build" "script,build-prereq"
+has "$out" packages/web packages/web/package.json "cd packages/web && pnpm run lint" "script"
+has "$out" packages/web packages/web/package.json "cd packages/web && pnpm run test" "script,test-fallback"
+has "$out" packages/web packages/web/package.json "cd packages/web && pnpm run build" "script,build-prereq"
+has "$out" packages/api packages/api/package.json "cd packages/api && pnpm run typecheck" "script"
+lacks "$out" "cd packages/api && pnpm run test"
+
+# ---- Makefile-only: targets, no assignments or dot targets; test fallback -------
+mk_repo make
+cat > "$TMP/make/Makefile" <<'MK'
+CC := gcc
+.PHONY: build test lint
+build: deps
+	$(CC) -o app main.c
+test:
+	./run-tests
+lint:
+	shellcheck *.sh
+MK
+printf 'default: build\nbuild:\n  make\n' > "$TMP/make/justfile"
+track make
+out="$(bash "$CANDIDATES" "$TMP/make")"
+has "$out" . Makefile "make build" "target,build-prereq"
+has "$out" . Makefile "make test" "target,test-fallback"
+has "$out" . Makefile "make lint" "target"
+has "$out" . justfile "just build" "target,build-prereq"
+lacks "$out" "make CC"
+lacks "$out" "PHONY"
+
+# ---- test fallback order: package.json test beats Makefile test -----------------
+mk_repo order
+printf '{ "scripts": { "test": "t" } }\n' > "$TMP/order/package.json"
+printf 'test:\n\ttrue\n' > "$TMP/order/Makefile"
+track order
+out="$(bash "$CANDIDATES" "$TMP/order")"
+has "$out" . package.json "npm run test" "script,test-fallback"
+has "$out" . Makefile "make test" "target"
+
+# ---- cargo, pytest, pyproject scripts, playwright -------------------------------
+mk_repo poly
+mkdir -p "$TMP/poly/svc"
+printf '[package]\nname = "x"\n' > "$TMP/poly/Cargo.toml"
+cat > "$TMP/poly/svc/pyproject.toml" <<'TOML'
+[tool.pdm.scripts]
+lint = "ruff check ."
+test = { cmd = "pytest" }
+
+[tool.poe.tasks]
+fmt = "ruff format ."
+
+[tool.hatch.envs.default.scripts]
+typecheck = "mypy ."
+
+[tool.other]
+nope = "x"
+TOML
+printf 'export default {}\n' > "$TMP/poly/playwright.config.ts"
+track poly
+out="$(bash "$CANDIDATES" "$TMP/poly")"
+has "$out" . Cargo.toml "cargo build" "manifest,build-prereq"
+has "$out" . Cargo.toml "cargo test" "manifest,test-fallback"
+has "$out" svc svc/pyproject.toml "cd svc && pdm run lint" "script"
+has "$out" svc svc/pyproject.toml "cd svc && pdm run test" "script"
+has "$out" svc svc/pyproject.toml "cd svc && poe fmt" "script"
+has "$out" svc svc/pyproject.toml "cd svc && hatch run default:typecheck" "script"
+has "$out" svc svc/pyproject.toml "cd svc && pytest" "test-fallback"
+has "$out" . playwright.config.ts "playwright test" "e2e"
+lacks "$out" "nope"
+
+# ---- nothing detected: a single none line, never a guessed command --------------
+mk_repo empty
+printf '# hello\n' > "$TMP/empty/README.md"
+track empty
+assert_eq "none" "$(bash "$CANDIDATES" "$TMP/empty")" "nothing detected prints a single none line"
+
+# ---- usage and non-repo fail loud -----------------------------------------------
+bash "$CANDIDATES" >/dev/null 2>&1; rc=$?
+if [ "$rc" -ne 0 ]; then ok "no argument fails"; else bad "no argument exited 0"; fi
+mkdir -p "$TMP/notgit"
+bash "$CANDIDATES" "$TMP/notgit" >/dev/null 2>&1; rc=$?
+if [ "$rc" -ne 0 ]; then ok "a non-git dir fails"; else bad "non-git dir exited 0"; fi
+
+# ---- --validate: manifest-only, umbrella wins, one gate per workspace ------------
+FIX="$PWD/fixtures"
+mk_repo parts
+mkdir -p "$TMP/parts/packages/web"
+printf '{ "scripts": { "build": "b", "lint": "l", "format": "f", "typecheck": "t", "test": "x", "e2e": "e", "test:db": "d", "deploy": "p" } }\n' > "$TMP/parts/package.json"
+printf '{ "scripts": { "lint": "l", "test": "x" } }\n' > "$TMP/parts/packages/web/package.json"
+track parts
+out="$(bash "$CANDIDATES" --validate "$TMP/parts" "$FIX/gate-haiku-parts.json")"
+verify="$(awk '/^## Verify/ { v = 1; next } /^## / { v = 0 } v && /^- /' <<<"$out")"
+notin="$(awk '/^## Not in the gate/ { v = 1; next } /^## / { v = 0 } v && /^- /' <<<"$out")"
+assert_eq "- .: npm run build && npm run lint && npm run format && npm run typecheck && npm run test
+- packages/web: cd packages/web && npm run lint && npm run test" "$verify" "one gate per workspace, parts in build lint format typecheck test order"
+lacks "$verify" invented
+lacks "$verify" "rm -rf"
+lacks "$out" invented
+lacks "$out" "rm -rf"
+lacks "$verify" "npm run e2e"
+lacks "$verify" "test:db"
+lacks "$verify" deploy
+has_line() { if grep -qxF -- "$2" <<<"$1"; then ok "line: $2"; else bad "missing line: $2"; fi; }
+has_line "$notin" "- .: npm run e2e (e2e)"
+has_line "$notin" "- .: npm run test:db (needs services)"
+has_line "$notin" "- .: npm run deploy (other)"
+
+mk_repo umbrella
+mkdir -p "$TMP/umbrella/web"
+printf '{ "scripts": { "check": "c", "lint": "l", "test": "x", "web:check": "w" } }\n' > "$TMP/umbrella/package.json"
+printf '{ "scripts": { "lint": "l", "test": "x" } }\n' > "$TMP/umbrella/web/package.json"
+track umbrella
+out="$(bash "$CANDIDATES" --validate "$TMP/umbrella" "$FIX/gate-haiku-umbrella.json")"
+verify="$(awk '/^## Verify/ { v = 1; next } /^## / { v = 0 } v && /^- /' <<<"$out")"
+assert_eq "- .: npm run check
+- web: npm run web:check" "$verify" "an umbrella alone wins over its parts, <x>:check names the workspace x"
+
+bash "$CANDIDATES" --validate "$TMP/empty" "$FIX/gate-haiku-parts.json" >/dev/null 2>&1; rc=$?
+if [ "$rc" -ne 0 ]; then ok "--validate with no gate left fails"; else bad "--validate with no gate exited 0"; fi
+
+# ---- --gate: CLAUDE.md Verify, proposal reuse, discovery, noclobber ---------------
+PROPS="$TMP/proposals"; mkdir -p "$PROPS"
+export GATE_PROPOSALS_DIR="$PROPS"
+LOUD="$TMP/classifier-called"
+export GATE_CLASSIFY_CMD="touch $LOUD; exit 1"
+wired() { if grep -qxF -- "$1" <<<"$out"; then ok "gate line: $1"; else bad "missing gate line: $1 in: $out"; fi; }
+
+mk_repo claudemd
+printf '{ "scripts": { "test": "x" } }\n' > "$TMP/claudemd/package.json"
+# shellcheck disable=SC2016
+printf '# Repo\n\n## Verify\n\n- .: `npm test`\n- web: cd web && npm run lint\n\n## Other\n- x: y\n' > "$TMP/claudemd/CLAUDE.md"
+track claudemd
+out="$(bash "$CANDIDATES" --gate "$TMP/claudemd")"
+wired "- .: npm test"
+wired "- web: cd web && npm run lint"
+lacks "$out" "x: y"
+if grep -q '^source: CLAUDE.md' <<<"$out"; then ok "source says CLAUDE.md"; else bad "source line: $out"; fi
+if [ ! -e "$LOUD" ]; then ok "Verify found: classifier not called"; else bad "classifier called despite Verify"; fi
+if [ -z "$(ls "$PROPS")" ]; then ok "Verify found: no proposal written"; else bad "proposal written despite Verify"; fi
+
+mk_repo reuse
+printf '{ "scripts": { "test": "x" } }\n' > "$TMP/reuse/package.json"
+track reuse
+printf '## Verify\n- .: make check\n\n## Not in the gate\n- .: npm run e2e (e2e)\n' > "$PROPS/reuse.md"
+before="$(cat "$PROPS/reuse.md")"
+out="$(bash "$CANDIDATES" --gate "$TMP/reuse")"
+wired "- .: make check"
+if grep -q '^source: proposal' <<<"$out"; then ok "source says proposal"; else bad "source line: $out"; fi
+if [ ! -e "$LOUD" ]; then ok "proposal reused: classifier not called"; else bad "classifier called despite proposal"; fi
+assert_eq "$before" "$(cat "$PROPS/reuse.md")" "proposal reused unchanged"
+
+export GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json"
+out="$(bash "$CANDIDATES" --gate "$TMP/parts")"
+wired "- .: npm run build && npm run lint && npm run format && npm run typecheck && npm run test"
+if grep -q '^source: discovered' <<<"$out"; then ok "source says discovered"; else bad "source line: $out"; fi
+if grep -q '^## Verify' "$PROPS/parts.md" && grep -q '^## Not in the gate' "$PROPS/parts.md"; then ok "proposal file written with Verify and Not in the gate"; else bad "proposal file: $(cat "$PROPS/parts.md" 2>&1)"; fi
+export GATE_CLASSIFY_CMD="touch $LOUD; exit 1"
+out2="$(bash "$CANDIDATES" --gate "$TMP/parts")"
+assert_eq "$(tail -n +2 <<<"$out")" "$(tail -n +2 <<<"$out2")" "second run reuses the written proposal"
+if [ ! -e "$LOUD" ]; then ok "second run skipped discovery"; else bad "discovery ran again"; fi
+
+# a proposal that appears while the classifier runs is never overwritten
+export GATE_CLASSIFY_CMD="printf '## Verify\n- .: raced\n' > $PROPS/umbrella.md; cat $FIX/gate-haiku-umbrella.json"
+out="$(bash "$CANDIDATES" --gate "$TMP/umbrella")"
+assert_eq "## Verify
+- .: raced" "$(cat "$PROPS/umbrella.md")" "noclobber: a racing proposal is not overwritten"
+wired "- .: raced"
+
+# classifier failure and bad JSON fail loud and write nothing
+mk_repo broken
+printf '{ "scripts": { "test": "x" } }\n' > "$TMP/broken/package.json"
+track broken
+for cmd in "exit 1" "echo not-json"; do
+  export GATE_CLASSIFY_CMD="$cmd"
+  bash "$CANDIDATES" --gate "$TMP/broken" >/dev/null 2>&1; rc=$?
+  if [ "$rc" -ne 0 ] && [ ! -e "$PROPS/broken.md" ]; then ok "classifier '$cmd' fails loud, no proposal"; else bad "classifier '$cmd': rc=$rc"; fi
+done
+
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
