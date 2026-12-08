@@ -1,5 +1,6 @@
 {
   "autoCompactEnabled": true,
+  "outputStyle": "default",
   "hooks": {
     "PreToolUse": [
       {
