@@ -86,6 +86,8 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
   command row (the repo's tests or build). A repo with none: say so in a verifier row
   (`verifier: no test or build command in the repo; ...`). Escape a literal `|` in a cell as `\|`
   (`a \|\| b`); the check runner unescapes it.
+  Write a Check cell so `--lint` (step 5) passes: one bare or backticked command, or `verifier: <prose>`;
+  never prose and a command in one cell, no `--fix`/`--write`, no inline script (`node -e`, a heredoc).
 
 Clarity test: could two careful researchers read the user's words and answer different questions (build:
 could two careful engineers make different changes)? Only then is there something to ask the user
@@ -149,6 +151,16 @@ its Check column (step 4); Stop point
 `all changes committed on build/<id>, rebased onto origin/main (nothing pushed)`; and the
 `## Restart` line: delete the research Restart line and the `(build: ...)` note line, keep the build one (its `--cwd` and
 `--add-dir`), so task.md has exactly one, with `<id>` filled in.
+
+**Build only: lint the Done means table** (research tables have no Check column), after task.md is
+written and before any launch; for each task when the work is split into several tasks (Several units):
+
+```
+bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --lint ~/.harlo/delegations/<id>
+```
+
+Exit 2: `fail:` lines name the row and the problem. Fix the table in the same turn and run `--lint`
+again; ask the user only if the fix changes what a row proves. `warn:` lines (exit 0) need no fix.
 
 ## 6. Ask only what only the user can settle
 

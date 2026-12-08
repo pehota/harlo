@@ -6,6 +6,7 @@
 # Usage:
 #   run-checks.sh <task dir> <worktree>   run the checks of <task dir>/task.md
 #   run-checks.sh --hash <worktree>       print `diff <hash12>` for the current tree
+#   run-checks.sh --lint <task dir>       lint the Check column of <task dir>/task.md
 #
 # Reads the Check column of the `## Done means` table in task.md. Runs every
 # command row with `bash -c` in the worktree (pass = exit 0); a `verifier:` row
@@ -14,7 +15,15 @@
 # Exit 0 all command rows passed, 1 any failed (or the tree changed during the
 # checks), 2 usage, parse or git error.
 #
-# Shape: parse_checks, summary_line, escape_cell (pure) -> diff_hash, run_rows,
+# --lint prints `fail:` and `warn:` lines on stdout (all problems, not the first
+# only) and runs nothing. Rules: R1 two rows with the same command (warn); R2 a
+# command that rewrites the tree (--fix, --write, -w with a formatter, pnpm
+# install without --frozen-lockfile); R3 prose mixed into a command (a stray
+# backtick, or verifier: inside it); R4 an inline script (node -e, python -c,
+# a heredoc ...); R5 an empty Done means or Check cell, or no readable table.
+# Exit 0 clean or warnings only, 2 any fail or usage error.
+#
+# Shape: table_rows, parse_checks, lint_checks, summary_line, escape_cell (pure) -> diff_hash, run_rows,
 # write_checks (impure). Sourcing this file only defines the functions; main
 # runs only when executed, so test-run-checks.sh can drive the pure parts.
 
@@ -22,16 +31,17 @@ set -u
 
 # ---- pure (stdin = task.md, or args) --------------------------------------------
 
-# Print one `label<TAB>check` line per data row of the `## Done means` table.
-# The Check column and the `Done means` label column are found by header name
-# (case-insensitive; label falls back to column 1). `\|` in a cell is a literal
-# `|`; surrounding backticks of the Check cell are stripped.
-# Exit 2 with a message on stderr when there is no table, no Check column, no
-# rows, or an empty Check or Done means cell: a build task must have checks.
-parse_checks() {
+# Read the `## Done means` table of task.md (stdin) and print one line per data
+# row, `row<TAB>label<TAB>check`, or `err<TAB>message` for a table that cannot
+# be read (no table, no Check column, no rows), then stop. The Check column and
+# the `Done means` label column are found by header name (case-insensitive;
+# label falls back to column 1). `\|` in a cell is a literal `|`; surrounding
+# backticks of the Check cell are stripped. Cells are not validated here:
+# parse_checks and lint_checks each decide what an empty cell means.
+table_rows() {
   awk '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    function fail(msg) { print "run-checks: " msg > "/dev/stderr"; failed = 1; exit 2 }
+    function fail(msg) { print "err\t" msg; failed = 1; exit }
     # Split a table row into cell[1..n]; returns n. \| stays a literal |.
     function cells(line,   n, i, s) {
       s = trim(line)
@@ -65,6 +75,26 @@ parse_checks() {
       label = cell[label_col]; check = cell[check_col]
       if (check ~ /^`.*`$/) check = substr(check, 2, length(check) - 2)
       check = trim(check)
+      rows++
+      print "row\t" label "\t" check
+    }
+    END {
+      if (failed) exit
+      if (!header_seen) fail("task.md: no table under ## Done means")
+      if (!rows) fail("task.md: the Done means table has no rows")
+    }'
+}
+
+# Print one `label<TAB>check` line per data row of the `## Done means` table
+# (see table_rows).
+# Exit 2 with a message on stderr when there is no table, no Check column, no
+# rows, or an empty Check or Done means cell: a build task must have checks.
+parse_checks() {
+  table_rows | awk -F'\t' '
+    function fail(msg) { print "run-checks: " msg > "/dev/stderr"; failed = 1; exit 2 }
+    $1 == "err" { fail($2) }
+    {
+      label = $2; check = $3
       if (check == "") fail("task.md: empty Check cell in row \"" label "\"")
       # An empty label would let read (tab is IFS whitespace) shift the command
       # into the label field: reject it here.
@@ -73,9 +103,53 @@ parse_checks() {
     }
     END {
       if (failed) exit 2
-      if (!header_seen) fail("task.md: no table under ## Done means")
-      if (!rows) fail("task.md: the Done means table has no rows")
       for (i = 1; i <= rows; i++) print out[i]
+    }'
+}
+
+# Lint the Check column of the `## Done means` table (stdin = task.md): print
+# every problem, not the first only; rows are numbered 1.. in table order.
+#   fail: row <n> "<label>": <what is wrong and how to fix>   (R2-R5)
+#   warn: rows <a>, <b>: same command "<cmd>" (runs once)     (R1)
+# A table that cannot be read is one `fail: <message>` line. A `verifier:` row
+# is never run, so only its empty cells are checked. Exit 2 on any fail, else 0.
+lint_checks() {
+  table_rows | awk -F'\t' '
+    function bad(msg) { printf "fail: row %d \"%s\": %s\n", n, label, msg; nfail++ }
+    function mutating(why) {
+      bad("tree-mutating command (" why "): it rewrites files while the checks run; use the read-only form, e.g. " hint)
+    }
+    $1 == "err" { printf "fail: %s\n", $2; nfail++; exit }
+    {
+      n++; label = $2; check = $3
+      if (label == "") bad("empty Done means cell: name what the row proves")
+      if (check == "") { bad("empty Check cell: write the command, or verifier: and what to observe"); next }
+      if (check ~ /^verifier:/) next
+      cmd[n] = check
+      # R2 tree-mutating
+      if (check ~ /(^|[^A-Za-z0-9_-])--fix([^A-Za-z0-9_-]|$)/) { hint = "eslint without --fix"; mutating("--fix") }
+      if (check ~ /(^|[^A-Za-z0-9_-])--write([^A-Za-z0-9_-]|$)/) { hint = "prettier --check"; mutating("--write") }
+      if (check ~ /(^|[ \t])-w([ \t]|$)/ && check ~ /(prettier|gofmt|goimports)/) { hint = "gofmt -l"; mutating("-w with a formatter") }
+      if (check ~ /pnpm[ \t]+install/ && check !~ /--frozen-lockfile/)
+        bad("tree-mutating command (pnpm install without --frozen-lockfile): it can rewrite pnpm-lock.yaml; add --frozen-lockfile")
+      # R3 prose mixed into a command
+      if (index(check, "`") || tolower(check) ~ /verifier:/)
+        bad("prose mixed into a command: bash would run the prose; make the cell one command, or a verifier: row")
+      # R4 inline script
+      if (check ~ /(^|[^A-Za-z0-9_.-])(node[ \t]+(-e|--eval)|python3?[ \t]+-c|perl[ \t]+-e|ruby[ \t]+-e)([^A-Za-z0-9_-]|$)/ || index(check, "<<"))
+        bad("inline script in the command: untested code inside markdown; move it into a script file, or make the row a verifier:")
+    }
+    END {
+      # R1 duplicate commands: one warn per command, in first-seen order
+      for (i = 1; i <= n; i++) {
+        if (cmd[i] == "") continue
+        if (!(cmd[i] in count)) order[++k] = cmd[i]
+        count[cmd[i]]++
+        rowlist[cmd[i]] = (cmd[i] in rowlist ? rowlist[cmd[i]] ", " : "") i
+      }
+      for (j = 1; j <= k; j++)
+        if (count[order[j]] > 1) printf "warn: rows %s: same command \"%s\" (runs once)\n", rowlist[order[j]], order[j]
+      exit (nfail ? 2 : 0)
     }'
 }
 
@@ -180,7 +254,7 @@ write_checks() {
 }
 
 usage() {
-  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --hash <worktree>" >&2
+  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --hash <worktree> | run-checks.sh --lint <task dir>" >&2
   exit 2
 }
 
@@ -191,6 +265,12 @@ main() {
     after="$(diff_hash "$2")" || exit 2
     echo "diff $after"
     exit 0
+  fi
+  if [ "${1:-}" = --lint ]; then
+    [ $# -eq 2 ] || usage
+    [ -f "$2/task.md" ] || { echo "run-checks: no task.md in $2" >&2; exit 2; }
+    lint_checks < "$2/task.md"
+    exit $?
   fi
   [ $# -eq 2 ] || usage
   task_dir="$1"; wt="$2"

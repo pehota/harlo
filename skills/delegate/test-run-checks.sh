@@ -342,6 +342,81 @@ write_task "$TASK" "| x${TAB}true # | a | \`false\` |"
 out="$(bash "$RUNNER" "$TASK" "$WT" 2>/dev/null)"; rc=$?
 assert_eq "1|checks: 0/1 pass, 0 verifier @ diff $hwt" "$rc|$out" "e2e: tab in label cannot smuggle a command, the real check (false) runs"
 
+# ---- lint_checks / --lint ------------------------------------------------------
+
+LINT_DIR="$PWD/fixtures/run-checks-lint"
+# Args: <fixture name> -> sets LINT_OUT and LINT_RC
+lint_fixture() { LINT_OUT="$(lint_checks < "$LINT_DIR/$1")"; LINT_RC=$?; }
+
+lint_fixture clean.md
+assert_eq "0|" "$LINT_RC|$LINT_OUT" "lint: clean table prints nothing, exit 0"
+
+lint_fixture r1-duplicate.md
+assert_eq '0|warn: rows 1, 3: same command "bash run-tests.sh" (runs once)' "$LINT_RC|$LINT_OUT" "lint R1: duplicate command is one warn, exit 0"
+
+lint_fixture r2-fix.md
+assert_eq '2|fail: row 1 "Lint fixes": tree-mutating command (--fix): it rewrites files while the checks run; use the read-only form, e.g. eslint without --fix' "$LINT_RC|$LINT_OUT" "lint R2: --fix fails, --fix-dry-run does not"
+
+lint_fixture r2-write.md
+assert_eq '2|fail: row 1 "Format writes": tree-mutating command (--write): it rewrites files while the checks run; use the read-only form, e.g. prettier --check' "$LINT_RC|$LINT_OUT" "lint R2: --write fails, --check does not"
+
+lint_fixture r2-w-formatter.md
+assert_eq '2|fail: row 1 "Format writes": tree-mutating command (-w with a formatter): it rewrites files while the checks run; use the read-only form, e.g. gofmt -l' "$LINT_RC|$LINT_OUT" "lint R2: -w with gofmt fails, grep -w does not"
+
+lint_fixture r2-pnpm-install.md
+assert_eq '2|fail: row 1 "Install": tree-mutating command (pnpm install without --frozen-lockfile): it can rewrite pnpm-lock.yaml; add --frozen-lockfile' "$LINT_RC|$LINT_OUT" "lint R2: pnpm install fails, with --frozen-lockfile does not"
+
+lint_fixture r3-backtick.md
+assert_eq '2|fail: row 1 "Mixed": prose mixed into a command: bash would run the prose; make the cell one command, or a verifier: row' "$LINT_RC|$LINT_OUT" "lint R3: a backtick left in the command fails"
+
+lint_fixture r3-verifier.md
+assert_eq '2|fail: row 1 "Mixed": prose mixed into a command: bash would run the prose; make the cell one command, or a verifier: row' "$LINT_RC|$LINT_OUT" "lint R3: verifier: inside a command fails, a verifier: row with backticks does not"
+
+lint_fixture r4-inline.md
+R4_MSG='inline script in the command: untested code inside markdown; move it into a script file, or make the row a verifier:'
+assert_eq "2|fail: row 1 \"Node\": $R4_MSG
+fail: row 2 \"Eval\": $R4_MSG
+fail: row 3 \"Py\": $R4_MSG
+fail: row 4 \"Py3\": $R4_MSG
+fail: row 5 \"Perl\": $R4_MSG
+fail: row 6 \"Ruby\": $R4_MSG
+fail: row 7 \"Heredoc\": $R4_MSG" "$LINT_RC|$LINT_OUT" "lint R4: each inline interpreter form and a heredoc fail, a script file does not"
+
+lint_fixture r5-empty.md
+assert_eq '2|fail: row 1 "Empty check": empty Check cell: write the command, or verifier: and what to observe
+fail: row 2 "": empty Done means cell: name what the row proves' "$LINT_RC|$LINT_OUT" "lint R5: every empty cell is reported, not the first only"
+
+lint_fixture r5-no-check-column.md
+assert_eq '2|fail: task.md: the Done means table has no Check column' "$LINT_RC|$LINT_OUT" "lint R5: no Check column is one fail line"
+lint_fixture r5-no-table.md
+assert_eq '2|fail: task.md: no table under ## Done means' "$LINT_RC|$LINT_OUT" "lint R5: no table is one fail line"
+lint_fixture r5-no-rows.md
+assert_eq '2|fail: task.md: the Done means table has no rows' "$LINT_RC|$LINT_OUT" "lint R5: no rows is one fail line"
+
+# The archive holds the lead's fixed version of this row; the fixture restores
+# the text /delegate originally wrote.
+lint_fixture real-meeting-triage.md
+assert_eq '2|fail: row 4 "A test asserts task-template.md has the `Meeting:` field and an empty `## Triage` heading": prose mixed into a command: bash would run the prose; make the cell one command, or a verifier: row' "$LINT_RC|$LINT_OUT" "lint real: b-1207-meeting-triage fails row 4 only"
+
+lint_fixture real-netapp-axios-cve.md
+assert_eq "2|fail: row 6 \"No new lint errors vs origin/main (eslint without --fix; backend clean, frontend errors <= origin/main's 25)\": $R4_MSG" "$LINT_RC|$LINT_OUT" "lint real: b-1207-netapp-axios-cve fails row 6 only"
+
+lint_fixture real-land-and-launch.md
+assert_eq '0|warn: rows 1, 2, 3, 4: same command "bash run-tests.sh" (runs once)' "$LINT_RC|$LINT_OUT" "lint real: b-1207-land-and-launch warns rows 1-4, exit 0"
+
+# --lint <task dir>
+mkdir -p "$TMP_ROOT/lint-dir"
+cp "$LINT_DIR/clean.md" "$TMP_ROOT/lint-dir/task.md"
+out="$(bash "$RUNNER" --lint "$TMP_ROOT/lint-dir")"; rc=$?
+assert_eq "0|" "$rc|$out" "--lint: clean task.md prints nothing, exit 0"
+cp "$LINT_DIR/r2-fix.md" "$TMP_ROOT/lint-dir/task.md"
+out="$(bash "$RUNNER" --lint "$TMP_ROOT/lint-dir")"; rc=$?
+assert_eq "2|$(lint_checks < "$LINT_DIR/r2-fix.md")" "$rc|$out" "--lint: fail lines on stdout, exit 2"
+bash "$RUNNER" --lint "$TMP_ROOT/missing" >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "--lint: no task.md -> exit 2"
+bash "$RUNNER" --lint >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "--lint: no task dir -> exit 2"
+
 bash "$RUNNER" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "usage: no args -> exit 2"
 bash "$RUNNER" "$TMP_ROOT/missing" "$WT" >/dev/null 2>&1; rc=$?
