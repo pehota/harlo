@@ -57,6 +57,7 @@ Task file
 - All scratch files go in ~/.harlo/delegations/<id>/, nothing elsewhere. Write scratch files and
   task.md by absolute path only, never relative: a build lead's cwd is the repo worktree, so a
   relative write lands in the user's repo tree.
+- A scratch `claude -p` probe uses `--model haiku` unless it tests lead behaviour.
 
 Your team
 - Your team is the roles defined in ~/Work/mine/harlo/agents: lead (you), researcher (also for build
