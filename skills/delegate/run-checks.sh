@@ -21,7 +21,7 @@
 #
 # Gate rows: a Check cell `gate <workspace>: <command>` runs <command> from the
 # worktree root, verbatim. Changed paths = the diff against the merge-base with
-# origin/main plus untracked files. A path under a non-root gate workspace maps
+# local main plus untracked files. A path under a non-root gate workspace maps
 # to the deepest one; a path under none (lockfile, root config, CI, a root file)
 # runs ALL gates; no finer selection inside a workspace. A gate with no mapped
 # path is `skip` in checks.md and named on stdout before the summary line:
@@ -289,15 +289,15 @@ escape_cell() {
 # ---- impure ----------------------------------------------------------------------
 
 # Print the 12-char hash of the worktree's change against its merge-base with
-# origin/main: the base commit id (a rebase onto a newer main changes the hash),
+# local main: the base commit id (a rebase onto a newer main changes the hash),
 # `git diff --binary <base>` (tracked changes, committed or not), and path and
 # content hash of each untracked, non-ignored file. Committing a change keeps
 # the hash: the base does not move. Exit 2 when there is no merge-base.
 # Args: <worktree>
 diff_hash() {
   local wt="$1" base f sum hash
-  base="$(git -C "$wt" merge-base HEAD origin/main 2>/dev/null)" \
-    || { echo "run-checks: no merge-base of HEAD and origin/main in $wt" >&2; return 2; }
+  base="$(git -C "$wt" merge-base HEAD refs/heads/main 2>/dev/null)" \
+    || { echo "run-checks: no merge-base of HEAD and local main (refs/heads/main) in $wt" >&2; return 2; }
   hash="$( set -o pipefail
     { printf 'base %s\n' "$base" &&
       git -C "$wt" diff --binary --no-ext-diff --no-textconv --no-color "$base" &&
@@ -314,13 +314,13 @@ diff_hash() {
 }
 
 # Print the paths changed in the worktree, one per line: the diff against the
-# merge-base with origin/main (renames as delete plus add) and untracked,
+# merge-base with local main (renames as delete plus add) and untracked,
 # non-ignored files. Exit 2 when there is no merge-base.
 # Args: <worktree>
 changed_paths() {
   local wt="$1" base
-  base="$(git -C "$wt" merge-base HEAD origin/main 2>/dev/null)" \
-    || { echo "run-checks: no merge-base of HEAD and origin/main in $wt" >&2; return 2; }
+  base="$(git -C "$wt" merge-base HEAD refs/heads/main 2>/dev/null)" \
+    || { echo "run-checks: no merge-base of HEAD and local main (refs/heads/main) in $wt" >&2; return 2; }
   git -C "$wt" -c core.quotepath=off diff --name-only --no-renames --no-ext-diff "$base" &&
     git -C "$wt" -c core.quotepath=off ls-files --others --exclude-standard
 }

@@ -161,7 +161,8 @@ assert_eq "checks: 2/2 pass, 0 verifier @ diff 111111111111 (changed during chec
 
 # ---- diff_hash (temp git repo) ----------------------------------------------------
 
-# Make a repo with one commit and origin/main at it.
+# Make a repo with one commit, the local main ref at it, and HEAD on a work
+# branch (HEAD on main itself would hide committed changes from the merge-base).
 # Args: <dir>
 make_repo() {
   local dir="$1"
@@ -171,7 +172,8 @@ make_repo() {
   echo one > "$dir/a.txt"
   git -C "$dir" add a.txt
   git -C "$dir" commit -q -m init
-  git -C "$dir" update-ref refs/remotes/origin/main HEAD
+  git -C "$dir" update-ref refs/heads/main HEAD
+  git -C "$dir" checkout -q -b work
 }
 
 REPO="$TMP_ROOT/repo"
@@ -214,36 +216,57 @@ assert_contains "sub" "$(cat "$TMP_ROOT/err")" "--hash: untracked nested repo ->
 rm -rf "$REPO/sub"
 assert_eq "$h1" "$(diff_hash "$REPO")" "diff_hash: back to the committed tree after cleanup"
 
-# Rebase onto a newer origin/main that touches other files: same diff text,
+# Rebase onto a newer local main that touches other files: same diff text,
 # new base. A pass from before the rebase must not match the rebased tree.
+# origin/main is never read: a stale one must not matter.
 REBASED="$TMP_ROOT/rebased"
 make_repo "$REBASED"
-git -C "$REBASED" checkout -q -b work
+git -C "$REBASED" update-ref refs/remotes/origin/main HEAD
 echo branch >> "$REBASED/a.txt"
 git -C "$REBASED" commit -q -am branch
 hpre="$(diff_hash "$REBASED")"
-git -C "$REBASED" checkout -q -b upstream refs/remotes/origin/main
+git -C "$REBASED" checkout -q -b upstream main
 echo upstream > "$REBASED/b.txt"
 git -C "$REBASED" add b.txt
 git -C "$REBASED" commit -q -m upstream
-git -C "$REBASED" update-ref refs/remotes/origin/main HEAD
+git -C "$REBASED" update-ref refs/heads/main HEAD
 git -C "$REBASED" checkout -q work
-git -C "$REBASED" rebase -q refs/remotes/origin/main
+git -C "$REBASED" rebase -q main
 hpost="$(diff_hash "$REBASED")"
-[ -n "$hpost" ] && [ "$hpost" != "$hpre" ] && ok "diff_hash: rebase onto newer origin/main changes hash" \
-  || bad "diff_hash: rebase onto newer origin/main kept hash $hpre -> $hpost"
+[ -n "$hpost" ] && [ "$hpost" != "$hpre" ] && ok "diff_hash: rebase onto newer local main changes hash" \
+  || bad "diff_hash: rebase onto newer local main kept hash $hpre -> $hpost"
 
-NOORIGIN="$TMP_ROOT/noorigin"
-make_repo "$NOORIGIN"
-git -C "$NOORIGIN" update-ref -d refs/remotes/origin/main
-diff_hash "$NOORIGIN" >/dev/null 2>"$TMP_ROOT/err"; rc=$?
-assert_eq 2 "$rc" "diff_hash: no origin/main -> exit 2"
-assert_contains "origin/main" "$(cat "$TMP_ROOT/err")" "diff_hash: no origin/main -> says so on stderr"
+# A sibling task's landed commit on local main (ahead of origin/main) touches
+# other files: only this branch's files are changed paths.
+SIB="$TMP_ROOT/sibling"
+make_repo "$SIB"
+git -C "$SIB" update-ref refs/remotes/origin/main HEAD
+echo mine > "$SIB/mine.txt"
+git -C "$SIB" add mine.txt
+git -C "$SIB" commit -q -m mine
+git -C "$SIB" checkout -q main
+echo sibling > "$SIB/sibling.txt"
+git -C "$SIB" add sibling.txt
+git -C "$SIB" commit -q -m sibling
+git -C "$SIB" checkout -q work
+git -C "$SIB" rebase -q main
+assert_eq "mine.txt" "$(changed_paths "$SIB")" "changed_paths: sibling's landed commit on local main is not this task's change"
+
+NOMAIN="$TMP_ROOT/nomain"
+make_repo "$NOMAIN"
+git -C "$NOMAIN" update-ref refs/remotes/origin/main HEAD
+git -C "$NOMAIN" update-ref -d refs/heads/main
+diff_hash "$NOMAIN" >/dev/null 2>"$TMP_ROOT/err"; rc=$?
+assert_eq 2 "$rc" "diff_hash: no local main -> exit 2"
+assert_contains "main" "$(cat "$TMP_ROOT/err")" "diff_hash: no local main -> says so on stderr"
+changed_paths "$NOMAIN" >/dev/null 2>"$TMP_ROOT/err"; rc=$?
+assert_eq 2 "$rc" "changed_paths: no local main -> exit 2"
+assert_contains "main" "$(cat "$TMP_ROOT/err")" "changed_paths: no local main -> says so on stderr"
 
 out="$(bash "$RUNNER" --hash "$REPO")"; rc=$?
 assert_eq "0|diff $h1" "$rc|$out" "--hash: prints diff <hash12>, exit 0"
-bash "$RUNNER" --hash "$NOORIGIN" >/dev/null 2>&1; rc=$?
-assert_eq 2 "$rc" "--hash: no origin/main -> exit 2"
+bash "$RUNNER" --hash "$NOMAIN" >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "--hash: no local main -> exit 2"
 
 # ---- end to end --------------------------------------------------------------------
 
@@ -526,14 +549,14 @@ assert_eq 2 "$rc" "--lint: no task dir -> exit 2"
 
 # ---- gate rows: workspace mapping, skips, --baseline, --lint staleness ------------------
 
-# A monorepo: frontend/ and backend/ workspaces plus a root file, all at origin/main.
+# A monorepo: frontend/ and backend/ workspaces plus a root file, all at local main.
 GATE_LOG="$TMP_ROOT/gate-log"
 make_gate_repo() {   # <dir>
   make_repo "$1"
   mkdir -p "$1/frontend/src" "$1/backend"
   echo f > "$1/frontend/src/app.ts"; echo b > "$1/backend/main.ts"; echo '{}' > "$1/pnpm-lock.yaml"
   git -C "$1" add -A && git -C "$1" commit -q -m ws
-  git -C "$1" update-ref refs/remotes/origin/main HEAD
+  git -C "$1" update-ref refs/heads/main HEAD
 }
 gate_task() {   # <task dir>: one gate row per workspace, each logging its name
   write_task "$1" \
@@ -565,7 +588,7 @@ assert_eq "checks: 3/3 pass, 0 verifier @ diff $(diff_hash "$GW1")" "$out" "gate
 rm "$GW1/backend/new.ts"
 
 # A root file (lockfile) runs ALL gates.
-git -C "$GW1" reset -q --hard refs/remotes/origin/main
+git -C "$GW1" reset -q --hard main
 echo l >> "$GW1/pnpm-lock.yaml"
 : > "$GATE_LOG"; out="$(bash "$RUNNER" "$TASK" "$GW1")"; rc=$?
 assert_eq "0|checks: 3/3 pass, 0 verifier @ diff $(diff_hash "$GW1")" "$rc|$out" "gate: lockfile outside every workspace -> all gates run, no skip"
@@ -741,7 +764,7 @@ make_verify_repo() {   # <dir> <frontend cmd> <backend cmd>
   make_gate_repo "$1"
   printf '# Repo\n\n## Verify\n\n- frontend: %s\n- backend: %s\n' "$2" "$3" > "$1/CLAUDE.md"
   git -C "$1" add -A && git -C "$1" commit -q -m verify
-  git -C "$1" update-ref refs/remotes/origin/main HEAD
+  git -C "$1" update-ref refs/heads/main HEAD
 }
 repo_gate_task() {   # <task dir> <repo> [extra row]
   write_task "$1" '| Repo gate | a | `repo gate` |' '| Plain | b | `true` |' ${3:+"$3"}
