@@ -218,7 +218,11 @@ output line says which (`source: ...`), then the `- <ws>: <cmd>` lines:
   config, and the `run:` lines of CI workflows. A non-root workspace's commands start with
   `cd <ws> && `. Nothing detected prints a single `none` line: a command is never guessed.
   Scripts and targets whose name has a colon segment `start`, `dev`, `serve` or `watch` (`start`, `start:dev`, `frontend:start`, `build:watch`; not `restart` or `lint:devtools`) are dropped: they never
-  exit, so they are no gate command. A workspace with a `package.json` is read only when it is
+  exit, so they are no gate command. A `package.json` script body or a CI `run:` line with a watch flag
+  (`--watch`, `--watchAll`, any `--watch...`) is dropped too, and so is one that, in any `&&` / `||` / `;`
+  segment, runs a never-exiting script (`pnpm run test:watch`, `npm run dev`, also with flags such as
+  `--filter X`); `--watch=false`, `--watchAll=false` and `--no-watch` exit and stay. Makefile, justfile and
+  pyproject bodies are not read. A workspace with a `package.json` is read only when it is
   installed: the nearest directory at or above it with a lockfile (tracked or on disk) has a
   `node_modules` directory; with no lockfile up to the root, the workspace's own or the root's
   `node_modules` decides. A workspace that is not installed yields no candidates, and CI `run:` lines
@@ -247,6 +251,13 @@ output line says which (`source: ...`), then the `- <ws>: <cmd>` lines:
   names the workspace) wins alone over its parts, the first umbrella of a workspace winning; else the
   workspace's commands joined with ` && ` in the order build, lint, format, typecheck, test
   (duplicates dropped, one `cd <ws> && ` in front for a non-root workspace).
+  Exception: a root umbrella whose `package.json` body is a `&&` chain of `<pm> run <x>:check` /
+  `<x>:complete-check` aliases (each a root script) is expanded one level: an alias segment `<pm> run
+  --filter <y> <check|complete-check>` (or `<pm> --filter <y> run ...`), `<y>` the directory basename of
+  a non-root workspace with its own umbrella gate line, is covered by that gate; every other segment is
+  kept. The root gate line is the kept segments joined with ` && ` (none kept: no root gate line), and the
+  umbrella is listed under `## Not in the gate` as `- .: <command> (chains workspace gates)`. A top-level
+  segment that is not such an alias, or a missing alias: no exception.
 
 **The proposal file.** Discovery writes `${GATE_PROPOSALS_DIR:-~/.harlo/gate-proposals}/<repo
 directory name>-<hash>.md`, `<hash>` the first 12 hex digits of the sha1 of the repo's full physical
