@@ -133,7 +133,7 @@ Report (research)
   carries its [cN] ref and source. What no source supports is marked unknown, not guessed.
 - Before the refuter, run `bash "$(cd ~/.claude/skills/delegate && pwd -P)/report-coverage.sh" ~/.harlo/delegations/<id>`.
   Each uncited finding it prints is either used in the report or listed under "## Findings not used (why)"
-  with a one-line why. Re-run until exit 0.
+  with a one-line why that starts with its [cN] (only that leading id counts). Re-run until exit 0.
 
 Decide yourself
 - Decide every reversible choice yourself. List each under "Decisions I made" with one line why.

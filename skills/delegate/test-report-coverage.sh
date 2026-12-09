@@ -35,25 +35,32 @@ fixture one '[c1] a
 [c2] b' '' 'only [c1]'
 run one
 assert_eq 1 "$rc" "one uncited: exit"
-case "$out" in *c2*) ok "one uncited: output names c2" ;; *) bad "one uncited: output lacks c2: $out" ;; esac
-case "$out" in *c1*) bad "one uncited: output wrongly names c1" ;; *) ok "one uncited: c1 not named" ;; esac
+case "$out" in *"[c2]"*) ok "one uncited: output names c2" ;; *) bad "one uncited: output lacks c2: $out" ;; esac
+case "$out" in *"[c1]"*) bad "one uncited: output wrongly names c1" ;; *) ok "one uncited: c1 not named" ;; esac
 
 fixture unused '[c1] a
 [c2] b' '[c2] weak source' 'only [c1]'
 run unused
 assert_eq 0 "$rc" "uncited but listed as not used: exit"
 
+fixture lead '[c3] a
+[c5] b' '- [c5] duplicate of [c3]' 'cites neither'
+run lead
+assert_eq 1 "$rc" "id in the why does not count as listed: exit"
+case "$out" in *"[c3]"*) ok "why id: output names c3" ;; *) bad "why id: output lacks c3: $out" ;; esac
+case "$out" in *"[c5]"*) bad "why id: output wrongly names c5" ;; *) ok "why id: c5 not named" ;; esac
+
 fixture ten '[c1] a
 [c10] b' '' 'only [c10]'
 run ten
 assert_eq 1 "$rc" "c10 cited does not cover c1: exit"
-case "$out" in *c1*) ok "c10 cited: output names c1" ;; *) bad "c10 cited: output lacks c1" ;; esac
+case "$out" in *"[c1]"*) ok "c10 cited: output names c1" ;; *) bad "c10 cited: output lacks c1" ;; esac
 
 fixture one2 '[c1] a
 [c10] b' '' 'only [c1]'
 run one2
 assert_eq 1 "$rc" "c1 cited does not cover c10: exit"
-case "$out" in *c10*) ok "c1 cited: output names c10" ;; *) bad "c1 cited: output lacks c10" ;; esac
+case "$out" in *"[c10]"*) ok "c1 cited: output names c10" ;; *) bad "c1 cited: output lacks c10" ;; esac
 
 fixture multi '[c3] a
 [c4] b

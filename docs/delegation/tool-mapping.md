@@ -85,7 +85,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
 | 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
-| 6b | Coverage | Lead runs `skills/delegate/report-coverage.sh <task dir>` before the refuter. It prints each `[cN]` under `## Findings` that report.md does not cite and `## Findings not used (why)` does not list (exit 1; 0 when covered, 2 on a missing file). Each is used in the report or listed with a one-line why; re-run until 0 |
+| 6b | Coverage | Lead runs `skills/delegate/report-coverage.sh <task dir>` before the refuter. It prints each `[cN]` under `## Findings` that report.md does not cite and `## Findings not used (why)` does not list (exit 1; 0 when covered, 2 on a missing file). Each is used in the report or listed with a one-line why, one line per unused finding starting with its `[cN]` (only that leading id counts); re-run until 0 |
 | 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources, Done when and each Done means row. Blocking findings -> one fix round. Max 2 rounds. Lead writes `## Verdict` |
 | 8 | Stop | Lead sets `Status: done`, then `hc send me "done: ..."`. /goal evaluator sees the verdict, status and ping in the transcript and clears |
 | 9 | Board meanwhile | `hc ls --label task=r-1202` shows the lead working. `grep -H '^Status:' ~/.harlo/delegations/*/task.md` shows the phase |

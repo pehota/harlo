@@ -2,7 +2,7 @@
 #
 # report-coverage.sh <task dir> — lists every [cN] under task.md "## Findings"
 # that report.md never cites and that task.md "## Findings not used (why)" does
-# not list. Prints the uncited ids, exit 1; exit 0 when all are covered; exit 2
+# not list. Each line there starts with its [cN]; only that leading id counts. Prints the uncited ids, exit 1; exit 0 when all are covered; exit 2
 # (message on stderr) when task.md or report.md is missing.
 # A cite is [cN] or several ids in one bracket group, e.g. [c3, c4]; [c3][c4] is two groups.
 
@@ -20,8 +20,11 @@ section() { awk -v h="## $1" '/^## /{ on = ($0 == h); next } on' "$task"; }
 # ids: every cN in a bracket group on stdin, one per line, unique
 ids() { grep -o '\[[^]]*\]' | grep -oE '\bc[0-9]+\b' | sort -u; }
 
+ids_first() { grep -oE '^\[[^]]*\]' | grep -oE '\bc[0-9]+\b' | sort -u; }
+
 findings="$(section "Findings" | ids)"
-unused="$(section "Findings not used (why)" | ids)"
+# only the leading [cN] of each line counts (after an optional "- " bullet), not ids in the why
+unused="$(section "Findings not used (why)" | sed -E 's/^[[:space:]]*(-[[:space:]]+)?//' | ids_first)"
 cited="$(ids < "$report")"
 
 covered="$(printf '%s\n%s\n' "$cited" "$unused")"
