@@ -72,10 +72,47 @@ has "$out" . package.json "npm run lint:devtools" "script"
 has "$out" . package.json "npm run test" "script,test-fallback"
 has "$out" . package.json "npm run lint" "script"
 has "$out" . package.json "npm run e2e" "script,e2e"
-has "$out" . .github/workflows/ci.yml "npm ci" "ci"
-has "$out" . .github/workflows/ci.yml "npm run lint" "ci"
-has "$out" . .github/workflows/ci.yml "npm test" "ci"
+lacks "$out" "ci.yml"
 lacks "$out" "zzz"
+
+# ---- CI run lines: GitHub-only expressions dropped, workspace from the step, job or a cd, manifest wins --
+mk_repo ciws
+mkdir -p "$TMP/ciws/.github/workflows" "$TMP/ciws/api" "$TMP/ciws/web" "$TMP/ciws/tools" "$TMP/ciws/jobwd"
+printf '{ "scripts": { "test": "t" } }\n' > "$TMP/ciws/api/package.json"
+printf '{ "scripts": { "test": "t" } }\n' > "$TMP/ciws/package.json"
+cat > "$TMP/ciws/.github/workflows/ci.yml" <<'YML'
+jobs:
+  verify:
+    steps:
+      - run: npm run shard -- ${{ matrix.shard }}
+      - run: echo "x=1" >> $GITHUB_ENV
+      - run: npm run plain
+      - name: api step
+        working-directory: api
+        run: npm run api-covered
+      - working-directory: web
+        run: npm run web-step
+      - run: cd tools && make tools-step
+  scoped:
+    defaults:
+      run:
+        working-directory: jobwd
+    steps:
+      - run: make job-step
+      - run: make step-wins
+        working-directory: web
+YML
+track ciws
+out="$(bash "$CANDIDATES" "$TMP/ciws")"
+lacks "$out" '${{'
+lacks "$out" 'GITHUB_'
+lacks "$out" "api-covered"
+lacks "$out" "npm run plain"
+has "$out" web .github/workflows/ci.yml "cd web && npm run web-step" ci
+has "$out" tools .github/workflows/ci.yml "cd tools && make tools-step" ci
+has "$out" jobwd .github/workflows/ci.yml "cd jobwd && make job-step" ci
+has "$out" web .github/workflows/ci.yml "cd web && make step-wins" ci
+has "$out" . package.json "npm run test" "script,test-fallback"
 
 # ---- lockfile picks the package manager ----------------------------------------
 for pair in "yarn.lock:yarn" "bun.lockb:bun" "bun.lock:bun" "pnpm-lock.yaml:pnpm"; do
@@ -293,23 +330,60 @@ if grep -q '^source: CLAUDE.md' <<<"$out"; then ok "source says CLAUDE.md"; else
 if [ ! -e "$LOUD" ]; then ok "Verify found: classifier not called"; else bad "classifier called despite Verify"; fi
 if [ -z "$(ls "$PROPS")" ]; then ok "Verify found: no proposal written"; else bad "proposal written despite Verify"; fi
 
+# a proposal records what it was made from: the harlo (this script) and the manifests hash
 mk_repo reuse
-printf '{ "scripts": { "test": "x" } }\n' > "$TMP/reuse/package.json"
+printf '{ "scripts": { "build": "b", "lint": "l", "format": "f", "typecheck": "t", "test": "x" } }\n' > "$TMP/reuse/package.json"
 track reuse
-printf '## Verify\n- .: make check\n\n## Not in the gate\n- .: npm run e2e (e2e)\n' > "$(prop reuse)"
+export GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json"
+bash "$CANDIDATES" --gate "$TMP/reuse" >/dev/null 2>&1
+if grep -qE '^harlo: [0-9a-f]{12}$' "$(prop reuse)" && grep -qE '^manifests: [0-9a-f]{12}$' "$(prop reuse)"; then ok "fresh proposal has harlo and manifests lines"; else bad "proposal headers: $(cat "$(prop reuse)" 2>&1)"; fi
+if [ "$(grep -n '^harlo:' "$(prop reuse)" | cut -d: -f1)" -lt "$(grep -n '^## Verify' "$(prop reuse)" | cut -d: -f1)" ]; then ok "header lines sit before ## Verify"; else bad "header lines not before ## Verify"; fi
+export GATE_CLASSIFY_CMD="touch $LOUD; exit 1"
+rm -f "$LOUD"
 before="$(cat "$(prop reuse)")"
 out="$(bash "$CANDIDATES" --gate "$TMP/reuse")"
-wired "- .: make check"
+wired "- .: npm run build && npm run lint && npm run format && npm run typecheck && npm run test"
 if grep -q '^source: proposal' <<<"$out"; then ok "source says proposal"; else bad "source line: $out"; fi
-if [ ! -e "$LOUD" ]; then ok "proposal reused: classifier not called"; else bad "classifier called despite proposal"; fi
+if [ ! -e "$LOUD" ]; then ok "unchanged inputs: proposal reused, classifier not called"; else bad "classifier called despite unchanged inputs"; fi
 assert_eq "$before" "$(cat "$(prop reuse)")" "proposal reused unchanged"
+
+# a changed manifest regenerates the proposal
+printf '{ "scripts": { "build": "b", "lint": "l", "format": "f", "typecheck": "t", "test": "x", "e2e": "e" } }\n' > "$TMP/reuse/package.json"
+export GATE_CLASSIFY_CMD="touch $LOUD; cat $FIX/gate-haiku-parts.json"
+out="$(bash "$CANDIDATES" --gate "$TMP/reuse")"
+if [ -e "$LOUD" ]; then ok "changed manifest: classifier called"; else bad "changed manifest reused the proposal"; fi
+if grep -q '^source: proposal .*stale: manifests changed, rediscovered' <<<"$out"; then ok "source names the stale manifests"; else bad "source line: $out"; fi
+if [ "$before" != "$(cat "$(prop reuse)")" ]; then ok "changed manifest: proposal replaced"; else bad "proposal not replaced"; fi
+rm -f "$LOUD"; export GATE_CLASSIFY_CMD="touch $LOUD; exit 1"
+bash "$CANDIDATES" --gate "$TMP/reuse" >/dev/null 2>&1
+if [ ! -e "$LOUD" ]; then ok "regenerated proposal is reused"; else bad "regenerated proposal not reused"; fi
+
+# an edited harlo value regenerates
+sed -i.bak -E 's/^harlo: .*/harlo: 000000000000/' "$(prop reuse)"; rm -f "$(prop reuse).bak"
+export GATE_CLASSIFY_CMD="touch $LOUD; cat $FIX/gate-haiku-parts.json"
+out="$(bash "$CANDIDATES" --gate "$TMP/reuse")"
+if [ -e "$LOUD" ] && grep -q 'stale: harlo changed, rediscovered' <<<"$out" && ! grep -q '^harlo: 000000000000' "$(prop reuse)"; then ok "edited harlo value regenerates"; else bad "edited harlo: $out"; fi
+
+# a header-less (hand-written) proposal regenerates
+printf '## Verify\n- .: make check\n\n## Not in the gate\n- .: npm run e2e (e2e)\n' > "$(prop reuse)"
+rm -f "$LOUD"
+out="$(bash "$CANDIDATES" --gate "$TMP/reuse")"
+if [ -e "$LOUD" ] && grep -q 'stale' <<<"$out" && grep -q '^manifests: ' "$(prop reuse)"; then ok "header-less proposal regenerates"; else bad "header-less: $out"; fi
+
+# a failed rediscovery keeps the old proposal and fails
+printf '## Verify\n- .: make check\n' > "$(prop reuse)"
+export GATE_CLASSIFY_CMD="exit 1"
+bash "$CANDIDATES" --gate "$TMP/reuse" >/dev/null 2>&1; rc=$?
+assert_eq "## Verify
+- .: make check" "$(cat "$(prop reuse)")" "failed rediscovery keeps the old proposal"
+if [ "$rc" -ne 0 ]; then ok "failed rediscovery exits non-zero"; else bad "failed rediscovery exited 0"; fi
 
 export GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json"
 out="$(bash "$CANDIDATES" --gate "$TMP/parts")"
 wired "- .: npm run build && npm run lint && npm run format && npm run typecheck && npm run test"
 if grep -q '^source: discovered' <<<"$out"; then ok "source says discovered"; else bad "source line: $out"; fi
 if grep -q '^## Verify' "$(prop parts)" && grep -q '^## Not in the gate' "$(prop parts)"; then ok "proposal file written with Verify and Not in the gate"; else bad "proposal file: $(cat "$(prop parts)" 2>&1)"; fi
-export GATE_CLASSIFY_CMD="touch $LOUD; exit 1"
+rm -f "$LOUD"; export GATE_CLASSIFY_CMD="touch $LOUD; exit 1"
 out2="$(bash "$CANDIDATES" --gate "$TMP/parts")"
 assert_eq "$(tail -n +2 <<<"$out")" "$(tail -n +2 <<<"$out2")" "second run reuses the written proposal"
 if [ ! -e "$LOUD" ]; then ok "second run skipped discovery"; else bad "discovery ran again"; fi
@@ -479,7 +553,7 @@ for s in unit chain filtered serving; do lacks "$out" "run $s"; done
 lacks "$out" "vitest --watch$tab"
 lacks "$out" "pnpm run test:watch"
 for s in okall okno okfalse okrun; do has "$out" . package.json "npm run $s" script; done
-has "$out" . .github/workflows/ci.yml "npx vitest --no-watch" ci
+lacks "$out" "ci.yml"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

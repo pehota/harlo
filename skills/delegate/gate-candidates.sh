@@ -34,10 +34,18 @@
 # --gate resolves in order, and prints 'source: ...' first, then the '- <ws>: <cmd>' lines:
 #   1. the repo's CLAUDE.md '## Verify' section (backticks around the command stripped)
 #   2. the proposal file ${GATE_PROPOSALS_DIR:-$HOME/.harlo/gate-proposals}/<dir name>-<hash>.md
-#      (<hash>: the first 12 hex digits of the sha1 of the repo's full physical path)
+#      (<hash>: the first 12 hex digits of the sha1 of the repo's full physical path). It records what
+#      it was made from, as two header lines before '## Verify': 'harlo: <12 hex>' (the sha1 of this
+#      script's content) and 'manifests: <12 hex>' (a sha1 over the manifests, lockfiles and workflows
+#      discovery reads, path plus content, sorted). It is reused only when both equal the current
+#      values. A proposal missing either line or with a mismatch is stale: it is rediscovered and
+#      replaced atomically (temp file in the same dir, then mv), and 'source:' says why. When that
+#      rediscovery fails the old file stays and the exit is non-zero.
 #   3. discovery: candidates -> ${GATE_CLASSIFY_CMD:-claude -p --model haiku} (the prompt and
 #      the candidates on stdin, JSON on stdout) -> --validate -> the proposal file, written
-#      with noclobber and never overwritten (a file that appears meanwhile is used instead).
+#      with noclobber when no file exists, never overwritten (a file that appears meanwhile is used instead).
+#      GATE_KEEP_PROPOSAL=1 (run-checks.sh, a legacy task.md): when 1-3 yield no gate, an existing proposal
+#      file's gate lines are printed as they are (header-less or stale), 'source:' saying it was kept.
 #      The proposal file holds the same '## Verify' section, so one parser reads both 1 and 2.
 #
 # Rules (comma-joined in the last column), ported from the dod plugin:
@@ -58,8 +66,14 @@
 # Installed workspaces only: a workspace with a package.json is read only when it is installed, i.e.
 # the nearest dir at or above it with a lockfile (tracked or on disk) has a node_modules dir; with no
 # lockfile up to the root, the workspace's own or the root's node_modules decides. A workspace that is
-# not installed yields no candidates. A workspace without package.json is always read. CI workflow
-# lines count as workspace '.'.
+# not installed yields no candidates. A workspace without package.json is always read.
+#
+# CI workflow `run:` lines: the workspace is the step's working-directory, else the job's
+# defaults.run.working-directory (else the workflow's), else the dir of a leading `cd <dir> && `
+# (stripped from the command, then re-prefixed like any workspace command), else '.'. A CI line is
+# emitted only when its workspace has no other candidate (package.json script, Makefile/justfile
+# target or any other manifest source): the manifest owns it. A line for a workspace no manifest
+# covers stays. Any candidate whose command holds `${{` or `$GITHUB_` is dropped: bash cannot run it.
 #
 # Time box: GATE_DISCOVERY_TIMEOUT, whole seconds, default 180 (anything else: exit 2). It covers the
 # file scan and, in --gate, the classifier call (killed with its process group). When it is hit the
@@ -71,6 +85,8 @@
 # classifier call at start and end). stdout is unchanged by them.
 
 set -u
+# harlo_hash: this script's own content, one of the two inputs a proposal records (see --gate 2).
+harlo_hash="$(shasum <"${BASH_SOURCE[0]}" | cut -c1-12)"
 usage="usage: gate-candidates.sh <repo> | --validate <repo> <classified.json> | --gate <repo>"
 mode=candidates
 case "${1:-}" in --validate) mode=validate; shift ;; --gate) mode=gate; shift ;; esac
@@ -189,18 +205,38 @@ pyproject_scripts() {
     }' "$1"
 }
 
-# ci_runs <file>: every `run:` command, single line or block, verbatim.
+# ci_runs <file>: "<ws><TAB><command>" per `run:` command, single line or block, verbatim. The
+# workspace is the step's working-directory, else the job's defaults.run.working-directory (else
+# the workflow's), else the dir of a leading `cd <dir> && ` (stripped from the command), else '.'.
 ci_runs() {
   awk '
     function indent(s) { match(s, /^ */); return RLENGTH }
-    block && NF && indent($0) > keyind { l = $0; sub(/^ +/, "", l); print l; next }
+    function norm(d) { gsub(/^["\x27]|["\x27]$/, "", d); sub(/^\.\//, "", d); sub(/\/+$/, "", d); return (d == "" ? "." : d) }
+    function flush(   i, ws, c) {
+      for (i = 1; i <= n; i++) {
+        c = cmds[i]; ws = stepwd != "" ? stepwd : (jobwd != "" ? jobwd : globwd)
+        if (ws == "" && c ~ /^cd [^ ;&|]+ && /) { ws = c; sub(/^cd /, "", ws); sub(/ .*/, "", ws); sub(/^cd [^ ]+ && /, "", c) }
+        print (ws == "" ? "." : norm(ws)) "\t" c
+      }
+      n = 0; stepwd = ""
+    }
+    block && NF && indent($0) > keyind { l = $0; sub(/^ +/, "", l); cmds[++n] = l; next }
     block && !NF { next }
     { block = 0 }
+    /^jobs:/ { injobs = 1 }
+    injobs && NF && indent($0) <= 2 && $0 !~ /^ *- / { flush(); instep = 0; jobwd = "" }
+    instep && NF && indent($0) <= stepind && $0 !~ /^ *- / { flush(); instep = 0 }
+    /^ *- / { flush(); instep = 1; stepind = indent($0) }
+    /^[ -]*working-directory:/ {
+      l = $0; sub(/^[ -]*working-directory:[ \t]*/, "", l)
+      if (instep) stepwd = l; else if (injobs) jobwd = l; else globwd = l
+    }
     /^[ -]*run:/ {
       l = $0; keyind = indent(l); sub(/^[ -]*run:[ \t]*/, "", l)
       if (l == "|" || l == ">" || l ~ /^[|>][-+]?$/) { block = 1; keyind = indent($0); if ($0 ~ /^ *- /) keyind += 2 }
-      else if (l != "") print l
-    }' "$1" | tr '\t' ' '
+      else if (l != "") cmds[++n] = l
+    }
+    END { flush() }' "$1" | tr '\t' ' ' | sed 's/ /\t/'
 }
 
 # test_source <ws>: which source is the test fallback, first match in order.
@@ -268,10 +304,10 @@ setup_py() {
 playwright_config() { emit "$1" "$2" "$(cd_prefix "$1")playwright test" e2e; }
 
 ci_file() {
-  local file="$1" cmd
-  while IFS= read -r cmd; do
+  local file="$1" ws cmd
+  while IFS=$'\t' read -r ws cmd; do
     if body_watches "$cmd"; then continue; fi
-    emit . "$file" "$cmd" ci
+    emit "$ws" "$file" "$(cd_prefix "$ws")$cmd" ci
   done < <(ci_runs "$file")
 }
 
@@ -306,10 +342,21 @@ all_candidates() {
   progress "scanned $n of $total files"
 }
 
+# drop_ci_noise: stdin candidates without a command that holds a GitHub-only expression (${{ or
+# $GITHUB_, bash cannot run it), and without a CI line (rule ci) for a workspace that has a
+# non-CI candidate: the manifest owns it.
+drop_ci_noise() {
+  local all; all="$(cat)"
+  awk -F'\t' 'NR == FNR { if ($4 != "ci") manifest[$1] = 1; next }
+    index($3, "${{") || index($3, "$GITHUB_") { next }
+    $4 == "ci" && ($1 in manifest) { next }
+    { print }' <(echo "$all") <(echo "$all")
+}
+
 print_candidates() {
   local raw found
   raw="$(all_candidates)" || return 1
-  found="$(awk '!seen[$0]++' <<<"$raw")"
+  found="$(awk -F'\t' '!seen[$0]++' <<<"$raw" | drop_ci_noise)"
   if [ -n "$found" ]; then echo "$found"; else echo none; fi
 }
 
@@ -451,8 +498,37 @@ classify() {
   return $rc
 }
 
+# manifests_hash: the first 12 hex of a hash over the FILES set, path plus content, sorted.
+manifests_hash() {
+  local f
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    printf '%s\t%s\n' "$f" "$(shasum <"$f" 2>/dev/null | cut -c1-40)"
+  done <<<"$FILES" | LC_ALL=C sort | shasum | cut -c1-12
+}
+
+# header_value <file> <key>: the value of the file's '<key>: <value>' header line, empty when absent.
+header_value() { sed -n "s/^$2: //p" "$1" | head -n 1; }
+
 # print_gate <source> <lines>
 print_gate() { echo "source: $1"; echo "$2"; }
+
+# <dir name>-<hash of the full physical path>: two repos never share one, a symlinked path still does.
+# Args: <proposals dir>
+proposal_path() {
+  local real; real="$(pwd -P)"
+  echo "$1/$(basename "$real")-$(printf '%s\n' "$real" | shasum | cut -c1-12).md"
+}
+
+# GATE_KEEP_PROPOSAL=1 (a running legacy task): when --gate finds nothing, the existing proposal file's
+# gate lines are used as they are, header-less or stale.
+keep_proposal() {
+  local proposal lines
+  [ -n "${GATE_KEEP_PROPOSAL:-}" ] || return 1
+  proposal="$(proposal_path "${GATE_PROPOSALS_DIR:-$HOME/.harlo/gate-proposals}")"
+  [ -f "$proposal" ] && lines="$(verify_lines "$proposal")" && [ -n "$lines" ] || return 1
+  print_gate "proposal $proposal (kept for a running task, not regenerated)" "$lines"
+}
 
 gate() {
   local lines dir proposal cands json
@@ -460,11 +536,17 @@ gate() {
     print_gate "CLAUDE.md ## Verify" "$lines"; return
   fi
   dir="${GATE_PROPOSALS_DIR:-$HOME/.harlo/gate-proposals}"
-  # <dir name>-<hash of the full physical path>: two repos never share one, a symlinked path still does.
-  local real; real="$(pwd -P)"
-  proposal="$dir/$(basename "$real")-$(printf '%s\n' "$real" | shasum | cut -c1-12).md"
-  if [ -f "$proposal" ] && lines="$(verify_lines "$proposal")" && [ -n "$lines" ]; then
-    print_gate "proposal $proposal (reused, no discovery)" "$lines"; return
+  proposal="$(proposal_path "$dir")"
+  local manifests stale=""
+  manifests="$(manifests_hash)"
+  if [ -f "$proposal" ]; then
+    if [ "$(header_value "$proposal" harlo)" != "$harlo_hash" ]; then stale="harlo changed"
+    elif [ "$(header_value "$proposal" manifests)" != "$manifests" ]; then stale="manifests changed"
+    elif ! lines="$(verify_lines "$proposal")" || [ -z "$lines" ]; then stale="no gate lines"
+    fi
+    if [ -z "$stale" ]; then
+      print_gate "proposal $proposal (reused, no discovery)" "$lines"; return
+    fi
   fi
   cands="$(print_candidates)" || return 1
   if [ "$cands" = none ]; then echo "no gate candidates in $PWD" >&2; return 1; fi
@@ -477,7 +559,13 @@ gate() {
   proposal_text="$(validate)" || { rm -f "$json"; echo "no gate left after validation" >&2; return 1; }
   rm -f "$json"
   mkdir -p "$dir"
-  if (set -C; printf '%s\n' "$proposal_text" >"$proposal") 2>/dev/null; then
+  local file_text
+  file_text="$(printf 'harlo: %s\nmanifests: %s\n\n%s' "$harlo_hash" "$manifests" "$proposal_text")"
+  if [ -n "$stale" ]; then
+    local tmp_proposal; tmp_proposal="$(mktemp "$dir/.proposal.XXXXXX")"
+    printf '%s\n' "$file_text" >"$tmp_proposal" && mv -f "$tmp_proposal" "$proposal" || { rm -f "$tmp_proposal"; return 1; }
+    print_gate "proposal $proposal (stale: $stale, rediscovered)" "$(verify_lines "$proposal")"
+  elif (set -C; printf '%s\n' "$file_text" >"$proposal") 2>/dev/null; then
     print_gate "discovered, proposal written to $proposal" "$(verify_lines "$proposal")"
   else
     print_gate "proposal $proposal (appeared meanwhile, not overwritten)" "$(verify_lines "$proposal")"
@@ -487,5 +575,5 @@ gate() {
 case "$mode" in
   candidates) print_candidates ;;
   validate) validate ;;
-  gate) gate ;;
+  gate) gate || keep_proposal ;;
 esac
