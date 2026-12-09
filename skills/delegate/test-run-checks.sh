@@ -696,6 +696,90 @@ out="$(bash "$RUNNER" --lint "$LT")"; rc=$?
 assert_contains "pnpm run missing" "$out" "lint gate: Repo: used when there is no Worktree:"
 assert_eq 2 "$rc" "lint gate: stale command with Repo: only -> exit 2"
 
+# ---- the repo gate row: one row, resolved by the diff ----------------------------------
+
+# Checks never read or write the user's proposals and never call the model.
+export GATE_PROPOSALS_DIR="$TMP_ROOT/gate-proposals"; mkdir -p "$GATE_PROPOSALS_DIR"
+RG_MARK="$TMP_ROOT/rg-backend-ran"
+# A monorepo whose CLAUDE.md ## Verify lists frontend and backend.
+make_verify_repo() {   # <dir> <frontend cmd> <backend cmd>
+  make_gate_repo "$1"
+  printf '# Repo\n\n## Verify\n\n- frontend: %s\n- backend: %s\n' "$2" "$3" > "$1/CLAUDE.md"
+  git -C "$1" add -A && git -C "$1" commit -q -m verify
+  git -C "$1" update-ref refs/remotes/origin/main HEAD
+}
+repo_gate_task() {   # <task dir> <repo> [extra row]
+  write_task "$1" '| Repo gate | a | `repo gate` |' '| Plain | b | `true` |' ${3:+"$3"}
+  sed -i.bak "1a\\
+\\
+Repo: $2 | Worktree: $2" "$1/task.md"; rm -f "$1/task.md.bak"
+}
+
+RG1="$TMP_ROOT/rg-wt"
+make_verify_repo "$RG1" "echo frontend >> $GATE_LOG" "touch $RG_MARK"
+repo_gate_task "$TMP_ROOT/task-rg1" "$RG1"
+rm -f "$RG_MARK"; : > "$GATE_LOG"
+echo x >> "$RG1/frontend/src/app.ts"
+out="$(bash "$RUNNER" "$TMP_ROOT/task-rg1" "$RG1")"; rc=$?
+hrg="$(diff_hash "$RG1")"
+assert_eq "0|checks: 2/2 pass, 0 verifier @ diff $hrg" "$rc|$out" "repo gate: frontend-only diff runs the frontend gate and the plain row, no skip line"
+assert_eq "frontend" "$(cat "$GATE_LOG")" "repo gate: the touched workspace's gate ran"
+[ ! -e "$RG_MARK" ] && ok "repo gate: no backend command ran (marker absent)" || bad "repo gate: the backend command ran"
+RGC="$(cat "$TMP_ROOT/task-rg1/checks.md")"
+case "$RGC" in *backend*) bad "repo gate: checks.md has a backend row: $RGC" ;; *) ok "repo gate: checks.md has no backend row" ;; esac
+assert_contains "| Gate frontend | \`gate frontend: echo frontend >> $GATE_LOG\` | pass | 0 |" "$RGC" "repo gate: the expanded row is the old gate row, label Gate <ws>"
+
+# --git-rows after a commit that changes nothing: the expansion matches checks.md, no exit 2.
+git -C "$RG1" add -A && git -C "$RG1" commit -q -m same
+out="$(bash "$RUNNER" --git-rows "$TMP_ROOT/task-rg1" "$RG1" 2>&1)"; rc=$?
+assert_eq "0|checks: 2/2 pass, 0 verifier @ diff $hrg (git rows only)" "$rc|$out" "repo gate git-rows: after a no-op commit, exit 0 not 2"
+
+# --baseline: every workspace's gate, failing one recorded; a later run touching it skips it.
+RG2="$TMP_ROOT/rg-wt2"
+make_verify_repo "$RG2" "echo frontend >> $GATE_LOG" "touch $RG_MARK; exit 5"
+repo_gate_task "$TMP_ROOT/task-rg2" "$RG2"
+out="$(bash "$RUNNER" --baseline "$TMP_ROOT/task-rg2" "$RG2")"; rc=$?
+assert_eq "1|baseline: 1/2 pass" "$rc|$out" "repo gate baseline: both workspaces run, one fails, exit 1"
+BASE="$(cat "$TMP_ROOT/task-rg2/baseline.md")"
+assert_contains "| Gate backend | \`gate backend: touch $RG_MARK; exit 5\` | fail | 5 |" "$BASE" "repo gate baseline: baseline.md lists the failing workspace gate"
+assert_contains "| Gate frontend | \`gate frontend: echo frontend >> $GATE_LOG\` | pass | 0 |" "$BASE" "repo gate baseline: baseline.md lists the passing workspace gate"
+echo y >> "$RG2/backend/main.ts"
+out="$(bash "$RUNNER" "$TMP_ROOT/task-rg2" "$RG2")"; rc=$?
+assert_eq "0|skip: gate backend (failing on main at baseline, see baseline.md)
+checks: 1/1 pass, 0 verifier @ diff $(diff_hash "$RG2")" "$rc|$out" "repo gate baseline: touched failing-on-main gate is skipped and named; untouched frontend has no line"
+
+# A repo gate row whose gate resolves to nothing fails, never passes vacuously.
+RG3="$TMP_ROOT/rg-wt3"; make_gate_repo "$RG3"
+repo_gate_task "$TMP_ROOT/task-rg3" "$RG3"
+echo z >> "$RG3/frontend/src/app.ts"
+out="$(bash "$RUNNER" "$TMP_ROOT/task-rg3" "$RG3" 2>&1)"; rc=$?
+assert_eq 1 "$rc" "repo gate: a gate that resolves to nothing -> failing row, exit 1"
+assert_contains "| Repo gate | \`repo gate\` | fail |" "$(cat "$TMP_ROOT/task-rg3/checks.md")" "repo gate: checks.md shows the unresolved row as fail"
+
+# --lint: the repo gate row passes; a table without it fails when the repo has a gate.
+lint_rg() {   # <repo> <check cell>... -> LINT_OUT, LINT_RC
+  { printf '# t\n\nRepo: %s | Worktree: %s\n\n## Done means\n\n| Done means | Proves | Check |\n|---|---|---|\n' "$1" "$1"; shift
+    for c in "$@"; do printf '| Row | a | `%s` |\n' "$c"; done
+  } > "$LT/task.md"
+  LINT_OUT="$(bash "$RUNNER" --lint "$LT")"; LINT_RC=$?
+}
+lint_rg "$RG1" 'repo gate' 'true'
+assert_eq "0|" "$LINT_RC|$LINT_OUT" "lint repo gate: the repo gate row is accepted"
+lint_rg "$RG1" 'true'
+assert_eq 2 "$LINT_RC" "lint repo gate: no repo gate row while the repo has a gate -> exit 2"
+assert_contains "fail:" "$LINT_OUT" "lint repo gate: says fail"
+assert_contains "repo gate" "$LINT_OUT" "lint repo gate: names the missing row"
+lint_rg "$RG3" 'true'
+assert_eq "0|" "$LINT_RC|$LINT_OUT" "lint repo gate: a repo with no gate and no repo gate row lints clean"
+lint_rg "$RG3" 'repo gate'
+assert_eq 2 "$LINT_RC" "lint repo gate: a repo gate row with no gate to resolve -> exit 2"
+RG4="$TMP_ROOT/rg-wt4"
+make_verify_repo "$RG4" "pnpm run missing" "true"
+echo '{"scripts":{"other":"x"}}' > "$RG4/package.json"
+lint_rg "$RG4" 'repo gate'
+assert_eq 2 "$LINT_RC" "lint repo gate: R6 applies to the resolved commands"
+assert_contains "pnpm run missing" "$LINT_OUT" "lint repo gate: names the unresolvable script"
+
 bash "$RUNNER" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "usage: no args -> exit 2"
 bash "$RUNNER" "$TMP_ROOT/missing" "$WT" >/dev/null 2>&1; rc=$?

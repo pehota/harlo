@@ -32,6 +32,18 @@
 # baseline.md)`; passing now it counts as a pass. --baseline runs only the gate rows of every workspace, prints
 # `baseline: <p>/<n> pass`, exit 0 all passed, 1 any failed.
 #
+# The repo gate row: a Check cell `repo gate` (the literal text, any label) stands for the
+# whole gate of the repo. Every mode expands it, with one function (gate_virtual_rows), into
+# one `gate <ws>: <cmd>` row per workspace, label `Gate <ws>`, from
+# `gate-candidates.sh --gate <repo>` (<repo> = task.md's Repo:, else the worktree), run with
+# GATE_CLASSIFY_CMD=false so checks never call the model: discovery belongs to the intake.
+# Run mode: a workspace the diff does not touch gets no row in checks.md and no `skip:`
+# line (a gate failing on main at baseline still prints its skip); --baseline runs and
+# records every workspace; --lint resolves the commands for R6 and fails a table with no
+# `repo gate` row when the repo has a gate (R7). A `repo gate` row that resolves to no gate
+# fails (run: a failing row, lint: a fail line), never passes. An old explicit
+# `gate <ws>: <cmd>` row still works as described above.
+#
 # --git-rows runs only the command rows whose command contains `git ` (the
 # dedupe still applies); every other row keeps its Result and Exit from
 # <task dir>/checks.md. Exit 2, nothing run, when checks.md is missing, its
@@ -44,9 +56,10 @@
 # install without --frozen-lockfile); R3 prose mixed into a command (a stray
 # backtick, or verifier: inside it); R4 an inline script (node -e, python -c,
 # a heredoc ...); R5 an empty Done means or Check cell, or no readable table;
-# R6 a gate row segment `[cd <dir> &&] <npm|pnpm|yarn|bun> run <s>`, `make <t>`
+# R6 a gate row (or resolved repo gate row) segment `[cd <dir> &&] <npm|pnpm|yarn|bun> run <s>`, `make <t>`
 # or `just <t>` with no such script or target in the manifest of that dir (the
-# task's Worktree:, else Repo:) (fail).
+# task's Worktree:, else Repo:) (fail); R7 no `repo gate` row while the repo has a
+# gate (fail).
 # Exit 0 clean or warnings only, 2 any fail or usage error.
 #
 # Shape: table_rows, parse_checks, lint_checks, kept_rows, summary_line, escape_cell (pure) -> diff_hash,
@@ -219,6 +232,25 @@ gate_split() {
   G_WS="${G_WS#./}"; G_WS="${G_WS%/}"; [ -n "$G_WS" ] || G_WS=.
 }
 
+REPO_GATE="repo gate"   # the Check cell that stands for the whole gate of the repo
+
+# The one expansion of the repo gate row: print one `label<TAB>check` line per
+# workspace of the repo's gate, `Gate <ws>` and `gate <ws>: <command>` (the
+# cell an explicit gate row has). Returns 1, message on stderr, when the repo
+# has no gate. GATE_CLASSIFY_CMD=false: the lookup never calls the model.
+# Args: <repo dir>
+gate_virtual_rows() {
+  local repo="$1" out line n=0
+  out="$(GATE_CLASSIFY_CMD=false bash "$(dirname "${BASH_SOURCE[0]}")/gate-candidates.sh" --gate "$repo" 2>&1)" \
+    || { echo "no gate for $repo: $out" >&2; return 1; }
+  while IFS= read -r line; do
+    [[ "$line" =~ ^-[[:space:]]+([^:[:space:]]+):[[:space:]]*(.+)$ ]] || continue
+    printf 'Gate %s\tgate %s: %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    n=$((n + 1))
+  done <<< "$out"
+  [ "$n" -gt 0 ] || { echo "no gate for $repo: gate-candidates.sh printed no workspace line: $out" >&2; return 1; }
+}
+
 # Decide which gate workspaces run. Prints one line per distinct workspace, in
 # file order: `run<TAB><ws>` or `skip<TAB><ws><TAB><reason>`.
 # Args: <file: one workspace per line> <file: one changed path per line>
@@ -300,31 +332,57 @@ manifest_has() {
   esac
 }
 
+# Fail (return 2) for each `&&` segment of a gate command that names a script
+# or target missing from the manifest of its dir.
+# Args: <root dir the commands run in> <row number> <label> <command>
+lint_gate_command() {
+  local root="$1" n="$2" label="$3" rest="$4" seg dir=. bad=0
+  while [ -n "$rest" ]; do
+    seg="${rest%%&&*}"
+    if [ "$seg" = "$rest" ]; then rest=""; else rest="${rest#*&&}"; fi
+    seg="${seg#"${seg%%[![:space:]]*}"}"; seg="${seg%"${seg##*[![:space:]]}"}"
+    if [[ "$seg" =~ ^cd[[:space:]]+([^[:space:]]+)$ ]]; then dir="${BASH_REMATCH[1]}"; continue; fi
+    if [[ "$seg" =~ ^(npm|pnpm|yarn|bun)[[:space:]]+run[[:space:]]+([^[:space:]]+) ]] \
+      || [[ "$seg" =~ ^(make|just)[[:space:]]+([^[:space:]-][^[:space:]]*) ]]; then
+      manifest_has "$root/$dir" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || {
+        printf 'fail: row %d "%s": gate command not found in a manifest: %s (in %s)\n' "$n" "$label" "$seg" "$dir"
+        bad=1
+      }
+    fi
+  done
+  [ "$bad" -eq 0 ] || return 2
+}
+
 # Lint the gate rows of the `## Done means` table (stdin = task.md): print a
 # `fail:` line per `&&` segment that names a script or target missing from the
-# manifest of its dir. Rows are numbered as in lint_checks. Exit 2 on any fail.
-# Args: <root dir the commands run in>
+# manifest of its dir (R6; a `repo gate` row is checked through its resolved
+# rows), a `repo gate` row that resolves to no gate, and a table with no
+# `repo gate` row while the repo has a gate (R7). Rows are numbered as in
+# lint_checks. Exit 2 on any fail.
+# Args: <root dir the commands run in> <repo dir the gate resolves in>
 lint_gates() {
-  local root="$1" kind label check n=0 rest seg dir bad=0
+  local root="$1" repo="$2" kind label check n=0 bad=0 has_repo_gate="" vlabel vcheck vrows
   while IFS="$(printf '\t')" read -r kind label check; do
     [ "$kind" = row ] || continue
     n=$((n + 1))
-    gate_split "$check" || continue
-    dir=.; rest="$G_CMD"
-    while [ -n "$rest" ]; do
-      seg="${rest%%&&*}"
-      if [ "$seg" = "$rest" ]; then rest=""; else rest="${rest#*&&}"; fi
-      seg="${seg#"${seg%%[![:space:]]*}"}"; seg="${seg%"${seg##*[![:space:]]}"}"
-      if [[ "$seg" =~ ^cd[[:space:]]+([^[:space:]]+)$ ]]; then dir="${BASH_REMATCH[1]}"; continue; fi
-      if [[ "$seg" =~ ^(npm|pnpm|yarn|bun)[[:space:]]+run[[:space:]]+([^[:space:]]+) ]] \
-        || [[ "$seg" =~ ^(make|just)[[:space:]]+([^[:space:]-][^[:space:]]*) ]]; then
-        manifest_has "$root/$dir" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || {
-          printf 'fail: row %d "%s": gate command not found in a manifest: %s (in %s)\n' "$n" "$label" "$seg" "$dir"
-          bad=1
-        }
+    if [ "$check" = "$REPO_GATE" ]; then
+      has_repo_gate=yes
+      if vrows="$(gate_virtual_rows "$repo" 2>&1)"; then
+        while IFS="$(printf '\t')" read -r vlabel vcheck; do
+          gate_split "$vcheck" && { lint_gate_command "$root" "$n" "$vlabel" "$G_CMD" || bad=1; }
+        done <<< "$vrows"
+      else
+        printf 'fail: row %d "%s": repo gate resolves to no gate: %s\n' "$n" "$label" "$vrows"; bad=1
       fi
-    done
+      continue
+    fi
+    gate_split "$check" || continue
+    lint_gate_command "$root" "$n" "$label" "$G_CMD" || bad=1
   done < <(table_rows)
+  if [ -z "$has_repo_gate" ] && vrows="$(gate_virtual_rows "$repo" 2>/dev/null)"; then
+    printf 'fail: no `%s` row: the repo has a gate, so the table needs one row with the Check cell `%s`\n' "$REPO_GATE" "$REPO_GATE"
+    bad=1
+  fi
   [ "$bad" -eq 0 ] || return 2
 }
 
@@ -366,6 +424,11 @@ run_rows() {
     case "$check" in
       verifier:*) R_RESULT[i]=verifier; R_EXIT[i]=""; N_VERIFIER=$((N_VERIFIER + 1)); continue ;;
     esac
+    if [ "$check" = "$REPO_GATE" ]; then   # not expanded: the repo has no gate. Fail, never pass.
+      R_CMD[i]="$check"; R_RESULT[i]=fail; R_EXIT[i]=1; N_CMD=$((N_CMD + 1))
+      cat "$RUN_TMP/gate_err" > "$RUN_TMP/out.$i" 2>/dev/null || echo "repo gate resolves to no gate" > "$RUN_TMP/out.$i"
+      continue
+    fi
     cmd="$check"; isgate=""
     if gate_split "$check"; then
       isgate=yes; cmd="$G_CMD"; R_CMD[i]="$cmd"
@@ -470,8 +533,44 @@ write_baseline() {
 gate_rows_only() {
   local label check
   while IFS="$(printf '\t')" read -r label check; do
-    gate_split "$check" && printf '%s\t%s\n' "$label" "$check"
+    if gate_split "$check" || [ "$check" = "$REPO_GATE" ]; then printf '%s\t%s\n' "$label" "$check"; fi
   done < "$1" > "$2"
+}
+
+# Expand the `repo gate` rows of a parsed rows file into one `gate <ws>: <cmd>`
+# row each (gate_virtual_rows), the repo being task.md's Repo:, else the
+# worktree. Writes the expanded rows' Check cells to $RUN_TMP/expanded, and the
+# message to $RUN_TMP/gate_err when the repo has no gate (the row then stays and
+# run_rows fails it).
+# Args: <task.md> <worktree> <parsed rows file> <out file>
+expand_repo_gate() {
+  local task_md="$1" wt="$2" label check repo vrows
+  # shellcheck source=/dev/null
+  . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh"
+  repo="$(task_field "$task_md" Repo)"; [ -d "$repo" ] || repo="$wt"
+  : > "$RUN_TMP/expanded"; : > "$RUN_TMP/gate_err"; : > "$4"
+  while IFS="$(printf '\t')" read -r label check; do
+    if [ "$check" = "$REPO_GATE" ] && vrows="$(gate_virtual_rows "$repo" 2>"$RUN_TMP/gate_err")"; then
+      printf '%s\n' "$vrows" >> "$4"
+      printf '%s\n' "$vrows" | cut -f2 >> "$RUN_TMP/expanded"
+    else
+      printf '%s\t%s\n' "$label" "$check" >> "$4"
+    fi
+  done < "$3"
+}
+
+# Drop from a parsed rows file the expanded repo gate rows whose workspace the
+# diff does not touch ($RUN_TMP/skips, after plan_gates): they get no row.
+# Args: <parsed rows file>
+drop_untouched_expanded() {
+  local label check tmp="$RUN_TMP/kept-rows"
+  [ -s "$RUN_TMP/skips" ] && [ -s "$RUN_TMP/expanded" ] || return 0
+  while IFS="$(printf '\t')" read -r label check; do
+    if grep -Fxq -- "$check" "$RUN_TMP/expanded" && gate_split "$check" \
+      && awk -F'\t' -v w="$G_WS" '$1 == w { found = 1 } END { exit !found }' "$RUN_TMP/skips"; then continue; fi
+    printf '%s\t%s\n' "$label" "$check"
+  done < "$1" > "$tmp"
+  cp "$tmp" "$1"
 }
 
 # Write $RUN_TMP/skips for the parsed rows: `ws<TAB>reason` per gate workspace
@@ -513,13 +612,15 @@ main() {
   if [ "${1:-}" = --lint ]; then
     [ $# -eq 2 ] || usage
     [ -f "$2/task.md" ] || { echo "run-checks: no task.md in $2" >&2; exit 2; }
-    local root rc=0
+    local root repo rc=0
     lint_checks < "$2/task.md" || rc=2
     # shellcheck source=/dev/null
     . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh"
     root="$(task_field "$2/task.md" Worktree)"
-    [ -d "$root" ] || root="$(task_field "$2/task.md" Repo)"
-    lint_gates "$root" < "$2/task.md" || rc=2
+    repo="$(task_field "$2/task.md" Repo)"
+    [ -d "$root" ] || root="$repo"
+    [ -d "$repo" ] || repo="$root"
+    lint_gates "$root" "$repo" < "$2/task.md" || rc=2
     exit $rc
   fi
   if [ "${1:-}" = --baseline ]; then
@@ -528,7 +629,8 @@ main() {
     [ -d "$3" ] || { echo "run-checks: no worktree at $3" >&2; exit 2; }
     RUN_TMP="$(mktemp -d)" || exit 2
     trap 'rm -rf "$RUN_TMP"' EXIT
-    parse_checks < "$2/task.md" > "$RUN_TMP/all" || exit 2
+    parse_checks < "$2/task.md" > "$RUN_TMP/parsed" || exit 2
+    expand_repo_gate "$2/task.md" "$3" "$RUN_TMP/parsed" "$RUN_TMP/all"
     gate_rows_only "$RUN_TMP/all" "$RUN_TMP/rows"
     run_rows "$3" "$RUN_TMP/rows" || exit 2
     write_baseline "$2/baseline.md" || exit 2
@@ -547,16 +649,18 @@ main() {
 
   RUN_TMP="$(mktemp -d)" || exit 2   # global: the EXIT trap runs after locals are gone
   trap 'rm -rf "$RUN_TMP"' EXIT
-  parse_checks < "$task_dir/task.md" > "$RUN_TMP/rows" || exit 2
+  parse_checks < "$task_dir/task.md" > "$RUN_TMP/parsed" || exit 2
+  expand_repo_gate "$task_dir/task.md" "$wt" "$RUN_TMP/parsed" "$RUN_TMP/rows"
 
   # Hash before and after: a check may edit files, and a pass belongs to one
   # tree only. The line carries the after hash; a difference fails the run.
   before="$(diff_hash "$wt")" || exit 2
+  plan_gates "$wt" "$RUN_TMP/rows" || exit 2
+  drop_untouched_expanded "$RUN_TMP/rows"
   if [ -n "$gitonly" ]; then
     load_kept "$task_dir/checks.md" || exit 2
     verify_kept "$before" "$RUN_TMP/rows" || exit 2
   fi
-  plan_gates "$wt" "$RUN_TMP/rows" || exit 2
   load_baseline_fails "$task_dir"
   run_rows "$wt" "$RUN_TMP/rows" || exit 2
   after="$(diff_hash "$wt")" || exit 2
