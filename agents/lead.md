@@ -320,7 +320,9 @@ Build tasks (Type: build)
 - Baseline, once, after the plan (and meeting) and before the first implementor, on the untouched worktree:
     bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --baseline ~/.harlo/delegations/<id> <worktree>
   and quote its `baseline: <p>/<n> pass` line. It runs every `gate` row whatever the diff and writes
-  baseline.md. Each gate failing there is RECORDED under "## Findings" as `<row name>: failing on main`
+  baseline.md, also for a repo without a gate (`baseline: 0/0 pass`). It refuses on a worktree with any
+  change (exit 2, names the dirty paths, no baseline.md). handoff-gate.sh denies the implementor spawn
+  until baseline.md exists. Each gate failing there is RECORDED under "## Findings" as `<row name>: failing on main`
   with a pointer to baseline.md, then send a need-you ping before implement with two options: fix on
   main (then rebase the worktree onto origin/main and re-run --baseline), or accept (the row stays;
   while it still fails, run-checks names it `skip: gate <ws> (failing on main at baseline, ...)` and

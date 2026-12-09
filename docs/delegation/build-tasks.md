@@ -267,7 +267,10 @@ the `checks: p/m pass` line keeps its format. `--git-rows` keeps a skip as it is
 `run-checks.sh --baseline <task dir> <worktree>` once, on the untouched worktree, after the plan and
 before the first implementor. It runs every workspace gate whatever the diff, writes `baseline.md` in the
 task folder (same table as `checks.md`), prints `baseline: <p>/<n> pass` and exits 0 when all
-passed, 1 when any failed. Each failing gate is recorded under `## Findings` as `<row name>: failing
+passed, 1 when any failed; a repo without a gate still gets a `baseline.md` (`baseline: 0/0 pass`). On a
+worktree with any tracked change or untracked file it names each dirty path on stderr, writes no
+`baseline.md` and exits 2. The `handoff-gate.sh` Agent hook denies an `implementor` spawn by a lead
+whose build task has no `baseline.md`, naming this command. Each failing gate is recorded under `## Findings` as `<row name>: failing
 on main`, with a pointer to `baseline.md`, and the lead sends a need-you ping before implementing: he
 has two options. Fix on main: the lead rebases the worktree onto origin/main and re-runs `--baseline`.
 Accept: the row stays. On every later run (also `--git-rows`) `run-checks.sh` reads `baseline.md`; a
