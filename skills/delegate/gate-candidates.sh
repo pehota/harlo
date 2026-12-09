@@ -35,11 +35,29 @@
 #
 # Rules (comma-joined in the last column), ported from the dod plugin:
 #   script / target / manifest / ci   where the candidate came from
-#   build-prereq                      a build or start step: must run green first
+#   build-prereq                      a build step: must run green first
 #   test-fallback                     the first test match per workspace, in order:
 #                                     package.json test, Makefile test, cargo test, pytest
 #   e2e                               an e2e script, or playwright test with a config
 #   package manager from the lockfile: pnpm-lock.yaml, yarn.lock, bun.lockb/bun.lock, else npm
+#
+# Dropped: a script or target with a colon segment start, dev, serve or watch (e.g. dev:local, build:watch; package.json, Makefile,
+# justfile, pyproject.toml scripts; for hatch the name after the env) never exits, so it is no candidate.
+#
+# Installed workspaces only: a workspace with a package.json is read only when it is installed, i.e.
+# the nearest dir at or above it with a lockfile (tracked or on disk) has a node_modules dir; with no
+# lockfile up to the root, the workspace's own or the root's node_modules decides. A workspace that is
+# not installed yields no candidates. A workspace without package.json is always read. CI workflow
+# lines count as workspace '.'.
+#
+# Time box: GATE_DISCOVERY_TIMEOUT, whole seconds, default 180 (anything else: exit 2). It covers the
+# file scan and, in --gate, the classifier call (killed with its process group). When it is hit the
+# script prints nothing on stdout, names the box and the phase on stderr, and exits 1; --gate then
+# writes no proposal. The clock ticks in whole seconds, so a box of N >= 1 fires after N real seconds and up to
+# about 1 s later; box 0 fires at once.
+#
+# stderr: progress lines prefixed 'gate-candidates: ' (the scan every 500 files and at its end, the
+# classifier call at start and end). stdout is unchanged by them.
 
 set -u
 usage="usage: gate-candidates.sh <repo> | --validate <repo> <classified.json> | --gate <repo>"
@@ -51,13 +69,47 @@ if [ "$mode" = validate ]; then
   classified="${2:?$usage}"
   case "$classified" in /*) ;; *) classified="$PWD/$classified" ;; esac
 fi
+timeout_s="${GATE_DISCOVERY_TIMEOUT:-180}"
+case "$timeout_s" in ''|*[!0-9]*) echo "gate-candidates: GATE_DISCOVERY_TIMEOUT must be whole seconds, got '$timeout_s'" >&2; exit 2 ;; esac
+# ponytail: whole-second clock ($SECONDS): the box fires once more than N ticks have passed, so never
+# before N real seconds and up to about 1 s late; box 0 fires at once; no sub-second box.
+started=$SECONDS
+time_up() { [ "$timeout_s" -eq 0 ] || [ $((SECONDS - started)) -gt "$timeout_s" ]; }
 cd "$repo" || exit 1
-FILES="$(git ls-files)" || exit 1
+all_files="$(git ls-files)" || exit 1
+# Only the files the rules read: manifests, lockfiles, CI workflows (keeps `tracked` cheap on big repos).
+FILES="$(grep -E '(^|/)(package\.json|Makefile|justfile|Cargo\.toml|pyproject\.toml|setup\.py|playwright\.config\..*|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb|bun\.lock)$|^\.github/workflows/.*\.ya?ml$' <<<"$all_files")"
 
 tracked() { grep -qxF -- "$1" <<<"$FILES"; }
 in_ws() { if [ "$1" = . ]; then echo "$2"; else echo "$1/$2"; fi; }
 cd_prefix() { if [ "$1" = . ]; then :; else printf 'cd %s && ' "$1"; fi; }
 emit() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }
+progress() { echo "gate-candidates: $1" >&2; }
+time_box_hit() { echo "gate-candidates: time box GATE_DISCOVERY_TIMEOUT=${timeout_s}s hit during $1; nothing written" >&2; }
+
+# never_exits <name>: a script or target that serves or watches forever is no gate command.
+never_exits() {
+  case ":$1:" in *:start:*|*:dev:*|*:serve:*|*:watch:*) return 0 ;; esac
+  return 1
+}
+
+# ws_installed <ws>: a package.json workspace is installed when the nearest dir at or above it
+# with a lockfile (tracked or on disk) has a node_modules dir; with no lockfile up to the root,
+# the workspace's own or the root's node_modules decides. A workspace without package.json passes.
+ws_installed() {
+  local ws="$1" dir="$1" lock
+  tracked "$(in_ws "$ws" package.json)" || return 0
+  while :; do
+    for lock in package-lock.json pnpm-lock.yaml yarn.lock bun.lockb bun.lock; do
+      if tracked "$(in_ws "$dir" "$lock")" || [ -f "$(in_ws "$dir" "$lock")" ]; then
+        [ -d "$(in_ws "$dir" node_modules)" ]; return
+      fi
+    done
+    if [ "$dir" = . ]; then break; fi
+    dir="$(dirname "$dir")"
+  done
+  [ -d "$(in_ws "$ws" node_modules)" ] || [ -d node_modules ]
+}
 
 # pm_for <ws>: the package manager, from the lockfile in the workspace, else at the root.
 pm_for() {
@@ -128,7 +180,7 @@ test_source() {
 
 script_rule() {
   local name="$1" ws="$2" rule=script
-  case "$name" in build|start) rule="$rule,build-prereq" ;; esac
+  if [ "$name" = build ]; then rule="$rule,build-prereq"; fi
   if grep -qE '(^|[:_-])e2e($|[:_-])' <<<"$name"; then rule="$rule,e2e"; fi
   if [ "$name" = test ] && [ "$(test_source "$ws")" = pkg ]; then rule="$rule,test-fallback"; fi
   echo "$rule"
@@ -138,6 +190,7 @@ package_json() {
   local ws="$1" file="$2" pm name
   pm="$(pm_for "$ws")"
   jq -r '.scripts // {} | keys_unsorted[]' "$file" | while IFS= read -r name; do
+    if never_exits "$name"; then continue; fi
     emit "$ws" "$file" "$(cd_prefix "$ws")$pm run $name" "$(script_rule "$name" "$ws")"
   done
 }
@@ -145,8 +198,9 @@ package_json() {
 targets() {
   local ws="$1" file="$2" tool="$3" name rule
   while IFS= read -r name; do
+    if never_exits "$name"; then continue; fi
     rule=target
-    case "$name" in build|start) rule="$rule,build-prereq" ;; esac
+    if [ "$name" = build ]; then rule="$rule,build-prereq"; fi
     if [ "$tool" = make ] && [ "$name" = test ] && [ "$(test_source "$ws")" = make ]; then rule="$rule,test-fallback"; fi
     emit "$ws" "$file" "$(cd_prefix "$ws")$tool $name" "$rule"
   done < <("${tool}_targets" "$file")
@@ -159,8 +213,11 @@ cargo_toml() {
 }
 
 pyproject_toml() {
-  local ws="$1" file="$2" cmd
+  local ws="$1" file="$2" cmd name
   while IFS= read -r cmd; do
+    name="${cmd##* }"
+    case "$cmd" in "hatch run "*) name="${name#*:}" ;; esac
+    if never_exits "$name"; then continue; fi
     emit "$ws" "$file" "$(cd_prefix "$ws")$cmd" script
   done < <(pyproject_scripts "$file")
   if [ "$(test_source "$ws")" = pytest ]; then emit "$ws" "$file" "$(cd_prefix "$ws")pytest" test-fallback; fi
@@ -180,10 +237,21 @@ ci_file() {
   while IFS= read -r cmd; do emit . "$file" "$cmd" ci; done < <(ci_runs "$file")
 }
 
+# all_candidates: scans the manifest files under the time box; returns 124 when the box is hit.
+# A workspace not installed (ws_installed) yields nothing, CI lines count as workspace '.'.
 all_candidates() {
-  local file ws base
+  local file ws base n=0 total last_ws="" ok=0
+  total="$(grep -c . <<<"$FILES")"
   while IFS= read -r file; do
+    if [ -z "$file" ]; then continue; fi
+    if time_up; then time_box_hit "the scan ($n of $total files)"; return 124; fi
+    n=$((n + 1))
+    if [ $((n % 500)) -eq 0 ]; then progress "scanned $n of $total files"; fi
     ws="$(dirname "$file")"; base="$(basename "$file")"
+    case "$file" in .github/workflows/*) ws=. ;; esac
+    # git lists a workspace's files together, so the last answer is reused (no per-ws map in bash 3.2).
+    if [ "$ws" != "$last_ws" ]; then last_ws="$ws"; ok=0; if ws_installed "$ws"; then ok=1; fi; fi
+    if [ "$ok" -eq 0 ]; then continue; fi
     case "$file" in
       .github/workflows/*.yml|.github/workflows/*.yaml) ci_file "$file"; continue ;;
     esac
@@ -197,11 +265,13 @@ all_candidates() {
       playwright.config.*) playwright_config "$ws" "$file" ;;
     esac
   done <<<"$FILES"
+  progress "scanned $n of $total files"
 }
 
 print_candidates() {
-  local found
-  found="$(all_candidates | awk '!seen[$0]++')"
+  local raw found
+  raw="$(all_candidates)" || return 1
+  found="$(awk '!seen[$0]++' <<<"$raw")"
   if [ -n "$found" ]; then echo "$found"; else echo none; fi
 }
 
@@ -235,8 +305,9 @@ gate_rows() {
 }
 
 validate() {
-  local rows gate
-  rows="$(valid_rows "$(print_candidates)" "$classified" | gate_rows)" || return 1
+  local rows gate cands="${CANDS:-}"
+  if [ -z "$cands" ]; then cands="$(print_candidates)" || return 1; fi
+  rows="$(valid_rows "$cands" "$classified" | gate_rows)" || return 1
   gate="$(awk -F'\t' '$1 == "G" {
       ws = $2
       if (!(ws in seen)) { seen[ws] = 1; order[n++] = ws }
@@ -277,6 +348,30 @@ classify_input() {
   printf '%s\n' "$1"
 }
 
+# classify <candidates> <json file>: the classifier call under the time box; returns 124 when hit.
+# Runs in its own process group (set -m) so the box kills the classifier and its children;
+# the wait is a poll in this shell, so no watchdog process exists to orphan.
+classify() {
+  local pid
+  progress "classifier call starts on $(grep -c . <<<"$1") candidates"
+  set -m
+  ( classify_input "$1" | bash -c "${GATE_CLASSIFY_CMD:-claude -p --model haiku}" | sed '/^```/d' >"$2" ) &
+  pid=$!
+  set +m
+  trap 'kill -TERM -- "-$pid" 2>/dev/null; exit 130' INT TERM
+  while kill -0 "$pid" 2>/dev/null; do
+    if time_up; then
+      kill -TERM -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null; trap - INT TERM
+      time_box_hit "the classifier call"; return 124
+    fi
+    sleep 0.1
+  done
+  wait "$pid"; local rc=$?
+  trap - INT TERM
+  progress "classifier call done"
+  return $rc
+}
+
 # print_gate <source> <lines>
 print_gate() { echo "source: $1"; echo "$2"; }
 
@@ -292,13 +387,13 @@ gate() {
   if [ -f "$proposal" ] && lines="$(verify_lines "$proposal")" && [ -n "$lines" ]; then
     print_gate "proposal $proposal (reused, no discovery)" "$lines"; return
   fi
-  cands="$(print_candidates)"
+  cands="$(print_candidates)" || return 1
   if [ "$cands" = none ]; then echo "no gate candidates in $PWD" >&2; return 1; fi
   json="$(mktemp)"
-  if ! classify_input "$cands" | bash -c "${GATE_CLASSIFY_CMD:-claude -p --model haiku}" | sed '/^```/d' >"$json"; then
-    rm -f "$json"; echo "classifier failed" >&2; return 1
-  fi
-  classified="$json"
+  classify "$cands" "$json"; local rc=$?
+  if [ "$rc" -eq 124 ]; then rm -f "$json"; return 1; fi
+  if [ "$rc" -ne 0 ]; then rm -f "$json"; echo "classifier failed" >&2; return 1; fi
+  classified="$json"; CANDS="$cands"
   local proposal_text
   proposal_text="$(validate)" || { rm -f "$json"; echo "no gate left after validation" >&2; return 1; }
   rm -f "$json"

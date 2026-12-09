@@ -19,8 +19,10 @@ assert_eq() {
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# mk_repo <name>: an empty git repo at $TMP/<name>; the caller writes files, then tracks <name>.
-mk_repo() { mkdir -p "$TMP/$1"; git -C "$TMP/$1" init -q --template= 2>/dev/null; }
+# mk_repo <name>: an empty git repo at $TMP/<name> with an installed root (node_modules is never
+# tracked); the caller writes files, then tracks <name>. uninstall <name> removes the root install.
+mk_repo() { mkdir -p "$TMP/$1/node_modules"; git -C "$TMP/$1" init -q --template= 2>/dev/null; }
+uninstall() { rmdir "$TMP/$1/node_modules"; }
 track() { git -C "$TMP/$1" add -A; }
 tab="$(printf '\t')"
 
@@ -36,7 +38,7 @@ lacks() {
 # ---- single package: npm default, build/test/e2e rules, CI run lines ------------
 mk_repo single
 cat > "$TMP/single/package.json" <<'JSON'
-{ "name": "single", "scripts": { "build": "tsc", "start": "node .", "test": "vitest run", "lint": "eslint .", "e2e": "playwright test" } }
+{ "name": "single", "scripts": { "build": "tsc", "start": "node .", "dev": "vite", "serve": "s", "watch": "w", "build:watch": "tsc -w", "start:dev": "a", "frontend:start": "b", "dev:local": "c", "mockoon:start:All": "d", "restart": "r", "build:server": "bs", "lint:devtools": "ld", "test": "vitest run", "lint": "eslint .", "e2e": "playwright test" } }
 JSON
 mkdir -p "$TMP/single/.github/workflows"
 cat > "$TMP/single/.github/workflows/ci.yml" <<'YML'
@@ -55,7 +57,18 @@ mkdir -p "$TMP/single/ignored" && printf '{ "scripts": { "zzz": "x" } }\n' > "$T
 git -C "$TMP/single" add package.json .github
 out="$(bash "$CANDIDATES" "$TMP/single")"
 has "$out" . package.json "npm run build" "script,build-prereq"
-has "$out" . package.json "npm run start" "script,build-prereq"
+lacks "$out" "npm run start"
+lacks "$out" "npm run dev"
+lacks "$out" "npm run serve"
+lacks "$out" "npm run watch"
+lacks "$out" "build:watch"
+lacks "$out" "start:dev"
+lacks "$out" "frontend:start"
+lacks "$out" "dev:local"
+lacks "$out" "mockoon:start:All"
+has "$out" . package.json "npm run restart" "script"
+has "$out" . package.json "npm run build:server" "script"
+has "$out" . package.json "npm run lint:devtools" "script"
 has "$out" . package.json "npm run test" "script,test-fallback"
 has "$out" . package.json "npm run lint" "script"
 has "$out" . package.json "npm run e2e" "script,e2e"
@@ -98,6 +111,10 @@ mk_repo make
 cat > "$TMP/make/Makefile" <<'MK'
 CC := gcc
 .PHONY: build test lint
+start: build
+	./app
+dev:
+	./app --dev
 build: deps
 	$(CC) -o app main.c
 test:
@@ -105,13 +122,17 @@ test:
 lint:
 	shellcheck *.sh
 MK
-printf 'default: build\nbuild:\n  make\n' > "$TMP/make/justfile"
+printf 'default: build\nbuild:\n  make\nserve:\n  run\nwatch:\n  w\n' > "$TMP/make/justfile"
 track make
 out="$(bash "$CANDIDATES" "$TMP/make")"
 has "$out" . Makefile "make build" "target,build-prereq"
 has "$out" . Makefile "make test" "target,test-fallback"
 has "$out" . Makefile "make lint" "target"
 has "$out" . justfile "just build" "target,build-prereq"
+lacks "$out" "make start"
+lacks "$out" "make dev"
+lacks "$out" "just serve"
+lacks "$out" "just watch"
 lacks "$out" "make CC"
 lacks "$out" "PHONY"
 
@@ -132,12 +153,16 @@ cat > "$TMP/poly/svc/pyproject.toml" <<'TOML'
 [tool.pdm.scripts]
 lint = "ruff check ."
 test = { cmd = "pytest" }
+start = "python -m app"
+dev = "python -m app --dev"
 
 [tool.poe.tasks]
 fmt = "ruff format ."
+watch = "ptw"
 
 [tool.hatch.envs.default.scripts]
 typecheck = "mypy ."
+serve = "python -m http.server"
 
 [tool.other]
 nope = "x"
@@ -154,6 +179,10 @@ has "$out" svc svc/pyproject.toml "cd svc && hatch run default:typecheck" "scrip
 has "$out" svc svc/pyproject.toml "cd svc && pytest" "test-fallback"
 has "$out" . playwright.config.ts "playwright test" "e2e"
 lacks "$out" "nope"
+lacks "$out" "pdm run start"
+lacks "$out" "pdm run dev"
+lacks "$out" "poe watch"
+lacks "$out" "hatch run default:serve"
 
 # ---- nothing detected: a single none line, never a guessed command --------------
 mk_repo empty
@@ -288,6 +317,102 @@ for cmd in "exit 1" "echo not-json"; do
   bash "$CANDIDATES" --gate "$TMP/broken" >/dev/null 2>&1; rc=$?
   if [ "$rc" -ne 0 ] && [ ! -e "$(prop broken)" ]; then ok "classifier '$cmd' fails loud, no proposal"; else bad "classifier '$cmd': rc=$rc"; fi
 done
+
+# ---- installed workspaces only: nearest lockfile dir needs node_modules ----------
+# a non-installed root drops its package.json, Makefile, playwright and CI candidates
+mk_repo noinst; uninstall noinst
+printf '{ "scripts": { "test": "t" } }\n' > "$TMP/noinst/package.json"
+printf 'lint:\n\ttrue\n' > "$TMP/noinst/Makefile"
+printf 'export default {}\n' > "$TMP/noinst/playwright.config.ts"
+mkdir -p "$TMP/noinst/.github/workflows"
+printf 'jobs:\n  v:\n    steps:\n      - run: npm test\n' > "$TMP/noinst/.github/workflows/ci.yml"
+track noinst
+assert_eq "none" "$(bash "$CANDIDATES" "$TMP/noinst" 2>/dev/null)" "root without node_modules, with package.json: no candidate, CI lines included"
+
+# root CI lines follow the root's install state only when the root has a package.json
+mk_repo noroot-pkg; uninstall noroot-pkg
+mkdir -p "$TMP/noroot-pkg/.github/workflows"
+printf 'jobs:\n  v:\n    steps:\n      - run: make check\n' > "$TMP/noroot-pkg/.github/workflows/ci.yml"
+track noroot-pkg
+has "$(bash "$CANDIDATES" "$TMP/noroot-pkg" 2>/dev/null)" . .github/workflows/ci.yml "make check" "ci"
+
+# nested npm package with its own lockfile and no node_modules, under an installed root
+mk_repo nested
+mkdir -p "$TMP/nested/tools/gen" "$TMP/nested/apps/web"
+printf '{ "scripts": { "lint": "l" } }\n' > "$TMP/nested/package.json"
+printf '{}\n' > "$TMP/nested/package-lock.json"
+printf '{ "scripts": { "lint": "l" } }\n' > "$TMP/nested/tools/gen/package.json"
+printf '{}\n' > "$TMP/nested/tools/gen/package-lock.json"
+printf 'build:\n\ttrue\n' > "$TMP/nested/tools/gen/Makefile"
+printf 'export default {}\n' > "$TMP/nested/tools/gen/playwright.config.ts"
+printf '{ "scripts": { "lint": "l" } }\n' > "$TMP/nested/apps/web/package.json"
+track nested
+out="$(bash "$CANDIDATES" "$TMP/nested" 2>/dev/null)"
+has "$out" . package.json "npm run lint" "script"
+has "$out" apps/web apps/web/package.json "cd apps/web && npm run lint" "script"
+lacks "$out" "tools/gen"
+lacks "$out" "cd tools/gen"
+
+# the nearest lockfile dir decides: a root lockfile without root node_modules beats the workspace's own
+mk_repo lockroot; uninstall lockroot
+mkdir -p "$TMP/lockroot/web/node_modules"
+printf '{}\n' > "$TMP/lockroot/pnpm-lock.yaml"
+printf '{ "scripts": { "lint": "l" } }\n' > "$TMP/lockroot/web/package.json"
+track lockroot
+assert_eq "none" "$(bash "$CANDIDATES" "$TMP/lockroot" 2>/dev/null)" "lockfile at the root, no root node_modules: the workspace's own node_modules does not count"
+
+# no lockfile anywhere: the workspace's own or the root's node_modules decides
+mk_repo nolock; uninstall nolock
+mkdir -p "$TMP/nolock/web/node_modules" "$TMP/nolock/api"
+printf '{ "scripts": { "lint": "l" } }\n' > "$TMP/nolock/web/package.json"
+printf '{ "scripts": { "lint": "l" } }\n' > "$TMP/nolock/api/package.json"
+track nolock
+out="$(bash "$CANDIDATES" "$TMP/nolock" 2>/dev/null)"
+has "$out" web web/package.json "cd web && npm run lint" "script"
+lacks "$out" "cd api"
+
+# non-JS workspaces stay unchanged without node_modules
+mk_repo pyonly; uninstall pyonly
+printf '[package]\nname = "x"\n' > "$TMP/pyonly/Cargo.toml"
+track pyonly
+has "$(bash "$CANDIDATES" "$TMP/pyonly" 2>/dev/null)" . Cargo.toml "cargo build" "manifest,build-prereq"
+
+# ---- time box and progress: stdout unchanged, progress and timeout on stderr ------
+bash "$CANDIDATES" "$TMP/single" >"$TMP/o.out" 2>"$TMP/o.err"
+if [ -s "$TMP/o.err" ] && ! grep -qv '^gate-candidates: ' "$TMP/o.err"; then ok "progress lines on stderr, all prefixed"; else bad "stderr: $(cat "$TMP/o.err")"; fi
+if grep -q 'scanned' "$TMP/o.err"; then ok "progress names the scan"; else bad "no scan progress: $(cat "$TMP/o.err")"; fi
+lacks "$(cat "$TMP/o.out")" "gate-candidates:"
+assert_eq "$(bash "$CANDIDATES" "$TMP/single" 2>/dev/null)" "$(cat "$TMP/o.out")" "stdout is the same with stderr dropped"
+
+GATE_DISCOVERY_TIMEOUT=0 bash "$CANDIDATES" "$TMP/single" >"$TMP/t.out" 2>"$TMP/t.err"; rc=$?
+if [ "$rc" -ne 0 ]; then ok "scan time box: non-zero exit"; else bad "scan time box exited 0"; fi
+assert_eq "" "$(cat "$TMP/t.out")" "scan time box: nothing on stdout"
+if grep -q '^gate-candidates: .*GATE_DISCOVERY_TIMEOUT=0s.*scan' "$TMP/t.err"; then ok "scan time box: stderr names the box and the phase"; else bad "stderr: $(cat "$TMP/t.err")"; fi
+GATE_DISCOVERY_TIMEOUT=abc bash "$CANDIDATES" "$TMP/single" >/dev/null 2>&1; rc=$?
+if [ "$rc" -ne 0 ]; then ok "a non-numeric time box fails"; else bad "non-numeric time box exited 0"; fi
+
+# --gate: a scan timeout and a classifier timeout write no proposal, return fast, leave no process
+mk_repo tbox
+printf '{ "scripts": { "test": "x" } }\n' > "$TMP/tbox/package.json"
+track tbox
+GATE_DISCOVERY_TIMEOUT=0 GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json" bash "$CANDIDATES" --gate "$TMP/tbox" >/dev/null 2>"$TMP/g.err"; rc=$?
+if [ "$rc" -ne 0 ] && [ ! -e "$(prop tbox)" ]; then ok "--gate scan timeout: non-zero, no proposal"; else bad "--gate scan timeout: rc=$rc"; fi
+start=$(date +%s)
+GATE_DISCOVERY_TIMEOUT=1 GATE_CLASSIFY_CMD="sleep 5.25" bash "$CANDIDATES" --gate "$TMP/tbox" >"$TMP/g.out" 2>"$TMP/g.err"; rc=$?
+elapsed=$(( $(date +%s) - start ))
+if [ "$rc" -ne 0 ]; then ok "classifier time box: non-zero exit"; else bad "classifier time box exited 0"; fi
+if [ ! -e "$(prop tbox)" ]; then ok "classifier time box: no proposal written"; else bad "proposal written after a timeout"; fi
+if [ "$elapsed" -lt 4 ]; then ok "classifier time box: returned in ${elapsed}s, well before the 5 s stub"; else bad "took ${elapsed}s"; fi
+if grep -q 'GATE_DISCOVERY_TIMEOUT=1s.*classifier' "$TMP/g.err"; then ok "classifier time box: stderr names the box and the phase"; else bad "stderr: $(cat "$TMP/g.err")"; fi
+if grep -q 'classifier call starts' "$TMP/g.err"; then ok "progress before the classifier call"; else bad "stderr: $(cat "$TMP/g.err")"; fi
+assert_eq "" "$(cat "$TMP/g.out")" "classifier time box: nothing on stdout"
+if command -v pgrep >/dev/null; then
+  sleep 0.3
+  assert_eq "" "$(pgrep -fl 'sleep 5.25' || true)" "no orphan classifier process after the time box"
+fi
+GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json" bash "$CANDIDATES" --gate "$TMP/tbox" >/dev/null 2>"$TMP/g.err"
+if grep -q 'classifier call done' "$TMP/g.err"; then ok "progress after the classifier call"; else bad "stderr: $(cat "$TMP/g.err")"; fi
+rm -f "$(prop tbox)"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
