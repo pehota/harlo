@@ -256,6 +256,12 @@ assert_eq "2026-12-06 14:51" "$(printf '%s\n' "$TASK_FIXTURE" | status_line | st
 assert_eq "Ship the board as default?" "$(printf '%s\n' "$TASK_FIXTURE" | open_question)" "open_question stays inside its section"
 assert_eq "yes, it is small." "$(printf '%s\n' "$TASK_FIXTURE" | open_rec)" "open_rec"
 assert_eq "" "$(printf '# x y\n' | open_question)" "no open questions section -> empty"
+GATE_FIXTURE="$TASK_FIXTURE
+## Gate
+source: CLAUDE.md ## Verify
+- frontend: echo Q: nope rec: no
+"
+assert_eq "Ship the board as default?" "$(printf '%s\n' "$GATE_FIXTURE" | open_question)" "open_question ignores a ## Gate section"
 
 # ---- render_card: exactly 4 rows: step, title, type, path -------------------------------------
 row() { printf '%s\n' "$1" | sed -n "${2}p"; }   # <card> <row number>

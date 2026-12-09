@@ -17,6 +17,11 @@ It's done when you can <decision or action the user can take> from the report.
 
 (build: rows are properties of the change and add a `| Check |` column: a command, pass = exit 0, or `verifier: <what to observe>`; one mandatory row when the repo has a gate: `| Repo gate: lint, format, typecheck, test, build | whole gate runs for the workspaces the change touches | repo gate |`)
 
+(build only, delete for research: the gate section, right after the Done means table, filled by /delegate step 3 from `gate-candidates.sh --gate <repo>`: its `source: ...` line and its `- <ws>: <cmd>` lines, verbatim)
+## Gate
+source: <from the --gate output>
+- <ws>: <cmd>
+
 ## Stop point
 report ready (nothing published; send only the pings to me)
 

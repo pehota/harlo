@@ -23,9 +23,7 @@
 # transcript). A task.md with no Done when and no rows has nothing to quote.
 # Agent/Task tool (hook mode): also denies any spawn made inside a harlo role
 # (hook input `agent_type` is a role: roles never spawn subagents), a per-call
-# `model` on a harlo role, and
-# an `implementor` spawn by a lead ($HARLO_LEAD) whose build task has no
-# baseline.md (the fix, run-checks.sh --baseline, is named in the reason).
+# `model` on a harlo role.
 #
 # Also the one home of the task.md parsers; delegation-watch.sh sources it.
 # Sourcing this file only defines the functions; main runs only when executed,
@@ -335,40 +333,15 @@ block_role_model() {
   exit 2
 }
 
-# A build task's checks must have a baseline (baseline.md in the task folder,
-# written by run-checks.sh --baseline) before an implementor edits the worktree:
-# without it a gate that is already red cannot be told from one the change broke.
-# Exits 2 when the subagent is an implementor and the calling lead ($HARLO_LEAD,
-# t-<id> or t-<id>-<n>) has a build task.md with no baseline.md. Allowed: any
-# other role, research task, no HARLO_LEAD, no task.md.
-# Args: <hook JSON>
-block_no_baseline() {
-  [ "$(printf '%s' "$1" | jq -r '.tool_input.subagent_type // empty')" = implementor ] || return 0
-  local lead="${HARLO_LEAD:-}" dir id task worktree
-  [ -n "$lead" ] || return 0
-  dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
-  id="${lead#t-}"
-  # ids can end in a digit (r-1204-roles-2): the id's own folder wins, else strip -<n>
-  [ -d "$dir/$id" ] || id="${id%-[0-9]*}"
-  task="$dir/$id/task.md"
-  [ -f "$task" ] || return 0
-  [ "$(awk '/^Type:/ { print $2; exit }' "$task")" = build ] || return 0
-  [ ! -f "$dir/$id/baseline.md" ] || return 0
-  worktree="$(sed -n 's/^Repo:.*Worktree: *\([^ |]*\).*/\1/p' "$task" | head -n 1)"
-  echo "implementor spawn blocked by handoff-gate.sh: this build task has no baseline.md. Run \`bash ~/.claude/skills/delegate/run-checks.sh --baseline $dir/$id ${worktree:-<worktree>}\`, then spawn the implementor again." >&2
-  exit 2
-}
-
-# Hook mode: stdin is the PreToolUse JSON; acts on a spawn from inside a role, a role-model override and a
-# missing baseline for an implementor (Agent/Task tool) and on a lead launch or
-# bare send (Bash tool).
+# Hook mode: stdin is the PreToolUse JSON; acts on a spawn from inside a role and a role-model override
+# (Agent/Task tool) and on a lead launch or bare send (Bash tool).
 hook() {
   local input tool raw_cmd cmd id name
   command -v jq >/dev/null || { echo "handoff-gate: jq not on PATH, launch allowed" >&2; exit 0; }
   input="$(cat)"
   tool="$(printf '%s' "$input" | jq -r '.tool_name // empty')"
   case "$tool" in
-    Agent|Task) block_role_spawn "$input"; block_role_model "$input"; block_no_baseline "$input"; exit 0 ;;
+    Agent|Task) block_role_spawn "$input"; block_role_model "$input"; exit 0 ;;
   esac
   # one line: a launch may be split with `\` continuations
   raw_cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty')"

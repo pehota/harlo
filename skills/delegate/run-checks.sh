@@ -7,10 +7,10 @@
 #   run-checks.sh <task dir> <worktree>   run the checks of <task dir>/task.md
 #   run-checks.sh --git-rows <task dir> <worktree>
 #                                         after a commit that changed nothing: run only the rows that read git
+#   run-checks.sh --rebased <task dir> <worktree>
+#                                         after `git rebase main`: re-run only what the change or the rebased-in main commits touch
 #   run-checks.sh --hash <worktree>       print `diff <hash12>` for the current tree
 #   run-checks.sh --lint <task dir>       lint the Check column of <task dir>/task.md
-#   run-checks.sh --baseline <task dir> <worktree>
-#                                         run every gate row, whatever the diff; write <task dir>/baseline.md
 #
 # Reads the Check column of the `## Done means` table in task.md. Runs every
 # command row with `bash -c` in the worktree (pass = exit 0); a `verifier:` row
@@ -27,32 +27,63 @@
 # path is `skip` in checks.md and named on stdout before the summary line:
 #   skip: gate <workspace> (<reason>)
 # Skips count in neither p nor m of `checks: p/m pass`. --git-rows keeps a skip
-# row as it is. A gate row that failed in <task dir>/baseline.md (written by --baseline) and
-# fails again is `skip` too, named `skip: gate <ws> (failing on main at baseline, see
-# baseline.md)`; passing now it counts as a pass. --baseline runs only the gate rows of every workspace, prints
-# `baseline: <p>/<n> pass`, exit 0 all passed, 1 any failed.
-# --baseline needs the untouched worktree: with any tracked change or untracked file
-# (`git status --porcelain`) it names each dirty path on stderr, writes or touches no
-# baseline.md and exits 2 (usage, parse or git error). A clean tree always writes
-# baseline.md, header-only with `baseline: 0/0 pass` when there are no gate rows.
+# row as it is.
+#
+# Failing gates re-run on the base: after the checks of a run (--git-rows included, from the
+# cache), each FAILING `gate <ws>: <cmd>` row re-runs the same command on the merge-base
+# commit diff_hash uses, in a temporary worktree outside the repo tree (mktemp -d, `git
+# worktree add --detach`; removed by a trap and `git worktree prune`, also on error or
+# interrupt). Before that run, dependencies are installed frozen for each lockfile dir
+# whose node_modules exists in the task worktree (pnpm-lock.yaml: `pnpm install
+# --frozen-lockfile --prefer-offline`; package-lock.json: `npm ci --prefer-offline`;
+# yarn.lock: `yarn install --frozen-lockfile`, `--immutable` with a .yarnrc.yml; bun.lock
+# or bun.lockb: `bun install --frozen-lockfile`; no lockfile: no install). A passing gate
+# never triggers a base run; no failing gate means no worktree. Each result is labelled in
+# checks.md and on stdout before the summary line:
+#   base: gate <ws> failing on main (also fails on base <sha12>)
+#   base: gate <ws> broken by the change (passes on base <sha12>)
+# and cached in <task dir>/base.md by base sha + workspace + command, so later runs (fix
+# attempts) reuse it with no worktree. A failing-on-main gate counts as a FAIL (in p/m,
+# exit 1) until task.md's `## Gate` holds the line `accepted failing on main: <ws> @ <sha12>`
+# for the current base; then, while it still fails, it is `skip: gate <ws> (failing on main,
+# accepted at <sha12>)`, outside p/m; passing it counts as a pass. checks.md's header
+# records `Base: <full sha>`. Known ceiling: gitignored files (.env) are not copied into
+# the base worktree, so a gate that needs one can differ there.
 #
 # The repo gate row: a Check cell `repo gate` (the literal text, any label) stands for the
 # whole gate of the repo. Every mode expands it, with one function (gate_virtual_rows), into
-# one `gate <ws>: <cmd>` row per workspace, label `Gate <ws>`, from
-# `gate-candidates.sh --gate <repo>` (<repo> = task.md's Repo:, else the worktree), run with
-# GATE_CLASSIFY_CMD=false so checks never call the model: discovery belongs to the intake.
+# one `gate <ws>: <cmd>` row per workspace, label `Gate <ws>`, from the `- <ws>: <cmd>` lines
+# of task.md's `## Gate` section (written there at the intake from `gate-candidates.sh --gate`):
+# the gate of a running task lives in its task.md, so a missing, emptied or hand-edited shared
+# proposal file changes nothing. Other lines of the section (`source:`, `accepted failing on
+# main:`) are ignored. A legacy task.md with no `## Gate` section is resolved once with
+# `GATE_CLASSIFY_CMD=false GATE_KEEP_PROPOSAL=1 gate-candidates.sh --gate <repo>` (<repo> = task.md's
+# Repo:, else the worktree; checks never call the model; when no gate is found, the repo's existing
+# proposal file is kept as it is for the running task) and the section is written into task.md after the
+# Done means table; later runs read it from there.
 # Run mode: a workspace the diff does not touch gets no row in checks.md and no `skip:`
-# line (a gate failing on main at baseline still prints its skip); --baseline runs and
-# records every workspace; --lint resolves the commands for R6 and fails a table with no
-# `repo gate` row when the repo has a gate (R7). A `repo gate` row that resolves to no gate
-# fails (run: a failing row, lint: a fail line), never passes. An old explicit
-# `gate <ws>: <cmd>` row still works as described above.
+# line; --lint resolves the commands for R6 and fails a table with no
+# `repo gate` row when the task has a gate (R7). A `repo gate` row whose gate has no
+# `- <ws>: <cmd>` line fails (run: a failing row, lint: a fail line), never passes. An old
+# explicit `gate <ws>: <cmd>` row still works as described above.
 #
 # --git-rows runs only the command rows whose command contains `git ` (the
 # dedupe still applies); every other row keeps its Result and Exit from
 # <task dir>/checks.md. Exit 2, nothing run, when checks.md is missing, its
 # `@ diff <h>` is not the current hash, or a row differs: run the full checks.
 # The line ends ` (git rows only)`; passes kept from the earlier run count.
+#
+# --rebased, for the lead's commit phase after `git rebase main`: the old base is the `Base:`
+# line of <task dir>/checks.md. Exit 2, nothing run, when checks.md is missing, has no Base
+# line, or its rows differ from the task's current rows (the --git-rows rule, the diff hash
+# aside): run the full checks. Same base as the current merge-base: exactly --git-rows. New
+# base: the changed paths are the diff paths (as the run mode computes them) plus
+# `git diff --name-only <old base> <new base>`; a gate runs when its workspace holds one of them
+# (a path outside every workspace runs all gates), every non-gate command row runs again
+# (task-specific), a gate with no such path gets no row (reused: it keeps the result of
+# the earlier run). A failing gate is classified against the new base. checks.md gets the
+# new hash and Base. The line ends ` (after rebase: <k> gates reused)`, k = gates not
+# re-run; `checks: <p>/<m> pass, <v> verifier @ diff <h>` stays its prefix.
 #
 # --lint prints `fail:` and `warn:` lines on stdout (all problems, not the first
 # only) and runs nothing. Rules: R1 two rows with the same command (warn); R2 a
@@ -71,6 +102,11 @@
 # runs only when executed, so test-run-checks.sh can drive the pure parts.
 
 set -u
+
+BASE_SHA=""         # merge-base of HEAD and local main, set by main
+BASE_NOTES=()       # the `base: gate ...` lines of this run
+BASE_WT=""          # the temporary base worktree while it exists
+BASE_REPO=""        # the repo the base worktree was added to
 
 # ---- pure (stdin = task.md, or args) --------------------------------------------
 
@@ -217,12 +253,13 @@ kept_rows() {
 }
 
 # Print the one-line result.
-# Args: <passed> <command rows> <verifier rows> <hash12> [yes = changed during checks] [yes = git rows only]
+# Args: <passed> <command rows> <verifier rows> <hash12> [yes = changed during checks] [yes = git rows only] [gates reused after a rebase]
 summary_line() {
-  local passed="$1" total="$2" verifiers="$3" hash="$4" changed="${5:-}" gitonly="${6:-}"
+  local passed="$1" total="$2" verifiers="$3" hash="$4" changed="${5:-}" gitonly="${6:-}" reused="${7:-}"
   local line="checks: $passed/$total pass, $verifiers verifier @ diff $hash"
   [ "$changed" = yes ] && line="$line (changed during checks)"
   [ "$gitonly" = yes ] && line="$line (git rows only)"
+  [ -z "$reused" ] || line="$line (after rebase: $reused gates reused)"
   printf '%s\n' "$line"
 }
 
@@ -238,21 +275,53 @@ gate_split() {
 
 REPO_GATE="repo gate"   # the Check cell that stands for the whole gate of the repo
 
+# Print the lines of task.md's `## Gate` section (stdin = task.md). Returns 1
+# when there is no `## Gate` heading (a legacy task.md).
+gate_section() {
+  awk '/^## / { sec = ($0 ~ /^## Gate[ \t]*$/); if (sec) found = 1; next } sec { print } END { exit !found }'
+}
+
+# Write a `## Gate` section holding <text> into task.md, right after the
+# `## Done means` table (before the next `## ` heading, else at the end).
+# Args: <task.md> <text: the `source:` line and the `- <ws>: <cmd>` lines>
+write_gate_section() {
+  local task_md="$1" tmp
+  tmp="$(mktemp "$task_md.XXXXXX")" || return 1
+  GATE_BLOCK="$2" awk '
+    /^## / { if (in_dm && !done) { print "## Gate"; print ENVIRON["GATE_BLOCK"]; print ""; done = 1 } in_dm = ($0 ~ /^## Done means[ \t]*$/) }
+    { print }
+    END { if (in_dm && !done) { print ""; print "## Gate"; print ENVIRON["GATE_BLOCK"] } }' "$task_md" > "$tmp" \
+    && mv "$tmp" "$task_md" || { rm -f "$tmp"; return 1; }
+}
+
 # The one expansion of the repo gate row: print one `label<TAB>check` line per
 # workspace of the repo's gate, `Gate <ws>` and `gate <ws>: <command>` (the
-# cell an explicit gate row has). Returns 1, message on stderr, when the repo
-# has no gate. GATE_CLASSIFY_CMD=false: the lookup never calls the model.
-# Args: <repo dir>
+# cell an explicit gate row has). The gate is read from task.md's `## Gate`
+# section only (`- <ws>: <command>` lines; every other line, the `source:` and
+# `accepted failing on main:` lines included, is ignored), never from the
+# shared proposal file. A task.md with no `## Gate` section is legacy: the gate
+# is resolved once from `gate-candidates.sh --gate <repo>` (GATE_CLASSIFY_CMD=false:
+# the lookup never calls the model) and written into task.md as that section
+# (not with nowrite=yes). Returns 1, message on stderr, when there is no gate
+# line.
+# Args: <task.md> <repo dir> [nowrite=yes]
 gate_virtual_rows() {
-  local repo="$1" out line n=0
-  out="$(GATE_CLASSIFY_CMD=false bash "$(dirname "${BASH_SOURCE[0]}")/gate-candidates.sh" --gate "$repo" 2>&1)" \
-    || { echo "no gate for $repo: $out" >&2; return 1; }
+  local task_md="$1" repo="$2" nowrite="${3:-}" lines line n=0
+  if lines="$(gate_section < "$task_md")"; then
+    :
+  else
+    local errs; errs="$(mktemp)"
+    lines="$(GATE_KEEP_PROPOSAL=1 GATE_CLASSIFY_CMD=false bash "$(dirname "${BASH_SOURCE[0]}")/gate-candidates.sh" --gate "$repo" 2>"$errs")" \
+      || { echo "no gate for $repo: $(cat "$errs")" >&2; rm -f "$errs"; return 1; }
+    rm -f "$errs"
+    [ -n "$nowrite" ] || write_gate_section "$task_md" "$lines" || { echo "run-checks: cannot write ## Gate into $task_md" >&2; return 1; }
+  fi
   while IFS= read -r line; do
     [[ "$line" =~ ^-[[:space:]]+([^:[:space:]]+):[[:space:]]*(.+)$ ]] || continue
     printf 'Gate %s\tgate %s: %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
     n=$((n + 1))
-  done <<< "$out"
-  [ "$n" -gt 0 ] || { echo "no gate for $repo: gate-candidates.sh printed no workspace line: $out" >&2; return 1; }
+  done <<< "$lines"
+  [ "$n" -gt 0 ] || { echo "no gate for $repo: task.md ## Gate has no '- <ws>: <command>' line: $lines" >&2; return 1; }
 }
 
 # Decide which gate workspaces run. Prints one line per distinct workspace, in
@@ -363,15 +432,15 @@ lint_gate_command() {
 # rows), a `repo gate` row that resolves to no gate, and a table with no
 # `repo gate` row while the repo has a gate (R7). Rows are numbered as in
 # lint_checks. Exit 2 on any fail.
-# Args: <root dir the commands run in> <repo dir the gate resolves in>
+# Args: <root dir the commands run in> <repo dir the gate resolves in> <task.md>
 lint_gates() {
-  local root="$1" repo="$2" kind label check n=0 bad=0 has_repo_gate="" vlabel vcheck vrows
+  local root="$1" repo="$2" task_md="$3" kind label check n=0 bad=0 has_repo_gate="" vlabel vcheck vrows
   while IFS="$(printf '\t')" read -r kind label check; do
     [ "$kind" = row ] || continue
     n=$((n + 1))
     if [ "$check" = "$REPO_GATE" ]; then
       has_repo_gate=yes
-      if vrows="$(gate_virtual_rows "$repo" 2>&1)"; then
+      if vrows="$(gate_virtual_rows "$task_md" "$repo" 2>&1)"; then
         while IFS="$(printf '\t')" read -r vlabel vcheck; do
           gate_split "$vcheck" && { lint_gate_command "$root" "$n" "$vlabel" "$G_CMD" || bad=1; }
         done <<< "$vrows"
@@ -383,7 +452,7 @@ lint_gates() {
     gate_split "$check" || continue
     lint_gate_command "$root" "$n" "$label" "$G_CMD" || bad=1
   done < <(table_rows)
-  if [ -z "$has_repo_gate" ] && vrows="$(gate_virtual_rows "$repo" 2>/dev/null)"; then
+  if [ -z "$has_repo_gate" ] && vrows="$(gate_virtual_rows "$task_md" "$repo" nowrite 2>/dev/null)"; then
     printf 'fail: no `%s` row: the repo has a gate, so the table needs one row with the Check cell `%s`\n' "$REPO_GATE" "$REPO_GATE"
     bad=1
   fi
@@ -413,13 +482,11 @@ load_kept() {
 # command: `bash -c ""` exits 0, so it must never be run as a pass.
 # With GIT_ONLY=yes (load_kept done, rows matched) a command row that does not
 # read git keeps K_RESULT/K_EXIT of its row instead of running.
-# A gate row listed in $RUN_TMP/bfail (Check cells that failed at baseline) that
-# fails again is `skip` too, not counted, R_WHY says why; passing it counts as a pass.
 # A `gate <ws>:` row runs its command; when $RUN_TMP/skips (`ws<TAB>reason`)
 # names its workspace the row is `skip`, not counted, and R_WHY holds the line.
 # Args: <worktree> <parsed rows file>
 run_rows() {
-  local wt="$1" rows="$2" label check rc i=0 j first cmd why isgate
+  local wt="$1" rows="$2" label check rc i=0 j first cmd why
   N_PASS=0; N_CMD=0; N_VERIFIER=0; R_RESULT=(); R_EXIT=(); R_LABEL=(); R_CHECK=(); R_CMD=(); R_WHY=()
   while IFS="$(printf '\t')" read -r label check; do
     i=$((i + 1))
@@ -433,9 +500,9 @@ run_rows() {
       cat "$RUN_TMP/gate_err" > "$RUN_TMP/out.$i" 2>/dev/null || echo "repo gate resolves to no gate" > "$RUN_TMP/out.$i"
       continue
     fi
-    cmd="$check"; isgate=""
+    cmd="$check"
     if gate_split "$check"; then
-      isgate=yes; cmd="$G_CMD"; R_CMD[i]="$cmd"
+      cmd="$G_CMD"; R_CMD[i]="$cmd"
       why=""
       [ -f "$RUN_TMP/skips" ] && why="$(awk -F'\t' -v w="$G_WS" '$1 == w { print $2; exit }' "$RUN_TMP/skips")"
       if [ -n "$why" ]; then R_RESULT[i]=skip; R_EXIT[i]=""; R_WHY[i]="gate $G_WS ($why)"; continue; fi
@@ -448,8 +515,8 @@ run_rows() {
     if [ "${GIT_ONLY:-}" = yes ]; then
       case "$cmd" in *"git "*) ;; *)
         R_RESULT[i]="${K_RESULT[i]}"; R_EXIT[i]="${K_EXIT[i]}"
-        if [ "${R_RESULT[i]}" = skip ]; then   # a baseline skip of the earlier run stays a skip
-          N_CMD=$((N_CMD - 1)); R_WHY[i]="gate $G_WS (failing on main at baseline, see baseline.md)"; continue
+        if [ "${R_RESULT[i]}" = skip ]; then   # an accepted failing-on-main skip of the earlier run stays a skip
+          N_CMD=$((N_CMD - 1)); R_WHY[i]="gate $G_WS (failing on main, accepted at ${BASE_SHA:0:12})"; continue
         fi
         printf 'kept from diff %s, output not kept\n' "$K_HASH" > "$RUN_TMP/out.$i"
         [ "${R_RESULT[i]}" = pass ] && N_PASS=$((N_PASS + 1))
@@ -472,10 +539,6 @@ run_rows() {
     rc=$?
     R_EXIT[i]="$rc"
     if [ "$rc" -eq 0 ]; then R_RESULT[i]=pass; N_PASS=$((N_PASS + 1)); else R_RESULT[i]=fail; fi
-    # A gate that failed at baseline and fails now is not this task's: a skip, in neither p nor m.
-    if [ "${R_RESULT[i]}" = fail ] && [ -n "$isgate" ] && [ -s "$RUN_TMP/bfail" ] && grep -Fxq -- "$check" "$RUN_TMP/bfail"; then
-      R_RESULT[i]=skip; R_WHY[i]="gate $G_WS (failing on main at baseline, see baseline.md)"; N_CMD=$((N_CMD - 1))
-    fi
   done < "$rows"
   N_ROWS=$i
 }
@@ -486,7 +549,7 @@ run_rows() {
 # Args: <current hash12> <parsed rows file>
 verify_kept() {
   local hash="$1" rows="$2" label check i=0
-  [ "$K_HASH" = "$hash" ] || { echo "run-checks: checks.md is @ diff $K_HASH, the tree is diff $hash: run the full checks" >&2; return 2; }
+  [ "$K_HASH" = "$hash" ] || [ "${REBASED_NEW:-}" = yes ] || { echo "run-checks: checks.md is @ diff $K_HASH, the tree is diff $hash: run the full checks" >&2; return 2; }
   while IFS="$(printf '\t')" read -r label check; do
     i=$((i + 1))
     [ "${K_CHECK[i]-}" = "$check" ] || { echo "run-checks: row $i (\"$label\") differs from checks.md: run the full checks" >&2; return 2; }
@@ -521,29 +584,17 @@ write_checks() {
   [ "$after" = "$before" ] || note=" (changed during checks, was diff $before)"
   [ "${GIT_ONLY:-}" = yes ] && note="$note (git rows only, other rows kept from diff $K_HASH)"
   {
-    printf '# Checks %s @ diff %s%s\n\n' "$(date '+%Y-%m-%d %H:%M')" "$after" "$note"
+    printf '# Checks %s @ diff %s%s\n' "$(date '+%Y-%m-%d %H:%M')" "$after" "$note"
+    [ -z "$BASE_SHA" ] || printf 'Base: %s\n' "$BASE_SHA"
+    [ ${#BASE_NOTES[@]} -eq 0 ] || printf '%s\n' "${BASE_NOTES[@]}"
+    printf '\n'
     write_table
   } > "$file"
 }
 
-# Write baseline.md from the run_rows results of the gate rows.
-# Args: <baseline.md path>
-write_baseline() {
-  { printf '# Baseline %s\n\n' "$(date '+%Y-%m-%d %H:%M')"; write_table; } > "$1"
-}
-
-# Write the gate rows of a parsed rows file to another, in order.
-# Args: <parsed rows file> <out file>
-gate_rows_only() {
-  local label check
-  while IFS="$(printf '\t')" read -r label check; do
-    if gate_split "$check" || [ "$check" = "$REPO_GATE" ]; then printf '%s\t%s\n' "$label" "$check"; fi
-  done < "$1" > "$2"
-}
-
 # Expand the `repo gate` rows of a parsed rows file into one `gate <ws>: <cmd>`
-# row each (gate_virtual_rows), the repo being task.md's Repo:, else the
-# worktree. Writes the expanded rows' Check cells to $RUN_TMP/expanded, and the
+# row each (gate_virtual_rows, from task.md's ## Gate), the repo being task.md's
+# Repo:, else the worktree. Writes the expanded rows' Check cells to $RUN_TMP/expanded, and the
 # message to $RUN_TMP/gate_err when the repo has no gate (the row then stays and
 # run_rows fails it).
 # Args: <task.md> <worktree> <parsed rows file> <out file>
@@ -554,7 +605,7 @@ expand_repo_gate() {
   repo="$(task_field "$task_md" Repo)"; [ -d "$repo" ] || repo="$wt"
   : > "$RUN_TMP/expanded"; : > "$RUN_TMP/gate_err"; : > "$4"
   while IFS="$(printf '\t')" read -r label check; do
-    if [ "$check" = "$REPO_GATE" ] && vrows="$(gate_virtual_rows "$repo" 2>"$RUN_TMP/gate_err")"; then
+    if [ "$check" = "$REPO_GATE" ] && vrows="$(gate_virtual_rows "$task_md" "$repo" 2>"$RUN_TMP/gate_err")"; then
       printf '%s\n' "$vrows" >> "$4"
       printf '%s\n' "$vrows" | cut -f2 >> "$RUN_TMP/expanded"
     else
@@ -588,25 +639,112 @@ plan_gates() {
   done < "$rows"
   [ -s "$RUN_TMP/ws" ] || return 0
   changed_paths "$wt" > "$RUN_TMP/changed" || return 2
+  [ ! -f "$RUN_TMP/main_paths" ] || cat "$RUN_TMP/main_paths" >> "$RUN_TMP/changed"
   gate_plan "$RUN_TMP/ws" "$RUN_TMP/changed" | awk -F'\t' '$1 == "skip" { print $2 "\t" $3 }' > "$RUN_TMP/skips"
 }
 
-# Write $RUN_TMP/bfail: the Check cell of each row <task dir>/baseline.md lists
-# as fail, one per line. Writes nothing when there is no baseline.md.
-# Args: <task dir>
-load_baseline_fails() {
-  : > "$RUN_TMP/bfail"
-  [ -f "$1/baseline.md" ] || return 0
-  kept_rows < "$1/baseline.md" | awk -F'\t' '$1 == "row" && $3 == "fail" { print $2 }' > "$RUN_TMP/bfail"
+# Print the cached result (pass or fail) of <command> in workspace <ws> on <base sha>
+# from base.md, nothing when there is none. base.md lines: sha, ws, command, result,
+# tab separated.
+# Args: <base.md> <base sha> <ws> <command>
+base_cached() {
+  [ -f "$1" ] || return 0
+  B_SHA="$2" B_WS="$3" B_CMD="$4" awk -F'\t' '
+    $1 == ENVIRON["B_SHA"] && $2 == ENVIRON["B_WS"] && $3 == ENVIRON["B_CMD"] { r = $4 }
+    END { if (r != "") print r }' "$1"
+}
+
+# Install dependencies frozen in the base worktree, for each lockfile dir whose
+# node_modules exists in the task worktree. A failed install warns on stderr: the
+# base result may then be wrong, which only keeps a gate counted as a fail.
+# Args: <task worktree> <base worktree>
+install_frozen() {
+  local wt="$1" base="$2" dir
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || dir=.
+    [ -d "$wt/$dir/node_modules" ] || continue
+    (
+      cd "$base/$dir" || exit 1
+      if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --prefer-offline
+      elif [ -f package-lock.json ]; then npm ci --prefer-offline
+      elif [ -f yarn.lock ]; then
+        if [ -f .yarnrc.yml ] || [ -f "$base/.yarnrc.yml" ]; then yarn install --immutable; else yarn install --frozen-lockfile; fi
+      else bun install --frozen-lockfile
+      fi
+    ) < /dev/null > "$RUN_TMP/install.log" 2>&1 \
+      || echo "run-checks: frozen install failed in $dir on the base worktree (base result may be unreliable): $(tail -n 3 "$RUN_TMP/install.log" | tr '\n' ' ')" >&2
+  done < <(git -C "$base" ls-files | grep -E '(^|/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lockb?)$' | sed 's|[^/]*$||; s|/$||' | sort -u)
+}
+
+# Remove the temporary base worktree, if there is one.
+drop_base_worktree() {
+  [ -n "$BASE_WT" ] || return 0
+  git -C "$BASE_REPO" worktree remove --force "$BASE_WT" >/dev/null 2>&1
+  rm -rf "$BASE_WT"
+  git -C "$BASE_REPO" worktree prune >/dev/null 2>&1
+  BASE_WT=""
+}
+
+# Run the `ws<TAB>command` lines of a file on the base commit in a temporary
+# worktree and append each result to base.md. Returns 1, message on stderr, when
+# the worktree cannot be made (nothing is cached then).
+# Args: <task dir> <task worktree> <file>
+run_on_base() {
+  local cache="$1/base.md" wt="$2" ws cmd rc result
+  BASE_REPO="$wt"
+  BASE_WT="$(mktemp -d)" || return 1
+  git -C "$wt" worktree add -q --detach "$BASE_WT" "$BASE_SHA" > "$RUN_TMP/wt.log" 2>&1 \
+    || { echo "run-checks: cannot make the base worktree: $(cat "$RUN_TMP/wt.log")" >&2; drop_base_worktree; return 1; }
+  install_frozen "$wt" "$BASE_WT"
+  [ -f "$cache" ] || printf '# Base results: base sha, workspace, command, result (tab separated)\n' > "$cache"
+  while IFS="$(printf '\t')" read -r ws cmd; do
+    (cd "$BASE_WT" && bash -c "$cmd") < /dev/null > /dev/null 2>&1
+    rc=$?
+    result=fail; [ "$rc" -ne 0 ] || result=pass
+    printf '%s\t%s\t%s\t%s\n' "$BASE_SHA" "$ws" "$cmd" "$result" >> "$cache"
+  done < "$3"
+  drop_base_worktree
+}
+
+# After run_rows: tell each failing gate row "failing on main" from "broken by the
+# change" by its result on the base commit (cached in <task dir>/base.md, else one
+# temporary worktree for all uncached ones). Fills BASE_NOTES. A failing-on-main gate
+# stays a fail unless task.md's `## Gate` has `accepted failing on main: <ws> @ <sha12>`
+# for this base: then it is a skip, outside p/m.
+# Args: <task dir> <worktree>
+classify_failing_gates() {
+  local task_dir="$1" wt="$2" cache="$1/base.md" b12="${BASE_SHA:0:12}" need="$RUN_TMP/need" i res
+  BASE_NOTES=()
+  : > "$need"
+  for ((i = 1; i <= N_ROWS; i++)); do
+    [ "${R_RESULT[i]}" = fail ] && gate_split "${R_CHECK[i]}" || continue
+    [ -n "$(base_cached "$cache" "$BASE_SHA" "$G_WS" "$G_CMD")" ] || printf '%s\t%s\n' "$G_WS" "$G_CMD" >> "$need"
+  done
+  if [ -s "$need" ]; then
+    awk '!seen[$0]++' "$need" > "$need.u"
+    run_on_base "$task_dir" "$wt" "$need.u"
+  fi
+  for ((i = 1; i <= N_ROWS; i++)); do
+    [ "${R_RESULT[i]}" = fail ] && gate_split "${R_CHECK[i]}" || continue
+    res="$(base_cached "$cache" "$BASE_SHA" "$G_WS" "$G_CMD")"
+    case "$res" in
+      pass) BASE_NOTES+=("base: gate $G_WS broken by the change (passes on base $b12)") ;;
+      fail)
+        BASE_NOTES+=("base: gate $G_WS failing on main (also fails on base $b12)")
+        if gate_section < "$task_dir/task.md" | grep -Fxq -- "accepted failing on main: $G_WS @ $b12"; then
+          R_RESULT[i]=skip; R_EXIT[i]=""; R_WHY[i]="gate $G_WS (failing on main, accepted at $b12)"; N_CMD=$((N_CMD - 1))
+        fi ;;
+    esac
+  done
 }
 
 usage() {
-  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --git-rows <task dir> <worktree> | run-checks.sh --hash <worktree> | run-checks.sh --lint <task dir> | run-checks.sh --baseline <task dir> <worktree>" >&2
+  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --git-rows <task dir> <worktree> | run-checks.sh --rebased <task dir> <worktree> | run-checks.sh --hash <worktree> | run-checks.sh --lint <task dir>" >&2
   exit 2
 }
 
 main() {
-  local task_dir wt before after changed="" gitonly="" i
+  local task_dir wt before after changed="" gitonly="" i rebased="" reused="" old_base cur_base
   if [ "${1:-}" = --hash ]; then
     [ $# -eq 2 ] || usage
     after="$(diff_hash "$2")" || exit 2
@@ -624,34 +762,16 @@ main() {
     repo="$(task_field "$2/task.md" Repo)"
     [ -d "$root" ] || root="$repo"
     [ -d "$repo" ] || repo="$root"
-    lint_gates "$root" "$repo" < "$2/task.md" || rc=2
+    lint_gates "$root" "$repo" "$2/task.md" < "$2/task.md" || rc=2
     exit $rc
-  fi
-  if [ "${1:-}" = --baseline ]; then
-    [ $# -eq 3 ] || usage
-    [ -f "$2/task.md" ] || { echo "run-checks: no task.md in $2" >&2; exit 2; }
-    [ -d "$3" ] || { echo "run-checks: no worktree at $3" >&2; exit 2; }
-    local dirty
-    dirty="$(git -C "$3" status --porcelain -uall)" || { echo "run-checks: git status failed in $3" >&2; exit 2; }
-    if [ -n "$dirty" ]; then
-      echo "run-checks: --baseline needs the untouched worktree; $3 has changes (baseline.md not written):" >&2
-      printf '%s\n' "$dirty" | sed 's/^/  /' >&2
-      exit 2
-    fi
-    RUN_TMP="$(mktemp -d)" || exit 2
-    trap 'rm -rf "$RUN_TMP"' EXIT
-    parse_checks < "$2/task.md" > "$RUN_TMP/parsed" || exit 2
-    expand_repo_gate "$2/task.md" "$3" "$RUN_TMP/parsed" "$RUN_TMP/all"
-    gate_rows_only "$RUN_TMP/all" "$RUN_TMP/rows"
-    run_rows "$3" "$RUN_TMP/rows" || exit 2
-    write_baseline "$2/baseline.md" || exit 2
-    echo "baseline: $N_PASS/$N_CMD pass"
-    [ "$N_PASS" -eq "$N_CMD" ] || exit 1
-    exit 0
   fi
   if [ "${1:-}" = --git-rows ]; then
     [ $# -eq 3 ] || usage
     GIT_ONLY=yes; gitonly=yes; shift
+  fi
+  if [ "${1:-}" = --rebased ]; then
+    [ $# -eq 3 ] || usage
+    rebased=yes; shift
   fi
   [ $# -eq 2 ] || usage
   task_dir="$1"; wt="$2"
@@ -659,29 +779,52 @@ main() {
   [ -d "$wt" ] || { echo "run-checks: no worktree at $wt" >&2; exit 2; }
 
   RUN_TMP="$(mktemp -d)" || exit 2   # global: the EXIT trap runs after locals are gone
-  trap 'rm -rf "$RUN_TMP"' EXIT
+  trap 'drop_base_worktree; rm -rf "$RUN_TMP"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
   parse_checks < "$task_dir/task.md" > "$RUN_TMP/parsed" || exit 2
   expand_repo_gate "$task_dir/task.md" "$wt" "$RUN_TMP/parsed" "$RUN_TMP/rows"
+
+  if [ -n "$rebased" ]; then
+    load_kept "$task_dir/checks.md" || exit 2
+    old_base="$(sed -n 's/^Base: //p' "$task_dir/checks.md" | head -n 1)"
+    [ -n "$old_base" ] || { echo "run-checks: no Base line in $task_dir/checks.md: run the full checks" >&2; exit 2; }
+    cur_base="$(git -C "$wt" merge-base HEAD refs/heads/main)" || exit 2
+    if [ "$old_base" = "$cur_base" ]; then GIT_ONLY=yes; gitonly=yes; else REBASED_NEW=yes; fi
+  fi
+  cp "$RUN_TMP/rows" "$RUN_TMP/rows.full"
 
   # Hash before and after: a check may edit files, and a pass belongs to one
   # tree only. The line carries the after hash; a difference fails the run.
   before="$(diff_hash "$wt")" || exit 2
   plan_gates "$wt" "$RUN_TMP/rows" || exit 2
   drop_untouched_expanded "$RUN_TMP/rows"
-  if [ -n "$gitonly" ]; then
+  if [ -n "$gitonly" ] && [ -z "$rebased" ]; then
     load_kept "$task_dir/checks.md" || exit 2
+  fi
+  if [ -n "$gitonly" ] || [ -n "${REBASED_NEW:-}" ]; then
     verify_kept "$before" "$RUN_TMP/rows" || exit 2
   fi
-  load_baseline_fails "$task_dir"
+  if [ -n "${REBASED_NEW:-}" ]; then   # the gates the rebased-in main commits touch join the diff's
+    git -C "$wt" -c core.quotepath=off diff --name-only --no-renames "$old_base" "$cur_base" > "$RUN_TMP/main_paths" \
+      || { echo "run-checks: cannot diff the old base $old_base against $cur_base: run the full checks" >&2; exit 2; }
+    cp "$RUN_TMP/rows.full" "$RUN_TMP/rows"
+    plan_gates "$wt" "$RUN_TMP/rows" || exit 2
+    drop_untouched_expanded "$RUN_TMP/rows"
+    reused="$(wc -l < "$RUN_TMP/skips" | tr -d ' ')"
+  fi
+  BASE_SHA="$(git -C "$wt" merge-base HEAD refs/heads/main)" || exit 2
   run_rows "$wt" "$RUN_TMP/rows" || exit 2
   after="$(diff_hash "$wt")" || exit 2
   [ "$after" = "$before" ] || changed=yes
+  classify_failing_gates "$task_dir" "$wt"
 
   write_checks "$task_dir/checks.md" "$after" "$before" || exit 2
   for ((i = 1; i <= N_ROWS; i++)); do
     [ "${R_RESULT[$i]}" = skip ] && echo "skip: ${R_WHY[$i]}"
   done
-  summary_line "$N_PASS" "$N_CMD" "$N_VERIFIER" "$after" "$changed" "$gitonly"
+  [ ${#BASE_NOTES[@]} -eq 0 ] || printf '%s\n' "${BASE_NOTES[@]}"
+  summary_line "$N_PASS" "$N_CMD" "$N_VERIFIER" "$after" "$changed" "$gitonly" "$reused"
   [ "$N_PASS" -eq "$N_CMD" ] && [ -z "$changed" ] || exit 1
   exit 0
 }

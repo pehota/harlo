@@ -159,6 +159,10 @@ assert_has "$CAP_CAUSE" "$r" "cap and no progress both hold -> cap reason first"
 QUOTE_FIX="$PWD/fixtures/handoff-quote"
 QUOTE_TASK="$QUOTE_FIX/task.md"
 QUOTE_PREFIX="handoff blocked by handoff-gate.sh (quote check)"
+# A ## Gate section (its `- <ws>: <cmd>` lines) is no Done when text and no Done means row.
+GATE_TASK="$(printf '## Done when\nShip it.\n\n## Done means\n| Done means | Proves | Check |\n|---|---|---|\n| a | b | `true` |\n\n## Gate\nsource: CLAUDE.md ## Verify\n- frontend: pnpm test\n\n## Stop point\nx\n')"
+assert_eq "D	Ship it.
+R	| a | b | \`true\` |" "$(printf '%s\n' "$GATE_TASK" | required_quotes)" "required_quotes: the ## Gate section adds no quote"
 assert_eq "" "$(quote_reason "$QUOTE_FIX/quoted.jsonl" < "$QUOTE_TASK")" "quote: Done when and every row quoted -> allowed"
 r="$(quote_reason "$QUOTE_FIX/no-done-when.jsonl" < "$QUOTE_TASK")"
 assert_has "$QUOTE_PREFIX" "$r" "quote: Done when missing -> denied"
@@ -294,42 +298,15 @@ assert_has "$ROLE_MSG" "$ERR" "hook: Task deny message"
 run_agent Agent implementor ""
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent role without model -> exit 0"
 
-# An implementor spawn is denied for a build task with no baseline.md (the lead
-# must run run-checks.sh --baseline first); the lead is named by $HARLO_LEAD.
-BASE_MSG="run-checks.sh --baseline $FIX_DIR/b-1209-nobase"
-mkdir -p "$FIX_DIR/b-1209-nobase" "$FIX_DIR/b-1209-base" "$FIX_DIR/r-1209-res" "$FIX_DIR/b-1209-nobase-2"
-for t in b-1209-nobase b-1209-base b-1209-nobase-2; do
-  printf '# %s T\n\nStatus: implement | Now: x | Updated: 2026-12-09 10:00\nType: build | Iteration: 0/8 | Lead: t-%s\nRepo: /r | Worktree: /w/%s\n' "$t" "$t" "$t" > "$FIX_DIR/$t/task.md"
-done
-printf '# r T\n\nStatus: plan | Now: x | Updated: 2026-12-09 10:00\nType: research | Iteration: 0/8 | Lead: t-r-1209-res\n' > "$FIX_DIR/r-1209-res/task.md"
-: > "$FIX_DIR/b-1209-base/baseline.md"
+# An implementor spawn for a build task with no baseline.md is allowed (the
+# up-front baseline is gone); a role-model override is still denied.
+mkdir -p "$FIX_DIR/b-1209-nobase"
+printf '# b T\n\nStatus: implement | Now: x | Updated: 2026-12-09 10:00\nType: build | Iteration: 0/8 | Lead: t-b-1209-nobase\nRepo: /r | Worktree: /w/b-1209-nobase\n' > "$FIX_DIR/b-1209-nobase/task.md"
 AGENT_LEAD=t-b-1209-nobase run_agent Agent implementor ""
-assert_eq "2|" "$RC|$OUT" "hook: implementor, build task without baseline.md -> exit 2"
-assert_has "$BASE_MSG" "$ERR" "hook: baseline deny names run-checks.sh --baseline <task dir>"
-assert_has "/w/b-1209-nobase" "$ERR" "hook: baseline deny names the worktree from task.md"
-AGENT_LEAD=t-b-1209-nobase run_agent Task implementor ""
-assert_eq 2 "$RC" "hook: Task implementor without baseline.md -> exit 2"
-AGENT_LEAD=t-b-1209-nobase-3 run_agent Agent implementor ""
-assert_eq 2 "$RC" "hook: lead t-<id>-<n> resolves to the task, denied without baseline.md"
-assert_has "run-checks.sh --baseline $FIX_DIR/b-1209-nobase " "$ERR" "hook: t-<id>-<n> deny names the id without the suffix"
-AGENT_LEAD=t-b-1209-nobase-2 run_agent Agent implementor ""
-assert_has "run-checks.sh --baseline $FIX_DIR/b-1209-nobase-2 " "$ERR" "hook: an id ending in digits wins when its folder exists"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor, build task without baseline.md -> exit 0"
 AGENT_LEAD=t-b-1209-nobase run_agent Agent implementor opus
-assert_has "$ROLE_MSG" "$ERR" "hook: role-model deny still runs with the baseline check"
-AGENT_LEAD=t-b-1209-base run_agent Agent implementor ""
-assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor with baseline.md -> exit 0"
-AGENT_LEAD=t-b-1209-base-1 run_agent Agent implementor ""
-assert_eq "0||" "$RC|$OUT|$ERR" "hook: t-<id>-<n> lead with baseline.md -> exit 0"
-for role in verifier reviewer researcher refuter general-purpose; do
-  AGENT_LEAD=t-b-1209-nobase run_agent Agent "$role" ""
-  assert_eq "0||" "$RC|$OUT|$ERR" "hook: $role without baseline.md -> exit 0"
-done
-AGENT_LEAD=t-r-1209-res run_agent Agent implementor ""
-assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor in a research task -> exit 0"
-AGENT_LEAD= run_agent Agent implementor ""
-assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor with HARLO_LEAD empty -> exit 0"
-AGENT_LEAD=t-b-1209-nothere run_agent Agent implementor ""
-assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor with no task.md -> exit 0"
+assert_eq 2 "$RC" "hook: implementor with a model, build task without baseline.md -> still exit 2"
+assert_has "$ROLE_MSG" "$ERR" "hook: role-model deny still runs for a build task lead"
 run_agent Agent general-purpose haiku
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent general-purpose with model -> exit 0"
 

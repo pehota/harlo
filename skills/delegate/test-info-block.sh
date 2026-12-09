@@ -59,6 +59,13 @@ make_task() {
   echo "$d"
 }
 
+# A ## Gate section in task.md stays out of the block.
+g="$(make_task g1 build "$CLEAN" 'bash test.sh')"
+printf '\n## Gate\nsource: CLAUDE.md ## Verify\n- frontend: pnpm test\n' >> "$g/task.md"
+out="$(bash "$BLOCK" "$g")"
+lacks "$out" "pnpm test" "build: the ## Gate lines are not in the block"
+lacks "$out" "source:" "build: the ## Gate source line is not in the block"
+
 STOP_TAIL='"stop". I'"'"'ll ping you when it'"'"'s done or needs you.'
 
 out="$(bash "$BLOCK" "$(make_task r research - -)")"
