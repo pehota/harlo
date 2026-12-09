@@ -31,6 +31,10 @@
 # fails again is `skip` too, named `skip: gate <ws> (failing on main at baseline, see
 # baseline.md)`; passing now it counts as a pass. --baseline runs only the gate rows of every workspace, prints
 # `baseline: <p>/<n> pass`, exit 0 all passed, 1 any failed.
+# --baseline needs the untouched worktree: with any tracked change or untracked file
+# (`git status --porcelain`) it names each dirty path on stderr, writes or touches no
+# baseline.md and exits 2 (usage, parse or git error). A clean tree always writes
+# baseline.md, header-only with `baseline: 0/0 pass` when there are no gate rows.
 #
 # The repo gate row: a Check cell `repo gate` (the literal text, any label) stands for the
 # whole gate of the repo. Every mode expands it, with one function (gate_virtual_rows), into
@@ -627,6 +631,13 @@ main() {
     [ $# -eq 3 ] || usage
     [ -f "$2/task.md" ] || { echo "run-checks: no task.md in $2" >&2; exit 2; }
     [ -d "$3" ] || { echo "run-checks: no worktree at $3" >&2; exit 2; }
+    local dirty
+    dirty="$(git -C "$3" status --porcelain -uall)" || { echo "run-checks: git status failed in $3" >&2; exit 2; }
+    if [ -n "$dirty" ]; then
+      echo "run-checks: --baseline needs the untouched worktree; $3 has changes (baseline.md not written):" >&2
+      printf '%s\n' "$dirty" | sed 's/^/  /' >&2
+      exit 2
+    fi
     RUN_TMP="$(mktemp -d)" || exit 2
     trap 'rm -rf "$RUN_TMP"' EXIT
     parse_checks < "$2/task.md" > "$RUN_TMP/parsed" || exit 2

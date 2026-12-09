@@ -634,6 +634,37 @@ assert_contains "## Failed: Gate backend" "$BASE" "baseline: baseline.md has the
 bash "$RUNNER" --baseline "$TASK" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "baseline: missing worktree arg -> exit 2"
 
+# --baseline needs the untouched worktree: a dirty one (tracked change or untracked file) -> exit 2,
+# every dirty path named, baseline.md neither written nor touched.
+BW="$TMP_ROOT/baseline-dirty-wt"; make_gate_repo "$BW"
+TASK="$TMP_ROOT/task-baseline-dirty"
+write_task "$TASK" "| Gate frontend | a | \`gate frontend: echo frontend >> $GATE_LOG\` |"
+echo x >> "$BW/frontend/src/app.ts"
+out="$(bash "$RUNNER" --baseline "$TASK" "$BW" 2>&1)"; rc=$?
+assert_eq 2 "$rc" "baseline dirty: a modified tracked file -> exit 2"
+assert_contains "frontend/src/app.ts" "$out" "baseline dirty: the modified path is named"
+assert_contains "untouched" "$out" "baseline dirty: says the baseline needs the untouched worktree"
+[ ! -f "$TASK/baseline.md" ] && ok "baseline dirty: no baseline.md written (tracked change)" || bad "baseline dirty: baseline.md written (tracked change)"
+git -C "$BW" checkout -q frontend/src/app.ts
+echo u > "$BW/frontend/new-file.ts"
+out="$(bash "$RUNNER" --baseline "$TASK" "$BW" 2>&1)"; rc=$?
+assert_eq 2 "$rc" "baseline dirty: an untracked file -> exit 2"
+assert_contains "frontend/new-file.ts" "$out" "baseline dirty: the untracked path is named"
+[ ! -f "$TASK/baseline.md" ] && ok "baseline dirty: no baseline.md written (untracked file)" || bad "baseline dirty: baseline.md written (untracked file)"
+echo keep > "$TASK/baseline.md"
+bash "$RUNNER" --baseline "$TASK" "$BW" >/dev/null 2>&1
+assert_eq "keep" "$(cat "$TASK/baseline.md")" "baseline dirty: an existing baseline.md is left as it was"
+rm "$BW/frontend/new-file.ts" "$TASK/baseline.md"
+out="$(bash "$RUNNER" --baseline "$TASK" "$BW" 2>&1)"; rc=$?
+assert_eq "0|baseline: 1/1 pass" "$rc|$out" "baseline clean: runs the gate, exit 0"
+[ -f "$TASK/baseline.md" ] && ok "baseline clean: baseline.md written" || bad "baseline clean: baseline.md not written"
+# Zero gate rows on a clean tree still writes baseline.md (handoff-gate.sh's implementor deny reads it).
+TASK="$TMP_ROOT/task-baseline-zero"
+write_task "$TASK" '| Plain | b | `true` |'
+out="$(bash "$RUNNER" --baseline "$TASK" "$BW" 2>&1)"; rc=$?
+assert_eq "0|baseline: 0/0 pass" "$rc|$out" "baseline zero gate rows: prints 0/0, exit 0"
+[ -f "$TASK/baseline.md" ] && ok "baseline zero gate rows: baseline.md written" || bad "baseline zero gate rows: baseline.md not written"
+
 # baseline.md: a gate failing at baseline AND now is a skip (not in p/m); passing now counts; no baseline.md = as today.
 FLAG="$TMP_ROOT/gate-flag"; rm -f "$FLAG"
 echo x >> "$GW1/frontend/src/app.ts"; echo x >> "$GW1/backend/main.ts"
@@ -644,7 +675,9 @@ write_task "$TASK" \
   '| Plain | b | `true` |'
 bash "$RUNNER" "$TASK" "$GW1" >/dev/null; rc=$?
 assert_eq 1 "$rc" "gate baseline: no baseline.md, failing gate -> fail as before"
+git -C "$GW1" checkout -q frontend/src/app.ts backend/main.ts   # --baseline needs the untouched tree
 bash "$RUNNER" --baseline "$TASK" "$GW1" >/dev/null
+echo x >> "$GW1/frontend/src/app.ts"; echo x >> "$GW1/backend/main.ts"
 out="$(bash "$RUNNER" "$TASK" "$GW1")"; rc=$?
 assert_eq "0|skip: gate backend (failing on main at baseline, see baseline.md)
 checks: 2/2 pass, 0 verifier @ diff $(diff_hash "$GW1")" "$rc|$out" "gate baseline: failing at baseline and now -> skip line, not in p/m, exit 0"
@@ -659,7 +692,9 @@ rm -f "$FLAG"
 # A gate that passed at baseline and fails now still fails.
 TASK="$TMP_ROOT/task-gate-bl2"
 write_task "$TASK" "| Gate backend | a | \`gate backend: test ! -f $FLAG\` |"
+git -C "$GW1" checkout -q frontend/src/app.ts backend/main.ts
 bash "$RUNNER" --baseline "$TASK" "$GW1" >/dev/null; touch "$FLAG"
+echo x >> "$GW1/frontend/src/app.ts"; echo x >> "$GW1/backend/main.ts"
 out="$(bash "$RUNNER" "$TASK" "$GW1")"; rc=$?
 assert_eq "1|checks: 0/1 pass, 0 verifier @ diff $(diff_hash "$GW1")" "$rc|$out" "gate baseline: passed at baseline, fails now -> counted fail"
 rm -f "$FLAG"; git -C "$GW1" checkout -q frontend/src/app.ts backend/main.ts

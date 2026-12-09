@@ -216,7 +216,7 @@ assert_eq 2 "$RC" "hook: x='reply:' hc send (single-quoted reply:) -> exit 2"
 agent_json() { jq -n --arg t "$1" --arg s "$2" --arg m "$3" '{tool_name:$t,tool_input:({subagent_type:$s,prompt:"x"} + (if $m == "" then {} else {model:$m} end))}'; }
 run_agent() {
   local errf="$FIX_DIR/err"
-  OUT="$(agent_json "$1" "$2" "$3" | HC_SESSION=leads DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$errf")"; RC=$?
+  OUT="$(agent_json "$1" "$2" "$3" | HC_SESSION=leads HARLO_LEAD="${AGENT_LEAD-}" DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"
 }
 ROLE_MSG="omit model: the role's frontmatter sets it"
@@ -230,6 +230,43 @@ assert_eq 2 "$RC" "hook: Task implementor with model -> exit 2"
 assert_has "$ROLE_MSG" "$ERR" "hook: Task deny message"
 run_agent Agent implementor ""
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent role without model -> exit 0"
+
+# An implementor spawn is denied for a build task with no baseline.md (the lead
+# must run run-checks.sh --baseline first); the lead is named by $HARLO_LEAD.
+BASE_MSG="run-checks.sh --baseline $FIX_DIR/b-1209-nobase"
+mkdir -p "$FIX_DIR/b-1209-nobase" "$FIX_DIR/b-1209-base" "$FIX_DIR/r-1209-res" "$FIX_DIR/b-1209-nobase-2"
+for t in b-1209-nobase b-1209-base b-1209-nobase-2; do
+  printf '# %s T\n\nStatus: implement | Now: x | Updated: 2026-12-09 10:00\nType: build | Iteration: 0/8 | Lead: t-%s\nRepo: /r | Worktree: /w/%s\n' "$t" "$t" "$t" > "$FIX_DIR/$t/task.md"
+done
+printf '# r T\n\nStatus: plan | Now: x | Updated: 2026-12-09 10:00\nType: research | Iteration: 0/8 | Lead: t-r-1209-res\n' > "$FIX_DIR/r-1209-res/task.md"
+: > "$FIX_DIR/b-1209-base/baseline.md"
+AGENT_LEAD=t-b-1209-nobase run_agent Agent implementor ""
+assert_eq "2|" "$RC|$OUT" "hook: implementor, build task without baseline.md -> exit 2"
+assert_has "$BASE_MSG" "$ERR" "hook: baseline deny names run-checks.sh --baseline <task dir>"
+assert_has "/w/b-1209-nobase" "$ERR" "hook: baseline deny names the worktree from task.md"
+AGENT_LEAD=t-b-1209-nobase run_agent Task implementor ""
+assert_eq 2 "$RC" "hook: Task implementor without baseline.md -> exit 2"
+AGENT_LEAD=t-b-1209-nobase-3 run_agent Agent implementor ""
+assert_eq 2 "$RC" "hook: lead t-<id>-<n> resolves to the task, denied without baseline.md"
+assert_has "run-checks.sh --baseline $FIX_DIR/b-1209-nobase " "$ERR" "hook: t-<id>-<n> deny names the id without the suffix"
+AGENT_LEAD=t-b-1209-nobase-2 run_agent Agent implementor ""
+assert_has "run-checks.sh --baseline $FIX_DIR/b-1209-nobase-2 " "$ERR" "hook: an id ending in digits wins when its folder exists"
+AGENT_LEAD=t-b-1209-nobase run_agent Agent implementor opus
+assert_has "$ROLE_MSG" "$ERR" "hook: role-model deny still runs with the baseline check"
+AGENT_LEAD=t-b-1209-base run_agent Agent implementor ""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor with baseline.md -> exit 0"
+AGENT_LEAD=t-b-1209-base-1 run_agent Agent implementor ""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: t-<id>-<n> lead with baseline.md -> exit 0"
+for role in verifier reviewer researcher refuter general-purpose; do
+  AGENT_LEAD=t-b-1209-nobase run_agent Agent "$role" ""
+  assert_eq "0||" "$RC|$OUT|$ERR" "hook: $role without baseline.md -> exit 0"
+done
+AGENT_LEAD=t-r-1209-res run_agent Agent implementor ""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor in a research task -> exit 0"
+AGENT_LEAD= run_agent Agent implementor ""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor with HARLO_LEAD empty -> exit 0"
+AGENT_LEAD=t-b-1209-nothere run_agent Agent implementor ""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor with no task.md -> exit 0"
 run_agent Agent general-purpose haiku
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent general-purpose with model -> exit 0"
 
