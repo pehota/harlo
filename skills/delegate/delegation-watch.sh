@@ -22,7 +22,7 @@
 # no status or blocked on 2 checks in a row and the watcher never saw that lead
 # working, idle or done: likely stopped at a trust dialog, where the lead's hooks
 # are not loaded). It never kills a
-# terminal. It exits when no task is active (Lead: set, Status not done/landed/launching/paused).
+# terminal. It exits when no task is active (Lead: set, Status not done/landed/landing/launching/paused).
 #
 # The other checks run from hooks at their event:
 #   cap and no progress  handoff-gate.sh (PreToolUse on the lead's handoff `hc run`)
@@ -32,7 +32,7 @@
 # A lead that stops with a recent file change needs no ping: /goal keeps it going.
 #
 # A chained task (Status queued, empty Lead:, After: <pred> on the Repo line) has no
-# lead yet: once its predecessor is done or landed and that lead has stopped working, the
+# lead yet: once its predecessor is done, landing or landed and that lead has stopped working, the
 # watcher makes its worktree on top of the predecessor's branch (build tasks),
 # writes the lead name and runs the task folder's launch.sh (see start_next). A
 # predecessor that was stopped, never launched or is gone cancels the chain.
@@ -115,11 +115,11 @@ once_per_episode() {
 #   predexists yes|no, the predecessor's task.md exists (queued only)   predstatus  its phase word
 #   prednow  its Now: text    predworking  yes|no, its lead's terminal is live and working
 # Output: one word, first matching row of the §3.6 state table:
-#   start-next   queued (chained) task: predecessor done or landed, Now not stopped or never launched,
+#   start-next   queued (chained) task: predecessor done, landing or landed, Now not stopped or never launched,
 #              its lead not working
-#   chain-cancel queued task: no predecessor task.md, or it is done or landed with Now stopped or never launched
-#   wait       queued task, anything else (predecessor not done or landed, or its lead still working)
-#   skip       Status done, landed, launching or paused, or no Lead:
+#   chain-cancel queued task: no predecessor task.md, or it is done, landing or landed with Now stopped or never launched
+#   wait       queued task, anything else (predecessor not done, landing or landed, or its lead still working)
+#   skip       Status done, landed, landing, launching or paused, or no Lead:
 #              (launching: /delegate has not made the lead's terminal yet)
 #   dead       terminal not live on 2 checks in a row (once per episode);
 #              none on the first (the handoff window or a one-off empty hc get)
@@ -151,7 +151,8 @@ classify() {
   # 0 queued (chained): before skip, so the watcher stays alive while the predecessor is paused
   if [ "$status" = queued ]; then
     if [ "$predexists" != yes ]; then echo chain-cancel; return; fi
-    if [ "$predstatus" = "done" ] || [ "$predstatus" = landed ]; then
+    # landing implies done, and build/<pred> exists: land.sh sets it only on a done build
+    if [ "$predstatus" = "done" ] || [ "$predstatus" = landed ] || [ "$predstatus" = landing ]; then
       case "$prednow" in
         stopped*|*"never launched"*) echo chain-cancel ;;
         *) if [ "$predworking" = yes ]; then echo wait; else echo start-next; fi ;;
@@ -161,7 +162,7 @@ classify() {
     echo wait; return
   fi
   # 1 skip: finished, launching or paused task, or no lead to watch
-  if [ "$status" = "done" ] || [ "$status" = landed ] || [ "$status" = launching ] || [ "$status" = paused ] || [ -z "$lead" ]; then echo skip; return; fi
+  if [ "$status" = "done" ] || [ "$status" = landed ] || [ "$status" = landing ] || [ "$status" = launching ] || [ "$status" = paused ] || [ -z "$lead" ]; then echo skip; return; fi
   # 2 dead: the lead's terminal is gone on 2 checks in a row; on the first, wait
   if [ "$term" != live ]; then
     if [ "$deadc" -ge 2 ]; then once_per_episode "$pinged" dead; else echo none; fi
@@ -206,7 +207,7 @@ read_task() {
   T_TERM="missing"; T_PROG=""; T_RECENT="no"
   [ "$T_STATUS" = queued ] && read_pred "$dir"
   [ -n "$T_LEAD" ] || return 0
-  case "$T_STATUS" in done|landed|launching|paused) return 0 ;; esac
+  case "$T_STATUS" in done|landed|landing|launching|paused) return 0 ;; esac
   # hc get prints an error object (no .state) for an unknown name.
   json="$(hc_for_task "$dir/task.md" get "$T_LEAD" --json 2>/dev/null)"
   T_TERM="$(printf '%s' "$json" | jq -r '.state // "missing"' 2>/dev/null)"
@@ -272,7 +273,7 @@ chain_failed() {
   ping "chain start failed: $T_ID after $T_PRED: $err"
 }
 
-# Starts a queued task whose predecessor is done or landed: a build task gets its worktree
+# Starts a queued task whose predecessor is done, landing or landed: a build task gets its worktree
 # on build/<pred>, then Lead: and Status are written and launch.sh runs.
 start_next() {
   local type repo worktree out
@@ -368,7 +369,7 @@ main() {
       read_task "$dir"
       pinged="no"; deadc=0; started="no"; nostartc=0
       if [ -n "$T_LEAD" ] && [ "$T_STATUS" != "done" ] && [ "$T_STATUS" != landed ] \
-        && [ "$T_STATUS" != launching ] && [ "$T_STATUS" != paused ]; then
+        && [ "$T_STATUS" != landing ] && [ "$T_STATUS" != launching ] && [ "$T_STATUS" != paused ]; then
         deadc="$(count_dead)"
         started="$(lead_started)"
         nostartc="$(count_nostart "$started")"

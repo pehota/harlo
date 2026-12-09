@@ -11,7 +11,8 @@
 # turns yellow after LAUNCH_STALE_MIN. A done build that is not stopped or never
 # launched waits for landing: Needs you, magenta, and never ages off the board; one
 # that was is in Done, dim, as ✗ and its Now up to the first comma (✗ stopped by him, ✗ declined). A
-# landed task is in Done, dim, and ages off like any done task.
+# landed task is in Done, dim, and ages off like any done task. A landing task (land.sh was
+# interrupted; the user reruns it) is in Needs you, magenta, ✓ → land: rerun to finish, never ages off.
 # A card has 4 rows: step (sign and Now, or → next action, age right-aligned), title,
 # type, <machine>/<lead> (render_card_into).
 # The status and header parsers live in handoff-gate.sh (sourced through
@@ -91,6 +92,7 @@ column_of_into() {
   done
   if waits_for_landing "$phase" "$type" "$now"; then printf -v "$__var" needs; return; fi
   case "$phase" in
+    landing)                                      printf -v "$__var" needs ;;
     plan|queued|launching)                        printf -v "$__var" plan ;;
     verify|check|review)                          printf -v "$__var" checking ;;
     paused)                                       printf -v "$__var" needs ;;
@@ -115,7 +117,7 @@ column_of() {
 #   phase  Status phase word        lead  live|gone       hc  hc status of the live lead
 #   age    minutes since Updated    type  build|research  pred  After: of a queued task
 #   now    Status Now text (a done build waits for landing unless it was stopped or never launched; then the card says why: the Now up to its first comma, e.g. declined)
-# done, landed, launching, paused and queued come from the phase (launching is yellow
+# done, landed, landing, launching, paused and queued come from the phase (launching is yellow
 # once age passes LAUNCH_STALE_MIN); a task in any other phase is
 # judged by its lead: gone = dead, hc error = crashed, blocked = prompt, idle or
 # done = stopped, working (or no status) = working, or no progress when Updated
@@ -131,6 +133,7 @@ state_of_into() {
     esac
   done
   if waits_for_landing "$phase" "$type" "$now"; then rank=1; sign="✓"; text="done → land: ask your session"
+  elif [ "$phase" = landing ]; then rank=1; sign="✓"; text="landing → land: rerun to finish"
   elif [ "$phase" = done ]; then
     rank=4; sign="✓"; text="done → read the report"
     [ "$type" = research ] || { sign="✗"; text="${now%%,*}"; }   # a build with nothing to land: its Now up to the first comma
@@ -663,12 +666,12 @@ board_frame_into() {
     age_text=""
     if [ "$phase" != queued ]; then
       end_epoch="$now_epoch"
-      [ "$phase" != done ] && [ "$phase" != landed ] || end_epoch="$(epoch_of_stamp "$updated")"
+      [ "$phase" != done ] && [ "$phase" != landed ] && [ "$phase" != landing ] || end_epoch="$(epoch_of_stamp "$updated")"
       start_epoch="$(epoch_of_stamp "$(task_field "$DELEGATIONS_DIR/$id/task.md" Created)")"
       # ponytail: one date fork per legacy card (no Created) per frame; done ones leave the board after 3 days, open ones keep the cost until they end
       [ -n "$start_epoch" ] || start_epoch="$(date -r "$DELEGATIONS_DIR/$id/goal.txt" +%s 2>/dev/null)"
       minutes_between_into total "$start_epoch" "$end_epoch"
-      if [ "$phase" = done ] || [ "$phase" = landed ]; then
+      if [ "$phase" = done ] || [ "$phase" = landed ] || [ "$phase" = landing ]; then
         [ -z "$total" ] || fmt_total_into age_text "$total"
       else
         fmt_time_into age_text "$age" "$total"

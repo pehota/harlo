@@ -146,6 +146,9 @@ assert_eq done    "$(column_of phase=landed age=5 type=build)"                  
 assert_eq done    "$(column_of phase=landed age=4319 type=build)"                "landed 3 days minus 1 min -> Done"
 assert_eq hidden  "$(column_of phase=landed age=4320 type=build)"                "landed 3 days -> hidden"
 assert_eq hidden  "$(column_of phase=landed age= type=build)"                    "landed, no Updated -> hidden"
+assert_eq needs   "$(column_of phase=landing age=5 type=build)"                  "landing -> Needs you"
+assert_eq needs   "$(column_of phase=landing age=20000 type=build)"              "landing 14 days old -> still Needs you"
+assert_eq needs   "$(column_of phase=landing age= type=build)"                   "landing, no Updated -> Needs you"
 
 # ---- state_of: one test per state: rank, sign, text (and the colour a card gives it) ---------
 CE=$'\033'
@@ -185,6 +188,7 @@ expect_state launching-15m   4 "…" "setting up"                          "sett
 expect_state launching-stuck 2 "⧗" "setup stuck → check /delegate"       "setup stuck → check /delegate"    33 phase=launching lead=gone age=16
 expect_state landed          4 "✓" "landed"                              "landed"                           2  phase=landed lead=gone type=build age=5
 expect_state done-land       1 "✓" "done → land: ask your session"      "→ land: ask your session"         35 phase=done lead=gone type=build now="committed abc" age=5
+expect_state landing         1 "✓" "landing → land: rerun to finish"    "→ land: rerun to finish"          35 phase=landing lead=gone type=build age=5
 expect_state done-stopped    4 "✗" "stopped by him"                      "stopped by him"                       2  phase=done lead=gone type=build now="stopped by him" age=5
 expect_state done-declined   4 "✗" "declined"                            "declined"                         2  phase=done lead=gone type=build now="declined, never launched" age=5
 expect_state done-untrusted  4 "✗" "repo not trusted"                    "repo not trusted"                 2  phase=done lead=gone type=build now="repo not trusted, never launched" age=5
@@ -195,6 +199,7 @@ assert_eq "${CE}[2m✗ stopped${CE}[0m" "$(printf '%s\n' "$card" | sed -n 1p)" "
 assert_eq "${CE}[38;5;244mbuild${CE}[0m" "$(printf '%s\n' "$card" | sed -n 3p)" "card: that card's row 3 is still the type"
 expect_state done-research-now 4 "✓" "done → read the report"            "→ read the report"                2  phase=done lead=gone type=research now="committed abc" age=5
 assert_eq "1${FS}✓${FS}done → land: ask your session" "$(state_of phase=done lead=live hc=working type=build now=x)" "state: a launching-free done build waits for landing whatever the lead"
+assert_eq "1${FS}✓${FS}landing → land: rerun to finish" "$(state_of phase=landing lead=live hc=error type=build age=1)" "state: landing is never judged by its lead"
 assert_eq "4${FS}…${FS}setting up" "$(state_of phase=launching lead=live hc=error age=1)" "state: launching is never judged by its lead"
 assert_eq "2${FS}⧗${FS}setup stuck → check /delegate" "$(LAUNCH_STALE_MIN=5 state_of phase=launching lead=gone age=6)" "state: LAUNCH_STALE_MIN sets the stuck limit"
 color_of_into C 4
@@ -597,6 +602,7 @@ for t in b-fresh b-stuck; do printf '\n' >> "$LL_TASKS/$t/task.md"; sed -n '/^##
 ll_task b-landed landed    30  build "landed on main"
 ll_task b-old    landed    6000 build "landed on main"
 ll_task b-land   done      6000 build "committed abc"
+ll_task b-landing landing  6000 build "rebasing onto main"
 LL_FRAME="$(USE_COLOR=no DELEGATIONS_DIR="$LL_TASKS" PATH="$LL_HC:$PATH" frame_of 300 2>/dev/null)"
 assert_match '… setting up' "$LL_FRAME" "launching card: row 1 is the state text, not Now"
 assert_match '⧗ setup stuck → check /delegate +20m' "$LL_FRAME" "launching card older than 15 min: stuck text and age, not Now"
@@ -606,7 +612,10 @@ assert_match '✓ landed' "$LL_FRAME" "landed card: sign and text, no arrow"
 assert_lacks "→ landed" "$LL_FRAME" "landed card: no next action"
 assert_lacks "b-old" "$LL_FRAME" "landed card older than 3 days is hidden"
 assert_has "✓ → land: ask your session" "$LL_FRAME" "done build 4 days old still shown, waiting to land"
-assert_lacks "✖" "$LL_FRAME" "launching card is never dead"
+assert_lacks "✖" "$LL_FRAME" "launching and landing cards are never dead"
+assert_has "✓ → land: rerun to finish" "$LL_FRAME" "landing card 4 days old still shown, rerun to finish"
+assert_lacks "no progress" "$LL_FRAME" "landing card is never no-progress"
+assert_lacks "!" "$LL_FRAME" "landing card is never crashed"
 rm -rf "$LL_TASKS" "$LL_HC"
 
 # ---- triage flag: "⚠ no triage" when ## Triage has no Verdict: and the phase is past plan ---------

@@ -42,6 +42,8 @@ assert_action skip "no Lead: -> skip"       $HEALTHY lead=
 assert_action skip "done wins over dead"    $HEALTHY status=done term=missing
 assert_action skip "status landed -> skip"  $HEALTHY status=landed
 assert_action skip "landed wins over dead"  $HEALTHY status=landed term=missing deadc=2
+assert_action skip "status landing -> skip"  $HEALTHY status=landing
+assert_action skip "landing wins over dead"  $HEALTHY status=landing term=missing deadc=2
 assert_action skip "status launching -> skip (terminal not there yet)" $HEALTHY status=launching term=missing deadc=2
 assert_action skip "launching wins over not-started" $HEALTHY status=launching prog= started=no nostartc=2
 
@@ -113,6 +115,9 @@ assert_action start-next "pred landed, lead gone -> start-next"                 
 assert_action wait "pred landed, lead still working -> wait"                       $Q predstatus=landed predworking=yes
 assert_action chain-cancel "pred landed with Now stopped -> chain-cancel"          $Q predstatus=landed prednow=stopped
 assert_action chain-cancel "pred landed, never launched -> chain-cancel"           $Q predstatus=landed prednow="cancelled, b-0 stopped, never launched"
+assert_action start-next "pred landing, lead gone -> start-next"                   $Q predstatus=landing
+assert_action wait "pred landing, lead still working -> wait"                      $Q predstatus=landing predworking=yes
+assert_action chain-cancel "pred landing with Now stopped -> chain-cancel"         $Q predstatus=landing prednow=stopped
 assert_action wait "pred launching -> wait"                                        $Q predstatus=launching
 assert_action wait "pred in plan -> wait"                                          $Q predstatus=plan
 assert_action wait "pred paused (needs the user) -> wait, never skip"              $Q predstatus=paused
@@ -240,12 +245,17 @@ assert_eq "default" "$T_SESSION" "read_task: legacy task attach hint names the d
 mkdir -p "$SESS_DIR/t-launch" "$SESS_DIR/t-land"
 printf 'Status: launching\nType: build | Lead: t-launch | Ping: t5 | Ping-session: mine\n' > "$SESS_DIR/t-launch/task.md"
 printf 'Status: landed\nType: build | Lead: t-land | Ping: t5 | Ping-session: mine\n' > "$SESS_DIR/t-land/task.md"
+mkdir -p "$SESS_DIR/t-landing"
+printf 'Status: landing\nType: build | Lead: t-landing | Ping: t5 | Ping-session: mine\n' > "$SESS_DIR/t-landing/task.md"
 read_task "$SESS_DIR/t-launch"
 assert_eq "" "$T_PROG" "read_task: launching task asks no hc"
 assert_eq missing "$T_TERM" "read_task: launching task keeps term missing"
 read_task "$SESS_DIR/t-land"
 assert_eq "" "$T_PROG" "read_task: landed task asks no hc"
 assert_eq missing "$T_TERM" "read_task: landed task keeps term missing"
+read_task "$SESS_DIR/t-landing"
+assert_eq "" "$T_PROG" "read_task: landing task asks no hc"
+assert_eq missing "$T_TERM" "read_task: landing task keeps term missing"
 unset -f hc
 
 # ping goes through ping.sh: the task's Ping-session:, and the refusal is logged
@@ -327,6 +337,11 @@ assert_eq 1 "$(launched)" "chain: launch.sh ran after a landed pred"
 make_chain "landed | Now: all green"
 STUB_PRED=live chain_cycle
 assert_eq wait "$CYCLE_ACTION" "chain: pred landed but lead still working -> wait"
+
+make_chain "landing | Now: all green"
+STUB_PRED=gone chain_cycle
+assert_eq start-next "$CYCLE_ACTION" "chain: pred landing, lead gone -> start-next"
+assert_eq 1 "$(launched)" "chain: launch.sh ran after a landing pred"
 
 make_chain "done | Now: all green"
 STUB_PRED=gone chain_cycle

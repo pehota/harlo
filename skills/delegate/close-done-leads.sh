@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # close-done-leads.sh — the delegating session's hook that closes the lead
-# terminals of done or landed tasks. Design: docs/delegation/long-running.md §3.6.
+# terminals of done, landed or landing tasks. Design: docs/delegation/long-running.md §3.6.
 # Runs as the `delegate` skill's UserPromptSubmit hook (skill frontmatter), so
 # it is live in his session once /delegate has been used in it.
 #
@@ -10,7 +10,7 @@
 # the default session for leads launched before the leads session existed), maps each live lead terminal to its
 # task by name (`t-<id>` or `t-<id>-<n>`; `hc ls --json` terminals carry no
 # labels), reads Status: only for those tasks, and kills the live leads of
-# done or landed tasks (covers "stop"-ed tasks too, which send no done ping).
+# done, landed or landing tasks (covers "stop"-ed tasks too, which send no done ping).
 # Never kills leads of unfinished, launching or paused tasks: they outlive his session.
 # Never prints to stdout (UserPromptSubmit stdout joins his context); logs go
 # to stderr; always exits 0, so it never blocks his prompt.
@@ -32,7 +32,7 @@ DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 # Print yes when a task with this status word may lose its leads, else no.
 # Args: <status word>
 done_kill() {
-  case "$1" in done|landed) echo yes ;; *) echo no ;; esac
+  case "$1" in done|landed|landing) echo yes ;; *) echo no ;; esac
 }
 
 # Print the task id a lead terminal name belongs to, or nothing. A name is
@@ -64,7 +64,7 @@ lead_task() {
 
 # ---- impure ----------------------------------------------------------------------
 
-# Print yes when <dir>/<id>/task.md exists and its Status: is done or landed, else no.
+# Print yes when <dir>/<id>/task.md exists and its Status: is done, landed or landing, else no.
 # Args: <task id>
 task_done() {
   local file="$DELEGATIONS_DIR/$1/task.md"
@@ -72,8 +72,8 @@ task_done() {
   done_kill "$(status_word "$(status_line < "$file")")"
 }
 
-# Close the live lead terminals of done or landed tasks in one hc session: one `hc ls`,
-# then a kill per live lead whose task is done or landed. Args: <hc session> <task id>...
+# Close the live lead terminals of done, landed or landing tasks in one hc session: one `hc ls`,
+# then a kill per live lead whose task is done, landed or landing. Args: <hc session> <task id>...
 sweep_session() {
   local session="$1" name id
   shift

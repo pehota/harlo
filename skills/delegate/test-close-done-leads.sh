@@ -23,6 +23,7 @@ assert_eq() {
 # ---- done-kill guard (pure) --------------------------------------------------
 assert_eq yes "$(done_kill "done")" "done -> kill"
 assert_eq yes "$(done_kill landed)" "landed -> kill"
+assert_eq yes "$(done_kill landing)" "landing -> kill (implies done)"
 assert_eq no "$(done_kill launching)" "launching -> no kill"
 assert_eq no "$(done_kill paused)" "paused -> no kill"
 assert_eq no "$(done_kill implement)" "unfinished build -> no kill"
