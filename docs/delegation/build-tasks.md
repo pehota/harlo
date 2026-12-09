@@ -295,7 +295,10 @@ task folder (same table as `checks.md`), prints `baseline: <p>/<n> pass` and exi
 passed, 1 when any failed; a repo without a gate still gets a `baseline.md` (`baseline: 0/0 pass`). On a
 worktree with any tracked change or untracked file it names each dirty path on stderr, writes no
 `baseline.md` and exits 2. The `handoff-gate.sh` Agent hook denies an `implementor` spawn by a lead
-whose build task has no `baseline.md`, naming this command. Each failing gate is recorded under `## Findings` as `<row name>: failing
+whose build task has no `baseline.md`, naming this command. If a gate needs a container engine (Docker or
+Podman, e.g. Testcontainers) and `docker info` / `podman info` fails, the lead starts the engine before the
+baseline, so the baseline does not fail on it; the engine is shared infrastructure, so the lead never stops
+it at cleanup, even one it started, and reports in `## Findings` and the done ping that it started it. Each failing gate is recorded under `## Findings` as `<row name>: failing
 on main`, with a pointer to `baseline.md`, and the lead sends a need-you ping before implementing: he
 has two options. Fix on main: the lead rebases the worktree onto local main and re-runs `--baseline`.
 Accept: the row stays. On every later run (also `--git-rows`) `run-checks.sh` reads `baseline.md`; a

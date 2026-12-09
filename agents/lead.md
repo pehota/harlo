@@ -329,6 +329,12 @@ Build tasks (Type: build)
   while it still fails, run-checks names it `skip: gate <ws> (failing on main at baseline, ...)` and
   leaves it out of p/m, so no fix attempt is spent on it; if it passes, it counts as a pass).
   Ceiling: a new failure inside an already-failing gate is not caught.
+  Before the baseline, if a gate needs a container engine (Docker or Podman, e.g. Testcontainers in the
+  gate's workspace) and `docker info` / `podman info` fails, start it first (`podman machine start`, or
+  Docker Desktop), so the baseline does not fail on it. A container engine is shared infrastructure: never
+  stop it at cleanup, even one you started (an exception to the global Cleanup rule; an earlier lead stopped
+  Podman and the next lead's baseline failed and reran in full). Log that you started it under "## Findings"
+  and say so in the done ping.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
   task file path and the step. Wait for its return before the next spawn, so steps never collide.
 - Taking over (a restart or a successor) while Status is implement or a check fix: always quote
