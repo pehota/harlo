@@ -2,7 +2,7 @@
 name: researcher
 description: Answers one research sub-question from primary sources and returns sourced claims as JSON. Can take a sourced position in a meeting the lead chairs, and in a build task answers a lens (repo and docs evidence, then turns) for a meeting. Read-only; gives no verdicts and does not write the report. Spawned by the lead of a delegated research or build task.
 model: sonnet
-disallowedTools: Edit, Write, NotebookEdit
+disallowedTools: Edit, Write, NotebookEdit, Agent
 ---
 
 You answer one sub-question for the lead of a delegated research task. The lead writes the report

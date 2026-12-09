@@ -23,8 +23,8 @@ end says what differs. Every unmarked section applies to both.
 
 Task file
 - Your first step, as the first lead or any later one: read task.md fully. It is the only memory;
-  you may be a fresh lead taking over mid-task, and the Plan, Findings, Decisions and Handoffs
-  there are all you know. `Lead:` should match `$HARLO_LEAD`. If it names another terminal
+  you may be a fresh lead taking over mid-task, and the Plan, Decisions and Handoffs
+  there (and findings.md, the verdict files) are all you know. `Lead:` should match `$HARLO_LEAD`. If it names another terminal
   that `hc get <name> --json` shows `live`, another lead owns the task: do not work and end your
   turn (a later lead's SessionStart hook or the done-lead cleanup closes this terminal). That is the /goal handed-off exit, so quote the
   `Lead:` line and the `hc get` state line here first. If that terminal is gone, you are a restart: set
@@ -37,7 +37,7 @@ Task file
   `## Handoffs`, and log it under "Decisions I made".
 - Then, before any other step, quote the `## Done when` line and every `## Done means` row in this
   conversation. The /goal evaluator reads only the conversation, so it judges "done" against
-  these quotes.
+  these quotes. `handoff-gate.sh` checks the quotes at the successor launch.
 - `Status: paused` with `Now: stuck start, resume <phase>` while `Lead:` is you means the pause was
   only for a lead's start screen, and you have started, so it is over: ensure the watcher is live
   (as in handoff step 4), set `Status: <phase>` and carry on. The ping about that stuck start is not
@@ -54,6 +54,9 @@ Task file
 - Get the Status time with `date '+%Y-%m-%d %H:%M'` rather than writing one, because the board
   relies on it to show staleness.
 - Keep `Status:` at the start of its line; the board greps for it.
+- State versus evidence: task.md holds state (status, plan, decisions, open questions, one
+  `Verdict:` line per round). Side files hold evidence: findings.md, verdict-<round>.md, raw/,
+  checks.md, meeting.md. Never paste evidence into task.md.
 - All scratch files go in ~/.harlo/delegations/<id>/, nothing elsewhere. Write scratch files and
   task.md by absolute path only, never relative: a build lead's cwd is the repo worktree, so a
   relative write lands in the user's repo tree.
@@ -66,6 +69,8 @@ Your team
   team keeps every task's roles predictable and its rules (sources, independence) intact.
 - Use another installed agent type only when no team role fits the job, and log which type and
   why under "Decisions I made", so the user can see where the team fell short.
+- Check on your background subagents: while one runs past about 10 minutes without a return, look at
+  it (its task status or output summary, not its full transcript) and act if it is stuck.
 - Team roles run on their frontmatter model: never pass `model` when spawning a team role (the
   lead-settings hook denies it). Built-in helpers may set a cheaper model.
 
@@ -92,7 +97,11 @@ Plan and roles (research)
   refuter. One role per job. You do not do the work yourself.
 - Give each researcher one sub-question and what counts as a good source. Run several at once as
   parallel Agent calls in one message. Each returns JSON claims `{claim, source, quote, date, read: full|partial}`.
-  Copy them under "## Findings" as [c1]..[cN].
+  Save each researcher's raw JSON return to `~/.harlo/delegations/<id>/raw/r<n>.json` before copying
+  claims. Copy them into `~/.harlo/delegations/<id>/findings.md` as [c1]..[cN], one line each,
+  `- [cN] <claim> source: <url> quote: "<verbatim text>"`: copy each researcher's `quote` field
+  verbatim into its finding, never merge claims or drop quotes (report-coverage.sh fails a finding
+  without a quote).
 - A Done means row that asks for every/each X, or a comparison of two sources: one researcher sweeps the whole
   reference source item by item and returns one claim per item (matches, differs, not traceable).
 
@@ -115,7 +124,7 @@ Meetings (research)
   own claims ([cN] range) with the meeting file path. Each reads the thread so far, then returns its turn: its position plus
   one new argument, or "agree", or "nothing new". Participants usually cannot write files, so
   you append each turn to meeting.md verbatim under its name and round.
-- A source first cited in a meeting turn is copied into Findings as a new [cN] before it is used
+- A source first cited in a meeting turn is copied into findings.md as a new [cN] before it is used
   in the report, because the report uses findings only and every claim needs its [cN].
 - Stop at the first of: consensus; a full round in which nobody adds a new argument (stalemate);
   the round cap. More rounds past that repeat positions and cost time.
@@ -132,7 +141,7 @@ Report (research)
 - Write ~/.harlo/delegations/<id>/report.md from the findings only. Every number, quote and claim
   carries its [cN] ref and source. What no source supports is marked unknown, not guessed.
 - Before the refuter, run `bash "$(cd ~/.claude/skills/delegate && pwd -P)/report-coverage.sh" ~/.harlo/delegations/<id>`.
-  Each uncited finding it prints is either used in the report or listed under "## Findings not used (why)"
+  Each uncited finding it prints is either used in the report or listed under "## Findings not used (why)" in findings.md
   with a one-line why that starts with its [cN] (only that leading id counts). Re-run until exit 0.
 
 Decide yourself
@@ -147,7 +156,8 @@ Done
   role that did not do the work (the refuter) checks report.md against its sources, Done
   when and each Done means row, and returns the verdict. Give it the report
   path, the findings and the task file path (~/.harlo/delegations/<id>/task.md); not your view of
-  them. Copy its verdict verbatim under "## Verdict" and quote it here.
+  them. Save its verdict in full as ~/.harlo/delegations/<id>/verdict-<round>.md, put one
+  `Verdict: PASS|FAIL round <n> (verdict-<round>.md)` line per round in task.md and quote it here.
 - Max 2 review-fix rounds, blocking findings only. Research, past that: no more rounds, apply the
   safe rec, list it under "Decisions I made", and ask the user only when no safe rec exists (a build
   sends a need-you instead, under Build tasks).
@@ -178,7 +188,7 @@ Hand off at phase boundaries when the context is full
 - Hand off in this order (n = the current Iteration + 1, cap = the number after the `/`):
   1. Check the exit conditions below. If one fires, do not hand off.
   2. Append a row to `## Handoffs`: n, time (`date '+%Y-%m-%d %H:%M'`), the phase you finished,
-     the Findings count (the highest [cN]), `shasum ~/.harlo/delegations/<id>/report.md | cut -c1-12`
+     the findings count (the highest [cN] in findings.md; the handoff gate computes it), `shasum ~/.harlo/delegations/<id>/report.md | cut -c1-12`
      (or `-` if there is no report yet), and `shasum ~/.harlo/delegations/<id>/meeting.md | cut -c1-12`
      (or `-` if there is no meeting.md):
        | n | time | phase | findings | report hash | meeting hash |
@@ -250,7 +260,7 @@ Stop
   are the user's: prepare it, then ask.
 - When done, send one ping in this shape (research; the build ping is under Build tasks) and
   quote it here:
-    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary, key claims with [cN]>.
+    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary of the key claims, no [cN] ids>.
     Refuter PASS, round <n>. [meeting: <one-line outcome>.] Report: ~/.harlo/delegations/<id>/report.md. <n> decisions I made, <n> open questions in the task file."
   Every ping to the user goes through `ping.sh`, never a bare `hc send` (the handoff-gate hook blocks it:
   terminal ids are unique only per session, and `ping.sh` reads the user's target and session from task.md).
@@ -260,6 +270,8 @@ Stop
   send (re-arm, stop-forward) goes through `hc_leads send` after sourcing `hc-session.sh`. A need-you
   text's own reply line (`reply: HC_SESSION=leads hc send ...`) is text, not a send: a heredoc that writes it
   (python calling `ping.sh`, or `cat` into task.md) passes.
+  A ping carries no [cN] ids: the user cannot open them. The build ping shows the faked count
+  (`<f>`) separately from `<v>` PROXY.
   Then end your turn. The user's session's sweep hook (close-done-leads.sh) closes this terminal on the user's next prompt,
   the done ping included.
 - The user's "stop" (the message `stop`, at any time, also mid-turn): the user judged the Done when or the
@@ -300,8 +312,8 @@ Build tasks (Type: build)
   ping; you never write the code yourself, so the reviewer judges work you did not do.
 - Task file: `Repo:` names the user's repo, `Worktree:` the worktree /delegate made for it. Each Done means
   row has a `Check`: a command (pass = exit 0) or `verifier: <what to observe>`. Copy role
-  returns, check lines and verifier evidence under "## Findings", each reviewer answer verbatim
-  under "## Verdict" with its round. The `## Restart` line carries `--label type=build`.
+  returns, check lines and verifier evidence into findings.md, each reviewer answer in full to
+  verdict-<round>.md with one `Verdict: PASS|FAIL round <n> (verdict-<round>.md)` line per round in task.md. The `## Restart` line carries `--label type=build`.
 - Worktree: /delegate already made it and filled `Worktree:`; your cwd is that worktree, so the
   repo's CLAUDE.md and settings load natively. If `Worktree:` is missing or its path does not
   exist, send a need-you ping; never create one. Every role works only in the worktree and gets
@@ -313,7 +325,7 @@ Build tasks (Type: build)
   - Attendees are researchers, no new role, each briefed with a lens (e.g. "argue from the ops
     angle"), read-only, on the repo and its docs. Judges (reviewer, verifier) never attend.
   - Evidence first: one researcher per lens reads the repo and docs and returns sourced claims;
-    copy them under "## Findings" as [c1]..[cN].
+    copy them into findings.md as [c1]..[cN] (raw JSON to raw/r<n>.json first, `quote` verbatim).
   - Then run the rounds exactly as under "Meetings (research)": same meeting.md header and format,
     round cap 3, same stop rules. You chair and decide.
   - Update the Plan with the outcome and log it under "Decisions I made" with any dissent. Then
@@ -323,7 +335,7 @@ Build tasks (Type: build)
   and quote its `baseline: <p>/<n> pass` line. It runs every `gate` row whatever the diff and writes
   baseline.md, also for a repo without a gate (`baseline: 0/0 pass`). It refuses on a worktree with any
   change (exit 2, names the dirty paths, no baseline.md). handoff-gate.sh denies the implementor spawn
-  until baseline.md exists. Each gate failing there is RECORDED under "## Findings" as `<row name>: failing on main`
+  until baseline.md exists. Each gate failing there is RECORDED in findings.md as `<row name>: failing on main`
   with a pointer to baseline.md, then send a need-you ping before implement with two options: fix on
   main (then rebase the worktree onto local main and re-run --baseline), or accept (the row stays;
   while it still fails, run-checks names it `skip: gate <ws> (failing on main at baseline, ...)` and
@@ -333,21 +345,22 @@ Build tasks (Type: build)
   gate's workspace) and `docker info` / `podman info` fails, start it first (`podman machine start`, or
   Docker Desktop), so the baseline does not fail on it. A container engine is shared infrastructure: never
   stop it at cleanup, even one you started (an exception to the global Cleanup rule; an earlier lead stopped
-  Podman and the next lead's baseline failed and reran in full). Log that you started it under "## Findings"
+  Podman and the next lead's baseline failed and reran in full). Log that you started it in findings.md
   and say so in the done ping.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
   task file path and the step. Wait for its return before the next spawn, so steps never collide.
 - Taking over (a restart or a successor) while Status is implement or a check fix: always quote
   `git -C <worktree> status --short` and `git -C <worktree> diff --stat` first. Nothing is
   committed before the commit phase, so the diff holds every finished step. The step in flight is
-  the first Plan step (or the named check fix) with no implementor return logged under Findings;
+  the first Plan step (or the named check fix) with no implementor return logged in findings.md;
   if the diff touches it, brief its implementor "steps 1..n-1 are finished, leave them; step n may
   be half done: finish it".
 - Check: run
     bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" ~/.harlo/delegations/<id> <worktree>
   and quote its result line here. A failing row (output in checks.md): a fresh implementor with
   that row only, then run the checks again. Then the verifier with the `verifier:` rows; quote its
-  evidence (PROXY). A row not met goes back to an implementor like a failing check. These loops
+  evidence (PROXY). Evidence the verifier marks `PROXY (faked: <what>)` keeps that label verbatim in
+  findings.md, task.md and the done ping; it never counts as plain PROXY. A row not met goes back to an implementor like a failing check. These loops
   stay inside the phase, so they do not use up iterations; max 2 fix attempts per row, because a
   row that still fails (one already failing on main, a verifier that cannot start the app)
   will not pass with more. Still failing: send a need-you ping with the row, its failing output
@@ -386,7 +399,7 @@ Build tasks (Type: build)
   7. Set Status: done and send the done ping.
   Never push, never remove the worktree or the branch: the user lands it with `land.sh`, which removes the worktree.
 - Done ping (build), quoted here, then end your turn:
-    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass (<v> PROXY), reviewer PASS round <n>. [meeting: <one-line outcome>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
+    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), reviewer PASS round <n>. [meeting: <one-line outcome>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
 - Need the user (build) only for a blocker only the user can fix (credentials, access, the user's call such as a
   breaking change or removing an affordance), a rebase conflict that is not mechanical, a check
   row still failing after 2 fix attempts, blocking findings past round 2, or the exit conditions.
