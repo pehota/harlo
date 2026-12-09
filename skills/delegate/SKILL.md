@@ -64,7 +64,7 @@ Never ask the user what a lookup answers. Check, in order:
   `source: ...`, then `- <ws>: <cmd>` per workspace. Fresh proposal: tell the user its file path with the repo-scan warnings under the info block
   (step 9), so he can copy it into his CLAUDE.md as `## Verify`. Write nothing to the repo or worktree.
 
-Note what you found; it goes into the task file under Findings as known context.
+Note what you found; it goes into findings.md (step 5) as known context.
 
 ## 4. Derive Done when and Done means
 
@@ -158,7 +158,9 @@ Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-templa
 `Ping:`, `... | Ping: <target> | Ping-session: <session>`; only the `hc send` destination for done / need-you / blocked / dead / no-progress pings, which `ping.sh` reads), Goal (the user's words, verbatim: do not
 polish them into your own), Done when, the Done means table, Stop point
 `report ready (nothing published; send only the pings to me)`, the `## Restart` line with `<id>`
-filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line), and any lookup findings.
+filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line).
+
+Also create `~/.harlo/delegations/<id>/findings.md` with the heading `# <id> findings`, an empty `## Findings not used (why)` section whose first line is the comment `(each [cN] finding that report.md does not cite, one line, starting with its [cN], then the reason; a research finding is one line `- [cN] <claim> source: <url> quote: "<verbatim text>"`)`, and any lookup findings above that section.
 
 For a build, fill the same and change five things: Type `build`; the line below it
 `Repo: <abs path of the repo> | Worktree: <abs path of ~/.harlo/delegations/<id>/worktree>` (step 7
@@ -355,8 +357,8 @@ report to the user:
 
 - The outcome, in one or two lines.
 - Build: the commit (branch `build/<id>` and the Land line from the ping: `bash ~/.claude/skills/delegate/land.sh <id>`; the user lands it by asking this session "land <id>", which runs it; land.sh rebases onto local main, removes the worktree last and never pushes; an interrupted land is rerun the same way). Chained: land the predecessor first, or this branch, which includes it. Research: the report path.
-- How each Done means row was verified: from task.md Findings and Verdict; a build also from
-  `checks.md`. Mark every PROXY row as PROXY.
+- How each Done means row was verified: from findings.md and the `Verdict:` lines in task.md (verdict files `verdict-<round>.md`); a build also from
+  `checks.md`. Mark every PROXY row as PROXY, and a row on faked data as `PROXY (faked: <what>)`.
 - Polish as a plain "skipped" list, one line each: what, and why it was skipped. Source: task.md
   "Polish skipped (why)" (the ping carries only the count). Research: polish the lead applied is
   under "Decisions I made".

@@ -86,6 +86,39 @@ assert_eq 0 "$(successor_number b-1206-x "")"               "successor_number: n
 assert_eq 0 "$(successor_number r-1204-roles-2 t-r-1204-roles-2)" "successor_number: id ending in a digit, no suffix -> 0"
 assert_eq 4 "$(successor_number r-1204-roles-2 t-r-1204-roles-2-4)" "successor_number: id ending in a digit, suffix 4 -> 4"
 
+# ---- findings_count: the highest [cN] in <task dir>/findings.md ---------------
+FC="$(mktemp -d)"
+trap 'rm -rf "$FC"' EXIT
+assert_eq 0 "$(findings_count "$FC")" "findings_count: no findings.md -> 0"
+printf '# f\n\n## Findings not used (why)\n' > "$FC/findings.md"
+assert_eq 0 "$(findings_count "$FC")" "findings_count: no findings -> 0"
+printf -- '- [c1] a quote: "q"\n- [c12] b quote: "q"\n[c3] c quote: "q"\n\n## Findings not used (why)\n- [c3] dup of [c40]\n' > "$FC/findings.md"
+assert_eq 12 "$(findings_count "$FC")" "findings_count: highest leading [cN] outside the not-used section (not 3, not 40)"
+printf '[c2] x\nverifier said see [c99]\n' > "$FC/findings.md"
+assert_eq 2 "$(findings_count "$FC")" "findings_count: only a leading [cN] counts"
+
+# the no-progress check takes the last row's findings count from findings.md, not from the row
+assert_eq yes "$(handoffs "3 abc m1" "9 abc m1" | handoffs_noprog 3)" "handoffs_noprog <count>: last row's findings replaced by the count -> equal -> yes"
+assert_eq no  "$(handoffs "3 abc m1" "3 abc m1" | handoffs_noprog 4)" "handoffs_noprog <count>: count differs from the earlier row -> no"
+assert_eq yes "$(handoffs "3 abc m1" "3 abc m1" | handoffs_noprog "")" "handoffs_noprog: empty count -> rows as written"
+GT="$(mktemp -d)"; trap 'rm -rf "$FC" "$GT"' EXIT
+{ printf 'Type: research | Lead: t-a | Ping: t2\n\n'; handoffs "3 abc m1" "9 abc m1"; } > "$GT/task.md"
+assert_eq "" "$(gate_reason 1 < "$GT/task.md")" "gate_reason: rows differ as written -> allowed"
+assert_has "no progress" "$(gate_reason 1 3 < "$GT/task.md")" "gate_reason <m> <count>: findings.md count makes the 2 rows equal -> blocked"
+
+# like with like: a typed "-" in the previous row reads as 0 next to the findings.md count
+assert_eq yes "$(handoffs "- abc m1" "- abc m1" | handoffs_noprog 0)" "handoffs_noprog <count>: typed - and count 0 -> equal -> yes"
+assert_eq no  "$(handoffs "- abc m1" "- abc m1" | handoffs_noprog 2)" "handoffs_noprog <count>: count above the typed - -> no"
+rt() { printf 'Type: research | Lead: t-a | Ping: t2\n\n'; handoffs "$@"; }
+printf '# f\n' > "$GT/findings.md"
+handoffs "- - -" "- - -" | { printf 'Type: build | Lead: t-a | Ping: t2\n\n'; cat; } > "$GT/task.md"
+decide_rc() { ( decide "$GT/task.md" r-x t-r-x-1 ) >/dev/null 2>&1; echo $?; }
+assert_eq 2 "$(decide_rc)" "decide: build, findings.md with no [cN], 2 rows of - -> blocked"
+rt "- - -" "- - -" > "$GT/task.md"
+assert_eq 2 "$(decide_rc)" "decide: research, typed - and findings.md with no [cN] -> blocked"
+printf '[c1] a\n[c2] b\n' > "$GT/findings.md"
+assert_eq 0 "$(decide_rc)" "decide: research, findings.md count above the previous row -> allowed"
+
 # ---- gate_reason (pure): stdin task.md, arg successor number ------------------
 task() {  # print a task.md; args: <Iteration value or ""> [handoffs args...]
   local iter="$1"; shift
@@ -119,6 +152,28 @@ assert_eq "" "$(task 2/8 "3 abc m1" "3 abc m1" continued | gate_reason 3)" "cont
 assert_eq "" "$(task 2/8 "3 abc m1" "4 abc m1" | gate_reason 3)" "progress, under the cap -> allowed"
 r="$(task 8/8 "3 abc m1" "3 abc m1" | gate_reason 9)"
 assert_has "$CAP_CAUSE" "$r" "cap and no progress both hold -> cap reason first"
+
+# ---- quote_reason (pure): stdin task.md, arg transcript path ------------------
+# Fixtures: fixtures/handoff-quote (a task.md and transcripts: what the lead
+# said as assistant text, vs the same lines only in user and tool messages).
+QUOTE_FIX="$PWD/fixtures/handoff-quote"
+QUOTE_TASK="$QUOTE_FIX/task.md"
+QUOTE_PREFIX="handoff blocked by handoff-gate.sh (quote check)"
+assert_eq "" "$(quote_reason "$QUOTE_FIX/quoted.jsonl" < "$QUOTE_TASK")" "quote: Done when and every row quoted -> allowed"
+r="$(quote_reason "$QUOTE_FIX/no-done-when.jsonl" < "$QUOTE_TASK")"
+assert_has "$QUOTE_PREFIX" "$r" "quote: Done when missing -> denied"
+assert_has "Done when" "$r" "quote: the reason names Done when"
+assert_has "the gate denies a handoff that skips the quote." "$r" "quote: the reason quotes the missing Done when"
+r="$(quote_reason "$QUOTE_FIX/missing-row.jsonl" < "$QUOTE_TASK")"
+assert_has "$QUOTE_PREFIX" "$r" "quote: a Done means row missing -> denied"
+assert_has "| Gate allows a quoted handoff |" "$r" "quote: the reason names the missing row"
+case "$r" in *"Gate denies an unquoted"*) bad "quote: the reason lists a row that was quoted" ;; *) ok "quote: the reason lists only the missing rows" ;; esac
+r="$(quote_reason "$QUOTE_FIX/user-only.jsonl" < "$QUOTE_TASK")"
+assert_has "$QUOTE_PREFIX" "$r" "quote: quoted only in user and tool messages -> denied"
+r="$(quote_reason "$QUOTE_FIX/none.jsonl" < "$QUOTE_TASK")"
+assert_has "$QUOTE_PREFIX" "$r" "quote: unreadable transcript -> denied (fails closed)"
+assert_has "transcript" "$r" "quote: unreadable transcript reason says transcript"
+assert_eq "" "$(printf 'Type: build\n\n## Plan\nx\n' | quote_reason "$QUOTE_FIX/none.jsonl")" "quote: task.md with no Done when and no rows -> nothing to quote, allowed"
 
 # ---- script modes: hook (stdin JSON) and direct (<task.md> [name]) ------------
 GATE="$(pwd)/handoff-gate.sh"
@@ -221,7 +276,7 @@ run_hook "x='reply:' hc send t5q y"
 assert_eq 2 "$RC" "hook: x='reply:' hc send (single-quoted reply:) -> exit 2"
 
 # Subagent spawns (tool Agent, older name Task): a harlo role with `model` is denied
-agent_json() { jq -n --arg t "$1" --arg s "$2" --arg m "$3" '{tool_name:$t,tool_input:({subagent_type:$s,prompt:"x"} + (if $m == "" then {} else {model:$m} end))}'; }
+agent_json() { jq -n --arg t "$1" --arg s "$2" --arg m "$3" --arg a "${AGENT_TYPE-}" '{tool_name:$t,tool_input:({subagent_type:$s,prompt:"x"} + (if $m == "" then {} else {model:$m} end))} + (if $a == "" then {} else {agent_type:$a} end)'; }
 run_agent() {
   local errf="$FIX_DIR/err"
   OUT="$(agent_json "$1" "$2" "$3" | HC_SESSION=leads HARLO_LEAD="${AGENT_LEAD-}" DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$errf")"; RC=$?
@@ -278,6 +333,21 @@ assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor with no task.md -> exit 0"
 run_agent Agent general-purpose haiku
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent general-purpose with model -> exit 0"
 
+# A call made inside a harlo role (hook input agent_type = the role) is denied:
+# roles never spawn subagents. The lead's own calls (agent_type lead or none) pass.
+FENCE_MSG="subagent spawn blocked by handoff-gate.sh: harlo roles do not spawn subagents"
+for role in refuter researcher implementor verifier reviewer; do
+  AGENT_TYPE=$role run_agent Agent general-purpose ""
+  assert_eq "2|" "$RC|$OUT" "hook: Agent call inside $role -> exit 2"
+  assert_has "$FENCE_MSG" "$ERR" "hook: $role spawn fence deny message"
+done
+AGENT_TYPE=reviewer run_agent Task general-purpose ""
+assert_eq 2 "$RC" "hook: Task call inside reviewer -> exit 2"
+AGENT_TYPE=lead run_agent Agent implementor ""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent call by agent_type lead -> exit 0"
+run_agent Agent general-purpose ""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent call with no agent_type -> exit 0"
+
 # the launch line with the HC_SESSION prefix is still gated
 NEW_LAUNCH="HC_SESSION=\"\$(bash \"\$HOME/.claude/skills/delegate/hc-session.sh\")\" $(launch "$ID" 9)"
 run_hook "$NEW_LAUNCH"
@@ -296,6 +366,33 @@ assert_has "task.md" "$ERR" "hook: missing task.md -> stderr note"
 run_hook "hc run --bg --name t-x-9 --label role=lead claude --agent lead"
 assert_eq "0|" "$RC|$OUT" "hook: no task label -> fail open, exit 0"
 assert_has "task" "$ERR" "hook: no task label -> stderr note"
+
+# The quote check at the successor launch: the hook input carries transcript_path.
+QID=b-1209-quote
+mkdir -p "$FIX_DIR/$QID"
+cp "$QUOTE_TASK" "$FIX_DIR/$QID/task.md"
+run_quote_hook() {  # <transcript path or "">
+  local errf="$FIX_DIR/err"
+  OUT="$(jq -n --arg c "$(launch "$QID" 1)" --arg t "$1" '{tool_name:"Bash",tool_input:{command:$c}} + (if $t == "" then {} else {transcript_path:$t} end)' \
+    | HC_SESSION=leads DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"
+}
+run_quote_hook "$QUOTE_FIX/quoted.jsonl"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: launch with Done when and rows quoted -> exit 0, silent"
+run_quote_hook "$QUOTE_FIX/no-done-when.jsonl"
+assert_eq "2|" "$RC|$OUT" "hook: launch, Done when not quoted -> exit 2"
+assert_has "$QUOTE_PREFIX" "$ERR" "hook: Done when deny names the quote check"
+run_quote_hook "$QUOTE_FIX/missing-row.jsonl"
+assert_eq 2 "$RC" "hook: launch, one row not quoted -> exit 2"
+run_quote_hook "$QUOTE_FIX/user-only.jsonl"
+assert_eq 2 "$RC" "hook: launch, quote only in user and tool messages -> exit 2"
+run_quote_hook ""
+assert_eq 2 "$RC" "hook: launch without transcript_path -> exit 2 (fails closed)"
+assert_has "transcript_path" "$ERR" "hook: missing transcript_path reason names it"
+run_quote_hook "$FIX_DIR/no-such.jsonl"
+assert_eq 2 "$RC" "hook: launch with an unreadable transcript -> exit 2"
+bash "$GATE" "$FIX_DIR/$QID/task.md" "t-$QID-1" >/dev/null 2>&1; RC=$?
+assert_eq 0 "$RC" "direct: no transcript in direct mode -> quote check skipped, exit 0"
 
 ERR="$(bash "$GATE" "$FIX_DIR/$ID/task.md" "t-$ID-9" 2>&1 >/dev/null)"; RC=$?
 assert_eq 2 "$RC" "direct: successor past the cap -> exit 2"

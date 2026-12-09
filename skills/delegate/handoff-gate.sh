@@ -13,7 +13,17 @@
 #   direct mode: handoff-gate.sh <task.md> [successor name]
 # Fails open (exit 0, note on stderr) when task.md or the task label is missing:
 # a broken gate must not strand a lead.
-# Agent/Task tool (hook mode): also denies a per-call `model` on a harlo role, and
+# Quote check (hook mode only, after cap and no progress): the hook input's
+# `transcript_path` (the lead's conversation, JSONL) must hold the task's
+# `## Done when` text and every `## Done means` table row in assistant text
+# (whitespace-normalized, a row as its full markdown line); else exit 2 naming
+# what to quote. Fails CLOSED when transcript_path is missing or unreadable:
+# the check is the point of the gate, and skipping it would let the quote be
+# skipped by a lead whose hook input is broken. Direct mode skips it (no
+# transcript). A task.md with no Done when and no rows has nothing to quote.
+# Agent/Task tool (hook mode): also denies any spawn made inside a harlo role
+# (hook input `agent_type` is a role: roles never spawn subagents), a per-call
+# `model` on a harlo role, and
 # an `implementor` spawn by a lead ($HARLO_LEAD) whose build task has no
 # baseline.md (the fix, run-checks.sh --baseline, is named in the reason).
 #
@@ -107,22 +117,51 @@ task_rows() {
     }' "${files[@]}"
 }
 
+# Print the highest [cN] among the findings in <task dir>/findings.md (a line
+# starting with [cN], after an optional "- " bullet, outside the `## Findings not
+# used (why)` section); 0 when none or findings.md is missing. This is the
+# research Findings count of a `## Handoffs` row.
+# Args: <task dir>
+findings_count() {
+  local f="$1/findings.md"
+  [ -f "$f" ] || { echo 0; return; }
+  awk '
+    /^## / { off = ($0 ~ /^## Findings not used/); next }
+    !off && match($0, /^[ \t]*(-[ \t]+)?\[c[0-9]+/) {
+      s = substr($0, RSTART, RLENGTH); sub(/.*c/, "", s)
+      if (s + 0 > max) max = s + 0
+    }
+    END { print max + 0 }' "$f"
+}
+
 # Print yes when the last 2 data rows of `## Handoffs` after the last
 # `continued (user)` row are equal in findings count, report hash and meeting
-# hash (2 handoffs that changed nothing), else no. A `continued (user)` row is
-# his "continue" answer to a no-progress ping: it resets the count.
+# hash (2 handoffs that changed nothing), else no. Arg (optional): the findings
+# count from findings_count; when non-empty it replaces the last row's findings
+# column, so the count comes from findings.md, not from what the lead typed; the
+# previous row's typed value is then read as a number too (non-numeric = 0).
+# A `continued (user)` row is his "continue" answer to a no-progress ping: it resets the count.
 # Columns: | n | time | phase | findings | report hash | meeting hash |
 handoffs_noprog() {
-  awk '
+  awk -v count="${1:-}" '
     /^## / { in_table = ($0 ~ /^## Handoffs/); next }
     in_table && /^\|/ {
       if ($0 ~ /^\|[-| :]*$/) next                 # |---|---| separator
       if ($0 ~ /continued \(user\)/) { prev = ""; cur = ""; rows = 0; next }
       split($0, col, / *\| */)
       if (col[2] == "n") next                       # header row
-      prev = cur; cur = col[5] "|" col[6] "|" col[7]; rows++
+      prevf = curf; prevrest = rest; prev = cur
+      curf = col[5]; rest = col[6] "|" col[7]; cur = curf "|" rest; rows++
     }
-    END { print ((rows >= 2 && prev == cur) ? "yes" : "no") }'
+    END {
+      # like with like: the count replaces the last row, and the previous row is
+      # read the same way (a typed value that is not a number, such as -, is 0)
+      if (count != "" && rows) {
+        cur = count "|" rest
+        prev = (prevf ~ /^[0-9]+$/ ? prevf + 0 : 0) "|" prevrest
+      }
+      print ((rows >= 2 && prev == cur) ? "yes" : "no")
+    }'
 }
 
 # HARLO_LEADS_SESSION lives in hc-session.sh.
@@ -141,38 +180,107 @@ successor_number() {
 }
 
 # Print the block reason for launching successor m, or nothing to allow it.
-# Stdin: task.md. Args: <successor number m>.
+# Stdin: task.md. Args: <successor number m> [<findings count from findings_count>].
 #   cap: m > cap (cap from `Iteration: n/cap` in the Type: header, missing or
 #   invalid => DEFAULT_CAP). Handoff step 3 bumps Iteration before the launch,
 #   so m, not n, is the number to check: m > cap is "launching lead's n >= cap".
 #   no progress: handoffs_noprog says yes. Cap is checked first.
 gate_reason() {
-  local m="$1" task iter cap cause=""
+  local m="$1" count="${2:-}" task iter cap cause=""
   task="$(cat)"
   iter="$(printf '%s\n' "$task" | header_field Iteration)"
+  # only a research task's findings column is a [cN] count; a build's is its Verdict: count, typed
+  [ "$(printf '%s\n' "$task" | header_field Type)" = research ] || count=""
   cap="$DEFAULT_CAP"
   case "$iter" in */*) cap="${iter#*/}" ;; esac
   case "$cap" in ''|*[!0-9]*) cap="$DEFAULT_CAP" ;; esac
   case "$m" in ''|*[!0-9]*) m=0 ;; esac
   if [ "$m" -gt "$cap" ]; then
     cause="cap: Iteration would go past the cap ($m/$cap)"
-  elif [ "$(printf '%s\n' "$task" | handoffs_noprog)" = yes ]; then
+  elif [ "$(printf '%s\n' "$task" | handoffs_noprog "$count")" = yes ]; then
     cause="no progress: the last 2 handoffs changed nothing"
   fi
   [ -n "$cause" ] || return 0
   printf 'handoff blocked by handoff-gate.sh (%s): do not hand off. Set Iteration:, Lead: and the ## Restart line back to your own values; send a need-you ping that says what is stuck, with Q: continue or stop?; set Status: paused; end your turn.\n' "$cause"
 }
 
+# ---- quote check (pure) ------------------------------------------------------------
+
+# Collapse every run of whitespace to one space and trim the ends.
+normalize_ws() {
+  tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'
+}
+
+# Print what the lead must quote, one item per line, whitespace-normalized,
+# `<kind><TAB><text>`: kind D = the `## Done when` text (its lines joined), kind
+# R = each data row of the `## Done means` table (header and separator skipped).
+# Stdin: task.md.
+required_quotes() {
+  awk '
+    function norm(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+    /^## / { sec = ($0 ~ /^## Done when/) ? "dw" : (($0 ~ /^## Done means/) ? "dm" : ""); hdr = 0; next }
+    sec == "dw" && NF { dw = dw " " $0 }
+    sec == "dm" && /^[ \t]*\|/ {
+      row = norm($0)
+      if (row ~ /^\|[-| :]*$/) next                # |---|---| separator
+      if (!hdr) { hdr = 1; next }                   # header row
+      rows[++n] = row
+    }
+    END {
+      dw = norm(dw)
+      if (dw != "") print "D\t" dw
+      for (i = 1; i <= n; i++) print "R\t" rows[i]
+    }'
+}
+
+# Print the text of the assistant messages of a transcript (JSONL), whitespace-
+# normalized. User and tool-result messages are not assistant text. A line that
+# is not JSON is skipped. Args: <transcript path>
+assistant_text() {
+  jq -R -r 'fromjson? | select(.type == "assistant") | (.message.content // "") | if type == "string" then . else (map(select(.type == "text") | .text) | join("\n")) end' "$1" | normalize_ws
+}
+
+# Print the block reason when the lead has not quoted the task's Done when and
+# every Done means row in assistant text, or nothing to allow. Stdin: task.md.
+# Args: <transcript path, "" when the hook input had none>.
+quote_reason() {
+  local transcript="$1" required text kind item missing=""
+  required="$(required_quotes)"
+  [ -n "$required" ] || return 0
+  if [ -z "$transcript" ]; then
+    printf 'handoff blocked by handoff-gate.sh (quote check): the hook input has no transcript_path, so the quote of Done when and the Done means rows cannot be checked. Quote the task.md `## Done when` text and every `## Done means` row verbatim in your own message, then run the launch again.\n'
+    return 0
+  fi
+  if [ ! -r "$transcript" ] || ! text="$(assistant_text "$transcript")"; then
+    printf 'handoff blocked by handoff-gate.sh (quote check): cannot read the transcript %s, so the quote of Done when and the Done means rows cannot be checked. Quote the task.md `## Done when` text and every `## Done means` row verbatim in your own message, then run the launch again.\n' "$transcript"
+    return 0
+  fi
+  while IFS=$'\t' read -r kind item; do
+    case "$text" in *"$item"*) continue ;; esac
+    if [ "$kind" = D ]; then missing="$missing
+Done when: $item"; else missing="$missing
+$item"; fi
+  done <<< "$required"
+  [ -n "$missing" ] || return 0
+  printf 'handoff blocked by handoff-gate.sh (quote check): before the handoff, quote the task.md `## Done when` text and every `## Done means` row verbatim (each row as its full table line) in your own message, then run the launch again. Not quoted yet:%s\n' "$missing"
+}
+
 # ---- impure: decide for one task.md, exit like a PreToolUse hook ---------------
-# Args: <task.md> <task id> <successor name or "">. Exits 2 with the reason on
-# stderr when blocked, else 0. Missing task.md: note on stderr, exit 0.
+# Args: <task.md> <task id> <successor name or ""> [<transcript path or "">].
+# The fourth argument (even empty) turns the quote check on; hook mode passes it.
+# Exits 2 with the reason on stderr when blocked, else 0. Missing task.md: note
+# on stderr, exit 0.
 decide() {
   local file="$1" id="$2" name="$3" reason
   if [ ! -f "$file" ]; then
     echo "handoff-gate: no task.md at $file, launch allowed" >&2
     exit 0
   fi
-  reason="$(gate_reason "$(successor_number "$id" "$name")" < "$file")"
+  local count=""
+  # the research Findings count comes from findings.md (when the task has one), not from the typed row
+  if [ -f "$(dirname "$file")/findings.md" ]; then count="$(findings_count "$(dirname "$file")")"; fi
+  reason="$(gate_reason "$(successor_number "$id" "$name")" "$count" < "$file")"
+  if [ -z "$reason" ] && [ "$#" -ge 4 ]; then reason="$(quote_reason "$4" < "$file")"; fi
   [ -n "$reason" ] || exit 0
   printf '%s\n' "$reason" >&2
   exit 2
@@ -199,6 +307,19 @@ block_bare_send() {
   [[ "$one_line" =~ $ping_call ]] && return 0
   printf '%s\n' "$1" | sed -E 's/(^|[[:blank:]])reply:[[:blank:]]*(HC_SESSION=[^[:space:]]+[[:blank:]]+)?hc[[:blank:]]+send/\1/g' | sed 's/\\$//' | tr '\n' ' ' | grep -qE '(^|[^A-Za-z0-9_./-])hc +send\b' || return 0
   echo 'hc send blocked by handoff-gate.sh: to ping the user run `bash ~/.claude/skills/delegate/ping.sh <task-id> "<text>"`; for a lead-to-lead send (re-arm, stop-forward) run `. ~/.claude/skills/delegate/hc-session.sh && hc_leads send <lead> "<text>"`.' >&2
+  exit 2
+}
+
+# Harlo roles never spawn subagents. The hook input's `agent_type` is the
+# subagent's type when the call is made inside one (Claude Code hooks docs), so
+# a role name there means a role is spawning. The lead's own calls (agent_type
+# lead, or absent) pass. Exits 2 on one of the 5 roles.
+# Args: <hook JSON>
+block_role_spawn() {
+  local role
+  role="$(printf '%s' "$1" | jq -r 'select((.agent_type // "") | test("^(implementor|verifier|reviewer|researcher|refuter)$")) | .agent_type')"
+  [ -n "$role" ] || return 0
+  echo "subagent spawn blocked by handoff-gate.sh: harlo roles do not spawn subagents ($role called the Agent tool). Do the work yourself and return what you could not do to the lead." >&2
   exit 2
 }
 
@@ -238,7 +359,7 @@ block_no_baseline() {
   exit 2
 }
 
-# Hook mode: stdin is the PreToolUse JSON; acts on a role-model override and a
+# Hook mode: stdin is the PreToolUse JSON; acts on a spawn from inside a role, a role-model override and a
 # missing baseline for an implementor (Agent/Task tool) and on a lead launch or
 # bare send (Bash tool).
 hook() {
@@ -247,7 +368,7 @@ hook() {
   input="$(cat)"
   tool="$(printf '%s' "$input" | jq -r '.tool_name // empty')"
   case "$tool" in
-    Agent|Task) block_role_model "$input"; block_no_baseline "$input"; exit 0 ;;
+    Agent|Task) block_role_spawn "$input"; block_role_model "$input"; block_no_baseline "$input"; exit 0 ;;
   esac
   # one line: a launch may be split with `\` continuations
   raw_cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty')"
@@ -261,7 +382,8 @@ hook() {
     echo "handoff-gate: lead launch without --label task=<id>, launch allowed" >&2
     exit 0
   fi
-  decide "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/$id/task.md" "$id" "$name"
+  decide "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/$id/task.md" "$id" "$name" \
+    "$(printf '%s' "$input" | jq -r '.transcript_path // empty')"
 }
 
 main() {

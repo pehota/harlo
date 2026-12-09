@@ -1,36 +1,60 @@
 #!/bin/bash
 #
-# report-coverage.sh <task dir> — lists every [cN] under task.md "## Findings"
-# that report.md never cites and that task.md "## Findings not used (why)" does
-# not list. Each line there starts with its [cN]; only that leading id counts. Prints the uncited ids, exit 1; exit 0 when all are covered; exit 2
-# (message on stderr) when task.md or report.md is missing.
-# A cite is [cN] or several ids in one bracket group, e.g. [c3, c4]; [c3][c4] is two groups.
+# report-coverage.sh <task dir> — checks the research findings in findings.md
+# (not task.md) against report.md. Prints and exits 1 for:
+#   - every [cN] finding that report.md never cites and that findings.md
+#     "## Findings not used (why)" does not list;
+#   - every [cN] finding with no quote or an empty one.
+# Exit 0 when all are fine; exit 2 (message on stderr) when findings.md or
+# report.md is missing.
+#
+# Finding format: one line per finding starting with [cN] (after an optional
+# "- " bullet) that carries quote: "<verbatim text>", e.g.
+#   - [c3] Hooks run before the tool call. source: <url> quote: "PreToolUse runs before"
+# Findings are the leading-[cN] lines outside the "## Findings not used (why)"
+# section. Each line there starts with its [cN]; only that leading id counts.
+# A cite in report.md is [cN] or several ids in one bracket group, e.g. [c3, c4];
+# [c3][c4] is two groups.
 
 set -u
 
 dir="${1:?usage: report-coverage.sh <task dir>}"
-task="$dir/task.md"
+findings_file="$dir/findings.md"
 report="$dir/report.md"
-for f in "$task" "$report"; do
+for f in "$findings_file" "$report"; do
   [ -f "$f" ] || { echo "report-coverage: missing $f" >&2; exit 2; }
 done
 
-# section <heading>: the lines of that task.md section, up to the next "## " heading
-section() { awk -v h="## $1" '/^## /{ on = ($0 == h); next } on' "$task"; }
+NOT_USED="## Findings not used (why)"
+# section <heading>: the lines of that findings.md section, up to the next "## " heading
+section() { awk -v h="$1" '/^## /{ on = ($0 == h); next } on' "$findings_file"; }
+# finding_lines: the findings.md lines outside the not-used section
+finding_lines() { awk -v h="$NOT_USED" '/^## /{ off = ($0 == h) } !off' "$findings_file"; }
+# strip_bullet: drop leading whitespace and an optional "- " bullet
+strip_bullet() { sed -E 's/^[[:space:]]*(-[[:space:]]+)?//'; }
 # ids: every cN in a bracket group on stdin, one per line, unique
 ids() { grep -o '\[[^]]*\]' | grep -oE '\bc[0-9]+\b' | sort -u; }
-
+# ids_first: the cN of the leading bracket group of each line, unique
 ids_first() { grep -oE '^\[[^]]*\]' | grep -oE '\bc[0-9]+\b' | sort -u; }
 
-findings="$(section "Findings" | ids)"
-# only the leading [cN] of each line counts (after an optional "- " bullet), not ids in the why
-unused="$(section "Findings not used (why)" | sed -E 's/^[[:space:]]*(-[[:space:]]+)?//' | ids_first)"
+leading="$(finding_lines | strip_bullet | grep -E '^\[c[0-9]+')"
+findings="$(printf '%s\n' "$leading" | ids_first)"
+unused="$(section "$NOT_USED" | strip_bullet | ids_first)"
 cited="$(ids < "$report")"
 
 covered="$(printf '%s\n%s\n' "$cited" "$unused")"
 uncited="$(printf '%s\n' "$findings" | grep -vxF -f <(printf '%s\n' "$covered") | grep -v '^$' | sort -V)"
+# a quote needs a non-blank text between the quotes after "quote:"
+quoteless="$(printf '%s\n' "$leading" | grep -vE 'quote:[[:space:]]*"[^"]*[^"[:space:]][^"]*"' | ids_first | sort -V)"
 
-[ -z "$uncited" ] && exit 0
-echo "report-coverage: findings neither cited in report.md nor listed under 'Findings not used (why)':"
-printf '[%s]\n' $uncited
-exit 1
+rc=0
+if [ -n "$uncited" ]; then
+  echo "report-coverage: findings neither cited in report.md nor listed under 'Findings not used (why)':"
+  printf '[%s]\n' $uncited
+  rc=1
+fi
+if [ -n "$quoteless" ]; then
+  for id in $quoteless; do echo "report-coverage: finding [$id] has no quote: \"<verbatim text>\" (or an empty one)"; done
+  rc=1
+fi
+exit "$rc"

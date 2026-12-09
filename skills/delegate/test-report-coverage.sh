@@ -1,7 +1,8 @@
 #!/bin/bash
 #
-# test-report-coverage.sh — tests for report-coverage.sh: every [cN] under task.md
-# "## Findings" is cited in report.md or listed under "## Findings not used (why)".
+# test-report-coverage.sh — tests for report-coverage.sh: every [cN] finding in
+# findings.md is cited in report.md or listed under "## Findings not used (why)"
+# there, and carries a non-empty quote: "<verbatim text>".
 
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -18,10 +19,12 @@ assert_eq() {
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# fixture <name> <findings> <not-used> <report>: a task dir with those sections
+# fixture <name> <findings> <not-used> <report>: a task dir whose findings.md has
+# those sections; every finding line "[cN] x" gets a quote unless it has one
 fixture() {
   mkdir -p "$TMP/$1"
-  printf '# t\n\n## Findings\n%s\n\n## Findings not used (why)\n%s\n\n## Verdict\n[c99] stray\n' "$2" "$3" > "$TMP/$1/task.md"
+  printf '# t\n\n## Findings\n- [c99] stray in task.md\n' > "$TMP/$1/task.md"
+  printf '# findings\n\n%s\n\n## Findings not used (why)\n%s\n' "$(printf '%s\n' "$2" | sed -E 's/^(\[c[0-9]+\] [a-z])$/\1 quote: "q"/')" "$3" > "$TMP/$1/findings.md"
   printf '%s\n' "$4" > "$TMP/$1/report.md"
 }
 run() { out="$(bash "$COVERAGE" "$TMP/$1" 2>&1)"; rc=$?; }
@@ -68,9 +71,45 @@ fixture multi '[c3] a
 run multi
 assert_eq 0 "$rc" "[c3, c4] form counts: exit"
 
+# quotes: a finding without a quote, or with an empty one, is listed (exit 1) even when cited
+fixture quoted '- [c1] a claim quote: "verbatim text"' '' 'only [c1]'
+run quoted
+assert_eq 0 "$rc" "bullet finding with a quote: exit"
+
+fixture noquote '- [c1] a claim quote: "text"
+- [c2] no quote here' '' 'both [c1] [c2]'
+run noquote
+assert_eq 1 "$rc" "cited finding without a quote: exit"
+case "$out" in *"[c2]"*"quote"*) ok "no quote: line names c2" ;; *) bad "no quote: output lacks c2 line: $out" ;; esac
+case "$out" in *"[c1]"*) bad "no quote: output wrongly names c1" ;; *) ok "no quote: c1 not named" ;; esac
+
+fixture emptyq '[c1] a claim quote: ""' '' 'only [c1]'
+run emptyq
+assert_eq 1 "$rc" "empty quote: exit"
+case "$out" in *"[c1]"*) ok "empty quote: output names c1" ;; *) bad "empty quote: output lacks c1" ;; esac
+
+fixture blankq '[c1] a claim quote: "  "' '' 'only [c1]'
+run blankq
+assert_eq 1 "$rc" "blank quote: exit"
+
+fixture unusednq '[c1] a claim quote: "q"
+[c2] no quote' '[c2] weak source' 'only [c1]'
+run unusednq
+assert_eq 1 "$rc" "uncited and listed as not used but quote-less: exit"
+
+# a [cN] only in task.md does not count: findings come from findings.md
+fixture stray '[c1] a' '' 'only [c1]'
+run stray
+case "$out" in *"[c99]"*) bad "task.md [c99] wrongly read" ;; *) ok "task.md findings are not read" ;; esac
+
 run missing
 assert_eq 2 "$rc" "missing files: exit"
-case "$out" in *report.md*|*task.md*) ok "missing files: message names the file" ;; *) bad "missing files: no message" ;; esac
+case "$out" in *report.md*|*findings.md*) ok "missing files: message names the file" ;; *) bad "missing files: no message" ;; esac
+
+mkdir -p "$TMP/nofindings"; printf '# t\n' > "$TMP/nofindings/task.md"; printf 'r\n' > "$TMP/nofindings/report.md"
+run nofindings
+assert_eq 2 "$rc" "missing findings.md: exit"
+case "$out" in *findings.md*) ok "missing findings.md: message names it" ;; *) bad "missing findings.md: no name: $out" ;; esac
 
 echo "---"
 echo "$PASS passed, $FAIL failed"

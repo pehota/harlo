@@ -29,11 +29,10 @@ report ready (nothing published; send only the pings to me)
 (if a meeting was held, meeting.md next to this file records the positions; the decision is here)
 
 ## Findings
-
-## Findings not used (why)
-(each [cN] from Findings that report.md does not cite, one line per finding, starting with its [cN], then the reason; only that leading id counts)
+(in findings.md next to this file)
 
 ## Verdict
+(one `Verdict: PASS|FAIL round <n> (verdict-<round>.md)` line per round; the verdict in full is in verdict-<round>.md next to this file)
 
 ## Open questions (need you)
 
