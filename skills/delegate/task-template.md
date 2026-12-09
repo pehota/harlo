@@ -30,6 +30,9 @@ report ready (nothing published; send only the pings to me)
 
 ## Findings
 
+## Findings not used (why)
+(each [cN] from Findings that report.md does not cite, one line each with the reason)
+
 ## Verdict
 
 ## Open questions (need you)
