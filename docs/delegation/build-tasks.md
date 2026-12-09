@@ -129,7 +129,7 @@ flowchart LR
 ```
 
 - **Attendees** are researchers (no new role), each briefed with a lens, read-only, on the repo and its docs. Judges (reviewer, verifier) never attend, so their later verdicts stay independent.
-- **Evidence first.** One researcher per lens returns sourced claims; the lead copies them under `## Findings` as [c1]..[cN].
+- **Evidence first.** One researcher per lens returns sourced claims; the lead copies them into `findings.md` (next to task.md) as [c1]..[cN].
 - **Rounds** run as in [tool-mapping.md](tool-mapping.md) "Team and meetings": same `meeting.md` header and format, round cap 3, same stop and decide rules. The lead chairs and decides.
 - **Outcome.** The lead updates the Plan with it and logs it under "Decisions I made", with any dissent (who, why). Then implement starts.
 - **Status and pings.** The lead sets `Status:` and the hc label `phase=meeting`, so the board shows it under Doing. No ping when a meeting starts. The done ping gains `meeting: <one-line outcome>.` (left out when no meeting was held).
@@ -298,7 +298,7 @@ worktree with any tracked change or untracked file it names each dirty path on s
 whose build task has no `baseline.md`, naming this command. If a gate needs a container engine (Docker or
 Podman, e.g. Testcontainers) and `docker info` / `podman info` fails, the lead starts the engine before the
 baseline, so the baseline does not fail on it; the engine is shared infrastructure, so the lead never stops
-it at cleanup, even one it started, and reports in `## Findings` and the done ping that it started it. Each failing gate is recorded under `## Findings` as `<row name>: failing
+it at cleanup, even one it started, and reports in `findings.md` and the done ping that it started it. Each failing gate is recorded in `findings.md` as `<row name>: failing
 on main`, with a pointer to `baseline.md`, and the lead sends a need-you ping before implementing: he
 has two options. Fix on main: the lead rebases the worktree onto local main and re-runs `--baseline`.
 Accept: the row stays. On every later run (also `--git-rows`) `run-checks.sh` reads `baseline.md`; a

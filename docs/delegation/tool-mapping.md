@@ -83,10 +83,10 @@ benchmarks, migration effort. report with sources. only bring blockers.
 | 2 | Ask only if needed | His words have one reading and no blocker only he can fix, so no question. (Two readings that lead to different research, or a login, grant or paid source only he can give, would be one AskUserQuestion: brief, question, one rec) |
 | 3 | Start, info | `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_LEAD=t-r-1202 claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
-| 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
+| 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `findings.md` (next to task.md) as one line each, `- [cN] <claim> source: <url> quote: "<verbatim text>"` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
-| 6b | Coverage | Lead runs `skills/delegate/report-coverage.sh <task dir>` before the refuter. It prints each `[cN]` under `## Findings` that report.md does not cite and `## Findings not used (why)` does not list (exit 1; 0 when covered, 2 on a missing file). Each is used in the report or listed with a one-line why, one line per unused finding starting with its `[cN]` (only that leading id counts); re-run until 0 |
-| 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources, Done when and each Done means row. Blocking findings -> one fix round. Max 2 rounds. Lead writes `## Verdict` |
+| 6b | Coverage | Lead runs `skills/delegate/report-coverage.sh <task dir>` before the refuter. It reads findings.md and prints each `[cN]` that report.md does not cite and `## Findings not used (why)` (in findings.md) does not list, and each finding without a non-empty `quote:` (exit 1; 0 when covered, 2 on a missing file). Each is used in the report or listed with a one-line why, one line per unused finding starting with its `[cN]` (only that leading id counts); re-run until 0 |
+| 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources, Done when and each Done means row. Blocking findings -> one fix round. Max 2 rounds. Lead saves the verdict in full as `verdict-<round>.md` and adds one `Verdict:` line per round to `## Verdict` in task.md |
 | 8 | Stop | Lead sets `Status: done`, then `hc send me "done: ..."`. /goal evaluator sees the verdict, status and ping in the transcript and clears |
 | 9 | Board meanwhile | `hc ls --label task=r-1202` shows the lead working. `grep -H '^Status:' ~/.harlo/delegations/*/task.md` shows the phase |
 
@@ -166,15 +166,10 @@ report ready (nothing published; send only the pings to me)
 - D2 Benchmarked on public numbers plus one local run on this repo. Reversible.
 
 ## Findings
-- [c3] ... source: <url>, read in full, 2026-12-03
-- [c7] ... source: <url>, partial
-
-## Findings not used (why)
-- [c5] duplicate of [c3]
+(in findings.md: `- [c3] ... source: <url> quote: "..."`, and its `## Findings not used (why)`)
 
 ## Verdict
-PASS, checked by refuter (round 1 of 2): N/N claims sourced, M marked partial. Done when: met.
-Done means: use cases met; benchmarks met; migration effort met; recommendation met; sources met.
+Verdict: PASS round 1 (verdict-1.md)
 
 ## Open questions (need you)
 - none blocking. Q1 (non-blocking): run a trial on one package? rec: yes, as a build task.
@@ -203,7 +198,7 @@ lead is told not to claim done without the verdict; no code stops it.
 |---|---|---|
 | Lead cwd | `~/.harlo/delegations/<id>` | `~/.harlo/delegations/<id>/worktree`, the repo's linked worktree on `build/<id>`: Claude Code loads the repo's settings, hooks, permissions, env, project skills, agents, CLAUDE.md and `.mcp.json` for the lead and every subagent. `--add-dir=$HOME/.harlo/delegations/<id>` gives access to task.md and scratch files. Trust is the repo's (carries over from the main checkout) |
 | Workspace | none | A worktree per task on `build/<id>`, made by `/delegate` before the launch from local `main` (updated from `origin/main` first), unless the repo's docs or his words say otherwise ([build-tasks.md §9](build-tasks.md)) |
-| Baseline | none | `verifier` captures the failing state on the literal target first (prod URL via Chrome DevTools MCP or WebFetch; `curl` is denied by his settings). Written under `## Findings` as baseline |
+| Baseline | none | `verifier` captures the failing state on the literal target first (prod URL via Chrome DevTools MCP or WebFetch; `curl` is denied by his settings). Written in `findings.md` as baseline |
 | Pipeline | researchers, refuter (a meeting when the triage asks: lensed researchers, then rounds) | implementor -> fresh review by a second subagent (or `/dod:verify`) -> fix (max 2 rounds) -> verifier |
 | Existing fence | none | dod plugin's Stop gate runs in git repos as today |
 | Before push | n/a | Local or staging check is written as `PROXY`, never done |
@@ -398,7 +393,7 @@ Done
   sources, Done when and each Done means row on the literal target and returns the verdict. Give
   it the report path, the findings and the task file path, not your view. It blocks only on a
   finding that names what breaks (goal, Done when, a Done means row, claim truth; process items such as verdict, Status line and ping are ignored, they come after its PASS).
-  Copy the verdict verbatim under "## Verdict" and quote it here.
+  Save the verdict verbatim as verdict-<round>.md, put one `Verdict:` line in "## Verdict" and quote it here.
 - A check on a stand-in (local, staging) is PROXY, never done. If the literal target stays
   unreachable, send a need-you ping with the exact manual check step for him.
 - Max 2 review-fix rounds, blocking findings only. Past that, no more rounds: apply the safe
