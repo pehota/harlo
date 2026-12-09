@@ -231,6 +231,43 @@ verify="$(awk '/^## Verify/ { v = 1; next } /^## / { v = 0 } v && /^- /' <<<"$ou
 assert_eq "- .: npm run check
 - web: npm run web:check" "$verify" "an umbrella alone wins over its parts, <x>:check names the workspace x"
 
+# a root umbrella that chains aliases of workspace umbrellas: the covered parts are dropped, the rest stays
+# mk_chain <name> <umbrella body> <frontend alias body> <service alias body>
+mk_chain() {
+  mk_repo "$1"
+  mkdir -p "$TMP/$1/projects/frontend" "$TMP/$1/projects/service"
+  : > "$TMP/$1/pnpm-lock.yaml"
+  jq -n --arg u "$2" --arg f "$3" --arg s "$4" \
+    '{ scripts: { "complete-check": $u, "test": "x", "frontend:complete-check": $f, "service:complete-check": $s } }' > "$TMP/$1/package.json"
+  printf '{ "scripts": { "complete-check": "c" } }\n' > "$TMP/$1/projects/frontend/package.json"
+  printf '{ "scripts": { "complete-check": "c" } }\n' > "$TMP/$1/projects/service/package.json"
+  track "$1"
+}
+chain_out() { bash "$CANDIDATES" --validate "$TMP/$1" "$FIX/gate-haiku-chain.json"; }
+section() { awk -v h="$1" '$0 == "## " h { v = 1; next } /^## / { v = 0 } v && /^- /' <<<"$2"; }
+UMB="pnpm run frontend:complete-check && pnpm run service:complete-check"
+
+mk_chain chain "$UMB" "pnpm run test:a && pnpm run --filter frontend complete-check" "pnpm run --filter service complete-check"
+out="$(chain_out chain)"
+verify="$(section Verify "$out")"
+notin="$(section "Not in the gate" "$out")"
+assert_eq "- .: pnpm run test:a
+- projects/frontend: cd projects/frontend && pnpm run complete-check
+- projects/service: cd projects/service && pnpm run complete-check" "$verify" "the root keeps only the segments the workspace gates do not cover"
+assert_eq "- .: pnpm run complete-check (chains workspace gates)" "$notin" "the replaced root umbrella is listed as not in the gate"
+
+mk_chain pure "$UMB" "pnpm --filter frontend run complete-check" "pnpm run --filter service complete-check"
+out="$(chain_out pure)"
+verify="$(section Verify "$out")"
+assert_eq "- projects/frontend: cd projects/frontend && pnpm run complete-check
+- projects/service: cd projects/service && pnpm run complete-check" "$verify" "a root umbrella that only delegates to workspace gates gets no gate line"
+
+mk_chain nochain "pnpm run lint && pnpm run frontend:complete-check" "pnpm run --filter frontend complete-check" "pnpm run --filter service complete-check"
+out="$(chain_out nochain)"
+verify="$(section Verify "$out")"
+if grep -qxF -- "- .: pnpm run complete-check" <<<"$verify"; then ok "a root umbrella with a non-alias segment keeps its gate line"
+else bad "root umbrella with a non-alias segment lost its gate line: $verify"; fi
+
 bash "$CANDIDATES" --validate "$TMP/empty" "$FIX/gate-haiku-parts.json" >/dev/null 2>&1; rc=$?
 if [ "$rc" -ne 0 ]; then ok "--validate with no gate left fails"; else bad "--validate with no gate exited 0"; fi
 

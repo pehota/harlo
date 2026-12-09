@@ -23,6 +23,13 @@
 #   in front for a non-root workspace). e2e, other and needs_services:true are not in the
 #   gate. Prints a '## Verify' section ('- <ws>: <cmd>' lines) and a '## Not in the gate'
 #   section. Exits 1 when no gate line is left.
+#   Exception: a root umbrella whose package.json body is a '&&' chain of '<pm> run <x>:check' /
+#   '<x>:complete-check' aliases (each alias a root script) is expanded one level: an alias segment
+#   '<pm> run --filter <y> <check|complete-check>' (or '<pm> --filter <y> run ...'), y the dir basename of a
+#   non-root workspace with its own umbrella gate line, is covered by that gate; every other segment is
+#   kept. The root gate line is the kept segments joined with ' && ' (none kept: no root gate line, not its
+#   parts either) and the umbrella is listed under '## Not in the gate' as '- .: <cmd> (chains workspace
+#   gates)'. A top-level segment that is not such an alias, or a missing alias: no exception.
 #
 # --gate resolves in order, and prints 'source: ...' first, then the '- <ws>: <cmd>' lines:
 #   1. the repo's CLAUDE.md '## Verify' section (backticks around the command stripped)
@@ -335,10 +342,51 @@ gate_rows() {
   done
 }
 
+# trim: stdin, one line, without surrounding whitespace.
+trim() { sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//'; }
+
+# chain_remainder <rows> <cands>: for a root umbrella whose package.json body is a && chain of
+# '<pm> run <x>:<check|complete-check>' aliases, expands each alias one level (its body from the same
+# root package.json, split on &&) and prints the segments the workspace gates do not cover, one per line,
+# in order, deduplicated. A segment '<pm> run --filter <y> <check|complete-check>' (or '<pm> --filter <y>
+# run ...') is covered when y is the basename of a non-root workspace with its own umbrella gate row.
+# Fails (no root change) when there is no root umbrella, a top-level segment is not such an alias or the
+# alias does not exist.
+chain_remainder() {
+  local rows="$1" cands="$2" cmd src body seg alias abody aseg kept=""
+  cmd="$(awk -F'\t' '$1 == "G" && $2 == "." && $3 == 0 { print $4; exit }' <<<"$rows")"
+  if [ -z "$cmd" ]; then return 1; fi
+  src="$(awk -F'\t' -v c="$cmd" '$1 == "." && $3 == c { print $2; exit }' <<<"$cands")"
+  if [ -z "$src" ]; then return 1; fi
+  body="$(jq -r --arg n "${cmd##* }" '.scripts[$n] // empty' "$src")"
+  if [ -z "$body" ]; then return 1; fi
+  while IFS= read -r seg; do
+    seg="$(trim <<<"$seg")"
+    [[ "$seg" =~ ^(npm|pnpm|yarn|bun)\ run\ ([^[:space:]:]+):(complete-)?check$ ]] || return 1
+    alias="${BASH_REMATCH[2]}:${BASH_REMATCH[3]}check"
+    abody="$(jq -r --arg n "$alias" '.scripts[$n] // empty' "$src")"
+    if [ -z "$abody" ]; then return 1; fi
+    while IFS= read -r aseg; do
+      aseg="$(trim <<<"$aseg")"
+      if [ -z "$aseg" ]; then continue; fi
+      # ponytail: matches by dir basename; package.json name matching deferred.
+      if [[ "$aseg" =~ ^(npm|pnpm|yarn|bun)\ (run\ --filter|--filter)\ ([^[:space:]]+)\ (run\ )?(complete-)?check$ ]] &&
+        awk -F'\t' -v y="${BASH_REMATCH[3]}" '$1 == "G" && $3 == 0 && $2 != "." { n = split($2, p, "/"); if (p[n] == y) f = 1 } END { exit !f }' <<<"$rows"; then
+        continue
+      fi
+      if ! grep -qxF -- "$aseg" <<<"$kept"; then kept="${kept:+$kept$'\n'}$aseg"; fi
+    done < <(sed 's/&&/\n/g' <<<"$abody")
+  done < <(sed 's/&&/\n/g' <<<"$body")
+  if [ -n "$kept" ]; then printf '%s\n' "$kept"; fi
+}
+
 validate() {
-  local rows gate cands="${CANDS:-}"
+  local rows rest gate cands="${CANDS:-}"
   if [ -z "$cands" ]; then cands="$(print_candidates)" || return 1; fi
   rows="$(valid_rows "$cands" "$classified" | gate_rows)" || return 1
+  if rest="$(chain_remainder "$rows" "$cands")"; then
+    rows="$(awk -F'\t' -v rest="${rest//$'\n'/ && }" '$1 == "G" && $2 == "." && $3 == 0 { print "X\t.\t" $4 "\tchains workspace gates"; if (rest != "") print "G\t.\t1\t" rest; next } $1 == "G" && $2 == "." { next } { print }' <<<"$rows")"
+  fi
   gate="$(awk -F'\t' '$1 == "G" {
       ws = $2
       if (!(ws in seen)) { seen[ws] = 1; order[n++] = ws }
