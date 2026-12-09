@@ -392,7 +392,7 @@ run_rows() {
     # Dedupe: the first row with this command ran it; reuse its result.
     first=""
     for ((j = 1; j < i; j++)); do
-      [ "${R_CMD[j]}" = "$cmd" ] && [ -n "${R_EXIT[j]}" ] && { first=$j; break; }
+      [ "${R_CMD[j]:-}" = "$cmd" ] && [ -n "${R_EXIT[j]:-}" ] && { first=$j; break; }
     done
     if [ -n "$first" ]; then
       R_EXIT[i]="${R_EXIT[first]}"; R_RESULT[i]="${R_RESULT[first]}"

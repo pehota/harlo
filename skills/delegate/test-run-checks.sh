@@ -337,6 +337,14 @@ CHECKS="$(cat "$TASK/checks.md" 2>/dev/null)"
 assert_contains '| B | `echo boom >&2; exit 3` | fail | 3 |' "$CHECKS" "dedupe: the reusing row carries the exit code"
 assert_contains '## Failed: B' "$CHECKS" "dedupe: the reusing row has its failure output section"
 
+# A verifier: row above a command row has no command: the dedupe scan must not
+# read its unset R_CMD/R_EXIT (a crash under set -u).
+TASK="$TMP_ROOT/task-verifier-first"
+write_task "$TASK" '| Looks right | a | `verifier: open the page (PROXY)` |' '| Tests | b | `true` |'
+out="$(bash "$RUNNER" "$TASK" "$WT" 2>"$TMP_ROOT/verifier-first.err")"; rc=$?
+assert_eq "0|checks: 1/1 pass, 1 verifier @ diff $hafter" "$rc|$out" "verifier row above a command row: run reaches its checks line"
+assert_eq "" "$(cat "$TMP_ROOT/verifier-first.err")" "verifier row above a command row: nothing on stderr"
+
 TASK="$TMP_ROOT/task-tab"
 write_task "$TASK" "| x${TAB}true # | a | \`false\` |"
 out="$(bash "$RUNNER" "$TASK" "$WT" 2>/dev/null)"; rc=$?
@@ -461,6 +469,9 @@ assert_eq '2|fail: row 1 "Format writes": tree-mutating command (-w with a forma
 
 lint_fixture r2-pnpm-install.md
 assert_eq '2|fail: row 1 "Install": tree-mutating command (pnpm install without --frozen-lockfile): it can rewrite pnpm-lock.yaml; add --frozen-lockfile' "$LINT_RC|$LINT_OUT" "lint R2: pnpm install fails, with --frozen-lockfile does not"
+
+lint_fixture verifier-mid.md
+assert_eq "0|" "$LINT_RC|$LINT_OUT" "lint: a verifier row between command rows is clean, exit 0"
 
 lint_fixture r3-backtick.md
 assert_eq '2|fail: row 1 "Mixed": prose mixed into a command: bash would run the prose; make the cell one command, or a verifier: row' "$LINT_RC|$LINT_OUT" "lint R3: a backtick left in the command fails"
