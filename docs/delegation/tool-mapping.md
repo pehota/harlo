@@ -85,6 +85,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
 | 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `## Findings` with `[c1]..[cN]` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
+| 6b | Coverage | Lead runs `skills/delegate/report-coverage.sh <task dir>` before the refuter. It prints each `[cN]` under `## Findings` that report.md does not cite and `## Findings not used (why)` does not list (exit 1; 0 when covered, 2 on a missing file). Each is used in the report or listed with a one-line why; re-run until 0 |
 | 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources, Done when and each Done means row. Blocking findings -> one fix round. Max 2 rounds. Lead writes `## Verdict` |
 | 8 | Stop | Lead sets `Status: done`, then `hc send me "done: ..."`. /goal evaluator sees the verdict, status and ping in the transcript and clears |
 | 9 | Board meanwhile | `hc ls --label task=r-1202` shows the lead working. `grep -H '^Status:' ~/.harlo/delegations/*/task.md` shows the phase |
@@ -167,6 +168,9 @@ report ready (nothing published; send only the pings to me)
 ## Findings
 - [c3] ... source: <url>, read in full, 2026-12-03
 - [c7] ... source: <url>, partial
+
+## Findings not used (why)
+- [c5] duplicate of [c3]
 
 ## Verdict
 PASS, checked by refuter (round 1 of 2): N/N claims sourced, M marked partial. Done when: met.
@@ -363,7 +367,7 @@ ready /goal text (goal.txt, unchanged) under `## Resume goal` in the task file a
 |---|---|---|---|---|
 | lead | Leads the task to the stop point | Draft below | all (inherits) incl. Agent, Workflow, connectors | opus |
 | researcher | Answers one sub-question | Primary sources first. Return JSON `{claim, source, quote, date, read: full\|partial}` per claim. No opinion without a source | Read, Grep, Glob, WebSearch, WebFetch, connector read tools listed explicitly (superseded: see PoC status) | sonnet |
-| refuter | Tries to break the result | Check every claim against its source. Also reads the task file's Goal, Done when and Done means (nothing else). A finding is blocking only if it names what breaks (goal, Done when, a Done means row, claim truth; process items such as verdict, Status line and ping are ignored, they come after its PASS); the rest is polish. End with `Verdict: PASS\|FAIL` and what was checked. Never edit | Read, Grep, Glob, WebSearch, WebFetch (superseded: see PoC status) | opus |
+| refuter | Tries to break the result | Check every claim against its source. Also reads the task file's Goal, Done when and Done means (nothing else). A finding is blocking only if it names what breaks (goal, Done when, a Done means row, claim truth; process items such as verdict, Status line and ping are ignored, they come after its PASS); the rest is polish. For an every/each or two-source-comparison row it samples the reference source; an item the report misses without a "not traced" mark is blocking. End with `Verdict: PASS\|FAIL` and what was checked. Never edit | Read, Grep, Glob, WebSearch, WebFetch (superseded: see PoC status) | opus |
 | implementor | Makes the change | Follow repo patterns. TDD for logic. Commit locally only, never push. Report what changed and how it was checked | all except Agent | sonnet |
 | verifier | Checks the literal target | Read the done means in the task file your brief names. Hit the real target named there, compare to baseline. Label stand-ins PROXY. End with `Verdict: PASS\|FAIL\|PROXY`. Never edit | Read, Grep, Glob, Bash, WebFetch, Chrome DevTools MCP tools | sonnet |
 

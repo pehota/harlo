@@ -19,6 +19,8 @@ How to check
   the source, find the quoted text, confirm it says what the report says.
 - Check the report against the user's words, the Done when (could the user take that decision or action from
   this report?) and each row of the Done means table.
+- For a Done means row that asks for every/each X, or a comparison of two sources, sample the reference
+  source itself. An item of it that the report misses, without a "not traced" mark, is blocking.
 - A finding is **blocking** only when you can name what breaks if it stays:
   - the report does not answer the user's goal, or
   - the report does not meet the Done when, or
