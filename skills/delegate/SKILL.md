@@ -130,7 +130,7 @@ spelled out, because the evaluator sees only this text:
 ```
 /goal Deliver the build task in ~/.harlo/delegations/<id>/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
-Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed) and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or more commits on build/<id>, rebased onto current main, and git status there is clean; task.md says Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text are quoted here and in task.md.
+Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed) and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or more commits on build/<id>, rebased onto local main, and git status there is clean; task.md says Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
@@ -160,7 +160,7 @@ For a build, fill the same and change five things: Type `build`; the line below 
 `Repo: <abs path of the repo> | Worktree: <abs path of ~/.harlo/delegations/<id>/worktree>` (step 7
 creates it); the Done means table with
 its Check column (step 4); Stop point
-`all changes committed on build/<id>, rebased onto origin/main (nothing pushed)`; and the
+`all changes committed on build/<id>, rebased onto local main (nothing pushed)`; and the
 `## Restart` line: delete the research Restart line and the `(build: ...)` note line, keep the build one (its `--cwd` and
 `--add-dir`), so task.md has exactly one, with `<id>` filled in.
 
@@ -419,7 +419,7 @@ lead. Decide how they run; never ask:
   <the repo setup step 7 named, if any>
   <the step 8 launch line for this task>
   ```
-- **Chained goal.** A chained build task's goal.txt is step 5's build goal.txt with `rebased onto current main` replaced by `rebased onto build/<pred-id>`; nothing else changes.
+- **Chained goal.** A chained build task's goal.txt is step 5's build goal.txt with `rebased onto local main` replaced by `rebased onto build/<pred-id>`; nothing else changes.
 - **Chained stop point.** A chained build task's Stop point is `all changes committed on build/<id>, rebased onto build/<pred-id> (nothing pushed)`.
 
 The watcher runs `launch.sh` once the previous task is done and its lead has stopped working, so

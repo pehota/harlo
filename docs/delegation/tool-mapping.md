@@ -257,7 +257,7 @@ Steps:
 4. Write the fixed /goal of the type to goal.txt (build: [build-tasks.md §7](build-tasks.md)). Create `~/.harlo/delegations/<id>/task.md` from the template:
    his words verbatim under `## Goal (the user's words)`, then `## Done when` and the `## Done means` table.
    Build: Type `build`, `Repo: <abs path> | Worktree: <task folder>/worktree`, the Check column, Stop point
-   `all changes committed on build/<id>, rebased onto origin/main (nothing pushed)`, and a Restart
+   `all changes committed on build/<id>, rebased onto local main (nothing pushed)`, and a Restart
    line with `--label type=build` and the git push fence. The build launch line carries
    `env ... GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<skill dir>/git-hooks`
    (its pre-push hook refuses every push; the repo's own other hooks still run)
@@ -318,7 +318,7 @@ The info block (step 9) prints one block per task, with one line above them: `Pa
 `Chained: <id1> -> <id2>: <why>`. A queued task's stop line is `Starts after <pred id> is done.
 Stopping <pred id> cancels it.` Each lead pings on its own, done and need-you per task.
 
-A chained build task's goal.txt and stop point say `rebased onto build/<pred id>` instead of the single-task `rebased onto current main` / `origin/main`, matching the lead's rebase in the commit phase.
+A chained build task's goal.txt and stop point say `rebased onto build/<pred id>` instead of the single-task `rebased onto local main`, matching the lead's rebase in the commit phase.
 
 /goal template: one fixed text for every task, under 4,000 chars. It does not repeat his words; it
 points at task.md. Because the evaluator reads only the transcript, the lead quotes Done when and

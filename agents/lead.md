@@ -324,7 +324,7 @@ Build tasks (Type: build)
   change (exit 2, names the dirty paths, no baseline.md). handoff-gate.sh denies the implementor spawn
   until baseline.md exists. Each gate failing there is RECORDED under "## Findings" as `<row name>: failing on main`
   with a pointer to baseline.md, then send a need-you ping before implement with two options: fix on
-  main (then rebase the worktree onto origin/main and re-run --baseline), or accept (the row stays;
+  main (then rebase the worktree onto local main and re-run --baseline), or accept (the row stays;
   while it still fails, run-checks names it `skip: gate <ws> (failing on main at baseline, ...)` and
   leaves it out of p/m, so no fix attempt is spent on it; if it passes, it counts as a pass).
   Ceiling: a new failure inside an already-failing gate is not caught.
@@ -342,7 +342,7 @@ Build tasks (Type: build)
   that row only, then run the checks again. Then the verifier with the `verifier:` rows; quote its
   evidence (PROXY). A row not met goes back to an implementor like a failing check. These loops
   stay inside the phase, so they do not use up iterations; max 2 fix attempts per row, because a
-  row that still fails (one already failing on origin/main, a verifier that cannot start the app)
+  row that still fails (one already failing on main, a verifier that cannot start the app)
   will not pass with more. Still failing: send a need-you ping with the row, its failing output
   from checks.md (or what blocked the verifier) and your safe rec.
 - Review: a fresh reviewer with the worktree path and the task file path, not your view of the
@@ -357,11 +357,12 @@ Build tasks (Type: build)
 - Commit, the last phase, in this order:
   1. Commit everything in the worktree, one commit per logical bundle (conventional commits if the
      repo's log uses them).
-  2. `git -C <worktree> fetch origin`, then `git -C <worktree> rebase origin/main`. A conflict:
-     resolve it if it is mechanical and reversible and log it, else `git rebase --abort` and send a
-     need-you ping. A task.md with `After: <pred-id>` on its `Repo:` line is chained: rebase onto
-     `build/<pred-id>` (local, no fetch) instead, since origin/main would copy the predecessor's
-     commits and break the stack.
+  2. `git -C <worktree> rebase main`: the local `main` ref, no fetch of origin needed. The worktree
+     shares refs with the main checkout, so `main` is what land.sh lands on, including a sibling build
+     landed earlier; the main checkout itself is never touched, only its `main` ref is read. A
+     conflict: resolve it if it is mechanical and reversible and log it, else `git rebase --abort`
+     and send a need-you ping. A task.md with `After: <pred-id>` on its `Repo:` line is chained:
+     rebase onto `build/<pred-id>` (local, no fetch) instead, so the predecessor's commits stay under this branch.
   3. Run the checks again on the rebased tree and quote the line. If `--hash` on the committed and
      rebased tree equals the hash of the last `checks:` line, run
      `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --git-rows ~/.harlo/delegations/<id> <worktree>`

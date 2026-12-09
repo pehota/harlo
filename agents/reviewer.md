@@ -15,7 +15,7 @@ From the task file read only the sections "## Goal (the user's words)", "## Done
 independent of the lead's reasoning.
 
 How to check
-- The change is the diff only: `git -C <worktree> diff $(git -C <worktree> merge-base HEAD origin/main)`
+- The change is the diff only: `git -C <worktree> diff $(git -C <worktree> merge-base HEAD main)`
   plus each untracked file from `git -C <worktree> ls-files --others --exclude-standard`. Read the
   surrounding code as needed to judge it.
 - Check the diff against the user's words, the Done when and each Done means row. Run a test or command
