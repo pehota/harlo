@@ -182,11 +182,19 @@ decide() {
 # as a word (not `hc_leads send`). Allowed: the whole command is one ping.sh call
 # with the text as one quoted argument (double-quoted: no `$` or backtick, so no
 # substitution can hide a send); a ping text may quote a reply line with `hc send`.
+# Also allowed: a need-you text's reply line, `reply: [HC_SESSION=x ]hc send`, in
+# any command (a python or cat heredoc that writes the text). `reply:` must start
+# the line or follow a blank (not `x=reply:` or a quote), and only that span is
+# stripped, on one line (newlines are kept until after the strip), so a real send
+# on the same line, on the next line, or inside `$(...)` after `reply:` still blocks.
+# Args: <command, newlines kept>
 block_bare_send() {
   [ "${HC_SESSION:-}" = "$HARLO_LEADS_SESSION" ] || return 0
   local ping_call='^[[:space:]]*(bash[[:space:]]+)?[^[:space:]]*ping\.sh[[:space:]]+[^[:space:]]+[[:space:]]+('"'"'[^'"'"']*'"'"'|"[^"$`]*")[[:space:]]*$'
-  [[ "$1" =~ $ping_call ]] && return 0
-  printf '%s\n' "$1" | grep -qE '(^|[^A-Za-z0-9_./-])hc +send\b' || return 0
+  local one_line
+  one_line="$(printf '%s' "$1" | sed 's/\\$//' | tr '\n' ' ')"
+  [[ "$one_line" =~ $ping_call ]] && return 0
+  printf '%s\n' "$1" | sed -E 's/(^|[[:blank:]])reply:[[:blank:]]*(HC_SESSION=[^[:space:]]+[[:blank:]]+)?hc[[:blank:]]+send/\1/g' | sed 's/\\$//' | tr '\n' ' ' | grep -qE '(^|[^A-Za-z0-9_./-])hc +send\b' || return 0
   echo 'hc send blocked by handoff-gate.sh: to ping the user run `bash ~/.claude/skills/delegate/ping.sh <task-id> "<text>"`; for a lead-to-lead send (re-arm, stop-forward) run `. ~/.claude/skills/delegate/hc-session.sh && hc_leads send <lead> "<text>"`.' >&2
   exit 2
 }
@@ -206,7 +214,7 @@ block_role_model() {
 # Hook mode: stdin is the PreToolUse JSON; acts on a role-model override
 # (Agent/Task tool) and on a lead launch or bare send (Bash tool).
 hook() {
-  local input tool cmd id name
+  local input tool raw_cmd cmd id name
   command -v jq >/dev/null || { echo "handoff-gate: jq not on PATH, launch allowed" >&2; exit 0; }
   input="$(cat)"
   tool="$(printf '%s' "$input" | jq -r '.tool_name // empty')"
@@ -214,8 +222,9 @@ hook() {
     Agent|Task) block_role_model "$input"; exit 0 ;;
   esac
   # one line: a launch may be split with `\` continuations
-  cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' | sed 's/\\$//' | tr '\n' ' ')"
-  block_bare_send "$cmd"
+  raw_cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty')"
+  block_bare_send "$raw_cmd"
+  cmd="$(printf '%s' "$raw_cmd" | sed 's/\\$//' | tr '\n' ' ')"
   case "$cmd" in *"hc run"*) ;; *) exit 0 ;; esac
   case "$cmd" in *"--label role=lead"*) ;; *) exit 0 ;; esac
   id="$(printf '%s\n' "$cmd" | sed -n 's/.*--label task=\([^ ]*\).*/\1/p')"

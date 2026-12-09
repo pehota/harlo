@@ -257,7 +257,9 @@ Stop
   The hook accepts the call only when the whole Bash command is exactly that one `ping.sh <id> <text>`
   call, the text one double-quoted argument with no `$`, backtick or `"` inside (use single quotes
   inside), or one single-quoted argument. No `&&`, pipe or variable in the command. A lead-to-lead
-  send (re-arm, stop-forward) goes through `hc_leads send` after sourcing `hc-session.sh`.
+  send (re-arm, stop-forward) goes through `hc_leads send` after sourcing `hc-session.sh`. A need-you
+  text's own reply line (`reply: HC_SESSION=leads hc send ...`) is text, not a send: a heredoc that writes it
+  (python calling `ping.sh`, or `cat` into task.md) passes.
   Then end your turn. The user's session's sweep hook (close-done-leads.sh) closes this terminal on the user's next prompt,
   the done ping included.
 - The user's "stop" (the message `stop`, at any time, also mid-turn): the user judged the Done when or the

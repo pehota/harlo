@@ -498,7 +498,9 @@ could land on a different terminal than the one meant.
 - The lead's PreToolUse hook (`handoff-gate.sh`) blocks a bare `hc send`: pings to him use `ping.sh`,
   lead-to-lead sends (re-arm, stop-forward) use `hc_leads send`. A ping is accepted only as the whole Bash
   command, exactly one `ping.sh <id> <text>` call with the text one quoted argument (double-quoted: no `$`,
-  backtick or `"`; or single-quoted). A test (`test-hc-session.sh`) fails on a bare `hc` call in any
+  backtick or `"`; or single-quoted). Text that only quotes a reply line, `reply: [HC_SESSION=x ]hc send ...`
+  (a python or cat heredoc that writes a need-you text), is not a send: the gate strips that span, on its own
+  line, before it looks for `hc send`. A test (`test-hc-session.sh`) fails on a bare `hc` call in any
   `skills/delegate/*.sh` outside `hc-session.sh`, `ping.sh`, `handoff-gate.sh` and the tests.
 - Legacy tasks (task.md without `Ping-session:`) stay in the `default` session: the watcher, `close-done-leads.sh`
   and `lead-hooks.sh` query `default` for them, and the board lists both sessions.

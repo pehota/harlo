@@ -180,6 +180,38 @@ assert_eq 2 "$RC" "hook: ping.sh with substitution hiding hc send -> exit 2"
 run_hook "bash ~/.claude/skills/delegate/ping.sh b-1 'x'; hc send t5q y"
 assert_eq 2 "$RC" "hook: ping.sh then ; hc send -> exit 2"
 
+# a need-you text ends with its reply line; written from a heredoc it counts as text
+NEED_YOU='need you: t-b-1 needs a decision
+brief: the gate blocks a quoted reply line
+Q: go?
+rec: yes
+reply: HC_SESSION=leads hc send t-b-1 '"'go'"
+run_hook "python3 - <<'PY'
+import os, subprocess
+text = '''$NEED_YOU'''
+subprocess.run(['bash', os.path.expanduser('~/.claude/skills/delegate/ping.sh'), 'b-1', text])
+PY"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: python heredoc calling ping.sh with a reply line naming hc send passes"
+run_hook "cat >> ~/.harlo/delegations/b-1/task.md <<'EOF'
+$NEED_YOU
+EOF"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: cat heredoc writing a reply line naming hc send passes"
+run_hook "echo \"reply: HC_SESSION=leads hc send t 'go'\"; hc send t5q y"
+assert_eq 2 "$RC" "hook: reply line then ; hc send on the same line -> exit 2"
+run_hook 'echo reply:
+hc send t5q y'
+assert_eq 2 "$RC" "hook: reply: at end of line, hc send on the next -> exit 2"
+run_hook 'echo "reply: $(hc send t5q x)"'
+assert_eq 2 "$RC" "hook: reply: with substitution hiding hc send -> exit 2"
+run_hook 'x=reply: hc send t5q y'
+assert_eq 2 "$RC" "hook: x=reply: hc send (reply: glued to an assignment) -> exit 2"
+run_hook 'HC_SESSION=reply: hc send t5q y'
+assert_eq 2 "$RC" "hook: HC_SESSION=reply: hc send (reply: as the session value) -> exit 2"
+run_hook 'x="reply:" hc send t5q y'
+assert_eq 2 "$RC" "hook: x=\"reply:\" hc send (double-quoted reply:) -> exit 2"
+run_hook "x='reply:' hc send t5q y"
+assert_eq 2 "$RC" "hook: x='reply:' hc send (single-quoted reply:) -> exit 2"
+
 # Subagent spawns (tool Agent, older name Task): a harlo role with `model` is denied
 agent_json() { jq -n --arg t "$1" --arg s "$2" --arg m "$3" '{tool_name:$t,tool_input:({subagent_type:$s,prompt:"x"} + (if $m == "" then {} else {model:$m} end))}'; }
 run_agent() {
