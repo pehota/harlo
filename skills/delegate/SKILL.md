@@ -217,9 +217,13 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
   once and accept trust (and approve the repo's `.mcp.json` servers, if it has one), and /delegate
   again. Then stop. Never edit `~/.claude.json` yourself. Trust and that approval are read from the
   main checkout and carry over to the worktree.
-- **Worktree**: `git -C <repo> fetch origin`, then
-  `git -C <repo> worktree add -b build/<id> ~/.harlo/delegations/<id>/worktree origin/main`, unless
-  the repo's CLAUDE.md or docs, or the user's words, name another base. Run the setup the repo docs name
+- **Worktree**: first `bash ${CLAUDE_SKILL_DIR}/launch-checks.sh main <repo>` (updates local main with
+  `git pull --rebase origin main` in the main checkout). Exit not 0: do not launch. Set the task's Status
+  line to `Status: done | Now: main not updated, never launched` (same pattern as the trust checks above),
+  show the user the script output (it names the conflicting or uncommitted files; after a conflict main is
+  left as it was), ask them to fix it and /delegate again. Then stop. Then
+  `git -C <repo> worktree add -b build/<id> ~/.harlo/delegations/<id>/worktree main` (no separate fetch),
+  unless the repo's CLAUDE.md or docs, or the user's words, name another base. Run the setup the repo docs name
   (install deps) in it. `Worktree:` in task.md is already filled (step 5).
 - **Repo scan**: read `<repo>/.claude/settings.json`, `settings.local.json` and `.claude/agents/`.
   Warn the user in the info block (step 9); do not block on: `permissions` deny or ask rules, or `Stop`
@@ -401,8 +405,8 @@ lead. Decide how they run; never ask:
 - **"one lead"** in the user's words: keep everything in one task (the single-task flow).
   **"parallel"**: parallel, whatever the lookup says.
 - Otherwise decide from the words and a repo lookup (the files each unit touches; does one build on
-  another). **Independent**: parallel. Each task gets its own worktree and branch from origin/main
-  (step 7) and its own launch (step 8). **Dependent or overlapping**: chained, in the order they
+  another). **Independent**: parallel. Each task gets its own worktree and branch from local main
+  (step 7 updates it once, before the first worktree) and its own launch (step 8). **Dependent or overlapping**: chained, in the order they
   build on each other.
 
 **Chained.** The first task launches as today. Each later task is set up without a lead or a worktree:

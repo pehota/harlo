@@ -11,7 +11,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 
 1. **`/delegate build: <his words>`** starts a build lead the same way as a research lead: no
    approval step, one info block (Done when + Done means with the check for each row), stop line.
-2. **Worktree by default,** one per task, on branch `build/<id>` from up-to-date `origin/main`,
+2. **Worktree by default,** one per task, on branch `build/<id>` from local `main`, updated from `origin/main` first,
    unless the repo's or his instructions say otherwise. Optimised for parallel runs.
 3. **Stops when all changes are committed** on that branch (one commit per logical bundle), rebased onto local main, working tree clean. He lands it on main with `land.sh` (§9) and pushes.
    Prod verification is a separate flow, later (§10).
@@ -29,7 +29,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 | # | Decision | Why |
 |---|---|---|
 | B1 | Stop point: all changes committed on `build/<id>` (one commit per logical bundle, his commit rule), rebased onto current `main`, working tree clean. Push and prod checks are his; he lands on local main by asking his session "land <id>", which runs `land.sh` (§9). | His words (2026-12-05): "the build initially could also stop at the commit". Push = deploy stays his. |
-| B2 | Worktree by default unless the repo's CLAUDE.md / docs or his instructions say otherwise. Path `~/.harlo/delegations/<id>/worktree`, branch `build/<id>`, created by `/delegate` before the launch from `origin/main` after a fetch. The lead's cwd is this worktree (§9). | He optimises for parallel runs; two leads on one checkout collide. Outside the repo so no ignored folder appears in it. Nested in the task folder so one path holds a task's state; the watcher's spin check skips it, so its file scan stays small. As the cwd, the repo's own settings, hooks, skills, agents and CLAUDE.md load natively for the lead and every subagent. |
+| B2 | Worktree by default unless the repo's CLAUDE.md / docs or his instructions say otherwise. Path `~/.harlo/delegations/<id>/worktree`, branch `build/<id>`, created by `/delegate` before the launch from local `main`, after `launch-checks.sh main` updated it (`git pull --rebase origin main` in the main checkout; §9). The lead's cwd is this worktree (§9). | He optimises for parallel runs; two leads on one checkout collide. Outside the repo so no ignored folder appears in it. Nested in the task folder so one path holds a task's state; the watcher's spin check skips it, so its file scan stays small. As the cwd, the repo's own settings, hooks, skills, agents and CLAUDE.md load natively for the lead and every subagent. |
 | B3 | Port dod's quality-ensuring parts into the harness (§5); do not depend on the dod plugin. | His call: the quality parts belong to the harness. |
 | B4 | Polish rules (§6): breaks test, blocking-only fixes, reconfirm-only round 2, cap 2, diff-only scope, polish default skip. | His constant pain: endless advisory and polish fixes (sessions: [appendix-raw-findings.md](appendix-raw-findings.md) row 233, "review rounds generate advisory floods he must approve"). |
 | B5 | The /goal stays the outer loop. Its Done means requires the check runner's result line with the current diff hash and a reviewer PASS, both quoted. | /goal keeps the lead going; code proves what code can (his "determinism first"). |
@@ -60,7 +60,7 @@ implementors before verifying"). A fix round uses a fresh implementor with the b
 ```mermaid
 flowchart TD
   A["/delegate build: his words"] --> B["skill: Done when + Done means<br/>(Proves + Check per row), worktree plan"]
-  B --> W["skill: trust checks (delegations folder, repo), fetch, worktree build/id from origin/main, repo scan"]
+  B --> W["skill: trust checks (delegations folder, repo), fetch, update local main, worktree build/id from main, repo scan"]
   W --> C["launch lead in the worktree (Status launching until its terminal is up, then plan), check it works, print info block"]
   C --> E["implementor: change code"]
   E --> F["check runner: every row command, result + diff hash"]
@@ -402,8 +402,13 @@ the exit conditions (long-running.md).
      `claude` in the repo once and accepts (and approves the repo's `.mcp.json` servers, if any)
      and delegates again. Trust and that approval are keyed on the main checkout and carry over to
      linked worktrees (probes 1-2).
-   - `git -C <repo> fetch origin`, then
-     `git -C <repo> worktree add -b build/<id> ~/.harlo/delegations/<id>/worktree origin/main`,
+   - `launch-checks.sh main <repo>` first: `git pull --rebase origin main` in the main checkout.
+     Stops, no launch (`Status: done | Now: main not updated, never launched`, script output shown):
+     a rebase conflict (rebase aborted, main unchanged, conflicting files named); uncommitted
+     changes (files named, no autostash); the checkout is not on main. No `origin`: skipped.
+     Known side effect: rebasing local main rewrites landed-but-unpushed commits (new ids).
+   - `git -C <repo> worktree add -b build/<id> ~/.harlo/delegations/<id>/worktree main` (no separate
+     fetch),
      unless the repo's CLAUDE.md, docs or his words say to work on another base: it follows them.
    - Writes the path into `Worktree:` and puts it in the Restart line's `--cwd`.
    - Repo scan, reported as warnings in the info block, never blocking: `permissions` deny or ask

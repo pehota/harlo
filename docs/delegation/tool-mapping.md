@@ -202,7 +202,7 @@ lead is told not to claim done without the verdict; no code stops it.
 | Step | Research | Build |
 |---|---|---|
 | Lead cwd | `~/.harlo/delegations/<id>` | `~/.harlo/delegations/<id>/worktree`, the repo's linked worktree on `build/<id>`: Claude Code loads the repo's settings, hooks, permissions, env, project skills, agents, CLAUDE.md and `.mcp.json` for the lead and every subagent. `--add-dir=$HOME/.harlo/delegations/<id>` gives access to task.md and scratch files. Trust is the repo's (carries over from the main checkout) |
-| Workspace | none | A worktree per task on `build/<id>`, made by `/delegate` before the launch from `origin/main`, unless the repo's docs or his words say otherwise ([build-tasks.md §9](build-tasks.md)) |
+| Workspace | none | A worktree per task on `build/<id>`, made by `/delegate` before the launch from local `main` (updated from `origin/main` first), unless the repo's docs or his words say otherwise ([build-tasks.md §9](build-tasks.md)) |
 | Baseline | none | `verifier` captures the failing state on the literal target first (prod URL via Chrome DevTools MCP or WebFetch; `curl` is denied by his settings). Written under `## Findings` as baseline |
 | Pipeline | researchers, refuter (a meeting when the triage asks: lensed researchers, then rounds) | implementor -> fresh review by a second subagent (or `/dod:verify`) -> fix (max 2 rounds) -> verifier |
 | Existing fence | none | dod plugin's Stop gate runs in git repos as today |
@@ -293,13 +293,13 @@ means and lead. One unit stays one task, unchanged. How they run is decided, nev
 
 - `one lead` in his words keeps everything in one task. `parallel` forces parallel.
 - Otherwise from his words and a repo lookup (the files each unit touches, whether one builds on
-  another). Independent: **parallel**, each task with its own worktree from `origin/main` and its own
+  another). Independent: **parallel**, each task with its own worktree from local `main` and its own
   launch. Dependent or overlapping: **chained**, in build order.
 
 ```mermaid
 flowchart LR
   A["/delegate: several units"] --> B{"independent?"}
-  B -->|yes| P["parallel: each task launched now,<br/>worktree from origin/main"]
+  B -->|yes| P["parallel: each task launched now,<br/>worktree from local main"]
   B -->|no| C["chained: first task launched now"]
   C --> Q["later tasks: Status queued,<br/>no lead, no worktree, launch.sh"]
   Q -->|"watcher: predecessor done, landing or landed, its lead not working"| S["worktree from build/pred, launch.sh,<br/>fresh lead"]
