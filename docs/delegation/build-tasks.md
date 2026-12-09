@@ -89,7 +89,7 @@ Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the tr
 | review | reviewer round 1 (whole diff); blocking → fresh implementor (blocking list only) → check runner → reviewer round 2, given the round-1 blocking list and the fix implementor's Changed list as the fix |
 | commit | commit, fetch, rebase, check runner, `--hash`, `git status`, quote the verifier evidence and the reviewer PASS from task.md (an earlier lead ran them; the /goal evaluator reads only the current conversation), Status: done, done ping |
 
-Status phases of a build task: `launching` (task.md written, the lead's terminal not up yet: the board shows `… setting up` in Plan, `⧗ setup stuck → check /delegate` after 15 min; the watcher skips it), then `plan` and the phases above, then `done` (the lead's commit is ready; a build waits in Needs you as `✓ → land: ask your session`, never hidden), then `landed` (written only by `land.sh`; Done column, hidden after 3 days). `done` and `landed` both count as finished for the watcher, the chain and the done-lead sweep. A task that never launched, was declined or was stopped is `done` with that in Now and stays in Done as dim `✗ <Now up to its first comma>` (e.g. `✗ declined`): there is nothing to land.
+Status phases of a build task: `launching` (task.md written, the lead's terminal not up yet: the board shows `… setting up` in Plan, `⧗ setup stuck → check /delegate` after 15 min; the watcher skips it), then `plan` and the phases above, then `done` (the lead's commit is ready; a build waits in Needs you as `✓ → land: ask your session`, never hidden), then `landing` (written only by `land.sh` before its rebase; an interrupted land waits in Needs you as magenta `✓ → land: rerun to finish`, never hidden), then `landed` (written only by `land.sh`; Done column, hidden after 3 days). `done`, `landing` and `landed` all count as finished for the watcher, the chain and the done-lead sweep. A task that never launched, was declined or was stopped is `done` with that in Now and stays in Done as dim `✗ <Now up to its first comma>` (e.g. `✗ declined`): there is nothing to land.
 
 ### 4.1 Triage (both task types)
 
@@ -406,17 +406,25 @@ the exit conditions (long-running.md).
    break the stack. The done ping's Land line then says `build/<id>` contains `build/<pred>`'s commits, so
    land `build/<pred>` first or land this branch, which includes it.
 5. The lead and the watcher never remove the worktree: closing a lead terminal (the successor's
-   SessionStart hook for handoff leftovers, the /delegate skill's done-lead sweep for a done or landed task,
+   SessionStart hook for handoff leftovers, the /delegate skill's done-lead sweep for a done, landing or landed task,
    [long-running.md](long-running.md) §3.6) leaves the worktree and `build/<id>` as they are. He lands it first (his rule: never delete a
    worktree before its work is transplanted) by asking his main session "land <id>", which runs
    `bash ~/.claude/skills/delegate/land.sh <id>` (the done ping's Land line). `land.sh` reads
    Type, Status, Repo and Worktree from task.md and, in the repo's main checkout, runs
-   `git rebase build/<id>` (main moves onto the branch: trunk-based, never a merge), then
-   `git worktree remove` (the branch stays), sets `Status: landed | Now: landed on main, not pushed`
-   and prints the push command. It never pushes. It refuses loudly and changes nothing when task.md
-   is missing, the task is not a build, its Status is not `done`, the main checkout is dirty or not on
-   `main`, the task worktree is dirty, or the rebase conflicts (aborted, main unchanged). Chained
-   tasks are landed one by one; landing a task does not mark its predecessor.
+   `git rebase build/<id>` (main moves onto the branch: trunk-based, never a merge). The order is:
+   `Status: landing`, the rebase, `Status: landed | Now: landed on main, not pushed`, then
+   `git worktree remove` last (the branch stays), then it prints the push command. It never pushes.
+   From `done` it refuses loudly and changes nothing when task.md is missing, the task is not a build,
+   its Status is not `done`, `landing` or `landed`, the main checkout is dirty or not on `main`, the
+   task worktree is dirty, or the rebase conflicts (aborted, main unchanged, `done` restored). A land
+   can be cancelled at any point and rerun. Rerun on `landing`: a rebase in progress is reported and
+   nothing changes; if `build/<id>` is already in main the rebase and the tree checks are skipped, then
+   `landed`, then the removal. Rerun on `landed`: finishes a removal that is left (a half-deleted
+   worktree is removed with `--force`, only because `build/<id>` is in main, so no committed work is
+   lost; one that lost its `.git` file is deleted as a directory and pruned, only then and only as
+   the registered worktree path; a registered worktree whose directory is gone is pruned), else says nothing is left. A
+   removal that fails exits 1 and says to rerun. Chained tasks are landed one by one; landing a task
+   does not mark its predecessor.
    `migrate-landed.sh [--apply] <dir>` is the one-time catch-up: a done build whose worktree path is
    gone becomes `landed` (dry run by default).
 6. The watcher's spin check and `/delegate`'s earlier-task lookup skip `worktree/`, so repo files

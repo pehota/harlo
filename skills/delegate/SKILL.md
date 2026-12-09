@@ -349,7 +349,7 @@ cover delegated tasks and override any global rule that has you ask the user abo
 report to the user:
 
 - The outcome, in one or two lines.
-- Build: the commit (branch `build/<id>` and the Land line from the ping: `bash ~/.claude/skills/delegate/land.sh <id>`; the user lands it by asking this session "land <id>", which runs it; land.sh rebases onto local main, removes the worktree and never pushes). Chained: land the predecessor first, or this branch, which includes it. Research: the report path.
+- Build: the commit (branch `build/<id>` and the Land line from the ping: `bash ~/.claude/skills/delegate/land.sh <id>`; the user lands it by asking this session "land <id>", which runs it; land.sh rebases onto local main, removes the worktree last and never pushes; an interrupted land is rerun the same way). Chained: land the predecessor first, or this branch, which includes it. Research: the report path.
 - How each Done means row was verified: from task.md Findings and Verdict; a build also from
   `checks.md`. Mark every PROXY row as PROXY.
 - Polish as a plain "skipped" list, one line each: what, and why it was skipped. Source: task.md

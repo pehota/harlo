@@ -282,8 +282,9 @@ Steps:
    15 min, and the watcher skips it); right after `hc run` succeeds `/delegate` sets `Status: plan`.
    Every never-launched exit (steps 5-6, a failed first launch of a chain) writes `Status: done | Now: ..., never launched`.
    A finished build is `done` until he asks his session "land <id>", which runs
-   `skills/delegate/land.sh <id>`: it rebases local main onto `build/<id>`, removes the worktree and
-   writes `Status: landed` (the board's Needs you shows a done build until then; `landed` counts as finished
+   `skills/delegate/land.sh <id>`: it sets `Status: landing`, rebases local main onto `build/<id>`,
+   writes `Status: landed`, then removes the worktree; an interrupted land is rerun to finish (the board's
+   Needs you shows a done or landing build until then; `landing` and `landed` count as finished
    wherever `done` does) ([build-tasks.md](build-tasks.md) §9).
 
 **Several units.** When his words name several units of work (several tickets, or tasks listed
@@ -301,7 +302,7 @@ flowchart LR
   B -->|yes| P["parallel: each task launched now,<br/>worktree from origin/main"]
   B -->|no| C["chained: first task launched now"]
   C --> Q["later tasks: Status queued,<br/>no lead, no worktree, launch.sh"]
-  Q -->|"watcher: predecessor done or landed, its lead not working"| S["worktree from build/pred, launch.sh,<br/>fresh lead"]
+  Q -->|"watcher: predecessor done, landing or landed, its lead not working"| S["worktree from build/pred, launch.sh,<br/>fresh lead"]
   Q -->|"predecessor stopped or never launched"| X["cancelled (done, never launched)"]
 ```
 

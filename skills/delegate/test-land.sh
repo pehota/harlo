@@ -122,5 +122,142 @@ run_land missing-task
 [ "$RC" -ne 0 ] && ok "missing task.md: exit non-zero" || bad "missing task.md: exit non-zero"
 case "$ERR" in *"no task.md"*) ok "missing task.md: stderr says so" ;; *) bad "missing task.md: stderr, got '$ERR'" ;; esac
 
+# ---- resumable land ---------------------------------------------------------
+# Rewrites the first Status line of the task.md. Args: <task.md> <line>
+set_status() {
+  { sed -n 1p "$1"; echo "$2"; sed -n '3,$p' "$1"; } > "$1.new" && mv "$1.new" "$1"
+}
+phase_of() { sed -n 2p "$TASK" | cut -d' ' -f2; }
+
+# Status landing is written before the rebase (git shim records it at the rebase call)
+mkdir -p "$TMP/shim"
+REAL_GIT="$(command -v git)"
+cat > "$TMP/shim/git" <<SHIM
+#!/bin/bash
+for a in "\$@"; do
+  [ "\$a" = --abort ] && exec "$REAL_GIT" "\$@"
+done
+for a in "\$@"; do
+  if [ "\$a" = rebase ]; then grep -m1 '^Status:' "\$SHIM_TASK" > "\$SHIM_OUT"; break; fi
+done
+exec "$REAL_GIT" "\$@"
+SHIM
+chmod +x "$TMP/shim/git"
+
+setup order build done
+SHIM_TASK="$TASK" SHIM_OUT="$TMP/recorded" PATH="$TMP/shim:$PATH" run_land order
+assert_eq 0 "$RC" "order: exit 0"
+case "$(cat "$TMP/recorded")" in "Status: landing | Now: landing build/order, rerun land to finish"*) ok "order: landing written before the rebase" ;; *) bad "order: landing before rebase, got '$(cat "$TMP/recorded")'" ;; esac
+assert_eq landed "$(phase_of)" "order: landed at the end"
+
+# conflict from done: Status restored byte for byte, and the shim saw landing first
+setup restore build done
+echo main-side > "$REPO/f"; git -C "$REPO" commit -qam mainside
+orig="$(sed -n 2p "$TASK")"
+SHIM_TASK="$TASK" SHIM_OUT="$TMP/recorded2" PATH="$TMP/shim:$PATH" run_land restore
+assert_eq "$orig" "$(sed -n 2p "$TASK")" "conflict: Status line restored byte for byte"
+case "$(cat "$TMP/recorded2")" in "Status: landing"*) ok "conflict: landing was set before the rebase" ;; *) bad "conflict: landing set before rebase" ;; esac
+
+# rerun on landing, rebase already done: skips the rebase, lands, removes (tree checks skipped)
+setup rerun build done
+echo other > "$REPO/g"; git -C "$REPO" add g; git -C "$REPO" commit -qm other
+git -C "$REPO" rebase -q build/rerun
+set_status "$TASK" "Status: landing | Now: landing build/rerun, rerun land to finish | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"
+echo x > "$REPO/untracked"
+head_before="$(git -C "$REPO" rev-parse main)"
+run_land rerun
+assert_eq 0 "$RC" "rerun landing: exit 0"
+assert_eq "$head_before" "$(git -C "$REPO" rev-parse main)" "rerun landing: main HEAD unchanged (no rebase)"
+assert_eq landed "$(phase_of)" "rerun landing: Status landed"
+[ ! -d "$WT" ] && ok "rerun landing: worktree removed" || bad "rerun landing: worktree removed"
+
+# rerun on landing with a rebase in progress: reports, changes nothing
+setup running build done
+echo main-side > "$REPO/f"; git -C "$REPO" commit -qam mainside
+git -C "$REPO" rebase build/running >/dev/null 2>&1
+set_status "$TASK" "Status: landing | Now: landing build/running, rerun land to finish | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"
+head_before="$(git -C "$REPO" rev-parse HEAD)"; sha="$(shasum "$TASK")"
+run_land running
+assert_eq 1 "$RC" "rebase running: exit 1"
+case "$ERR" in *"rebase is running"*) ok "rebase running: reported" ;; *) bad "rebase running: reported, got '$ERR'" ;; esac
+assert_eq "$head_before" "$(git -C "$REPO" rev-parse HEAD)" "rebase running: HEAD unchanged"
+assert_eq "$sha" "$(shasum "$TASK")" "rebase running: task.md unchanged"
+[ -d "$WT" ] && ok "rebase running: worktree still there" || bad "rebase running: worktree still there"
+[ -d "$REPO/.git/rebase-merge" ] && ok "rebase running: rebase left alone" || bad "rebase running: rebase left alone"
+git -C "$REPO" rebase --abort
+
+# removal failure: locked worktree. Main and Status are landed, rerun finishes.
+setup locked build done
+git -C "$REPO" worktree lock "$WT"
+run_land locked
+assert_eq 1 "$RC" "removal failure: exit 1"
+case "$ERR" in *"is landed on main and Status is landed"*"rerun"*) ok "removal failure: message" ;; *) bad "removal failure: message, got '$ERR'" ;; esac
+git -C "$REPO" merge-base --is-ancestor "$(git -C "$REPO" rev-parse build/locked)" main && ok "removal failure: main landed" || bad "removal failure: main landed"
+assert_eq landed "$(phase_of)" "removal failure: Status landed"
+[ -d "$WT" ] && ok "removal failure: worktree still there" || bad "removal failure: worktree still there"
+git -C "$REPO" worktree unlock "$WT"
+run_land locked
+assert_eq 0 "$RC" "removal rerun: exit 0"
+[ ! -d "$WT" ] && ok "removal rerun: worktree gone" || bad "removal rerun: worktree gone"
+run_land locked
+assert_eq 0 "$RC" "nothing left: exit 0"
+case "$OUT" in *"nothing left"*) ok "nothing left: said so" ;; *) bad "nothing left: said so, got '$OUT'" ;; esac
+
+# half-deleted worktree after landing: files gone / untracked left behind
+setup half build done
+git -C "$REPO" rebase -q build/half
+set_status "$TASK" "Status: landed | Now: landed on main, not pushed | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"
+rm "$WT/f"; echo junk > "$WT/untracked"
+run_land half
+assert_eq 0 "$RC" "half-deleted: exit 0"
+[ ! -d "$WT" ] && ok "half-deleted: worktree gone" || bad "half-deleted: worktree gone"
+assert_eq "" "$(git -C "$REPO" worktree list --porcelain | grep -c "wt$" | sed 's/^0$//')" "half-deleted: no longer registered"
+
+# worktree directory gone but still registered
+setup gone build done
+git -C "$REPO" rebase -q build/gone
+set_status "$TASK" "Status: landed | Now: landed on main, not pushed | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"
+rm -rf "$WT"
+run_land gone
+assert_eq 0 "$RC" "dir gone: exit 0"
+assert_eq "" "$(git -C "$REPO" worktree list --porcelain | grep -c "gone/wt$" | sed 's/^0$//')" "dir gone: pruned"
+
+# half-deleted worktree whose .git file is already gone, Status landed
+setup nogit build done
+git -C "$REPO" rebase -q build/nogit
+set_status "$TASK" "Status: landed | Now: landed on main, not pushed | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"
+rm "$WT/.git" "$WT/f"; echo junk > "$WT/untracked"
+run_land nogit
+assert_eq 0 "$RC" "no .git, landed: exit 0"
+[ ! -d "$WT" ] && ok "no .git, landed: worktree gone" || bad "no .git, landed: worktree gone"
+assert_eq "" "$(git -C "$REPO" worktree list --porcelain | grep -c "nogit/wt$" | sed 's/^0$//')" "no .git, landed: not registered"
+
+# same, Status landing with the rebase done
+setup nogit2 build done
+git -C "$REPO" rebase -q build/nogit2
+set_status "$TASK" "Status: landing | Now: landing build/nogit2, rerun land to finish | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"
+rm "$WT/.git" "$WT/f"
+run_land nogit2
+assert_eq 0 "$RC" "no .git, landing: exit 0"
+[ ! -d "$WT" ] && ok "no .git, landing: worktree gone" || bad "no .git, landing: worktree gone"
+assert_eq "" "$(git -C "$REPO" worktree list --porcelain | grep -c "nogit2/wt$" | sed 's/^0$//')" "no .git, landing: not registered"
+assert_eq landed "$(phase_of)" "no .git, landing: Status landed"
+
+# no .git but build/<id> not in main: the directory is kept
+setup nogit3 build done
+set_status "$TASK" "Status: landed | Now: landed on main, not pushed | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"
+rm "$WT/.git"
+run_land nogit3
+assert_eq 1 "$RC" "no .git, unmerged: exit 1"
+[ -d "$WT" ] && ok "no .git, unmerged: directory kept" || bad "no .git, unmerged: directory kept"
+
+# never --force when the branch is not in main: landed Status but unmerged work stays
+setup unmerged build done
+set_status "$TASK" "Status: landed | Now: landed on main, not pushed | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"
+echo junk > "$WT/untracked"
+run_land unmerged
+assert_eq 1 "$RC" "unmerged: exit 1"
+[ -d "$WT" ] && ok "unmerged: worktree not forced away" || bad "unmerged: worktree not forced away"
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
