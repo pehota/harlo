@@ -89,10 +89,12 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
   e.g. `pnpm test -- export.spec.ts`, or `verifier: <what to observe>` for behaviour no command
   covers, e.g. `verifier: run the app locally, click Export on /reports, file downloads (PROXY)`.
   Only commands the lookup found in the repo; never invent one.
-  Every `- <ws>: <cmd>` line of the gate (step 3) is one mandatory row: label
-  `Gate <ws>: lint, format, typecheck, test, build`, Proves e.g. `whole gate runs`, Check
-  `gate <ws>: <cmd>`. The gate goes into task.md only, never into the worktree or branch. Hand-picked rows
-  only add to the gate rows; never replace or drop one. Every build has at least one
+  When step 3 found a gate, write exactly one mandatory row for it: label
+  `Repo gate: lint, format, typecheck, test, build`, Proves e.g. `whole gate runs for the workspaces the change touches`,
+  Check `repo gate` (the literal text). Never write the `- <ws>: <cmd>` lines or per-workspace `gate <ws>: <cmd>`
+  rows: `run-checks.sh` resolves `repo gate` at check time from `gate-candidates.sh --gate <Repo:>`, one run per
+  workspace the diff touches. The gate goes into task.md only, never into the worktree or branch. Hand-picked rows
+  only add to the gate row; never replace or drop it. Every build has at least one
   command row (the repo's tests or build). A repo with none: say so in a verifier row
   (`verifier: no test or build command in the repo; ...`). Escape a literal `|` in a cell as `\|`
   (`a \|\| b`); the check runner unescapes it.
