@@ -679,7 +679,7 @@ Decisions:
   Done means table with a Proves column from his words (modelled on the dod plugin's `works_when`
   and `proves`), writes them into task.md under his verbatim words, and launches without asking.
   It asks one question only on two readings of his words or a blocker only he can fix. After launch
-  it prints an info block (title, Done when, the table, how to stop). The /goal is one fixed text
+  it prints the output of `info-block.sh` (title, Done when, the table, for a build with a verifier row the `.env` copy lines, how to stop). The /goal is one fixed text
   pointing at task.md, with a stopped exit; the lead quotes Done when and the rows into its
   conversation; the refuter checks Done when and each row; the done ping opens with Done when.
 

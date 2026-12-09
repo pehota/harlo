@@ -306,7 +306,8 @@ Build tasks (Type: build)
   repo's CLAUDE.md and settings load natively. If `Worktree:` is missing or its path does not
   exist, send a need-you ping; never create one. Every role works only in the worktree and gets
   its path; never change files or branches in the user's main checkout, because the user's own work lives there.
-- Plan: steps that together cover every Done means row, written to the Plan.
+- Plan: steps that together cover every Done means row, written to the Plan. It prescribes no test
+  files beyond the Done means rows' Checks.
 - Meeting (when the triage verdict is meeting, or `Meeting: yes`): it decides HOW (design,
   approach), never WHAT (scope). A scope or breaking-change question is still a need-you ping.
   - Attendees are researchers, no new role, each briefed with a lens (e.g. "argue from the ops

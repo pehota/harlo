@@ -411,7 +411,7 @@ the exit conditions (long-running.md).
      fetch),
      unless the repo's CLAUDE.md, docs or his words say to work on another base: it follows them.
    - Writes the path into `Worktree:` and puts it in the Restart line's `--cwd`.
-   - Repo scan, reported as warnings in the info block, never blocking: `permissions` deny or ask
+   - Repo scan, reported as warnings under the info block, never blocking: `permissions` deny or ask
      rules, or `Stop` hooks, in the repo's `settings.json` / `settings.local.json` that touch `hc`,
      `~/.harlo` or git; repo agents named like a harlo role (lead, implementor, verifier,
      reviewer, refuter, researcher) shadow harlo's (the probe showed this).

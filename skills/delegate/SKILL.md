@@ -46,9 +46,11 @@ exists, add `-2`, `-3` (up to `-9`).
 
 Never ask the user what a lookup answers. Check, in order:
 
-- Earlier task files: `grep -il '<keyword>' ~/.harlo/delegations/*/task.md ~/.harlo/delegations/*/report.md` for related
-  goals, findings and decisions. Reuse what is there. Search `~/.harlo/delegations/*/task.md` and
-  `report.md` only, never the whole tree: a task folder holds a worktree.
+- Earlier task files: `grep -ril --include=task.md --include=report.md --exclude-dir=worktree '<keyword>' ~/.harlo/delegations/`
+  for related goals, findings and decisions. Reuse what is there. The includes keep it to `task.md` and
+  `report.md`, and the exclude keeps each task's worktree out; a glob that matches nothing aborts in zsh, so no globs.
+- Research whose facts live in a database: name the read-only database tool as a source (e.g. the prod-db
+  skill or a DB MCP), else list VPN (database) access as a blocker to ask about (step 6).
 - Repo docs, when the user's words name a repo or the current folder is one.
 - Connectors (Jira, Confluence, Microsoft 365, ...) for org and people facts.
 - Build: the repo. The one the user's words name, else the current folder's git top-level
@@ -59,7 +61,7 @@ Never ask the user what a lookup answers. Check, in order:
   `bash "$(cd ~/.claude/skills/delegate && pwd -P)/gate-candidates.sh" --gate <repo>`. It reads the
   repo CLAUDE.md `## Verify` section first (found: no discovery), else the proposal file in
   `~/.harlo/gate-proposals/`, else discovers the candidates and writes a proposal there. First line
-  `source: ...`, then `- <ws>: <cmd>` per workspace. Fresh proposal: tell the user its file path in the info block
+  `source: ...`, then `- <ws>: <cmd>` per workspace. Fresh proposal: tell the user its file path with the repo-scan warnings under the info block
   (step 9), so he can copy it into his CLAUDE.md as `## Verify`. Write nothing to the repo or worktree.
 
 Note what you found; it goes into the task file under Findings as known context.
@@ -88,7 +90,9 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
 - Each row's **Check** is either a real command from the repo, run in the worktree (pass = exit 0),
   e.g. `pnpm test -- export.spec.ts`, or `verifier: <what to observe>` for behaviour no command
   covers, e.g. `verifier: run the app locally, click Export on /reports, file downloads (PROXY)`.
-  Only commands the lookup found in the repo; never invent one.
+  Only commands the lookup found in the repo; never invent one. A logic change's Check runs the unit test
+  next to the changed unit. Name no other test file in Done means or Findings. Command rows come before
+  verifier rows in the table.
   When step 3 found a gate, write exactly one mandatory row for it: label
   `Repo gate: lint, format, typecheck, test, build`, Proves e.g. `whole gate runs for the workspaces the change touches`,
   Check `repo gate` (the literal text). Never write the `- <ws>: <cmd>` lines or per-workspace `gate <ws>: <cmd>`
@@ -162,7 +166,9 @@ creates it); the Done means table with
 its Check column (step 4); Stop point
 `all changes committed on build/<id>, rebased onto local main (nothing pushed)`; and the
 `## Restart` line: delete the research Restart line and the `(build: ...)` note line, keep the build one (its `--cwd` and
-`--add-dir`), so task.md has exactly one, with `<id>` filled in.
+`--add-dir`), so task.md has exactly one, with `<id>` filled in. If `bash ${CLAUDE_SKILL_DIR}/node-path.sh <repo>`
+prints a line, put it right after `env` in that Restart line (it is the same as in step 8). Its warning (stderr) goes with the
+repo-scan warnings in step 9.
 
 **Build only: lint the Done means table** (research tables have no Check column), after task.md is
 written and before any launch; for each task when the work is split into several tasks (Several units):
@@ -226,7 +232,7 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
   unless the repo's CLAUDE.md or docs, or the user's words, name another base. Run the setup the repo docs name
   (install deps) in it. `Worktree:` in task.md is already filled (step 5).
 - **Repo scan**: read `<repo>/.claude/settings.json`, `settings.local.json` and `.claude/agents/`.
-  Warn the user in the info block (step 9); do not block on: `permissions` deny or ask rules, or `Stop`
+  Warn the user under the info block (step 9); do not block on: `permissions` deny or ask rules, or `Stop`
   hooks, that could block `hc`, writes under `~/.harlo`, or git; repo agents named like a harlo role
   (lead, implementor, verifier, reviewer, refuter, researcher): the repo agent shadows harlo's.
   E.g. `jq '{deny:.permissions.deny,ask:.permissions.ask,stop:.hooks.Stop}' <file>`.
@@ -284,6 +290,9 @@ For a build, run this line instead (same as above but `type=build`, `--cwd` the 
 HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 
+- `PATH="..."` after `env`: only when `bash ${CLAUDE_SKILL_DIR}/node-path.sh <repo>` prints a line (the repo has `.nvmrc` or
+  `.node-version` and a matching Node is installed). Put that line right after `env`, before `HARLO_LEAD=`; without it the
+  launch line stays as above.
 - `--cwd <worktree>`: the repo's `.claude/` settings and hooks load only from the cwd; subagents
   start in it too.
 - `--add-dir=$HOME/.harlo/delegations/<id>`: task.md and the reports stay writable. Keep the `=`
@@ -311,25 +320,15 @@ answer a dialog on the lead's screen and never kill its terminal: both are the u
 
 ## 9. Tell the user
 
-**Launch succeeded** (hc returned without error and `launch-checks.sh started` exited 0): print exactly this info
-block, plus for a build the repo-scan warnings from step 7 as a short list under it, and nothing else: no /goal, paths or internals; the only ids are the task id and the lead name in the stop line. It is for the user to
-judge, not to approve.
+**Launch succeeded** (hc returned without error and `launch-checks.sh started` exited 0): print only the output of
+`bash ${CLAUDE_SKILL_DIR}/info-block.sh ~/.harlo/delegations/<id>`, plus for a build the repo-scan warnings
+from step 7 (incl. `node-path.sh`'s warning and a fresh gate-proposal path) as a short list under it, and
+nothing else: no /goal, paths or internals. It is for the user to judge, not to approve.
 
-```
-Delegated <id>: <short task title>
-Done when: <the Done when sentence>
-
-| Done means | Proves |
-|---|---|
-| <row> | <part of Done when it proves> |
-
-Wrong? Stop it: HC_SESSION=leads hc send t-<id> "stop". I'll ping you when it's done or needs you.
-```
-
-The `HC_SESSION=leads` prefix on every command shown to the user is the leads session name `hc-session.sh` prints (`leads` by default); the user's own session is not that one.
-
-For a build, the table has the Check column too (`| Done means | Proves | Check |`); the rest of
-the block is the same. The table rows are the ones in task.md, word for word. `t-<id>` is the first lead, which plans the
+The script prints the title, the Done when, the Done means table verbatim from task.md (with the Check
+column for a build), for a build with a verifier row the `cp -n` lines for the repo's gitignored `.env`
+files, and the stop line (its `HC_SESSION` prefix is the leads session name `hc-session.sh` prints).
+`t-<id>` in the stop line is the first lead, which plans the
 task, so it is the lead while the user reads this block, the moment the user is most likely to spot a wrong
 Done when. After its first handoff the lead is `t-<id>-<n>`; a "stop" sent to the old name then
 fails with an hc error instead of vanishing (the live name is in `HC_SESSION=leads hc ls --label task=<id>` and in
@@ -430,7 +429,7 @@ The watcher runs `launch.sh` once the previous task is done and its lead has sto
 each later lead starts with a fresh context. If the first launch fails, set each queued task of the
 chain to `Status: done | Now: cancelled, <first id> never launched` so nothing starts later.
 
-**Step 9, several tasks:** print one info block per task (Done when, Done means table, stop line),
+**Step 9, several tasks:** print one `info-block.sh` output per task,
 with one line above them: `Parallel: <why>` or `Chained: <id1> -> <id2>: <why>`. A queued task's
 stop line is `Starts after <previous id> is done. Stopping <previous id> cancels it.`
 
