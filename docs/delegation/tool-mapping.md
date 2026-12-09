@@ -282,6 +282,31 @@ Steps:
    Needs you shows a done or landing build until then; `landing` and `landed` count as finished
    wherever `done` does) ([build-tasks.md](build-tasks.md) §9).
 
+**After the launch.** `/delegate` owns the outcome, not just the launch: its goal is to get his tasks to
+done in the best way the situation allows, so it does not end its turn while useful work remains. Waiting
+time goes to whatever moves the tasks forward (its own judgement). Boundaries: never touch a running lead's
+worktree, branch or task state (the lead owns them; two writers break resume); leave worktrees and launches
+to the watcher (it owns the chain); nothing in his main checkout (his own work lives there); results go to the
+task folder, not the delegator's context (the lead reads only the task folder); only work a later step will
+use, no polling. It applies to every delegation, not only chains.
+
+**Gate and checks (build).** The repo's mechanical gate is resolved once, at intake, by
+`gate-candidates.sh --gate <repo>`: the repo's CLAUDE.md `## Verify`, else the proposal file in
+`~/.harlo/gate-proposals/`, else discovery. The proposal file records two hashes in its header
+(`harlo:` the content of `gate-candidates.sh`, `manifests:` the manifests, lockfiles and workflows it read);
+a missing or different one makes it stale and it is regenerated atomically. Discovery drops any candidate
+holding `${{` or `$GITHUB_` and takes a workflow `run:` line only for a workspace no manifest script covers.
+The result is written into task.md's `## Gate` section; from then on `run-checks.sh` reads the gate from
+there only, so a deleted or regenerated proposal file changes nothing for a running task (a legacy task.md
+without the section is resolved once and gets it written). There is no up-front baseline run and no hook
+that blocks the implementor: when a gate fails, `run-checks.sh` re-runs it on the base commit (the
+merge-base with local main, a temporary worktree, cached in `base.md`) and labels it `failing on main` or
+`broken by the change`. Only the second goes to a fix implementor; the first is a need-you ping (he fixes
+main, or accepts, after which the lead writes `accepted failing on main: <ws> @ <sha12>` into `## Gate` and
+the gate is skipped while it still fails). After the commit phase's `git rebase main`, the lead runs
+`run-checks.sh --rebased`, which re-runs only the gates the change or the rebased-in main commits touch.
+Details: [build-tasks.md §5.1](build-tasks.md).
+
 **Several units.** When his words name several units of work (several tickets, or tasks listed
 separately), steps 1-8 run per unit: one task each, with its own id, task.md, goal.txt, Done when, Done
 means and lead. One unit stays one task, unchanged. How they run is decided, never asked:

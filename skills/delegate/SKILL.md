@@ -14,8 +14,20 @@ hooks:
 The user's words: $ARGUMENTS
 
 You turn the user's words into a task with a Done when and a Done means table, and start a lead agent in
-a background hc terminal; you ask the user only what only the user can settle. The lead then works alone and pings the user only when done or when it needs the user. Your job
-ends once the lead is running.
+a background hc terminal; you ask the user only what only the user can settle. The lead then works alone and pings the user only when done or when it needs the user.
+
+The delegator owns the outcome, not just the launch. Goal: get the user's tasks to done, in the best way the
+situation allows. While leads run, use the waiting time for whatever moves the tasks forward: what that is stays
+the delegator's judgement (the AIM-2988 code map was one good choice). Do not end your turn while useful work
+remains. Boundaries, each with its reason:
+
+- Never touch a running lead's worktree, branch or task state: the lead owns them, and two writers break resume.
+- Leave worktrees and launches to the watcher: it owns the chain.
+- Nothing in the user's main checkout: the user's own work lives there.
+- Results go to the task folder, not the delegator's context: the lead reads only the task folder.
+- Only work a later step will use, no polling: do-less principle.
+
+Applies to every delegation, not only chains.
 
 ## 1. Check the type and the ping target
 
@@ -63,6 +75,7 @@ Never ask the user what a lookup answers. Check, in order:
   `~/.harlo/gate-proposals/`, else discovers the candidates and writes a proposal there. First line
   `source: ...`, then `- <ws>: <cmd>` per workspace. Fresh proposal: tell the user its file path with the repo-scan warnings under the info block
   (step 9), so he can copy it into his CLAUDE.md as `## Verify`. Write nothing to the repo or worktree.
+  The output goes into task.md's `## Gate` section (step 4); the proposal file is read at intake only.
 
 Note what you found; it goes into findings.md (step 5) as known context.
 
@@ -95,10 +108,12 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
   verifier rows in the table.
   When step 3 found a gate, write exactly one mandatory row for it: label
   `Repo gate: lint, format, typecheck, test, build`, Proves e.g. `whole gate runs for the workspaces the change touches`,
-  Check `repo gate` (the literal text). Never write the `- <ws>: <cmd>` lines or per-workspace `gate <ws>: <cmd>`
-  rows: `run-checks.sh` resolves `repo gate` at check time from `gate-candidates.sh --gate <Repo:>`, one run per
-  workspace the diff touches. The gate goes into task.md only, never into the worktree or branch. Hand-picked rows
-  only add to the gate row; never replace or drop it. Every build has at least one
+  Check `repo gate` (the literal text). Write the `--gate` output of step 3 into task.md's `## Gate` section, right
+  after the Done means table: the `source: ...` line and the `- <ws>: <cmd>` lines exactly as printed. Write no
+  per-workspace `gate <ws>: <cmd>` rows: `run-checks.sh` reads the gate from `## Gate` only (never from the proposal
+  file or `gate-candidates.sh`), so a missing, emptied or hand-edited proposal file changes nothing for a running task;
+  the `repo gate` row stays the single gate row, one run per workspace the diff touches. The gate goes into task.md
+  only, never into the worktree or branch. Hand-picked rows only add to the gate row; never replace or drop it. Every build has at least one
   command row (the repo's tests or build). A repo with none: say so in a verifier row
   (`verifier: no test or build command in the repo; ...`). Escape a literal `|` in a cell as `\|`
   (`a \|\| b`); the check runner unescapes it.

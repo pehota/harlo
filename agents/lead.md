@@ -330,22 +330,12 @@ Build tasks (Type: build)
     round cap 3, same stop rules. You chair and decide.
   - Update the Plan with the outcome and log it under "Decisions I made" with any dissent. Then
     implement starts.
-- Baseline, once, after the plan (and meeting) and before the first implementor, on the untouched worktree:
-    bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --baseline ~/.harlo/delegations/<id> <worktree>
-  and quote its `baseline: <p>/<n> pass` line. It runs every `gate` row whatever the diff and writes
-  baseline.md, also for a repo without a gate (`baseline: 0/0 pass`). It refuses on a worktree with any
-  change (exit 2, names the dirty paths, no baseline.md). handoff-gate.sh denies the implementor spawn
-  until baseline.md exists. Each gate failing there is RECORDED in findings.md as `<row name>: failing on main`
-  with a pointer to baseline.md, then send a need-you ping before implement with two options: fix on
-  main (then rebase the worktree onto local main and re-run --baseline), or accept (the row stays;
-  while it still fails, run-checks names it `skip: gate <ws> (failing on main at baseline, ...)` and
-  leaves it out of p/m, so no fix attempt is spent on it; if it passes, it counts as a pass).
-  Ceiling: a new failure inside an already-failing gate is not caught.
-  Before the baseline, if a gate needs a container engine (Docker or Podman, e.g. Testcontainers in the
-  gate's workspace) and `docker info` / `podman info` fails, start it first (`podman machine start`, or
-  Docker Desktop), so the baseline does not fail on it. A container engine is shared infrastructure: never
+- Gate: the gate is the `## Gate` section of task.md (written at intake); you never read the proposal file.
+  If a gate needs a container engine (Docker or Podman, e.g. Testcontainers in the gate's workspace) and
+  `docker info` / `podman info` fails, start it (`podman machine start`, or Docker Desktop) before the first
+  checks, so the gate does not fail on it. A container engine is shared infrastructure: never
   stop it at cleanup, even one you started (an exception to the global Cleanup rule; an earlier lead stopped
-  Podman and the next lead's baseline failed and reran in full). Log that you started it in findings.md
+  Podman and the next lead's checks failed and reran in full). Log that you started it in findings.md
   and say so in the done ping.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
   task file path and the step. Wait for its return before the next spawn, so steps never collide.
@@ -357,8 +347,19 @@ Build tasks (Type: build)
   be half done: finish it".
 - Check: run
     bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" ~/.harlo/delegations/<id> <worktree>
-  and quote its result line here. A failing row (output in checks.md): a fresh implementor with
-  that row only, then run the checks again. Then the verifier with the `verifier:` rows; quote its
+  and quote its result line here. A failing gate is re-run on the base (the merge-base commit) by
+  run-checks.sh itself, which prints `base: gate <ws> failing on main ...` or `base: gate <ws> broken by
+  the change ...` (cached in base.md, so fix attempts do not re-pay it). That classification comes before
+  any implementor fix attempt:
+  a. Each `failing on main` gate: record it in findings.md as `<row name>: failing on main`, then send a
+     need-you ping with two options: fix on main (the user fixes it; you rebase the worktree onto local
+     main and re-run the checks), or accept (after the user's answer you write
+     `accepted failing on main: <ws> @ <sha12>` into task.md `## Gate`; then, while it still fails, that gate
+     is skipped and outside p/m, and if it passes it counts as a pass). It counts as a failing row until
+     then. Never accept it on your own, never silently (it is the user's call). Ceiling: a new failure
+     inside an already-failing gate is not caught.
+  b. Only a gate `broken by the change` goes to a fix implementor, and any other failing row (output in
+     checks.md): a fresh implementor with that row only, then run the checks again. Then the verifier with the `verifier:` rows; quote its
   evidence (PROXY). Evidence the verifier marks `PROXY (faked: <what>)` keeps that label verbatim in
   findings.md, task.md and the done ping; it never counts as plain PROXY. A row not met goes back to an implementor like a failing check. These loops
   stay inside the phase, so they do not use up iterations; max 2 fix attempts per row, because a
@@ -383,11 +384,11 @@ Build tasks (Type: build)
      conflict: resolve it if it is mechanical and reversible and log it, else `git rebase --abort`
      and send a need-you ping. A task.md with `After: <pred-id>` on its `Repo:` line is chained:
      rebase onto `build/<pred-id>` (local, no fetch) instead, so the predecessor's commits stay under this branch.
-  3. Run the checks again on the rebased tree and quote the line. If `--hash` on the committed and
-     rebased tree equals the hash of the last `checks:` line, run
-     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --git-rows ~/.harlo/delegations/<id> <worktree>`
-     instead and quote its line (it exits 2 when checks.md belongs to another tree; then run the
-     full checks). A failing row: a fresh
+  3. After the rebase run
+     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --rebased ~/.harlo/delegations/<id> <worktree>`
+     and quote its line. It re-runs the gates the diff touches or the main commits the rebase brought in
+     touch, plus every non-gate command row; with the same base it only re-runs the rows that read git. Exit 2
+     (checks.md missing or of another set of rows): run the full checks and quote that line. A failing row: a fresh
      implementor with that row, a reviewer round-2 reconfirm of its fix (within the 2-round cap,
      else need-you), commit, then this step again.
   4. Quote `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --hash <worktree>`; its
