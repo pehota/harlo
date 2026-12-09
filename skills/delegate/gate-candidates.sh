@@ -43,6 +43,10 @@
 #
 # Dropped: a script or target with a colon segment start, dev, serve or watch (e.g. dev:local, build:watch; package.json, Makefile,
 # justfile, pyproject.toml scripts; for hatch the name after the env) never exits, so it is no candidate.
+# Also dropped: a package.json script body or a CI run line with a watch flag (--watch, --watchAll, any
+# --watch...; --watch=false, --watchAll=false and --no-watch exit and stay), or, in any && / || / ; segment,
+# a run of a never-exiting script: <npm|pnpm|yarn|bun> [run] [flags, e.g. --filter X, -F X, -w X,
+# --workspace X] <name> (e.g. pnpm run test:watch, npm run dev). Makefile, justfile and pyproject bodies are not read.
 #
 # Installed workspaces only: a workspace with a package.json is read only when it is installed, i.e.
 # the nearest dir at or above it with a lockfile (tracked or on disk) has a node_modules dir; with no
@@ -90,6 +94,30 @@ time_box_hit() { echo "gate-candidates: time box GATE_DISCOVERY_TIMEOUT=${timeou
 # never_exits <name>: a script or target that serves or watches forever is no gate command.
 never_exits() {
   case ":$1:" in *:start:*|*:dev:*|*:serve:*|*:watch:*) return 0 ;; esac
+  return 1
+}
+
+# body_watches <body>: a script body or CI line that watches or serves forever: a --watch flag
+# (--watch=false, --watchAll=false and --no-watch exit), or, in any && / || / ; segment,
+# `<npm|pnpm|yarn|bun> [run] [flags] <name>` with a never-exiting <name>.
+body_watches() {
+  local body="$1" seg w name skip
+  if grep -qE -- '(^|[[:space:]])--watch[A-Za-z]*([[:space:]]|$|=true)' <<<"$body"; then return 0; fi
+  body="${body//&&/;}"; body="${body//||/;}"
+  while IFS= read -r seg; do
+    read -ra w <<<"$seg"
+    case "${w[0]:-}" in npm|pnpm|yarn|bun) ;; *) continue ;; esac
+    name=""; skip=0
+    for w in "${w[@]:1}"; do
+      if [ "$skip" -eq 1 ]; then skip=0; continue; fi
+      case "$w" in
+        --filter|-F|-w|--workspace) skip=1 ;;
+        -*|run|run-script) ;;
+        *) name="$w"; break ;;
+      esac
+    done
+    if [ -n "$name" ] && never_exits "$name"; then return 0; fi
+  done < <(tr ';' '\n' <<<"$body")
   return 1
 }
 
@@ -189,8 +217,8 @@ script_rule() {
 package_json() {
   local ws="$1" file="$2" pm name
   pm="$(pm_for "$ws")"
-  jq -r '.scripts // {} | keys_unsorted[]' "$file" | while IFS= read -r name; do
-    if never_exits "$name"; then continue; fi
+  jq -r '.scripts // {} | to_entries[] | [.key, (.value | tostring)] | @tsv' "$file" | while IFS=$'\t' read -r name body; do
+    if never_exits "$name" || body_watches "$body"; then continue; fi
     emit "$ws" "$file" "$(cd_prefix "$ws")$pm run $name" "$(script_rule "$name" "$ws")"
   done
 }
@@ -234,7 +262,10 @@ playwright_config() { emit "$1" "$2" "$(cd_prefix "$1")playwright test" e2e; }
 
 ci_file() {
   local file="$1" cmd
-  while IFS= read -r cmd; do emit . "$file" "$cmd" ci; done < <(ci_runs "$file")
+  while IFS= read -r cmd; do
+    if body_watches "$cmd"; then continue; fi
+    emit . "$file" "$cmd" ci
+  done < <(ci_runs "$file")
 }
 
 # all_candidates: scans the manifest files under the time box; returns 124 when the box is hit.

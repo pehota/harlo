@@ -414,5 +414,35 @@ GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json" bash "$CANDIDATES" --gate "$T
 if grep -q 'classifier call done' "$TMP/g.err"; then ok "progress after the classifier call"; else bad "stderr: $(cat "$TMP/g.err")"; fi
 rm -f "$(prop tbox)"
 
+# ---- watch bodies: a script body or CI line that watches or runs a never-exiting script is no candidate
+mk_repo watchbody
+cat > "$TMP/watchbody/package.json" <<'JSON'
+{ "scripts": {
+  "unit": "vitest --watch",
+  "chain": "pnpm run build && pnpm run test:watch",
+  "filtered": "pnpm run --filter x test:watch",
+  "serving": "npm run dev",
+  "okall": "jest --watchAll=false",
+  "okno": "vitest --no-watch",
+  "okfalse": "vitest --watch=false",
+  "okrun": "pnpm run --filter x build && pnpm run lint" } }
+JSON
+mkdir -p "$TMP/watchbody/.github/workflows"
+cat > "$TMP/watchbody/.github/workflows/ci.yml" <<'YML'
+jobs:
+  v:
+    steps:
+      - run: npx vitest --watch
+      - run: pnpm run test:watch
+      - run: npx vitest --no-watch
+YML
+track watchbody
+out="$(bash "$CANDIDATES" "$TMP/watchbody")"
+for s in unit chain filtered serving; do lacks "$out" "run $s"; done
+lacks "$out" "vitest --watch$tab"
+lacks "$out" "pnpm run test:watch"
+for s in okall okno okfalse okrun; do has "$out" . package.json "npm run $s" script; done
+has "$out" . .github/workflows/ci.yml "npx vitest --no-watch" ci
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
