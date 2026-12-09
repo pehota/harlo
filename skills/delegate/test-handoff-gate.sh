@@ -149,6 +149,14 @@ assert_eq "" "$OUT" "hook: blocked -> nothing on stdout"
 run_hook "$(launch "$ID" 8)"
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: lead launch within the cap -> exit 0, silent"
 
+# a node-path.sh token (a quoted PATH with a space) right after env: same name and task parsing
+node_launch() { launch "$1" "$2" | sed 's| env HARLO_LEAD| env PATH="/x y/node/bin:$PATH" HARLO_LEAD|'; }
+run_hook "$(node_launch "$ID" 9)"
+assert_eq 2 "$RC" "hook: PATH-prefixed launch past the cap -> exit 2"
+assert_has "$CAP_CAUSE" "$ERR" "hook: PATH-prefixed launch past the cap -> cap reason"
+run_hook "$(node_launch "$ID" 8)"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: PATH-prefixed launch within the cap -> exit 0, silent"
+
 run_hook "hc run --bg --name impl-1 --label task=$ID --label role=implementor claude --agent implementor"
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: non-lead hc run -> ignored, exit 0, silent"
 

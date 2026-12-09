@@ -179,6 +179,8 @@ hc run not-this'
 assert_eq "hc run --bg --name t-x-1 claude" "$(printf '%s\n' "$RESTART_TEMPLATE_FIXTURE" | restart_line)" "restart_line: skips the (parenthetical) hint line"
 assert_eq "" "$(printf '## Restart\n(hint only)\n\n## Resume goal\nhc run x\n' | restart_line)" "restart_line: hint only, next section ignored -> empty"
 assert_eq "" "$(printf '## Plan\nx\n' | restart_line)" "restart_line: no Restart section -> empty"
+assert_eq 'hc run --name t-x-1 env PATH="/x y/bin:$PATH" HARLO_LEAD=t-x-1 claude' \
+  "$(printf '## Restart\n(hint)\nhc run --name t-x-1 env PATH="/x y/bin:$PATH" HARLO_LEAD=t-x-1 claude\n' | restart_line)" "restart_line: a PATH=\"...\" token after env is kept whole"
 
 assert_eq "dead: t-a, last Status: research | Now: x. Restart: hc run --name t-a-2 claude" \
   "$(ping_text dead t-a "research | Now: x" "hc run --name t-a-2 claude")" "ping_text dead carries the Restart command"
