@@ -206,7 +206,8 @@ output line says which (`source: ...`), then the `- <ws>: <cmd>` lines:
 1. the repo's CLAUDE.md `## Verify`: found, no discovery;
 2. the proposal file (below): reused, no discovery;
 3. discovery: candidates, classifier, validation, then the proposal file is written. Nothing
-   detected, or no gate left after validation, is exit 1 with a message on stderr.
+   detected, no gate left after validation, a failed classifier or a hit time box (below) is exit 1
+   with a message on stderr. A time box hit writes no proposal.
 
 **Discovery.**
 - Candidates: `gate-candidates.sh <repo>` reads tracked files only (`git ls-files`) and prints one
@@ -216,7 +217,20 @@ output line says which (`source: ...`), then the `- <ws>: <cmd>` lines:
   pyproject.toml pdm, poe and hatch scripts, Cargo.toml (cargo build, cargo test), a Playwright
   config, and the `run:` lines of CI workflows. A non-root workspace's commands start with
   `cd <ws> && `. Nothing detected prints a single `none` line: a command is never guessed.
-- Rules ported from dod, in the last column: `build-prereq` (a build or start step must run green
+  Scripts and targets whose name has a colon segment `start`, `dev`, `serve` or `watch` (`start`, `start:dev`, `frontend:start`, `build:watch`; not `restart` or `lint:devtools`) are dropped: they never
+  exit, so they are no gate command. A workspace with a `package.json` is read only when it is
+  installed: the nearest directory at or above it with a lockfile (tracked or on disk) has a
+  `node_modules` directory; with no lockfile up to the root, the workspace's own or the root's
+  `node_modules` decides. A workspace that is not installed yields no candidates, and CI `run:` lines
+  count as workspace `.`. A workspace without a `package.json` is always read.
+- Time box: `GATE_DISCOVERY_TIMEOUT`, whole seconds, default 180 (anything else is exit 2), covers the
+  file scan and, in `--gate`, the classifier call (killed with its process group). When it is hit,
+  stdout stays empty, stderr names the box and the phase, and the exit is 1; `--gate` writes no
+  proposal. The clock counts whole seconds, so a box of N >= 1 fires after N real seconds and up to about 1 s
+  later; box 0 fires at once. Progress goes to
+  stderr as `gate-candidates: ` lines (the scan every 500 files and at its end, the classifier call at
+  start and end); stdout is unchanged.
+- Rules ported from dod, in the last column: `build-prereq` (a build step must run green
   first), `test-fallback` (the first test source per workspace, in order: package.json `test`,
   Makefile `test`, cargo test, pytest), `e2e` (an e2e script, or `playwright test` with a config).
 - Classifier: the candidates go to `${GATE_CLASSIFY_CMD:-claude -p --model haiku}` (run with `bash -c`;
