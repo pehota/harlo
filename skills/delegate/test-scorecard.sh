@@ -80,6 +80,17 @@ assert_eq yes "$(overlap '/w/src/countries.ts:44 The comment is stale' '- countr
 assert_eq yes "$(overlap 'the report misses the municipal fallback for the AI' 'skipped: it misses the municipal fallback for the AI category')" "6 shared words in a row overlap"
 assert_eq no "$(overlap 'the report misses the fallback' 'the report keeps the fallback')" "a few shared words do not"
 
+# distinct_blocking <last round t>: blockers de-duplicated across earlier rounds only
+ROW=' — breaks: done means: | gate | bash run-tests.sh passes |'
+bl() { printf '{"role":"reviewer","t":"%s","text":"%s"}\n' "$1" "$2"; }
+nb() { jq -r 'length'; }
+assert_eq 2 "$({ bl 1 "- a.sh:10 null deref$ROW"; bl 2 "- b.sh:20 missing quote$ROW"; } | distinct_blocking 2 | nb)" "two findings on one Done means row in different rounds stay two"
+assert_eq 2 "$({ bl 1 "- a.sh:10 null deref$ROW"; bl 1 "- b.sh:20 missing quote$ROW"; } | distinct_blocking 1 | nb)" "...and in one round"
+assert_eq 1 "$({ bl 1 "- a.sh:10 null deref$ROW"; bl 2 "- a.sh:10 null deref still there$ROW"; } | distinct_blocking 2 | nb)" "a shared file:line in a later round is the same finding"
+assert_eq 1 "$({ bl 1 "- The comment is stale$ROW"; bl 2 "- the  comment is STALE"; } | distinct_blocking 2 | nb)" "same claim after normalising, row text ignored, is the same finding"
+assert_eq true "$({ bl 1 "- a.sh:10 null deref$ROW"; bl 2 "- a.sh:10 null deref$ROW"; } | distinct_blocking 2 | jq -r '.[0].last')" "a blocker reconfirmed in the last round is marked last"
+assert_eq false "$({ bl 1 "- a.sh:10 null deref$ROW"; bl 2 "- a.sh:10 null deref$ROW"; } | distinct_blocking 3 | jq -r '.[0].last')" "...and not when a later round came"
+
 # ---- scorecard of a build task -----------------------------------------------------
 cp -R "$FIX/tasks" "$TMP/tasks"
 export HOME=/x CLAUDE_PROJECTS_DIR="$FIX/projects"
@@ -98,11 +109,11 @@ assert_eq 1 "$(card "$B" env_denied)" "the denied cp counts as denied"
 assert_eq verbatim "$(card "$B" info_block)" "info block printed with bold only is verbatim"
 assert_eq 2 "$(card "$B" intake_questions)" "AskUserQuestion + a typed turn before launch; not the other task's turn, the tool_result or the notification"
 assert_eq 1 "$(card "$B" need_you_pings)" "one need-you ping"
-assert_eq "2 (FAIL, PASS)" "$(card "$B" review_rounds)" "two reviewer rounds from two handbacks of one spawn"
+assert_eq "3 (FAIL, FAIL, PASS)" "$(card "$B" review_rounds)" "three reviewer rounds from three handbacks of one spawn"
 assert_eq 0 "$(card "$B" refuter_rounds)" "no refuter"
-assert_eq 1 "$(card "$B" blocking_findings)" "one blocking finding"
+assert_eq 2 "$(card "$B" blocking_findings)" "round 2 reconfirms round 1's blocker (same file:line, counted once) and adds a different one on the same Done means row (counted)"
 assert_eq 1 "$(card "$B" blocking_overruled)" "blocking finding listed under Polish skipped (same file:line) is overruled"
-assert_eq "2 (full 1, rebased 1)" "$(card "$B" gate_runs)" "gate runs: full in background + rebased; not --hash, not the sed of the script, not the Status text"
+assert_eq "2 (full 1, rebased 1)" "$(card "$B" gate_runs)" "gate runs: full in background + rebased; not --lint, not --hash, not the sed of the script, not the Status text"
 assert_eq 367 "$(card "$B" gate_seconds)" "background run paired with its completion notification (365.3 s) + 1.3 s"
 assert_eq 154 "$(card "$B" intake_seconds)" "intake: /delegate turn to launch"
 assert_eq "plan 15s, implement 66s, check 1030s, review 73s, paused 105s" "$(card "$B" phases)" "phases from Status writes across both lead sessions"
@@ -118,6 +129,7 @@ grep -q '(denied): .Bash: cp .*/r/projects/service/.env' "$B/scorecard.md"; asse
 grep -q 'hunter2secret\|PASSWORD' "$B/scorecard.md"; assert_eq 1 "$?" "evidence never prints values typed in a .env command"
 grep -q 'Bash: sed projects/service/.env' "$B/scorecard.md"; assert_eq 0 "$?" "the sed on .env is listed by verb and path only"
 grep -q 'countries.ts:44' "$B/scorecard.md"; assert_eq 0 "$?" "evidence lists the overruled finding"
+grep -q 'countries.ts:50 The Global case has no test' "$B/scorecard.md"; assert_eq 0 "$?" "evidence lists the second finding on the same Done means row"
 grep -q '44444444-iiii.jsonl' "$B/scorecard.md"; assert_eq 0 "$?" "evidence names the intake transcript"
 grep -q '55555555-dddd\|33333333-cccc\|00000000-ui' "$B/scorecard.md"; assert_eq 1 "$?" "decoy transcripts are not used, incl. a session that launched only b-1210-fix-ui"
 assert_eq "" "$(find "$TMP/tasks/b-1210-fix" -name 'scorecard.md.*')" "no temp file left"

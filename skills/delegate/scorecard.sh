@@ -91,6 +91,20 @@ def words: ascii_downcase | [splits("[^a-z0-9]+")] | map(select(length > 0));
 def grams: words as $w | [range(0; ($w | length) - 5) | $w[. : . + 6] | join(" ")];
 def shares($a; $b): ($a - ($a - $b)) | length > 0;
 def overlap($a; $b): shares($a | filelines; $b | filelines) or shares($a | grams; $b | grams);
+def claim: sub("\\s*(—|--?)?\\s*breaks:.*$"; "") | norm | ascii_downcase;
+# Distinct blockers of a time-ordered [{role, t, text}] list. A blocker repeats an
+# entry of an EARLIER round when its claim (the text before "breaks:", which two
+# findings on one Done means row share) is the same or shares a file:line.
+# `last` marks a blocker raised again in the last round ($last_t).
+def distinct_blockers($last_t):
+  reduce .[] as $b ([];
+    ($b.text | claim) as $c
+    | ([to_entries[] | select(.value.t < $b.t
+                              and ((.value.text | claim) as $o
+                                   | $o == $c or shares($o | filelines; $c | filelines)))
+        | .key] | first) as $i
+    | if $i == null then . + [$b + {last: ($b.t == $last_t)}]
+      else .[$i].last = (.[$i].last or $b.t == $last_t) end);
 def content_text: if type == "string" then . else map(.text // "") | join("") end;
 def verdict_of: (capture("(^|\\n)\\s*\\**Verdict\\**:?\\**\\s*(?<v>PASS|FAIL)").v // null);
 def blocking_of: [splits("\n") | select(test("^\\s*- \\[blocking\\]")) | sub("^\\s*- \\[blocking\\]\\s*"; "")];
@@ -119,6 +133,11 @@ info_block_match() {
 # yes when two findings share a file:line or a run of 6 words, else no. Args: <a> <b>
 overlap() {
   jq -nr --arg a "$1" --arg b "$2" "$SC_JQ_LIB"' if overlap($a; $b) then "yes" else "no" end'
+}
+
+# The distinct blockers (JSON lines {role,t,text}, oldest first) as JSON. Args: <last round t>
+distinct_blocking() {
+  jq -sc --arg t "$1" "$SC_JQ_LIB"' distinct_blockers($t)'
 }
 
 # The test files of a changed-file list (stdin) whose unit next to them (same
@@ -183,7 +202,7 @@ transcript_events() {
                   else empty end),
                  (if $u.name == "Bash" then
                     ([$cmd | match("run-checks\\.sh\"?\\s+(?:--([a-z-]+)\\s+)?[~/\"$]"; "g") | (.captures[0].string // "full")]
-                      | map(select(. != "hash")) | first) as $mode
+                      | map(select(. != "hash" and . != "lint")) | first) as $mode
                     | select($mode != null)
                     | {k: "gate", id: $u.id, t: $t, mode: $mode,
                        bg: ($u.input.run_in_background == true or $u.input.run_in_background == "true")}
@@ -357,10 +376,12 @@ score_task() {
         | map(if any(.[]; .src == "handback") then map(select(.src == "handback")) else . end) | add // [] | sort_by(.t)) as $rounds
     | ($rounds | map(select(.role == "reviewer"))) as $rev
     | ($rounds | map(select(.role == "refuter"))) as $ref
-    | ($rounds | map(.role as $r | .t as $t | .blocking[] | {role: $r, t: $t, text: .})) as $blocking
+    | ($rounds | last | .t) as $last_t
+    | ($rounds | map(.role as $r | .t as $t | .blocking[] | {role: $r, t: $t, text: .})) as $raised
+    | ($raised | distinct_blockers($last_t)) as $blocking
     | (["done", "landed", "landing"] | index($status)) as $finished
     | ($blocking | map(. as $b
-        | select((($finished != null) and ($rounds | last | .t) == $b.t)
+        | select((($finished != null) and $b.last)
                  or any($polish[]; overlap($b.text; .))))) as $overruled
     | ($E | map(select(.k == "gate")) | map(
         (if .bg then $note[.id] else $res[.id].t end) as $end
