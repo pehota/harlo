@@ -292,7 +292,7 @@ Start latency is up to `CHECK_EVERY_MIN` after the predecessor's done ping.
 | Handoff launch | PreToolUse, matcher `Bash` (lead) | `handoff-gate.sh` | Iteration cap (m > cap) and no progress on the successor launch: exit 2 with the block reason on stderr, the launch does not run (3.5). Then the quote check: the hook input's `transcript_path` must hold the `## Done when` text and every `## Done means` row in assistant text (whitespace-normalized, a row as its full table line), else exit 2 naming what to quote; a missing or unreadable transcript denies too (fails closed) |
 | Lead start | SessionStart, matcher `startup` (lead) | `lead-hooks.sh start` | Kills every live terminal labelled `task=<id> role=lead` except `$HARLO_LEAD`, only when task.md's `Lead:` equals `$HARLO_LEAD`; nothing when `HARLO_LEAD` is empty. Task id = the lead's own hc label `task=` (`hc get $HARLO_LEAD`). Never the last lead that might carry the task |
 | Permission prompt | Notification, matcher `permission_prompt` (lead) | `lead-hooks.sh blocked` | `hc send <Ping:> "blocked: <id>, last Status: <status line>"`, on every prompt |
-| Every prompt in a session that ran /delegate (also the lead's `done: <id>` ping) | UserPromptSubmit (skill frontmatter, his session) | `close-done-leads.sh` | One `hc ls --json --label role=lead`; reads Status only for tasks with a live lead and kills those leads when the Status word is `done`, `landed` or `landing`; covers "stop"-ed tasks, which send no done ping |
+| Every prompt in a session that ran /delegate (also the lead's `done: <id>` ping) | UserPromptSubmit (skill frontmatter, his session) | `close-done-leads.sh` | One `hc ls --json --label role=lead`; reads Status only for tasks with a live lead and kills those leads when the Status word is `done`, `landed` or `landing`; covers "stop"-ed tasks, which send no done ping. Then starts the scorecard of every finished task that has none (3.7) |
 | Lead stops (ends its turn) | none | none | /goal keeps it going: "/goal is a wrapper around a session-scoped prompt-based Stop hook"; "If the model judges it not yet met, Claude starts another turn instead of returning control to you" ([GOAL](https://code.claude.com/docs/en/goal.md)) |
 | Lead dies or hangs | none (no event) | `delegation-watch.sh` | State table above |
 
@@ -305,7 +305,67 @@ Hook facts these rely on ([HOOKS](https://code.claude.com/docs/en/hooks.md)):
 
 Limits of the done sweep: nothing runs at session end, so a lead whose task finishes after his last prompt stays live until a later session runs /delegate and a prompt, or he runs `hc kill <name>`. /clear and /resume remove the skill hook until he runs /delegate again. Leads of unfinished or paused tasks are never killed. A lead name that fits two task ids (`t-b-1-2` is task `b-1` at handoff 2 and task `b-1-2`) is ambiguous: it is never killed and stays until `hc kill <name>`.
 
-Rules every hook script follows: the leftover and done guards are pure functions with tests (`leftover_targets` in `test-lead-hooks.sh`; `done_kill`, `lead_task` in `test-close-done-leads.sh`; `gate_reason`, `successor_number` in `test-handoff-gate.sh`). `lead-hooks.sh` and `close-done-leads.sh` always exit 0 and log to stderr, so a broken hook never breaks a session; `close-done-leads.sh` never writes stdout (UserPromptSubmit stdout joins his context). Only `handoff-gate.sh` blocks, and only with exit 2.
+Rules every hook script follows: the leftover and done guards are pure functions with tests (`leftover_targets` in `test-lead-hooks.sh`; `done_kill`, `lead_task`, `score_due` in `test-close-done-leads.sh`; `gate_reason`, `successor_number` in `test-handoff-gate.sh`). `lead-hooks.sh` and `close-done-leads.sh` always exit 0 and log to stderr, so a broken hook never breaks a session; `close-done-leads.sh` never writes stdout (UserPromptSubmit stdout joins his context). Only `handoff-gate.sh` blocks, and only with exit 2.
+
+### 3.7 Scorecard of every finished task
+
+`skills/delegate/scorecard.sh` scores a finished delegation mechanically (no model calls) and writes
+`scorecard.md` into its task folder, so harness quality and cost can be compared over many real tasks.
+QT-01 stays for what needs judgement (outcome correctness, report quality).
+
+**Trigger.** `close-done-leads.sh`, after its lead kills, finds every task folder in `DELEGATIONS_DIR`
+whose Status word is `done` or `landed` and that has neither `scorecard.md` nor `scorecard.log`. It creates
+each `scorecard.log` first (the started marker, so the next prompt does not start the task again), then
+starts ONE detached job (`nohup bash -c ... </dev/null >/dev/null 2>&1 &`) that scores the tasks one after
+another, each appending to its own `scorecard.log`. The hook still never writes stdout and always exits 0.
+Delete `scorecard.log` (and `scorecard.md`) to score a task again. Why right after done: Claude Code deletes
+transcripts after 30 days (`cleanupPeriodDays`), and most signals come from transcripts; task.md, checks.md
+and the diff stay. The first sweep after install scores every old finished task once.
+
+**Usage.**
+- `bash skills/delegate/scorecard.sh <task dir>`: score one task (also an archived copy anywhere).
+- `--diff <file>`: use a saved diff instead of `git -C <Repo> diff --name-only <Base>..build/<id>`.
+- `--intake <jsonl>`: use this intake transcript instead of discovery.
+- `bash skills/delegate/scorecard.sh --summary [dir...]`: a markdown table, one row per task with a
+  scorecard.md (a dir is a task dir or a parent of task dirs; default `DELEGATIONS_DIR`), each cell the
+  value's leading word, then one recurrence line per count (`env_reads > 0: 3 of 6 tasks`, n/a values left
+  out of the count), `info_block retyped: x of y tasks`, and a totals line (tokens, gate and total seconds).
+  It reads only scorecard.md files, never transcripts.
+
+**Sources.** Everything is resolved from task.md, never from the folder path: the id from the H1
+(`# <id> <title>`), `Type:`, `Status:`, `Repo:`, `Worktree:`, the `## Open questions (need you)` and
+`## Polish skipped` sections; `Base:` from checks.md. Transcripts live under `CLAUDE_PROJECTS_DIR`
+(default `~/.claude/projects`):
+
+| Transcript | Where |
+|---|---|
+| lead (every session: handoffs and restarts) | `<root>/<escaped>/*.jsonl`; escaped = the lead's cwd with every non-alphanumeric char replaced by `-`; build: `Worktree:` (`~` expanded), research: `$HOME/.harlo/delegations/<id>`. The exact dir only: siblings such as `...-worktree-probe` or `...-verify-cwd` never count |
+| roles | `<root>/<escaped>/*/subagents/agent-*.jsonl`; role = `agentType` of the sibling `agent-*.meta.json` |
+| intake (his session that ran /delegate) | a `*.jsonl` in a project dir without `-harlo-delegations` in its name that contains the id and a Bash `hc run ... role=lead` for it; the id must stand alone (`b-1` never matches inside `b-1-ui`). The launch is the one naming the lead `t-<id>`: literally, or `--name t-$ID` with `ID=<id>` in the same command; the Restart line the intake writes into task.md names `t-<id>-<n>` and is not the launch. One session may launch several tasks: the window starts at the last `/delegate` turn before this launch. A chained task (`After:`) is started by the watcher, so it has no launch in an intake: its intake values are n/a |
+
+**Signals.** Fixed keys, in this order; a count's value starts with its number (`4 (verifier 4)`), so the
+summary can parse it. `n/a (<reason>)` when a source is missing (research: no diff and no gate).
+
+| Key | Rule |
+|---|---|
+| `files_changed` | Files in the diff |
+| `test_files_outside_unit` | Test files (`*.unit.*`, `*.test.*`, `*.spec.*`, `test_*`, `test-*`, `*_test.*`) whose unit next to them (same dir, same stem without the test part, any single extension) is not in the diff. Evidence lists them |
+| `env_reads`, `env_denied` | Per role. A Read or Grep on a `.env` path, or a Bash command that reads one: a read verb (cat, cp, source, `.`, grep, head, sed, ...) in command position (line start or after `;`, `&&`, `\|\|`, `\|`, `$(`, `(`, backtick), outside heredoc bodies, on a `.env` path; or a line with `dotenv`/`--env-file` and a `.env` path, `.config(` or `dotenv/config` (also inside a heredoc script). Not `.env.example`/`.sample`/`.template`/`.dist`/`.defaults`, not `.envrc`, not `process.env`, not `*.env*` (a shell glob skips dotfiles), not `ls`/`test -f` existence checks, not a `ping.sh` message. Denied: the tool_result has `is_error: true`. Implicit loads by an app at startup are not detected. Evidence: per hit the tool, the read verbs (or `dotenv`) and the `.env` paths, never the command text, so a value the agent typed (`sed s/PASSWORD=.../`, `echo KEY=val >> .env`) is never copied |
+| `info_block` | In the intake, the `info-block.sh <task dir>` result compared with all assistant text after it until his next typed turn: `verbatim` when the script output appears in it, ignoring whitespace, `*` and backticks (markdown bold and code render the same text); else `retyped`; `not run` when the intake never ran the script (tasks before it existed) |
+| `intake_questions` | AskUserQuestion calls plus his typed turns from the `/delegate` turn to the launch (not tool results, meta lines, command or task-notification turns) |
+| `need_you_pings` | Lead Bash calls to `ping.sh <id> "need you..."`; without a lead transcript, the `need you:` lines under task.md `## Open questions (need you)` |
+| `review_rounds`, `refuter_rounds` | One round per judge verdict: each `SubagentHandback` message with a `Verdict: PASS\|FAIL` line (a resumed judge hands back again, so one spawn can hold two rounds); a judge transcript without a handback counts its text blocks with a Verdict line. Only reviewer and refuter transcripts count: a lead quoting a verdict is no round. Value lists the verdicts in order |
+| `blocking_findings` | `- [blocking] ...` lines in those verdicts |
+| `blocking_overruled` | Blocking findings of the last judge round on a finished task (no later round answered them), plus any blocking finding that reappears under task.md `## Polish skipped`: a shared `file:line` or a run of 6 shared words. Evidence lists them |
+| `gate_runs`, `gate_seconds` | Each lead Bash call that executes `run-checks.sh` (the path followed by its arguments; `--hash` is no gate run), by mode: full, `git-rows`, `rebased`, `lint`, `baseline`. Seconds = result time minus call time; a `run_in_background` call ends at its `<task-notification>` (`<tool-use-id>` of the call), not at the immediate "running in background" result |
+| `intake_seconds` | `/delegate` turn to the launch |
+| `phases` | Seconds per Status word, from the lead's writes to task.md (Bash sed/python or Edit/Write) whose new text holds `Status: <word>`, sorted by time across all lead sessions; `plan` runs from the lead's first message to the first write; repeated words are summed; up to the first `done` |
+| `total_seconds` | `/delegate` turn (else the lead's first message) to the first `Status: done` write |
+| `lead_sessions`, `spawns` | Lead `*.jsonl` files; role meta files by `agentType` |
+| `tokens_input`, `tokens_output`, `tokens_cache_read`, `tokens_cache_create` | Sums of assistant `message.usage`, deduplicated by `message.id` (Claude Code writes one line per content block, each repeating the usage), by role; `intake` covers the intake window from the `/delegate` turn to his next typed turn after the launch |
+
+**Baseline.** Runs 1-3 of QT-01, backfilled with the archived diffs:
+`quality-tests/scorecard-baseline.md`.
 
 ---
 

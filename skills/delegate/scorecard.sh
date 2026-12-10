@@ -1,0 +1,518 @@
+#!/bin/bash
+#
+# scorecard.sh — a mechanical scorecard of one finished delegation, and a summary
+# across many. No model calls: everything comes from task.md, checks.md, the diff
+# and the Claude Code transcripts. Design: docs/delegation/long-running.md §3.7.
+#
+#   scorecard.sh <task dir> [--diff <file>] [--intake <jsonl>]
+#       writes <task dir>/scorecard.md: a `| key | value |` table (fixed keys, one
+#       per signal; a count's value starts with its number), then evidence lists.
+#   scorecard.sh --summary [dir...]
+#       prints one markdown row per task with a scorecard.md, plus recurrence and
+#       totals lines. A dir is a task dir or a parent of task dirs; default
+#       ${DELEGATIONS_DIR:-~/.harlo/delegations}. Reads only scorecard.md files.
+#
+# Everything is resolved from task.md (H1 id, Type, Status, Repo, Worktree), never
+# from the folder path, so an archived copy of a task folder scores the same.
+# Transcripts (root ${CLAUDE_PROJECTS_DIR:-~/.claude/projects}):
+#   lead   <root>/<escaped>/*.jsonl, escaped = the lead's cwd with every
+#          non-alphanumeric char replaced by `-` (build: Worktree, research:
+#          ~/.harlo/delegations/<id>); the exact dir, never a prefix glob
+#   roles  <root>/<escaped>/*/subagents/agent-*.jsonl, role = agentType in the
+#          sibling agent-*.meta.json
+#   intake the session that launched the lead: a Bash `hc run` with
+#          `role=lead` naming the lead t-<id>, in a project dir without
+#          `-harlo-delegations` in its name; --intake overrides. A chained task
+#          is started by the watcher, so its intake is not found (n/a)
+# Diff: --diff <file>, else `git -C <Repo> diff --name-only <Base>..build/<id>`
+# with Base from checks.md. Transcripts are kept 30 days, so the hook
+# close-done-leads.sh scores each task right after it is done.
+# Sourcing this file only defines the functions; main runs only when executed.
+
+set -u
+
+CLAUDE_PROJECTS_DIR="${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"
+
+# task_field lives in hc-session.sh; status_line, status_word in handoff-gate.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 1
+
+# jq definitions shared by every jq call below.
+# shellcheck disable=SC2016  # jq source: $names are jq variables
+SC_JQ_LIB='
+def secs: (.[0:19] + "Z" | fromdateiso8601) + ((capture("\\.(?<f>[0-9]+)Z$").f | "0." + . | tonumber) // 0);
+def rnd: . + 0.5 | floor;
+# a .env path: not preceded by a name char or a glob star (*.env* skips dotfiles),
+# not .env.example/.sample/.template/.dist/.defaults, not .envrc
+def has_env_tok:
+  [match("(?<![A-Za-z0-9_*])\\.env(\\.[A-Za-z0-9_-]+)?(?![A-Za-z0-9_-])"; "g")
+   | (.captures[0].string // "")
+   | select(test("^\\.(example|sample|template|dist|defaults?)$") | not)] | length > 0;
+def read_verbs: ["cat","source",".","cp","mv","head","tail","grep","egrep","fgrep","rg","ag","less","more",
+  "awk","gawk","sed","sort","uniq","cut","tr","diff","cmp","bat","strings","xxd","od","base64","nl","jq","envsubst","xargs"];
+def first_word:
+  sub("^[\\s{(!]+"; "")
+  | sub("^((then|do|else|sudo|command|exec|time|nohup|env)\\s+|[A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)*"; "")
+  | ((capture("^(?<w>\\S+)").w // "") | sub("^.+/"; ""));
+# the command lines outside heredoc bodies (a body is text: a script or a note)
+def outside_heredocs:
+  reduce (split("\n")[]) as $l ({out: [], end: null};
+    if .end != null then (if ($l | sub("^\\s+"; "")) == .end then .end = null else . end)
+    else .out += [$l]
+      | .end = ($l | capture("<<-?\\s*[\"\u0027]?(?<d>[A-Za-z_][A-Za-z0-9_]*)[\"\u0027]?").d // null)
+    end) | .out | join("\n");
+# a Bash command that reads a .env file (a read verb in command position on a
+# .env path, outside heredoc bodies) or loads one (dotenv, --env-file, also in a
+# heredoc script). A ping.sh call is a message.
+def env_hit:
+  . as $c
+  | if ($c | split("\n")[0] | test("ping\\.sh")) then false
+    else
+      ([$c | outside_heredocs | splits("\n|;|&&|\\|\\||\\||\\$\\(|`|\\(")]
+        | any(has_env_tok and (first_word as $w | any(read_verbs[]; . == $w))))
+      or ([$c | splits("\n")]
+        | any(test("dotenv|--env-file") and (has_env_tok or test("\\.config\\(|dotenv/config"))))
+    end;
+# the .env paths of a text (no values: a path stops at quotes, spaces, = and parens)
+def env_paths:
+  [match("[A-Za-z0-9_./~$-]*(?<![A-Za-z0-9_*])\\.env(\\.[A-Za-z0-9_-]+)?(?![A-Za-z0-9_-])"; "g")
+   | select((.captures[0].string // "") | test("^\\.(example|sample|template|dist|defaults?)$") | not) | .string] | unique;
+# what an env hit did, never the values typed: the verbs and the .env paths
+def env_desc:
+  . as $c
+  | (([$c | outside_heredocs | splits("\n|;|&&|\\|\\||\\||\\$\\(|`|\\(")]
+      | map(select(has_env_tok) | first_word | select(. as $w | any(read_verbs[]; . == $w))))
+    + ([$c | splits("\n")] | map(select(test("dotenv|--env-file")) | if test("--env-file") then "--env-file" else "dotenv" end))
+  | unique | join(",")) as $verbs
+  | "\($verbs) \($c | env_paths | join(" "))";
+def norm: gsub("[*`]"; "") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+def filelines: [match("([A-Za-z0-9_.-]+\\.[A-Za-z0-9]+):([0-9]+)"; "g") | .captures[0].string + ":" + .captures[1].string];
+def words: ascii_downcase | [splits("[^a-z0-9]+")] | map(select(length > 0));
+def grams: words as $w | [range(0; ($w | length) - 5) | $w[. : . + 6] | join(" ")];
+def shares($a; $b): ($a - ($a - $b)) | length > 0;
+def overlap($a; $b): shares($a | filelines; $b | filelines) or shares($a | grams; $b | grams);
+def content_text: if type == "string" then . else map(.text // "") | join("") end;
+def verdict_of: (capture("(^|\\n)\\s*\\**Verdict\\**:?\\**\\s*(?<v>PASS|FAIL)").v // null);
+def blocking_of: [splits("\n") | select(test("^\\s*- \\[blocking\\]")) | sub("^\\s*- \\[blocking\\]\\s*"; "")];
+'
+
+# ---- pure ------------------------------------------------------------------------
+
+# The Claude Code project dir name of a cwd. Args: <path>
+escape_path() {
+  printf '%s\n' "$1" | sed 's/[^A-Za-z0-9]/-/g'
+}
+
+# yes when a Bash command reads or loads a .env file, else no. Args: <command>
+env_hit() {
+  jq -Rrs "$SC_JQ_LIB"' if env_hit then "yes" else "no" end' <<< "$1"
+}
+
+# verbatim when the script output appears as-is in the text shown (ignoring
+# whitespace, bold and backticks), else retyped. Args: <script output> <text>
+info_block_match() {
+  jq -nr --arg a "$1" --arg b "$2" "$SC_JQ_LIB"'
+    ($a | norm) as $x | ($b | norm) as $y
+    | if $x != "" and ($y | contains($x)) then "verbatim" else "retyped" end'
+}
+
+# yes when two findings share a file:line or a run of 6 words, else no. Args: <a> <b>
+overlap() {
+  jq -nr --arg a "$1" --arg b "$2" "$SC_JQ_LIB"' if overlap($a; $b) then "yes" else "no" end'
+}
+
+# The test files of a changed-file list (stdin) whose unit next to them (same
+# dir, same stem without the test infix, any extension) is not in the list.
+# Test files: *.unit.*, *.test.*, *.spec.*, test_*, test-*, *_test.*
+outside_unit_tests() {
+  awk '
+    function base(p,   n, a) { n = split(p, a, "/"); return a[n] }
+    function dir(p) { return substr(p, 1, length(p) - length(base(p))) }
+    function stem(b,   s) {
+      if (match(b, /\.(unit|test|spec)\.[^.]+$/)) return substr(b, 1, RSTART - 1)
+      if (b ~ /^test[_-].+\.[^.]+$/) { s = substr(b, 6); sub(/\.[^.]+$/, "", s); return s }
+      if (b ~ /_test\.[^.]+$/) { s = b; sub(/_test\.[^.]+$/, "", s); return s }
+      return ""
+    }
+    NF { files[++n] = $0 }
+    END {
+      for (i = 1; i <= n; i++) {
+        st = stem(base(files[i])); if (st == "") continue
+        found = 0
+        for (j = 1; j <= n; j++) {
+          if (j == i || dir(files[j]) != dir(files[i])) continue
+          b = base(files[j])
+          if (stem(b) == "" && index(b, st ".") == 1 && substr(b, length(st) + 2) !~ /\./) found = 1
+        }
+        if (!found) print files[i]
+      }
+    }'
+}
+
+# The lines of one `## <heading...>` section (heading prefix match), without it.
+# Args: <file> <heading prefix>
+section_lines() {
+  awk -v h="## $2" '/^## / { on = (index($0, h) == 1); next } on' "$1"
+}
+
+# ---- transcripts -------------------------------------------------------------------
+
+# One JSON event per line from one transcript: usage, env, res, note, status,
+# gate, ping, verdict, start. Args: <role> <jsonl>
+transcript_events() {
+  jq -c --arg role "$1" --arg f "$2" "$SC_JQ_LIB"'
+    if .type == "assistant" then
+      .timestamp as $t | (.message.id // "") as $mid
+      | {k: "usage", role: $role, id: $mid, t: $t,
+         u: [.message.usage.input_tokens // 0, .message.usage.output_tokens // 0,
+             .message.usage.cache_read_input_tokens // 0, .message.usage.cache_creation_input_tokens // 0]},
+        (.message.content[]? |
+          if .type == "tool_use" then
+            . as $u | ($u.input.command // "" | tostring) as $cmd
+            | (if $u.name == "Bash" and ($cmd | env_hit) then {k: "env", role: $role, id: $u.id, t: $t, what: ("Bash: " + ($cmd | env_desc))}
+               elif ($u.name == "Read" or $u.name == "Grep")
+                 and ((($u.input.file_path // "") + " " + ($u.input.path // "") + " " + ($u.input.glob // "")) | has_env_tok)
+                 then {k: "env", role: $role, id: $u.id, t: $t, what: ($u.name + ": " + ((($u.input.file_path // $u.input.path // "") + " " + ($u.input.glob // "")) | env_paths | join(" ")))}
+               else empty end),
+              (if $role == "lead" then
+                 (if ($u.name == "Bash" or $u.name == "Edit" or $u.name == "Write" or $u.name == "MultiEdit") then
+                    ($cmd + ($u.input.new_string // "") + ($u.input.content // "")) as $txt
+                    | select((($txt + " " + ($u.input.file_path // "")) | test("task\\.md")))
+                    | ([$txt | match("Status: ([a-z][a-z-]*)"; "g") | .captures[0].string] | last) as $w
+                    | select($w != null) | {k: "status", t: $t, w: $w}
+                  else empty end),
+                 (if $u.name == "Bash" then
+                    ([$cmd | match("run-checks\\.sh\"?\\s+(?:--([a-z-]+)\\s+)?[~/\"$]"; "g") | (.captures[0].string // "full")]
+                      | map(select(. != "hash")) | first) as $mode
+                    | select($mode != null)
+                    | {k: "gate", id: $u.id, t: $t, mode: $mode,
+                       bg: ($u.input.run_in_background == true or $u.input.run_in_background == "true")}
+                  else empty end),
+                 (if $u.name == "Bash" and ($cmd | test("ping\\.sh[\"'"'"']?\\s+\\S+\\s+[\"'"'"'$]?\\s*need you"; "i"))
+                    then {k: "ping"} else empty end)
+               else empty end),
+              (if $u.name == "SubagentHandback" and ($role == "reviewer" or $role == "refuter") then
+                 ($u.input.message // "" | tostring) as $m | ($m | verdict_of) as $v
+                 | select($v != null) | {k: "verdict", role: $role, f: $f, t: $t, v: $v, src: "handback", blocking: ($m | blocking_of)}
+               else empty end)
+          elif .type == "text" and ($role == "reviewer" or $role == "refuter") then
+            (.text // "") as $m | ($m | verdict_of) as $v
+            | select($v != null) | {k: "verdict", role: $role, f: $f, t: $t, v: $v, src: "text", blocking: ($m | blocking_of)}
+          else empty end)
+    elif .type == "user" then
+      .timestamp as $t
+      | if (.message.content | type) == "array" then
+          (.message.content[] | select(.type == "tool_result") | {k: "res", id: .tool_use_id, t: $t, err: (.is_error == true)})
+        else
+          (.message.content | tostring | [match("<tool-use-id>([^<]+)</tool-use-id>"; "g") | .captures[0].string][] | {k: "note", id: ., t: $t})
+        end
+    elif .type == "queue-operation" then
+      .timestamp as $t | (.content // "" | tostring | [match("<tool-use-id>([^<]+)</tool-use-id>"; "g") | .captures[0].string][] | {k: "note", id: ., t: $t})
+    else empty end
+  ' "$2" 2>/dev/null
+}
+
+# The intake facts of one transcript for one task, as JSON, or nothing when the
+# file did not launch that task. Args: <jsonl> <task id>
+intake_facts() {
+  jq -n -c --arg id "$2" --arg f "$1" "$SC_JQ_LIB"'
+    def human: .type == "user" and (.isMeta != true)
+      and ((.origin.kind // "human") == "human")
+      and ((.message.content | type) == "string" or ((.message.content | type) == "array" and all(.message.content[]; .type != "tool_result")))
+      and ((.message.content | content_text | test("^\\s*<(command-name|command-message|local-command|task-notification|system-reminder)")) | not);
+    # the id as a whole word: b-1 must not match inside b-1-ui
+    ("(^|[^A-Za-z0-9-])" + $id + "([^A-Za-z0-9-]|$)") as $idb
+    | [inputs | select(.type == "user" or .type == "assistant")] as $L
+    # the launch: `hc run ... role=lead` for this id. The Restart line the intake
+    # writes into task.md matches too, but names the lead t-<id>-<n>; prefer t-<id>.
+    | [$L[] | select(.type == "assistant") | .timestamp as $t | .message.content[]?
+        | select(.type == "tool_use" and .name == "Bash")
+        | (.input.command // "") as $c
+        | select($c | test($idb) and test("\\bhc\\s+run\\b") and contains("role=lead"))
+        | {t: $t, exact: (($c | test("--name t-" + $id + "[\"'"'"' ]"))
+            or (($c | test("--name t-(\\$ID|\\$\\{ID\\})[\"'"'"' ]"))
+                and ($c | test("(^|[^A-Za-z0-9_])ID=[\"'"'"']?" + $id + "([^A-Za-z0-9-]|$)"))))}] as $runs
+    | (($runs | map(select(.exact)) | map(.t) | min) // ($runs | map(.t) | max)) as $launch
+    | select($launch != null)
+    | ([$L[] | select(.type == "user" and .timestamp <= $launch)
+        | select(.message.content | content_text | contains("<command-name>/delegate</command-name>")) | .timestamp] | max) as $from
+    | select($from != null)
+    | ([$L[] | select(human and .timestamp > $launch) | .timestamp] | min // "9999") as $end
+    | ([$L[] | select(.type == "assistant" and .timestamp >= $from and .timestamp <= $launch) | .message.content[]?
+        | select(.type == "tool_use" and .name == "AskUserQuestion")] | length) as $asks
+    | ([$L[] | select(human and .timestamp > $from and .timestamp <= $launch)] | length) as $typed
+    | ([$L[] | select(.type == "assistant" and .timestamp >= $from and .timestamp < $end) | .message.content[]?
+        | select(.type == "tool_use" and .name == "Bash" and (.input.command // "" | contains("info-block.sh") and test($idb))) | .id] | first) as $ib
+    | ([$L[] | select(.type == "user") | .timestamp as $t | .message.content | select(type == "array") | .[]
+        | select(.type == "tool_result" and .tool_use_id == $ib) | {t: $t, out: (.content | content_text)}] | first) as $res
+    | (if $ib == null or $res == null then "not run"
+       else ([$L[] | select(.type == "assistant" and .timestamp > $res.t and .timestamp < $end) | .message.content[]?
+              | select(.type == "text") | .text] | join("\n")) as $shown
+         | ($res.out | norm) as $x
+         | if $x != "" and ($shown | norm | contains($x)) then "verbatim" else "retyped" end
+       end) as $info
+    | ([$L[] | select(.type == "assistant" and .timestamp >= $from and .timestamp < $end)]
+        | unique_by(.message.id) | map(.message.usage)
+        | [map(.input_tokens // 0), map(.output_tokens // 0), map(.cache_read_input_tokens // 0), map(.cache_creation_input_tokens // 0)]
+        | map(add // 0)) as $tok
+    | {file: $f, from: $from, launch: $launch, questions: ($asks + $typed), info: $info, tokens: $tok,
+       seconds: (($launch | secs) - ($from | secs))}
+  ' "$1" 2>/dev/null
+}
+
+# Print the intake transcript of a task: the first session (by path) outside the
+# lead project dirs that launched it. Args: <task id>
+find_intake() {
+  local id="$1" f
+  while IFS= read -r f; do
+    case "$f" in *-harlo-delegations*) continue ;; esac
+    if [ -n "$(intake_facts "$f" "$id")" ]; then printf '%s\n' "$f"; return 0; fi
+  done < <(find "$CLAUDE_PROJECTS_DIR" -mindepth 2 -maxdepth 2 -name '*.jsonl' ! -path '*-harlo-delegations*' -print0 2>/dev/null \
+    | xargs -0 grep -lF -e "$id" -- 2>/dev/null | sort)
+  return 1
+}
+
+# ---- one task ----------------------------------------------------------------------
+
+# Write <dir>/scorecard.md. Args: <task dir> <diff file or ""> <intake jsonl or "">
+score_task() {
+  local dir="$1" diff_file="$2" intake="$3"
+  local task_md="$dir/task.md" id type status_w cwd pdir f role files_json diff_note=""
+  [ -f "$task_md" ] || { echo "scorecard: no task.md in '$dir'" >&2; return 2; }
+  id="$(awk '/^# / { print $2; exit }' "$task_md")"
+  [ -n "$id" ] || { echo "scorecard: no '# <id> <title>' line in $task_md" >&2; return 2; }
+  type="$(task_field "$task_md" Type)"
+  status_w="$(status_word "$(status_line < "$task_md")")"
+
+  if [ "$type" = build ]; then
+    cwd="$(task_field "$task_md" Worktree)"
+    cwd="${cwd/#\~/$HOME}"
+  else
+    cwd="$HOME/.harlo/delegations/$id"
+  fi
+  pdir="$CLAUDE_PROJECTS_DIR/$(escape_path "$cwd")"
+
+  # changed files (build only)
+  local changed="" changed_ok=no repo base
+  if [ "$type" = build ]; then
+    if [ -n "$diff_file" ]; then
+      if [ -f "$diff_file" ]; then
+        changed="$(awk '/^diff --git a\// { i = index($0, " b/"); print substr($0, i + 3) }' "$diff_file")"; changed_ok=yes
+      else diff_note="n/a (no diff file $diff_file)"; fi
+    else
+      repo="$(task_field "$task_md" Repo)"; repo="${repo/#\~/$HOME}"
+      base="$(sed -n 's/^Base: *//p' "$dir/checks.md" 2>/dev/null | head -1)"
+      if [ -z "$base" ]; then diff_note="n/a (no Base: in checks.md)"
+      elif changed="$(git -C "$repo" diff --name-only "$base..build/$id" 2>/dev/null)"; then changed_ok=yes
+      else diff_note="n/a (git diff $base..build/$id failed in $repo)"; fi
+    fi
+  else
+    diff_note="n/a"
+  fi
+  local outside=""
+  [ "$changed_ok" = yes ] && outside="$(printf '%s\n' "$changed" | outside_unit_tests)"
+
+  # transcripts: lead sessions, then roles
+  local events lead_count=0 spawns="[]"
+  events="$(
+    for f in "$pdir"/*.jsonl; do [ -f "$f" ] && transcript_events lead "$f"; done
+    for f in "$pdir"/*/subagents/agent-*.jsonl; do
+      [ -f "$f" ] || continue
+      role="$(jq -r '.agentType // "unknown"' "${f%.jsonl}.meta.json" 2>/dev/null)"
+      transcript_events "${role:-unknown}" "$f"
+    done
+  )"
+  for f in "$pdir"/*.jsonl; do [ -f "$f" ] && lead_count=$((lead_count + 1)); done
+  spawns="$(for f in "$pdir"/*/subagents/agent-*.meta.json; do [ -f "$f" ] && jq -r '.agentType // "unknown"' "$f"; done | jq -R . | jq -sc .)"
+
+  # intake
+  local intake_json="null"
+  [ -n "$intake" ] || intake="$(find_intake "$id")" || intake=""
+  [ -n "$intake" ] && intake_json="$(intake_facts "$intake" "$id")"
+  [ -n "$intake_json" ] || intake_json="null"
+
+  local polish open_needyou files_json outside_json
+  polish="$(section_lines "$task_md" "Polish skipped" | grep '^- ' | jq -R . | jq -sc .)"
+  open_needyou="$(section_lines "$task_md" "Open questions" | grep -c '^need you:')"
+  files_json="$(printf '%s\n' "$changed" | grep . | jq -R . | jq -sc .)"
+  outside_json="$(printf '%s\n' "$outside" | grep . | jq -R . | jq -sc .)"
+
+  local tmp="$dir/scorecard.md.$$"
+  printf '%s\n' "$events" | jq -sr "$SC_JQ_LIB"'
+    def counts: group_by(.) | map("\(.[0]) \(length)") | join(", ");
+    def withroles($n; $parts): if $n == 0 then "0" else "\($n) (\($parts))" end;
+    def trunc: gsub("\n"; " ⏎ ") | gsub("`"; "'"'"'") | if length > 160 then .[0:160] + "..." else . end;
+    map(select(. != null)) as $E
+    | ($E | map(select(.k == "res")) | map({key: .id, value: .}) | from_entries) as $res
+    | ($E | map(select(.k == "note")) | group_by(.id) | map({key: .[0].id, value: (map(.t) | min)}) | from_entries) as $note
+    | ($lead > 0) as $has_lead
+    | ($E | map(select(.k == "usage" and .id != "")) | unique_by([.role, .id])) as $usage
+    | ($usage | map(.role) | unique | (map(select(. == "lead")) + map(select(. != "lead")))) as $roles
+    | ([$roles[] as $r | {role: $r, u: ([$usage[] | select(.role == $r) | .u] | transpose | map(add))}]
+       + (if $intake != null then [{role: "intake", u: $intake.tokens}] else [] end)) as $tok
+    | def tokens($i): ($tok | map(.u[$i] // 0) | add // 0) as $n
+        | if $has_lead or $intake != null then "\($n) (\($tok | map("\(.role) \(.u[$i] // 0)") | join(", ")))" else "n/a (no transcripts)" end;
+    ($E | map(select(.k == "env")) | map(. + {denied: ($res[.id].err // false)})) as $env
+    | ($E | map(select(.k == "verdict")) | group_by(.f)
+        | map(if any(.[]; .src == "handback") then map(select(.src == "handback")) else . end) | add // [] | sort_by(.t)) as $rounds
+    | ($rounds | map(select(.role == "reviewer"))) as $rev
+    | ($rounds | map(select(.role == "refuter"))) as $ref
+    | ($rounds | map(.role as $r | .t as $t | .blocking[] | {role: $r, t: $t, text: .})) as $blocking
+    | (["done", "landed", "landing"] | index($status)) as $finished
+    | ($blocking | map(. as $b
+        | select((($finished != null) and ($rounds | last | .t) == $b.t)
+                 or any($polish[]; overlap($b.text; .))))) as $overruled
+    | ($E | map(select(.k == "gate")) | map(
+        (if .bg then $note[.id] else $res[.id].t end) as $end
+        | . + {secs: (if $end then ($end | secs) - (.t | secs) else null end)})) as $gates
+    | ($E | map(select(.k == "usage" and .role == "lead") | .t) | min) as $lead_start
+    | ([{t: $lead_start, w: "plan"}] + ($E | map(select(.k == "status")) | sort_by(.t))
+        | map(select(.t != null))
+        | reduce .[] as $s ([]; if length > 0 and .[-1].w == $s.w then . else . + [$s] end)) as $tl
+    | ($tl | map(.w) | index("done")) as $done_i
+    | (if $done_i == null then [] else [range(0; $done_i) as $i
+         | {w: $tl[$i].w, s: (($tl[$i + 1].t | secs) - ($tl[$i].t | secs))}] end) as $segs
+    | ($segs | map(.w) | reduce .[] as $w ([]; if index([$w]) then . else . + [$w] end)) as $words
+    | ($segs | [$words[] as $w | "\($w) \([$segs[] | select(.w == $w) | .s] | add | rnd)s"] | join(", ")) as $phases
+    | (if $done_i == null then null else $tl[$done_i].t end) as $done_t
+    | (if $intake != null then $intake.from else $lead_start end) as $start
+    | "n/a (intake transcript not found)" as $no_intake
+    | "n/a (no lead transcript)" as $no_lead
+    | [
+        ["task", $id], ["type", $type], ["status", $status],
+        ["files_changed", (if $changed_ok then ($files | length | tostring) else $diff_note end)],
+        ["test_files_outside_unit", (if $changed_ok then ($outside | length | tostring) else $diff_note end)],
+        ["env_reads", (if $has_lead then withroles($env | length; $env | map(.role) | counts) else $no_lead end)],
+        ["env_denied", (if $has_lead then ($env | map(select(.denied)) | length | tostring) else $no_lead end)],
+        ["info_block", (if $intake != null then $intake.info else $no_intake end)],
+        ["intake_questions", (if $intake != null then ($intake.questions | tostring) else $no_intake end)],
+        ["need_you_pings", (if $has_lead then ($E | map(select(.k == "ping")) | length | tostring) else ($open_needyou | tostring) end)],
+        ["review_rounds", (if $has_lead then withroles($rev | length; $rev | map(.v) | join(", ")) else $no_lead end)],
+        ["refuter_rounds", (if $has_lead then withroles($ref | length; $ref | map(.v) | join(", ")) else $no_lead end)],
+        ["blocking_findings", (if $has_lead then ($blocking | length | tostring) else $no_lead end)],
+        ["blocking_overruled", (if $has_lead then ($overruled | length | tostring) else $no_lead end)],
+        ["gate_runs", (if $type != "build" then "n/a" elif $has_lead then withroles($gates | length; $gates | map(.mode) | counts) else $no_lead end)],
+        ["gate_seconds", (if $type != "build" then "n/a" elif $has_lead then ($gates | map(.secs // 0) | add // 0 | rnd | tostring) else $no_lead end)],
+        ["intake_seconds", (if $intake != null then ($intake.seconds | rnd | tostring) else $no_intake end)],
+        ["phases", (if $has_lead then (if $phases == "" then "n/a (no done Status write)" else $phases end) else $no_lead end)],
+        ["total_seconds", (if $done_t != null and $start != null then (($done_t | secs) - ($start | secs) | rnd | tostring) else "n/a (no done Status write)" end)],
+        ["lead_sessions", ($lead | tostring)],
+        ["spawns", withroles($spawns | length; $spawns | counts)],
+        ["tokens_input", tokens(0)], ["tokens_output", tokens(1)],
+        ["tokens_cache_read", tokens(2)], ["tokens_cache_create", tokens(3)]
+      ] as $rows
+    | "# Scorecard \($id)",
+      "",
+      "Scored \(now | strftime("%Y-%m-%d %H:%M")) UTC by scorecard.sh (mechanical, no model calls). Keys: docs/delegation/long-running.md §3.7.",
+      "",
+      "| key | value |", "|---|---|",
+      ($rows[] | "| \(.[0]) | \(.[1]) |"),
+      "",
+      "## Evidence",
+      "",
+      "### Test files outside their unit",
+      (if ($outside | length) == 0 then "- none" else ($outside[] | "- \(.)") end),
+      "",
+      "### .env reads (tool, verbs and .env paths; never the values typed)",
+      (if ($env | length) == 0 then "- none" else ($env[] | "- \(.role) \(.t)\(if .denied then " (denied)" else "" end): `\(.what | trunc)`") end),
+      "",
+      "### Blocking findings (overruled marked)",
+      (if ($blocking | length) == 0 then "- none" else ($blocking[] | . as $b
+        | "- \(.role) \(.t)\(if any($overruled[]; . == $b) then " (overruled)" else "" end): \(.text | trunc)") end),
+      "",
+      "### Gate runs",
+      (if ($gates | length) == 0 then "- none" else ($gates[] | "- \(.mode) \(.t): \(if .secs then (.secs * 10 | rnd / 10 | tostring) + " s" else "no result" end)\(if .bg then " (background, ended at its notification)" else "" end)") end),
+      "",
+      "### Status timeline (lead)",
+      (if ($tl | length) == 0 then "- none" else ($tl[] | "- \(.t) \(.w)") end),
+      "",
+      "### Transcripts",
+      "- lead dir: \($pdir) (\($lead) sessions)",
+      "- intake: \(if $intake != null then $intake.file else "not found" end)"
+  ' --arg id "$id" --arg type "$type" --arg status "$status_w" --arg pdir "$pdir" \
+    --argjson lead "$lead_count" --argjson spawns "$spawns" --argjson intake "$intake_json" \
+    --argjson polish "$polish" --argjson open_needyou "$open_needyou" \
+    --argjson changed_ok "$([ "$changed_ok" = yes ] && echo true || echo false)" --arg diff_note "$diff_note" \
+    --argjson files "$files_json" --argjson outside "$outside_json" > "$tmp" \
+    || { rm -f "$tmp"; echo "scorecard: scoring $id failed" >&2; return 1; }
+  mv "$tmp" "$dir/scorecard.md"
+}
+
+# ---- summary -----------------------------------------------------------------------
+
+# Print the summary of every scorecard.md under the given dirs. Args: [dir...]
+summary() {
+  local d cards=()
+  [ "$#" -gt 0 ] || set -- "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
+  for d in "$@"; do
+    if [ -f "$d/scorecard.md" ]; then cards+=("$d/scorecard.md")
+    else for f in "$d"/*/scorecard.md; do [ -f "$f" ] && cards+=("$f"); done; fi
+  done
+  [ "${#cards[@]}" -gt 0 ] || { echo "scorecard: no scorecard.md under $*" >&2; return 1; }
+  awk '
+    FNR == 1 { t++ }
+    /^\| key \| value \|$/ { on = 1; next }
+    on && /^\|---/ { next }
+    on && /^\| / {
+      line = substr($0, 3, length($0) - 4); i = index(line, " | ")
+      k = substr(line, 1, i - 1); v = substr(line, i + 3)
+      val[t, k] = v
+      if (!(k in seen)) { seen[k] = 1; keys[++nk] = k }
+      next
+    }
+    on { on = 0 }
+    function cell(v) { sub(/ \(.*$/, "", v); return v }
+    function isnum(v) { return v ~ /^[0-9]+$/ }
+    END {
+      hdr = "|"; sep = "|"
+      for (j = 1; j <= nk; j++) { if (keys[j] == "phases") continue; hdr = hdr " " keys[j] " |"; sep = sep "---|" }
+      print hdr; print sep
+      for (i = 1; i <= t; i++) {
+        row = "|"
+        for (j = 1; j <= nk; j++) { if (keys[j] == "phases") continue; row = row " " cell(val[i, keys[j]]) " |" }
+        print row
+      }
+      print ""
+      print "Recurrence (tasks with the signal of tasks with a value; n/a left out):"
+      split("test_files_outside_unit env_reads env_denied intake_questions need_you_pings blocking_overruled", rk, " ")
+      for (r = 1; r <= 6; r++) {
+        hit = 0; of = 0
+        for (i = 1; i <= t; i++) { c = cell(val[i, rk[r]]); if (isnum(c)) { of++; if (c + 0 > 0) hit++ } }
+        printf "- %s > 0: %d of %d tasks\n", rk[r], hit, of
+      }
+      hit = 0; of = 0
+      for (i = 1; i <= t; i++) { c = cell(val[i, "info_block"]); if (c == "verbatim" || c == "retyped") { of++; if (c == "retyped") hit++ } }
+      printf "- info_block retyped: %d of %d tasks\n", hit, of
+      print ""
+      split("tokens_input tokens_output tokens_cache_read tokens_cache_create gate_seconds total_seconds", tk, " ")
+      out = "Totals:"
+      for (r = 1; r <= 6; r++) {
+        s = 0
+        for (i = 1; i <= t; i++) { c = cell(val[i, tk[r]]); if (isnum(c)) s += c }
+        out = out (r > 1 ? "," : "") " " tk[r] " " s
+      }
+      print out
+    }' "${cards[@]}"
+}
+
+# ---- main --------------------------------------------------------------------------
+
+main() {
+  command -v jq >/dev/null || { echo "scorecard: jq not on PATH" >&2; exit 2; }
+  if [ "${1:-}" = "--summary" ]; then shift; summary "$@"; exit $?; fi
+  local dir="${1:-}" diff_file="" intake=""
+  [ -n "$dir" ] || { echo "usage: scorecard.sh <task dir> [--diff <file>] [--intake <jsonl>] | --summary [dir...]" >&2; exit 2; }
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --diff) diff_file="${2:-}"; shift 2 ;;
+      --intake) intake="${2:-}"; shift 2 ;;
+      *) echo "scorecard: unknown argument $1" >&2; exit 2 ;;
+    esac
+  done
+  score_task "$dir" "$diff_file" "$intake"
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

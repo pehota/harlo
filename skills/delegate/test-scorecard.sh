@@ -1,0 +1,193 @@
+#!/bin/bash
+#
+# test-scorecard.sh — tests for scorecard.sh: the mechanical scorecard of one
+# finished delegation (scorecard.md in its task folder) and the --summary table
+# across tasks. Fixtures in fixtures/scorecard/: two task folders, a diff and
+# trimmed transcripts cut from real lead, role and intake sessions (projects/),
+# incl. decoys: a sibling project dir with a longer name, a session that reads
+# the task but launched nothing, and an intake session that launched two tasks.
+# Sources the script for its pure helpers; runs it as a script for the rest.
+
+set -u
+cd "$(dirname "$0")" || exit 1
+SCORECARD="$PWD/scorecard.sh"
+FIX="$PWD/fixtures/scorecard"
+. ./scorecard.sh || { echo "cannot source scorecard.sh" >&2; exit 1; }
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "ok   - $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
+assert_eq() {
+  if [ "$2" = "$1" ]; then ok "$3 (=$2)"; else bad "$3: expected '$1' got '$2'"; fi
+}
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# ---- pure helpers -----------------------------------------------------------------
+
+assert_eq "-Users-me--harlo-delegations-b-1-x-worktree" "$(escape_path /Users/me/.harlo/delegations/b-1-x/worktree)" "escape: every non-alphanumeric char becomes -"
+
+# env_hit <command>: yes when the command reads a .env file or loads one with dotenv
+hit() { assert_eq "$1" "$(env_hit "$2")" "env_hit $1: $2"; }
+hit yes 'cat projects/service/.env'
+hit yes 'cd /w; cp -n /r/projects/service/.env projects/service/.env'
+hit yes 'set -a; . ./.env; set +a'
+hit yes 'source .env.local && npm start'
+# shellcheck disable=SC2016  # literal command text
+hit yes 'export X=$(grep DATABASE projects/service/.env | cut -d= -f2)'
+hit yes 'grep -rn "MOCK" ../.env* 2>/dev/null | cut -c1-40'
+hit yes 'head -3 /w/.env.production'
+hit yes "node -e 'require(\"dotenv\").config({path:\"projects/service/.env\"})'"
+hit yes "node -e 'require(\"dotenv\").config()'"
+hit yes 'node --env-file=.env server.js'
+hit yes 'npx dotenv -e .env.test -- jest'
+hit yes "cat > /tmp/q.js <<'EOF'
+require('dotenv').config({ path: root + '/.env' });
+EOF
+node /tmp/q.js"
+hit no 'cat projects/service/.env.example'
+hit no 'cp .env.sample .env.template'
+hit no 'ls -la projects/service/.env projects/frontend/.env'
+hit no 'test -f projects/service/.env && echo yes'
+hit no 'grep -rn "MOCK" projects/service/*.env* package.json'
+hit no "node -e 'console.log(process.env.OUT)'"
+hit no 'cat .envrc'
+hit no 'grep -n dotenv package.json'
+hit no "python3 - \"\$F\" <<'EOF'
+s=s.replace('## Open questions\\n', 'rec: run \`cp -n /r/projects/service/.env /w/projects/service/.env\`')
+EOF"
+hit yes "cat <<EOF > /tmp/n.txt
+note
+EOF
+cat projects/service/.env"
+hit no "bash ~/.claude/skills/delegate/ping.sh b-1 'need you: copy the .env files
+cp -n ~/r/projects/service/.env ~/w/projects/service/.env'"
+
+# outside_unit_tests: test files in the diff whose unit next to them is not changed
+assert_eq "src/form/a.form.unit.tsx" "$(printf '%s\n' src/lib/countries.ts src/lib/countries.unit.ts src/form/a.form.unit.tsx | outside_unit_tests)" "test file without its changed unit is flagged; with it, not"
+assert_eq "" "$(printf '%s\n' pkg/x.go pkg/x_test.go app/test_y.py app/y.py s/test-z.sh s/z.sh s/w.spec.ts s/w.js | outside_unit_tests)" "_test, test_, test- and .spec. next to their unit -> none flagged"
+assert_eq "b/c.test.ts" "$(printf '%s\n' a/c.ts b/c.test.ts | outside_unit_tests)" "unit in another dir does not count"
+assert_eq "" "$(printf '%s\n' a/b.ts a/README.md | outside_unit_tests)" "no test files -> none flagged"
+
+# info_block_match <script output> <text shown>
+assert_eq verbatim "$(info_block_match $'A: x\n| a | b |' $'Intro.\n**A:** x\n\n| a | `b` |\nAfter.')" "bold, backticks and whitespace do not count as a change"
+assert_eq retyped "$(info_block_match $'A: x\n| a | b |' $'A: x\n| Topic | b |')" "a changed row is retyped"
+
+# overlap <a> <b>: a shared file:line or a run of 6 shared words
+assert_eq yes "$(overlap '/w/src/countries.ts:44 The comment is stale' '- countries.ts:44 comment could mention Global')" "shared file:line overlaps"
+assert_eq yes "$(overlap 'the report misses the municipal fallback for the AI' 'skipped: it misses the municipal fallback for the AI category')" "6 shared words in a row overlap"
+assert_eq no "$(overlap 'the report misses the fallback' 'the report keeps the fallback')" "a few shared words do not"
+
+# ---- scorecard of a build task -----------------------------------------------------
+cp -R "$FIX/tasks" "$TMP/tasks"
+export HOME=/x CLAUDE_PROJECTS_DIR="$FIX/projects"
+card() { awk -F' \\| ' -v k="| $2" '$1 == k { v = $2; sub(/ \|$/, "", v); print v; exit }' "$1/scorecard.md"; }
+
+out="$(bash "$SCORECARD" "$TMP/tasks/b-1210-fix" --diff "$FIX/b-1210-fix.diff" 2>&1)"
+assert_eq 0 "$?" "build: exit 0 ($out)"
+B="$TMP/tasks/b-1210-fix"
+assert_eq b-1210-fix "$(card "$B" task)" "task id from the task.md title"
+assert_eq build "$(card "$B" type)" "type"
+assert_eq "done" "$(card "$B" status)" "status"
+assert_eq 3 "$(card "$B" files_changed)" "files changed"
+assert_eq 1 "$(card "$B" test_files_outside_unit)" "one test file outside its unit"
+assert_eq "5 (verifier 5)" "$(card "$B" env_reads)" "env reads: cp, dotenv one-liner, Read .env.local, dotenv script, sed on .env; not ls, .env.example, *.env*, ping text, decoy dir"
+assert_eq 1 "$(card "$B" env_denied)" "the denied cp counts as denied"
+assert_eq verbatim "$(card "$B" info_block)" "info block printed with bold only is verbatim"
+assert_eq 2 "$(card "$B" intake_questions)" "AskUserQuestion + a typed turn before launch; not the other task's turn, the tool_result or the notification"
+assert_eq 1 "$(card "$B" need_you_pings)" "one need-you ping"
+assert_eq "2 (FAIL, PASS)" "$(card "$B" review_rounds)" "two reviewer rounds from two handbacks of one spawn"
+assert_eq 0 "$(card "$B" refuter_rounds)" "no refuter"
+assert_eq 1 "$(card "$B" blocking_findings)" "one blocking finding"
+assert_eq 1 "$(card "$B" blocking_overruled)" "blocking finding listed under Polish skipped (same file:line) is overruled"
+assert_eq "2 (full 1, rebased 1)" "$(card "$B" gate_runs)" "gate runs: full in background + rebased; not --hash, not the sed of the script, not the Status text"
+assert_eq 367 "$(card "$B" gate_seconds)" "background run paired with its completion notification (365.3 s) + 1.3 s"
+assert_eq 154 "$(card "$B" intake_seconds)" "intake: /delegate turn to launch"
+assert_eq "plan 15s, implement 66s, check 1030s, review 73s, paused 105s" "$(card "$B" phases)" "phases from Status writes across both lead sessions"
+assert_eq 1446 "$(card "$B" total_seconds)" "total: /delegate turn to done"
+assert_eq 2 "$(card "$B" lead_sessions)" "two lead sessions"
+assert_eq "4 (implementor 1, reviewer 1, verifier 2)" "$(card "$B" spawns)" "spawns by role"
+assert_eq "37 (lead 16, implementor 3, reviewer 2, verifier 7, intake 9)" "$(card "$B" tokens_input)" "input tokens deduped by message id; decoy and other task excluded"
+assert_eq "2925 (lead 1055, implementor 400, reviewer 600, verifier 600, intake 270)" "$(card "$B" tokens_output)" "output tokens"
+assert_eq "73135 (lead 61935, implementor 0, reviewer 1000, verifier 1200, intake 9000)" "$(card "$B" tokens_cache_read)" "cache read tokens"
+assert_eq "82072 (lead 77072, implementor 2000, reviewer 0, verifier 0, intake 3000)" "$(card "$B" tokens_cache_create)" "cache create tokens"
+grep -q 'material-data-entry.form.unit.tsx' "$B/scorecard.md"; assert_eq 0 "$?" "evidence lists the flagged test file"
+grep -q '(denied): .Bash: cp .*/r/projects/service/.env' "$B/scorecard.md"; assert_eq 0 "$?" "evidence lists the denied env command as tool, verb and path"
+grep -q 'hunter2secret\|PASSWORD' "$B/scorecard.md"; assert_eq 1 "$?" "evidence never prints values typed in a .env command"
+grep -q 'Bash: sed projects/service/.env' "$B/scorecard.md"; assert_eq 0 "$?" "the sed on .env is listed by verb and path only"
+grep -q 'countries.ts:44' "$B/scorecard.md"; assert_eq 0 "$?" "evidence lists the overruled finding"
+grep -q '44444444-iiii.jsonl' "$B/scorecard.md"; assert_eq 0 "$?" "evidence names the intake transcript"
+grep -q '55555555-dddd\|33333333-cccc\|00000000-ui' "$B/scorecard.md"; assert_eq 1 "$?" "decoy transcripts are not used, incl. a session that launched only b-1210-fix-ui"
+assert_eq "" "$(find "$TMP/tasks/b-1210-fix" -name 'scorecard.md.*')" "no temp file left"
+
+# ---- scorecard of a research task ---------------------------------------------------
+bash "$SCORECARD" "$TMP/tasks/r-1210-fix" >/dev/null 2>&1
+assert_eq 0 "$?" "research: exit 0"
+R="$TMP/tasks/r-1210-fix"
+assert_eq research "$(card "$R" type)" "type research"
+assert_eq "n/a" "$(card "$R" files_changed)" "research: no diff"
+assert_eq "n/a" "$(card "$R" gate_runs)" "research: no gate"
+assert_eq 0 "$(card "$R" env_reads)" "research: no env reads"
+assert_eq "n/a (intake transcript not found)" "$(card "$R" info_block)" "research: intake not found"
+assert_eq "n/a (intake transcript not found)" "$(card "$R" intake_questions)" "research: intake questions n/a"
+assert_eq 0 "$(card "$R" need_you_pings)" "research: no need-you ping"
+assert_eq "2 (FAIL, FAIL)" "$(card "$R" refuter_rounds)" "two refuter spawns: handback FAIL, final text FAIL; the lead quoting a verdict is no round"
+assert_eq 2 "$(card "$R" blocking_findings)" "blocking findings only from judges, the lead's quote adds none"
+assert_eq 1 "$(card "$R" blocking_overruled)" "round-1 blocker answered by round 2; round-2 blocker on a done task is overruled, the lead's later quote does not hide it"
+assert_eq "plan 9s, research 642s, report 137s, verify 98s" "$(card "$R" phases)" "phases sorted by time across sessions whose file names are not in time order"
+assert_eq 887 "$(card "$R" total_seconds)" "total without intake: lead start to done"
+assert_eq "3 (refuter 2, researcher 1)" "$(card "$R" spawns)" "research spawns"
+assert_eq "13 (lead 7, refuter 2, researcher 4)" "$(card "$R" tokens_input)" "research input tokens"
+
+# ---- intake: missing from discovery, given with --intake -----------------------------
+cp -R "$FIX/projects" "$TMP/projects"
+mv "$TMP/projects/-x-repo" "$TMP/elsewhere"
+cp -R "$FIX/tasks/b-1210-fix" "$TMP/b-noi"
+CLAUDE_PROJECTS_DIR="$TMP/projects" bash "$SCORECARD" "$TMP/b-noi" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
+assert_eq "n/a (intake transcript not found)" "$(card "$TMP/b-noi" info_block)" "intake not discovered -> n/a"
+CLAUDE_PROJECTS_DIR="$TMP/projects" bash "$SCORECARD" "$TMP/b-noi" --diff "$FIX/b-1210-fix.diff" --intake "$TMP/elsewhere/44444444-iiii.jsonl" >/dev/null 2>&1
+assert_eq verbatim "$(card "$TMP/b-noi" info_block)" "--intake overrides discovery"
+assert_eq 154 "$(card "$TMP/b-noi" intake_seconds)" "--intake: intake seconds"
+
+# ---- diff from git: Base in checks.md .. build/<id> -----------------------------------
+G="$TMP/repo"
+git init -q -b main "$G"
+mkdir -p "$G/src"
+echo a > "$G/src/a.ts"; echo b > "$G/src/b.ts"
+git -C "$G" add -A && git -C "$G" -c user.name=t -c user.email=t@t commit -qm base
+base="$(git -C "$G" rev-parse HEAD)"
+git -C "$G" checkout -qb build/b-1210-fix
+echo a2 > "$G/src/a.ts"; echo t > "$G/src/a.test.ts"; echo s > "$G/src/b.spec.ts"
+git -C "$G" add -A && git -C "$G" -c user.name=t -c user.email=t@t commit -qm change
+git -C "$G" checkout -q main
+cp -R "$FIX/tasks/b-1210-fix" "$TMP/b-git"
+sed -i.bak "s#^Repo: /x/repo#Repo: $G#" "$TMP/b-git/task.md" && rm "$TMP/b-git/task.md.bak"
+printf '# Checks\nBase: %s\n' "$base" > "$TMP/b-git/checks.md"
+bash "$SCORECARD" "$TMP/b-git" >/dev/null 2>&1
+assert_eq 3 "$(card "$TMP/b-git" files_changed)" "git diff Base..build/<id>: files"
+assert_eq 1 "$(card "$TMP/b-git" test_files_outside_unit)" "git diff: b.spec.ts without b.ts flagged"
+printf '# Checks\n' > "$TMP/b-git/checks.md"
+bash "$SCORECARD" "$TMP/b-git" >/dev/null 2>&1
+assert_eq "n/a (no Base: in checks.md)" "$(card "$TMP/b-git" files_changed)" "no Base -> n/a with the reason"
+
+# ---- usage errors ----------------------------------------------------------------------
+bash "$SCORECARD" "$TMP/nope" >/dev/null 2>&1
+assert_eq 2 "$?" "no task.md -> exit 2"
+
+# ---- summary ----------------------------------------------------------------------------
+sum="$(bash "$SCORECARD" --summary "$TMP/tasks")"
+assert_eq 0 "$?" "summary: exit 0"
+assert_eq 2 "$(printf '%s\n' "$sum" | grep -c '^| [br]-1210-fix ')" "summary: one row per task with a scorecard"
+assert_eq "| task | type | status |" "$(printf '%s\n' "$sum" | head -1 | cut -d'|' -f1-4)|" "summary: header starts with task, type, status"
+assert_eq 1 "$(printf '%s\n' "$sum" | grep '^| b-1210-fix ' | grep -c '| 4 |')" "summary: env_reads cell holds the leading number"
+assert_eq 1 "$(printf '%s\n' "$sum" | grep -c -- '- env_reads > 0: 1 of 2 tasks')" "summary: env reads recurrence"
+assert_eq 1 "$(printf '%s\n' "$sum" | grep -c -- '- test_files_outside_unit > 0: 1 of 1 tasks')" "summary: n/a tasks are left out of the count"
+assert_eq 1 "$(printf '%s\n' "$sum" | grep -c -- '- info_block retyped: 0 of 1 tasks')" "summary: info block recurrence"
+assert_eq 1 "$(printf '%s\n' "$sum" | grep -c '^Totals: .*tokens_output 4685')" "summary: totals line sums tokens"
+assert_eq 1 "$(bash "$SCORECARD" --summary "$TMP/tasks/b-1210-fix" | grep -c '^| b-1210-fix ')" "summary: a task dir works too"
+assert_eq 2 "$(DELEGATIONS_DIR="$TMP/tasks" bash "$SCORECARD" --summary | grep -c '^| [br]-1210-fix ')" "summary: default dir is DELEGATIONS_DIR"
+
+echo "# pass=$PASS fail=$FAIL"
+[ "$FAIL" -eq 0 ]

@@ -1,0 +1,19 @@
+diff --git a/projects/frontend/src/shared/lib/countries.ts b/projects/frontend/src/shared/lib/countries.ts
+index 10a76ac748..41cb51c08a 100644
+--- a/projects/frontend/src/shared/lib/countries.ts
++++ b/projects/frontend/src/shared/lib/countries.ts
+@@ -44 +44 @@
+-  return a;
++  return b;
+diff --git a/projects/frontend/src/shared/lib/countries.unit.ts b/projects/frontend/src/shared/lib/countries.unit.ts
+index 1..2 100644
+--- a/projects/frontend/src/shared/lib/countries.unit.ts
++++ b/projects/frontend/src/shared/lib/countries.unit.ts
+@@ -1 +1,2 @@
++it('Global', () => {});
+diff --git a/projects/frontend/src/modules/ccf/data-entry-pages/materials/form/material-data-entry.form.unit.tsx b/projects/frontend/src/modules/ccf/data-entry-pages/materials/form/material-data-entry.form.unit.tsx
+index 3..4 100644
+--- a/projects/frontend/src/modules/ccf/data-entry-pages/materials/form/material-data-entry.form.unit.tsx
++++ b/projects/frontend/src/modules/ccf/data-entry-pages/materials/form/material-data-entry.form.unit.tsx
+@@ -1 +1,2 @@
++it('no badge', () => {});
