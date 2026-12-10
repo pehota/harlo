@@ -12,7 +12,7 @@
 # folders that hold such files.
 # A build whose repo CLAUDE.md (the Worktree's, else the Repo's) declares no full check
 # (no `- <name>: <cmd>` line under `## Verify`, read with verify_parts from run-checks.sh)
-# gets one line saying so.
+# gets one line saying so and that the lead picks each touched project's own composite check.
 # The stop line is text only; the guard in test-hc-session.sh forbids a bare
 # hc call here, so the command name is held in a variable.
 
@@ -64,7 +64,7 @@ if [ "$(task_field "$task_md" Type)" = "build" ]; then
   { [ -z "$claude_dir" ] || [ "$claude_dir" = "-" ]; } && claude_dir="$(task_field "$task_md" Repo)"
   claude_md="$claude_dir/CLAUDE.md"
   if [ ! -f "$claude_md" ] || [ -z "$(verify_parts < "$claude_md")" ]; then
-    echo "full check: the repo declares none (no ## Verify in CLAUDE.md); the lead runs the touched workspaces' lint/typecheck/test scripts at the end"
+    echo "full check: the repo declares none (no ## Verify in CLAUDE.md); at the end the lead picks each touched project's own composite check (task.md ## Full check, one-line reason each)"
   fi
 fi
 

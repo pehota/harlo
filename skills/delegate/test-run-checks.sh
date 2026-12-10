@@ -236,22 +236,6 @@ hpost="$(diff_hash "$REBASED")"
 [ -n "$hpost" ] && [ "$hpost" != "$hpre" ] && ok "diff_hash: rebase onto newer local main changes hash" \
   || bad "diff_hash: rebase onto newer local main kept hash $hpre -> $hpost"
 
-# A sibling task's landed commit on local main (ahead of origin/main) touches
-# other files: only this branch's files are changed paths.
-SIB="$TMP_ROOT/sibling"
-make_repo "$SIB"
-git -C "$SIB" update-ref refs/remotes/origin/main HEAD
-echo mine > "$SIB/mine.txt"
-git -C "$SIB" add mine.txt
-git -C "$SIB" commit -q -m mine
-git -C "$SIB" checkout -q main
-echo sibling > "$SIB/sibling.txt"
-git -C "$SIB" add sibling.txt
-git -C "$SIB" commit -q -m sibling
-git -C "$SIB" checkout -q work
-git -C "$SIB" rebase -q main
-assert_eq "mine.txt" "$(changed_paths "$SIB")" "changed_paths: sibling's landed commit on local main is not this task's change"
-
 NOMAIN="$TMP_ROOT/nomain"
 make_repo "$NOMAIN"
 git -C "$NOMAIN" update-ref refs/remotes/origin/main HEAD
@@ -259,9 +243,6 @@ git -C "$NOMAIN" update-ref -d refs/heads/main
 diff_hash "$NOMAIN" >/dev/null 2>"$TMP_ROOT/err"; rc=$?
 assert_eq 2 "$rc" "diff_hash: no local main -> exit 2"
 assert_contains "main" "$(cat "$TMP_ROOT/err")" "diff_hash: no local main -> says so on stderr"
-changed_paths "$NOMAIN" >/dev/null 2>"$TMP_ROOT/err"; rc=$?
-assert_eq 2 "$rc" "changed_paths: no local main -> exit 2"
-assert_contains "main" "$(cat "$TMP_ROOT/err")" "changed_paths: no local main -> says so on stderr"
 
 out="$(bash "$RUNNER" --hash "$REPO")"; rc=$?
 assert_eq "0|diff $h1" "$rc|$out" "--hash: prints diff <hash12>, exit 0"
@@ -610,6 +591,9 @@ scoped: pipe in command, reason with a - dash${TAB}grep -q \"x\" f | wc -l
 scoped: no reason${TAB}invalid: \`bash d.sh\`
 scoped: no command${TAB}invalid: no backticks here — reason" "$(printf '%s' "$SCOPED_FIXTURE" | scoped_rows)" "scoped_rows: three separators, a missing reason and a missing command are invalid rows"
 assert_eq "" "$(printf '%s' "$NORMAL_FIXTURE" | scoped_rows)" "scoped_rows: no section, no rows"
+assert_eq "tests${TAB}bun test
+no reason${TAB}invalid: \`x\`
+no command${TAB}invalid: prose" "$(printf '## Full check\n- `bun test` — tests\n- `x`\n- prose\n\n## Scoped checks\n- `no` — no\n' | scoped_rows "Full check" "")" "scoped_rows: a named section with an empty label prefix reads the Full check lines"
 
 TASK="$TMP_ROOT/task-scoped"
 mkdir -p "$TASK"
@@ -638,7 +622,7 @@ assert_contains 'fail: row 2 "scoped: fixes": tree-mutating command (--fix)' "$o
 assert_contains 'fail: row 4 "scoped: inline": inline script' "$out" "scoped lint: R4 applies to a scoped command"
 assert_contains 'warn: rows 1, 3: same command "bun run lint"' "$out" "scoped lint: R1 spans the table and the scoped rows"
 
-# ---- verify_parts, package_scripts, package_manager, fallback_parts ------------------------------------
+# ---- verify_parts ------------------------------------
 
 VERIFY_FIXTURE='# Repo
 
@@ -660,33 +644,6 @@ unit tests${TAB}bun test --bail
 e2e${TAB}bash e2e.sh && echo \"a: b\"" "$(printf '%s' "$VERIFY_FIXTURE" | verify_parts)" "verify_parts: name: command lines of ## Verify, backticks stripped, other sections and prose ignored"
 assert_eq "" "$(printf '# R\n\n## Other\n\n- a: b\n' | verify_parts)" "verify_parts: no ## Verify, no parts"
 
-assert_eq "lint
-test
-build:ci" "$(printf '%s' '{
-  "name": "x", "files": ["a", "{b}"],
-  "scripts": { "lint": "eslint {src,test} --max-warnings 0", "test": "echo \"scripts\": { \"fake\": 1 }", "build:ci": "tsc" },
-  "devDependencies": { "typecheck": "1.0.0" }
-}' | package_scripts)" "package_scripts: the keys of scripts only, braces and quotes inside strings are skipped"
-assert_eq "" "$(printf '{"name":"x"}' | package_scripts)" "package_scripts: no scripts"
-
-FB="$TMP_ROOT/fallback"
-make_repo "$FB"
-mkdir -p "$FB/web/src" "$FB/api/deep" "$FB/docs" "$FB/pkg"
-printf '{"scripts":{"lint":"true","build":"true"}}\n' > "$FB/package.json"
-printf '{"scripts":{"typecheck":"true","test":"true","lintx":"true"}}\n' > "$FB/web/package.json"
-printf '{"scripts":{"dev":"vite"}}\n' > "$FB/api/package.json"
-printf '{"scripts":{"test":"true"}}\n' > "$FB/pkg/package.json"
-: > "$FB/pnpm-lock.yaml"; : > "$FB/pkg/yarn.lock"; : > "$FB/web/bun.lockb"
-git -C "$FB" add -A; git -C "$FB" commit -q -m manifests; git -C "$FB" update-ref refs/heads/main HEAD
-assert_eq "pnpm|yarn|bun|pnpm" "$(package_manager "$FB" .)|$(package_manager "$FB" pkg)|$(package_manager "$FB" web/src)|$(package_manager "$FB" api/deep)" "package_manager: the lockfile in the dir or its nearest ancestor"
-assert_eq npm "$(package_manager "$TMP_ROOT" nowhere)" "package_manager: no lockfile -> npm"
-assert_eq "" "$(fallback_parts "$FB")" "fallback_parts: no change, no parts"
-echo x > "$FB/web/src/new.ts"; echo y >> "$FB/a.txt"; echo z > "$FB/api/deep/f.ts"; echo d > "$FB/docs/n.md"
-assert_eq "lint${TAB}cd . && CI=1 pnpm run lint
-web typecheck${TAB}cd web && CI=1 bun run typecheck
-web test${TAB}cd web && CI=1 bun run test" "$(fallback_parts "$FB")" "fallback_parts: nearest package.json of each change; exact lint/typecheck/test scripts; pm from the lockfile; a workspace without them adds nothing"
-rm -f "$FB/pnpm-lock.yaml"; echo q > "$FB/pkg/q.ts"
-assert_contains "pkg test${TAB}cd pkg && CI=1 yarn run test" "$(fallback_parts "$FB")" "fallback_parts: a lockfile in the workspace dir wins over the root"
 
 # ---- --full -----------------------------------------------------------------------------------------
 
@@ -694,7 +651,7 @@ FW="$TMP_ROOT/full-wt"; make_repo "$FW"
 FT="$TMP_ROOT/full-task"; mkdir -p "$FT"
 echo change >> "$FW/a.txt"
 out="$(bash "$RUNNER" --full "$FT" "$FW")"; rc=$?
-assert_eq "0|full: none (repo declares no ## Verify; touched workspaces have no lint/typecheck/test script)" "$rc|$out" "full: nothing declared, nothing found -> the none line, exit 0"
+assert_eq "0|full: none (no ## Verify in CLAUDE.md, no ## Full check in task.md)" "$rc|$out" "full: nothing declared -> the none line, exit 0"
 [ ! -e "$FT/full.md" ] && ok "full: none writes no full.md" || bad "full: none wrote full.md"
 
 printf '# Repo\n\n## Verify\n\n- ok part: `true`\n- stays: `echo nope >&2; false`\n- broken: `test ! -f new.txt`\n' > "$FW/CLAUDE.md"
@@ -706,6 +663,7 @@ base: broken broken by the change (passes on base $sha12)
 full: 1/3 pass @ diff $hfw" "$rc|$out" "full: declared parts run, failing ones are labelled against the base, summary is the last line, exit 1"
 FULLMD="$(cat "$FT/full.md")"
 assert_contains "# Full check" "$FULLMD" "full.md: title"
+assert_contains "Source: ## Verify in CLAUDE.md" "$FULLMD" "full.md: names the ## Verify source"
 assert_contains "@ diff $hfw" "$FULLMD" "full.md: diff hash"
 assert_contains "Base: $(git -C "$FW" merge-base HEAD main)" "$FULLMD" "full.md: Base header"
 assert_contains '| Part | Check | Result | Exit |' "$FULLMD" "full.md: part table header"
@@ -729,17 +687,31 @@ hfw="$(diff_hash "$FW")"
 out="$(bash "$RUNNER" --full "$FT" "$FW" 2>&1)"; rc=$?
 assert_eq "0|full: 1/1 pass @ diff $hfw" "$rc|$out" "full: all parts pass -> the summary only, exit 0"
 
-# fallback through a real package manager (npm, no lockfile)
-if command -v npm >/dev/null 2>&1; then
-  FN="$TMP_ROOT/full-npm"; make_repo "$FN"
-  printf '{"scripts":{"lint":"exit 0","test":"exit 3"}}\n' > "$FN/package.json"
-  git -C "$FN" add -A; git -C "$FN" commit -q -m pkg; git -C "$FN" update-ref refs/heads/main HEAD
-  echo c >> "$FN/a.txt"
-  hfn="$(diff_hash "$FN")"; shafn="$(git -C "$FN" merge-base HEAD main | cut -c1-12)"
-  out="$(bash "$RUNNER" --full "$FT" "$FN" 2>&1 | grep -E '^(base|full):')"
-  assert_eq "base: test failing on main (also fails on base $shafn)
-full: 1/2 pass @ diff $hfn" "$out" "full: fallback runs the touched workspace's lint and test through its package manager"
-fi
+# ## Full check in task.md: the lead's choice, when CLAUDE.md declares no ## Verify
+rm -f "$FW/CLAUDE.md" "$FT/full.md"
+printf '# Task\n\n## Full check\n\n- `true` — the demo project suite\n- `exit 4` — broken suite\n' > "$FT/task.md"
+hfw="$(diff_hash "$FW")"; sha12="$(git -C "$FW" merge-base HEAD main | cut -c1-12)"
+out="$(bash "$RUNNER" --full "$FT" "$FW" 2>&1)"; rc=$?
+assert_eq "1|base: broken suite failing on main (also fails on base $sha12)
+full: 1/2 pass @ diff $hfw" "$rc|$out" "full: ## Full check parts run, the reason is the part label, failing ones are labelled against the base"
+FULLMD="$(cat "$FT/full.md")"
+assert_contains "Source: ## Full check in task.md" "$FULLMD" "full.md: names the ## Full check source"
+assert_contains '| the demo project suite | `true` | pass | 0 |' "$FULLMD" "full.md: Full check pass row labelled by its reason"
+assert_contains '| broken suite | `exit 4` | fail | 4 |' "$FULLMD" "full.md: Full check fail row"
+
+printf '# Task\n\n## Full check\n\n- `true`\n- no backticks here — reason\n- `true` — fine\n' > "$FT/task.md"
+out="$(bash "$RUNNER" --full "$FT" "$FW" 2>&1)"; rc=$?
+assert_contains "full: 1/3 pass @ diff $hfw" "$out" "full: a line without a reason or without a command is a failing part"
+assert_eq 1 "$rc" "full: an invalid ## Full check line exits 1"
+assert_contains "no reason" "$(cat "$FT/full.md")" "full.md: the reasonless line is a part"
+
+printf '# Repo\n\n## Verify\n\n- from claude: `true`\n' > "$FW/CLAUDE.md"
+printf '# Task\n\n## Full check\n\n- `exit 9` — lead pick\n' > "$FT/task.md"
+hfw="$(diff_hash "$FW")"
+out="$(bash "$RUNNER" --full "$FT" "$FW" 2>&1)"; rc=$?
+assert_eq "0|full: 1/1 pass @ diff $hfw" "$rc|$out" "full: ## Verify in CLAUDE.md wins over ## Full check"
+assert_contains "Source: ## Verify in CLAUDE.md" "$(cat "$FT/full.md")" "full.md: the winning source is ## Verify"
+rm -f "$FW/CLAUDE.md"
 
 bash "$RUNNER" --full "$FT" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "full: missing worktree argument -> usage, exit 2"

@@ -30,16 +30,19 @@
 # `@ diff <h>` is not the current hash, or a row differs: run the full checks.
 # The line ends ` (git rows only)`; passes kept from the earlier run count.
 #
-# --full runs the parts of the repo's check once. Parts: the lines `- <name>: <command>` of the
-# `## Verify` section of CLAUDE.md in the worktree (backticks around the command stripped; see
-# verify_parts). With none declared, the touched workspaces' checks: for each changed path the
-# nearest ancestor dir with a package.json; for each such dir its scripts `lint`, `typecheck`
-# and `test` that exist, run as `cd <dir> && CI=1 <pm> run <script>` (pm from the lockfile in the
-# dir or its nearest ancestor: pnpm-lock.yaml, yarn.lock, bun.lock or bun.lockb, else npm; see
-# fallback_parts). No parts: prints
-#   full: none (repo declares no ## Verify; touched workspaces have no lint/typecheck/test script)
+# --full runs the parts of the repo's check once. Parts, first source that has any wins:
+#   1. the lines `- <name>: <command>` of the `## Verify` section of CLAUDE.md in the worktree
+#      (backticks around the command stripped; see verify_parts): the repo's own check, it
+#      overrides the lead's choice;
+#   2. the lines `- \`<command>\` — <reason>` of the `## Full check` section of <task dir>/task.md
+#      (the lead's choice of each touched project's own composite check; same line format as
+#      `## Scoped checks`, see scoped_rows; the reason is the part name, mandatory: a line
+#      without one, or without a backticked command, is a failing part).
+# Neither: prints
+#   full: none (no ## Verify in CLAUDE.md, no ## Full check in task.md)
 # and exits 0. Else runs each part in the worktree, writes <task dir>/full.md (table of part,
-# command, result, exit; `Base:` header; the diff hash) and prints as the last line
+# command, result, exit; `Base:` header; a `Source:` header, `## Verify in CLAUDE.md` or
+# `## Full check in task.md`; the diff hash) and prints as the last line
 #   full: <passed>/<parts> pass @ diff <hash12>
 # Each failing part is re-run alone on the base commit (run_on_base, cached in base.md) and
 # one line per part is printed before the summary and noted in full.md:
@@ -132,26 +135,27 @@ table_rows() {
     }'
 }
 
-# Read the `## Scoped checks` section of task.md (stdin) and print one `label<TAB>check` line
-# per bullet: label `scoped: <reason>`. Bullet: - `<command>` — <reason>; the separator is an
+# Read a section of task.md (stdin) and print one `label<TAB>check` line per bullet: label
+# `<prefix><reason>`. Section and prefix default to `Scoped checks` and `scoped: `; the --full
+# parts read `Full check` with an empty prefix. Args: [<section> [<prefix>]]. Bullet: - `<command>` — <reason>; the separator is an
 # em dash, `--` or `-`. A bullet without a reason or without a backticked command prints the
 # check `invalid: <bullet text>`: run_rows fails it, lint_checks flags it.
 scoped_rows() {
-  awk '
+  awk -v section="${1-Scoped checks}" -v prefix="${2-scoped: }" '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    /^## / { in_sec = ($0 ~ /^## Scoped checks[ \t]*$/); next }
+    /^## / { in_sec = (trim(substr($0, 4)) == section); next }
     !in_sec { next }
     {
       line = $0; gsub(/\t/, " ", line); line = trim(line)
       if (line !~ /^- /) next
       body = trim(substr(line, 3))
-      if (!match(body, /^`[^`]+`/)) { print "scoped: no command\tinvalid: " body; next }
+      if (!match(body, /^`[^`]+`/)) { print prefix "no command\tinvalid: " body; next }
       cmd = trim(substr(body, 2, RLENGTH - 2))
       rest = trim(substr(body, RLENGTH + 1))
       sub(/^(—|--|-)/, "", rest)
       rest = trim(rest)
-      if (rest == "") print "scoped: no reason\tinvalid: " body
-      else print "scoped: " rest "\t" cmd
+      if (rest == "") print prefix "no reason\tinvalid: " body
+      else print prefix rest "\t" cmd
     }'
 }
 
@@ -172,50 +176,6 @@ verify_parts() {
       gsub(/\t/, " ", name); gsub(/\t/, " ", cmd)
       print name "\t" cmd
     }'
-}
-
-# Read a package.json (stdin) and print the names of its `scripts`, one per line.
-# A small scanner: strings are skipped as a whole, a string followed by `:` is a key.
-package_scripts() {
-  awk '
-    { text = text $0 "\n" }
-    END {
-      n = length(text); depth = 0; top = ""
-      for (i = 1; i <= n; i++) {
-        c = substr(text, i, 1)
-        if (c == "{" || c == "[") depth++
-        else if (c == "}" || c == "]") depth--
-        else if (c == "\"") {
-          str = ""
-          for (i++; i <= n; i++) {
-            c = substr(text, i, 1)
-            if (c == "\\") { str = str substr(text, i, 2); i++; continue }
-            if (c == "\"") break
-            str = str c
-          }
-          rest = substr(text, i + 1, 40)
-          if (rest !~ /^[ \t\r\n]*:/) continue
-          if (depth == 1) top = str
-          else if (depth == 2 && top == "scripts") print str
-        }
-      }
-    }'
-}
-
-# Print the package manager for a workspace dir (relative to the worktree, `.` for the root):
-# the lockfile in the dir or its nearest ancestor with one; npm when there is none.
-# Args: <worktree> <dir>
-package_manager() {
-  local wt="$1" dir="$2"
-  while :; do
-    if [ -f "$wt/$dir/pnpm-lock.yaml" ]; then echo pnpm; return; fi
-    if [ -f "$wt/$dir/yarn.lock" ]; then echo yarn; return; fi
-    if [ -f "$wt/$dir/bun.lock" ] || [ -f "$wt/$dir/bun.lockb" ]; then echo bun; return; fi
-    if [ -f "$wt/$dir/package-lock.json" ]; then echo npm; return; fi
-    [ "$dir" = . ] && break
-    dir="$(dirname "$dir")"
-  done
-  echo npm
 }
 
 # Print one `label<TAB>check` line per data row of the `## Done means` table
@@ -352,42 +312,6 @@ diff_hash() {
   printf '%s\n' "$hash"
 }
 
-# Print the paths changed in the worktree, one per line: the diff against the
-# merge-base with local main (renames as delete plus add) and untracked,
-# non-ignored files. Exit 2 when there is no merge-base.
-# Args: <worktree>
-changed_paths() {
-  local wt="$1" base
-  base="$(git -C "$wt" merge-base HEAD refs/heads/main 2>/dev/null)" \
-    || { echo "run-checks: no merge-base of HEAD and local main (refs/heads/main) in $wt" >&2; return 2; }
-  git -C "$wt" -c core.quotepath=off diff --name-only --no-renames --no-ext-diff "$base" &&
-    git -C "$wt" -c core.quotepath=off ls-files --others --exclude-standard
-}
-
-# Print the fallback parts of --full, one `name<TAB>command` line each: for the nearest
-# ancestor dir with a package.json of each changed path, its scripts lint, typecheck and test
-# that exist, as `cd <dir> && CI=1 <pm> run <script>`; name `<script>` for the root dir, else
-# `<dir> <script>`. Exit 2 when changed_paths fails.
-# Args: <worktree>
-fallback_parts() {
-  local wt="$1" paths path dir scripts s pm name
-  paths="$(changed_paths "$wt")" || return 2
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    dir="$(dirname "$path")"
-    while [ ! -f "$wt/$dir/package.json" ] && [ "$dir" != . ]; do dir="$(dirname "$dir")"; done
-    [ -f "$wt/$dir/package.json" ] && printf '%s\n' "$dir"
-  done <<< "$paths" | sort -u | while IFS= read -r dir; do
-    scripts="$(package_scripts < "$wt/$dir/package.json")"
-    pm="$(package_manager "$wt" "$dir")"
-    for s in lint typecheck test; do
-      printf '%s\n' "$scripts" | grep -qx "$s" || continue
-      name="$s"; [ "$dir" = . ] || name="$dir $s"
-      printf '%s\t%s\n' "$name" "cd $(printf '%q' "$dir") && CI=1 $pm run $s"
-    done
-  done
-}
-
 # Load <task dir>/checks.md for --git-rows: K_HASH (its header hash) and
 # K_CHECK/K_RESULT/K_EXIT, one entry per table row, K_N rows. Returns 2 with a
 # message when checks.md is missing or unreadable as a table.
@@ -506,6 +430,7 @@ write_checks() {
   {
     printf '# %s %s @ diff %s%s\n' "$title" "$(date '+%Y-%m-%d %H:%M')" "$after" "$note"
     [ -z "$BASE_SHA" ] || printf 'Base: %s\n' "$BASE_SHA"
+    [ "$title" = Checks ] || printf 'Source: %s\n' "$FULL_SOURCE"
     [ ${#BASE_NOTES[@]} -eq 0 ] || printf '%s\n' "${BASE_NOTES[@]}"
     printf '\n'
     write_table "$first"
@@ -605,7 +530,7 @@ label_failing_parts() {
 
 # The --full mode. Args: <task dir> <worktree>
 main_full() {
-  local task_dir="$1" wt="$2" before after changed=""
+  local task_dir="$1" wt="$2" before after changed="" source
   [ -d "$task_dir" ] || { echo "run-checks: no task dir $task_dir" >&2; exit 2; }
   [ -d "$wt" ] || { echo "run-checks: no worktree at $wt" >&2; exit 2; }
   RUN_TMP="$(mktemp -d)" || exit 2
@@ -613,11 +538,15 @@ main_full() {
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
   BASE_SHA="$(git -C "$wt" merge-base HEAD refs/heads/main)" || exit 2
+  source="## Verify in CLAUDE.md"
   { [ ! -f "$wt/CLAUDE.md" ] || verify_parts < "$wt/CLAUDE.md"; } > "$RUN_TMP/parsed"
-  [ -s "$RUN_TMP/parsed" ] || fallback_parts "$wt" > "$RUN_TMP/parsed" || exit 2
+  if [ ! -s "$RUN_TMP/parsed" ]; then
+    source="## Full check in task.md"
+    { [ ! -f "$task_dir/task.md" ] || scoped_rows "Full check" "" < "$task_dir/task.md"; } > "$RUN_TMP/parsed"
+  fi
   if [ ! -s "$RUN_TMP/parsed" ]; then
     rm -f "$task_dir/full.md"
-    echo "full: none (repo declares no ## Verify; touched workspaces have no lint/typecheck/test script)"
+    echo "full: none (no ## Verify in CLAUDE.md, no ## Full check in task.md)"
     exit 0
   fi
   before="$(diff_hash "$wt")" || exit 2
@@ -625,6 +554,7 @@ main_full() {
   after="$(diff_hash "$wt")" || exit 2
   [ "$after" = "$before" ] || changed=yes
   [ "$N_PASS" -eq "$N_CMD" ] || label_failing_parts "$task_dir" "$wt"
+  FULL_SOURCE="$source"
   write_checks "$task_dir/full.md" "$after" "$before" "Full check" || exit 2
   [ ${#BASE_NOTES[@]} -eq 0 ] || printf '%s\n' "${BASE_NOTES[@]}"
   printf 'full: %s/%s pass @ diff %s%s\n' "$N_PASS" "$N_CMD" "$after" "${changed:+ (changed during checks)}"
