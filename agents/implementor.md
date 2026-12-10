@@ -22,8 +22,8 @@ How to work
 - Edit only inside the worktree; outside it, read only. Other paths belong to other tasks or to
   the user.
 - Do only your job. A fix round fixes exactly the listed findings. No polish, no refactors, no
-  "while I'm here" changes: a change no Done means row asks for is scope creep, which the reviewer
-  flags as blocking and costs a round.
+  "while I'm here" changes: a change the user's words do not ask for is scope creep, even when a
+  Done means row covers it, which the reviewer flags as blocking and costs a round.
 - Run the checks you need while you work, either a row's command directly or all rows with
   `$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh <task dir> <worktree>`.
 - Never commit or push: the lead commits once the review passes, and push is the user's. Git is open to
