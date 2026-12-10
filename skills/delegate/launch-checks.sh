@@ -4,7 +4,7 @@
 # (SKILL.md steps 7 and 8); `started` is also the lead's handoff step 5 check
 # (agents/lead.md) on its successor. `trust` and `started` only read: they never answer a
 # dialog and never kill a terminal. `main` is /delegate's step before the worktree is made;
-# it rebases the repo's main checkout onto origin/main, the one thing here that writes.
+# it fetches origin/main, the one thing here that writes (refs/remotes only).
 #
 #   launch-checks.sh trust           before the launch: exit 0 when
 #                                    ~/.harlo/delegations (real path) or a
@@ -15,12 +15,11 @@
 #                                    reports that it works. A live terminal is
 #                                    not enough: at a dialog it is live with no
 #                                    status. Else exit 1 with the lead's screen.
-#   launch-checks.sh main <repo>     before the worktree is made: `git pull --rebase origin
-#                                    main` in the repo's main checkout, so the worktree
-#                                    starts from the latest main. Exit 1 and change nothing
-#                                    when the checkout is not on main or is dirty; on a
-#                                    rebase conflict abort it, exit 1 naming the files. No
-#                                    origin: skip, exit 0.
+#   launch-checks.sh main <repo>     before the worktree is made: `git fetch origin main`, then
+#                                    prints `base: origin/main`, the ref the worktree starts from.
+#                                    Never touches the repo's main checkout. No origin: prints
+#                                    `base: main`, exit 0. Fetch fails: exit 1 with git's error,
+#                                    do not launch.
 #
 # Sourcing this file only defines the functions; main runs only when executed.
 
@@ -110,28 +109,18 @@ wait_started() {
   return 1
 }
 
-# Brings the repo's main checkout up to origin/main. Args: <repo>
+# Fetches origin/main and prints the base ref for the build worktree. Never touches the
+# repo's main checkout (no pull, rebase, checkout or reset). Args: <repo>
 update_main() {
-  local repo="$1" branch dirty out files
-  branch="$(git -C "$repo" symbolic-ref --short HEAD 2>/dev/null)"
-  [ "$branch" = main ] || { echo "$repo is on '${branch:-no branch}', not main"; return 1; }
-  dirty="$(git -C "$repo" status --porcelain)"
-  [ -z "$dirty" ] || { echo "main checkout $repo is dirty:"; echo "$dirty"; return 1; }
+  local repo="$1" out
   git -C "$repo" remote get-url origin >/dev/null 2>&1 \
-    || { echo "skip: $repo has no origin remote"; return 0; }
-  out="$(git -C "$repo" pull --rebase origin main 2>&1)" || {
-    files="$(git -C "$repo" diff --name-only --diff-filter=U)"
-    if [ -z "$files" ]; then
-      echo "git pull --rebase origin main failed, main untouched:"
-      echo "$out"
-      return 1
-    fi
-    git -C "$repo" rebase --abort >/dev/null 2>&1
-    echo "rebase onto origin/main conflicts, main left as it was. Conflicting files:"
-    echo "$files"
+    || { echo "base: main"; return 0; }
+  out="$(git -C "$repo" fetch origin main 2>&1)" || {
+    echo "git fetch origin main failed, do not launch:"
+    echo "$out"
     return 1
   }
-  echo "main is at $(git -C "$repo" rev-parse HEAD)"
+  echo "base: origin/main"
 }
 
 # ---- main ------------------------------------------------------------------------

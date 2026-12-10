@@ -182,70 +182,64 @@ run_main() {  # args: <repo>; sets OUT, CODE
 }
 head_of() { g -C "$1" rev-parse HEAD; }
 
-new_fixture ff
+# main only fetches: the main checkout is never touched, the base for the worktree is printed.
+new_fixture ahead
 commit_file "$FX_ORIGIN" b.txt b "origin move"
+head_before="$(head_of "$FX_LOCAL")"; branch_before="$(g -C "$FX_LOCAL" symbolic-ref --short HEAD)"
+a_before="$(cat "$FX_LOCAL/a.txt")"
 run_main "$FX_LOCAL"
-assert_eq 0 "$CODE" "main: only origin moved -> exit 0"
-assert_eq "$(head_of "$FX_ORIGIN")" "$(head_of "$FX_LOCAL")" "main: only origin moved -> fast-forwarded to origin"
-assert_has "$(head_of "$FX_LOCAL")" "$OUT" "main: output names the new HEAD"
+assert_eq 0 "$CODE" "main: origin ahead -> exit 0"
+assert_has "base: origin/main" "$OUT" "main: origin ahead prints base: origin/main"
+assert_eq "$(head_of "$FX_ORIGIN")" "$(g -C "$FX_LOCAL" rev-parse refs/remotes/origin/main)" "main: origin/main ref is fetched"
+assert_eq "$head_before" "$(head_of "$FX_LOCAL")" "main: local HEAD unchanged"
+assert_eq "$branch_before" "$(g -C "$FX_LOCAL" symbolic-ref --short HEAD)" "main: local branch unchanged"
+assert_eq "" "$(g -C "$FX_LOCAL" status --porcelain)" "main: clean tree stays clean"
+assert_eq "$a_before" "$(cat "$FX_LOCAL/a.txt")" "main: tracked file content unchanged"
 
-new_fixture both
-commit_file "$FX_ORIGIN" b.txt b "origin move"
-commit_file "$FX_LOCAL" c.txt c "local only"
-local_patch="$(g -C "$FX_LOCAL" show --format= HEAD)"
-run_main "$FX_LOCAL"
-assert_eq 0 "$CODE" "main: both moved -> exit 0"
-g -C "$FX_LOCAL" merge-base --is-ancestor "$(head_of "$FX_ORIGIN")" HEAD && ok "main: origin commit is an ancestor of local HEAD" || bad "main: origin commit not an ancestor"
-assert_eq "$(head_of "$FX_ORIGIN")" "$(g -C "$FX_LOCAL" rev-parse HEAD~1)" "main: local commit sits right on top of origin"
-assert_eq "$local_patch" "$(g -C "$FX_LOCAL" show --format= HEAD)" "main: local commit's patch is preserved"
-
-new_fixture conflict
-commit_file "$FX_ORIGIN" a.txt origin-side "origin edits a"
-commit_file "$FX_LOCAL" a.txt local-side "local edits a"
-before="$(head_of "$FX_LOCAL")"
-run_main "$FX_LOCAL"
-assert_eq 1 "$CODE" "main: rebase conflict -> exit 1"
-assert_has "a.txt" "$OUT" "main: conflict output names the file"
-assert_eq "$before" "$(head_of "$FX_LOCAL")" "main: conflict leaves HEAD at the old commit"
-assert_eq "" "$(g -C "$FX_LOCAL" status --porcelain)" "main: conflict leaves a clean tree"
-[ ! -d "$FX_LOCAL/.git/rebase-merge" ] && [ ! -d "$FX_LOCAL/.git/rebase-apply" ] && ok "main: conflict leaves no rebase in progress" || bad "main: rebase still in progress"
-
-new_fixture unreachable
-g -C "$FX_LOCAL" remote set-url origin "$TMP/fx-unreachable/missing"
-before="$(head_of "$FX_LOCAL")"
-run_main "$FX_LOCAL"
-assert_eq 1 "$CODE" "main: origin unreachable -> exit 1"
-assert_has "missing" "$OUT" "main: unreachable origin shows git's error"
-case "$OUT" in *conflicts*) bad "main: unreachable origin reported as a conflict" ;; *) ok "main: unreachable origin is not reported as a conflict" ;; esac
-assert_eq "$before" "$(head_of "$FX_LOCAL")" "main: unreachable origin leaves HEAD as it was"
-
-new_fixture dirty
+new_fixture aheaddirty
 commit_file "$FX_ORIGIN" b.txt b "origin move"
 printf 'changed\n' >> "$FX_LOCAL/a.txt"
-before="$(head_of "$FX_LOCAL")"; status_before="$(g -C "$FX_LOCAL" status --porcelain)"
+head_before="$(head_of "$FX_LOCAL")"; status_before="$(g -C "$FX_LOCAL" status --porcelain)"
+a_before="$(cat "$FX_LOCAL/a.txt")"
 run_main "$FX_LOCAL"
-assert_eq 1 "$CODE" "main: dirty tree -> exit 1"
-assert_has "a.txt" "$OUT" "main: dirty output prints the file"
-assert_eq "$before" "$(head_of "$FX_LOCAL")" "main: dirty leaves HEAD unchanged"
-assert_eq "$status_before" "$(g -C "$FX_LOCAL" status --porcelain)" "main: dirty leaves the tree unchanged"
+assert_eq 0 "$CODE" "main: dirty checkout -> exit 0"
+assert_has "base: origin/main" "$OUT" "main: dirty checkout prints base: origin/main"
+assert_eq "$head_before" "$(head_of "$FX_LOCAL")" "main: dirty checkout HEAD unchanged"
+assert_eq "$status_before" "$(g -C "$FX_LOCAL" status --porcelain)" "main: dirty file stays dirty"
+assert_eq "$a_before" "$(cat "$FX_LOCAL/a.txt")" "main: dirty file content unchanged"
 
-new_fixture branch
+new_fixture otherbranch
 commit_file "$FX_ORIGIN" b.txt b "origin move"
 g -C "$FX_LOCAL" checkout -q -b other
-before="$(head_of "$FX_LOCAL")"
 run_main "$FX_LOCAL"
-assert_eq 1 "$CODE" "main: not on main -> exit 1"
-assert_has "other" "$OUT" "main: not-on-main output names the branch"
-assert_eq "$before" "$(head_of "$FX_LOCAL")" "main: not-on-main leaves HEAD unchanged"
-assert_eq other "$(g -C "$FX_LOCAL" symbolic-ref --short HEAD)" "main: not-on-main stays on its branch"
+assert_eq 0 "$CODE" "main: checkout on another branch -> exit 0"
+assert_eq other "$(g -C "$FX_LOCAL" symbolic-ref --short HEAD)" "main: other branch stays checked out"
 
 new_fixture noorigin
 g -C "$FX_LOCAL" remote remove origin
 before="$(head_of "$FX_LOCAL")"
 run_main "$FX_LOCAL"
 assert_eq 0 "$CODE" "main: no origin -> exit 0"
-assert_has "skip" "$OUT" "main: no origin prints a skip line"
+assert_has "base: main" "$OUT" "main: no origin prints base: main"
 assert_eq "$before" "$(head_of "$FX_LOCAL")" "main: no origin leaves HEAD unchanged"
+
+new_fixture unreachable
+g -C "$FX_LOCAL" remote set-url origin "$TMP/fx-unreachable/missing"
+before="$(head_of "$FX_LOCAL")"
+run_main "$FX_LOCAL"
+assert_eq 1 "$CODE" "main: fetch fails -> exit 1"
+assert_has "missing" "$OUT" "main: fetch failure shows git's error"
+assert_has "do not launch" "$OUT" "main: fetch failure says do not launch"
+assert_eq "$before" "$(head_of "$FX_LOCAL")" "main: fetch failure leaves HEAD as it was"
+
+# A worktree made the way SKILL.md step 7 makes it starts at origin/main, with no upstream.
+new_fixture wt
+commit_file "$FX_ORIGIN" b.txt b "origin move"
+run_main "$FX_LOCAL"
+base="${OUT##*base: }"
+g -C "$FX_LOCAL" worktree add -q --no-track -b build/x "$TMP/fx-wt/worktree" "$base"
+assert_eq "$(head_of "$FX_ORIGIN")" "$(head_of "$TMP/fx-wt/worktree")" "worktree: starts at origin/main"
+g -C "$TMP/fx-wt/worktree" rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 && bad "worktree: has an upstream" || ok "worktree: no upstream configured"
 
 OUT="$(bash ./launch-checks.sh main 2>&1)"
 assert_eq 2 "$?" "main without a repo -> usage, exit 2"
