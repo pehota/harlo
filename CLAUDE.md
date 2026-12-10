@@ -38,6 +38,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   their tests. Symlinked as `~/.claude/skills/delegate`.
 - `agents/{lead,researcher,refuter,implementor,verifier,reviewer}.md` — the
   roles. Each symlinked into `~/.claude/agents/`.
+- `hooks/` — global hooks, not part of the delegation harness: they guard every Claude Code session. `env-guard.sh` (PreToolUse, Bash) denies reading `.env` content (`cat`, `grep`, `source`, dotenv, `--env-file`); the one allowed form is a bare `cp -n <src>/.env <dst>/.env`. Why: the `Read(*.env)` deny does not cover Bash, and in QT-01 runs 1-4 a verifier loaded `.env` with dotenv every time. A string match: it stops accidents, not a deliberate bypass. Install: symlink `~/.claude/hooks/env-guard.sh` to it and add a PreToolUse `Bash` entry running it to `~/.claude/settings.json`. Test: `hooks/test-env-guard.sh`.
 - View the leads: `HC_SESSION=leads hc` (picker), `HC_SESSION=leads hc ls`, `HC_SESSION=leads hc attach t-<id>`;
   a fish alias such as `alias hcl 'HC_SESSION=leads hc'` shortens it.
 - Edit them here; the symlinks make the change live. Do not move or rename
