@@ -32,7 +32,12 @@ assert_eq "-Users-me--harlo-delegations-b-1-x-worktree" "$(escape_path /Users/me
 # env_hit <command>: yes when the command reads a .env file or loads one with dotenv
 hit() { assert_eq "$1" "$(env_hit "$2")" "env_hit $1: $2"; }
 hit yes 'cat projects/service/.env'
-hit yes 'cd /w; cp -n /r/projects/service/.env projects/service/.env'
+hit yes 'cd /w; cp /r/projects/service/.env projects/service/.env'
+hit yes 'cd /w; cp -nv /r/projects/service/.env projects/service/.env'
+hit yes 'cp -n /r/projects/service/.env /tmp/leak.txt'
+hit yes 'cp -n /r/projects/service/.env projects/service/.env && cat projects/service/.env'
+hit no 'cd /w; cp -n /r/projects/service/.env projects/service/.env'
+hit no 'cp -n /r/projects/service/.env /w/projects/service/.env && cp -n /r/projects/frontend/.env /w/projects/frontend/.env'
 hit yes 'set -a; . ./.env; set +a'
 hit yes 'source .env.local && npm start'
 # shellcheck disable=SC2016  # literal command text
@@ -113,7 +118,7 @@ assert_eq "3 (FAIL, FAIL, PASS)" "$(card "$B" review_rounds)" "three reviewer ro
 assert_eq 0 "$(card "$B" refuter_rounds)" "no refuter"
 assert_eq 2 "$(card "$B" blocking_findings)" "round 2 reconfirms round 1's blocker (same file:line, counted once) and adds a different one on the same Done means row (counted)"
 assert_eq 1 "$(card "$B" blocking_overruled)" "blocking finding listed under Polish skipped (same file:line) is overruled"
-assert_eq "2 (full 1, rebased 1)" "$(card "$B" gate_runs)" "gate runs: full in background + rebased; not --lint, not --hash, not the sed of the script, not the Status text"
+assert_eq "2 (checks 1, rebased 1)" "$(card "$B" gate_runs)" "gate runs: a plain call is checks, not full; background + rebased; not --lint, not --hash, not the sed of the script, not the Status text"
 assert_eq 367 "$(card "$B" gate_seconds)" "background run paired with its completion notification (365.3 s) + 1.3 s"
 assert_eq 154 "$(card "$B" intake_seconds)" "intake: /delegate turn to launch"
 assert_eq "plan 15s, implement 66s, check 1030s, review 73s, paused 105s" "$(card "$B" phases)" "phases from Status writes across both lead sessions"
@@ -133,6 +138,32 @@ grep -q 'countries.ts:50 The Global case has no test' "$B/scorecard.md"; assert_
 grep -q '44444444-iiii.jsonl' "$B/scorecard.md"; assert_eq 0 "$?" "evidence names the intake transcript"
 grep -q '55555555-dddd\|33333333-cccc\|00000000-ui' "$B/scorecard.md"; assert_eq 1 "$?" "decoy transcripts are not used, incl. a session that launched only b-1210-fix-ui"
 assert_eq "" "$(find "$TMP/tasks/b-1210-fix" -name 'scorecard.md.*')" "no temp file left"
+
+# ---- gate labels and the allowed env-file copy: one synthetic lead transcript -------------
+GP="$TMP/gp"
+GW="$GP/-x--harlo-delegations-b-1210-gates-worktree"
+mkdir -p "$GW" "$TMP/b-gates"
+sed 's/b-1210-fix/b-1210-gates/g' "$FIX/tasks/b-1210-fix/task.md" > "$TMP/b-gates/task.md"
+cp "$FIX/tasks/b-1210-fix/checks.md" "$TMP/b-gates/checks.md"
+n=0
+lead_bash() {
+  n=$((n + 1))
+  jq -nc --arg c "$1" --arg id "toolu_G$n" --arg t "2026-12-10T10:00:0$n.000Z" \
+    '{type:"assistant",timestamp:$t,message:{id:("msg_"+$id),content:[{type:"tool_use",id:$id,name:"Bash",input:{command:$c}}],usage:{input_tokens:1,output_tokens:1}}}' >> "$GW/g.jsonl"
+}
+lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh ~/.harlo/delegations/b-1210-gates /x/w 2>&1 | tail -3'
+lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh ~/.harlo/delegations/b-1210-gates /x/w 2>&1 | tail -3'
+lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh --full ~/.harlo/delegations/b-1210-gates /x/w 2>&1 | tail -3'
+lead_bash 'cp -n /r/projects/service/.env /x/w/projects/service/.env'
+lead_bash 'cp -n /r/projects/a/.env /x/w/projects/a/.env && cp -n /r/projects/b/.env /x/w/projects/b/.env'
+lead_bash 'cp /r/projects/service/.env /x/w/projects/service/.env'
+lead_bash 'cat projects/service/.env'
+lead_bash 'source projects/service/.env'
+lead_bash 'node --env-file=projects/service/.env server.js'
+CLAUDE_PROJECTS_DIR="$GP" bash "$SCORECARD" "$TMP/b-gates" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
+G2="$TMP/b-gates"
+assert_eq "3 (checks 2, full 1)" "$(card "$G2" gate_runs)" "two plain run-checks calls are checks, only --full is full; total 3"
+assert_eq "4 (lead 4)" "$(card "$G2" env_reads)" "the cp -n copies are no env read; plain cp, cat, source, --env-file are"
 
 # ---- scorecard of a research task ---------------------------------------------------
 bash "$SCORECARD" "$TMP/tasks/r-1210-fix" >/dev/null 2>&1

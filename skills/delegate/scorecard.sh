@@ -70,6 +70,13 @@ def outside_heredocs:
     else .out += [$l]
       | .end = ($l | capture("<<-?\\s*[\"\u0027]?(?<d>[A-Za-z_][A-Za-z0-9_]*)[\"\u0027]?").d // null)
     end) | .out | join("\n");
+# the allowed copy: exactly `cp -n <src>/.env* <dst>/.env*` (the cp -n line
+# of the info block), nothing else on the line; a plain cp, other flags or another target read it
+def env_copy:
+  test("^\\s*cp\\s+-n\\s+[\"\\x27]?(\\S*/)?\\.env(\\.[A-Za-z0-9_-]+)?[\"\\x27]?\\s+[\"\\x27]?(\\S*/)?\\.env(\\.[A-Za-z0-9_-]+)?[\"\\x27]?\\s*$");
+# a command segment that reads a .env file: a read verb on a .env path, not the allowed copy
+def env_read_seg:
+  has_env_tok and (env_copy | not) and (first_word as $w | any(read_verbs[]; . == $w));
 # a Bash command that reads a .env file (a read verb in command position on a
 # .env path, outside heredoc bodies) or loads one (dotenv, --env-file, also in a
 # heredoc script). A ping.sh call is a message.
@@ -78,7 +85,7 @@ def env_hit:
   | if ($c | split("\n")[0] | test("ping\\.sh")) then false
     else
       ([$c | outside_heredocs | splits("\n|;|&&|\\|\\||\\||\\$\\(|`|\\(")]
-        | any(has_env_tok and (first_word as $w | any(read_verbs[]; . == $w))))
+        | any(env_read_seg))
       or ([$c | splits("\n")]
         | any(test("dotenv|--env-file") and (has_env_tok or test("\\.config\\(|dotenv/config"))))
     end;
@@ -90,7 +97,7 @@ def env_paths:
 def env_desc:
   . as $c
   | (([$c | outside_heredocs | splits("\n|;|&&|\\|\\||\\||\\$\\(|`|\\(")]
-      | map(select(has_env_tok) | first_word | select(. as $w | any(read_verbs[]; . == $w))))
+      | map(select(env_read_seg) | first_word))
     + ([$c | splits("\n")] | map(select(test("dotenv|--env-file")) | if test("--env-file") then "--env-file" else "dotenv" end))
   | unique | join(",")) as $verbs
   | "\($verbs) \($c | env_paths | join(" "))";
@@ -223,7 +230,7 @@ transcript_events() {
                     | select($w != null) | {k: "status", t: $t, w: $w}
                   else empty end),
                  (if $u.name == "Bash" then
-                    ([$cmd | match("run-checks\\.sh\"?\\s+(?:--([a-z-]+)\\s+)?[~/\"$]"; "g") | (.captures[0].string // "full")]
+                    ([$cmd | match("run-checks\\.sh\"?\\s+(?:--([a-z-]+)\\s+)?[~/\"$]"; "g") | (.captures[0].string // "checks")]
                       | map(select(. != "hash" and . != "lint")) | first) as $mode
                     | select($mode != null)
                     | {k: "gate", id: $u.id, t: $t, mode: $mode,
