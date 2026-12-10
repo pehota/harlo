@@ -292,12 +292,13 @@ use, no polling. It applies to every delegation, not only chains.
 
 **Checks (build).** `/delegate` writes only the Done means rows (the user's properties, each a command or a
 `verifier:` row); it discovers and writes no gate. The lead writes a `## Scoped checks` section into task.md
-from the diff after the last implement step (`- \`<cmd>\` — <reason>` per line); `run-checks.sh` runs it
-with the Done means rows, and the reviewer treats a gap in it as blocking. After the commit phase's
+from the diff after the last implement step: the touched project's own granular scripts (`- \`<cmd>\` — <reason>` per line);
+`run-checks.sh` runs it with the Done means rows, and the reviewer treats a gap in it as blocking. After the commit phase's
 `git rebase main` and the check run, the lead runs `run-checks.sh --full` once, in parallel with the reviewer.
-"Full" is the repo CLAUDE.md `## Verify` (`- <name>: <cmd>` lines), else the touched workspaces' own
-`lint`, `typecheck` and `test` package.json scripts, else `full: none`, which the info block announces at
-launch when the repo declares no `## Verify`. A failing part is re-run alone on the base commit (the
+"Full" is the repo CLAUDE.md `## Verify` (`- <name>: <cmd>` lines) when it has one, else the lead's
+`## Full check` in task.md (each touched project's own composite check, one `- \`<cmd>\` — <reason>` line
+each), else `full: none`; the info block tells at launch, when the repo declares no `## Verify`, that the lead
+picks the checks. A failing part is re-run alone on the base commit (the
 merge-base with local main, a temporary worktree, cached in `base.md`) and labelled `failing on main` (a
 need-you ping: he fixes main or accepts) or `broken by the change` (one fix round, then the checks and the
 full check again). Details: [build-tasks.md §5.1](build-tasks.md).

@@ -37,7 +37,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 | B7 | The check runner runs each distinct command once; rows with an identical command string share the first row's result, exit code and output (§5). | Evidence: the runner repeated identical commands, 12 suite runs (6.3 min) in b-1207-land-and-launch. |
 | B8 | `/delegate` lints the Done means table of a build task after writing task.md and before the launch (`run-checks.sh --lint`, §5): deterministic and static (it reads the table text, runs nothing, probes nothing), so a broken table is fixed in the same turn and never reaches a lead. A script that hides a rewrite behind its name (`pnpm lint` running `eslint --fix`) is a known gap. | Evidence: b-1207-meeting-triage (a prose row ran as a command, exit 127), b-1207-netapp-axios-cve (`pnpm lint` rewrote 6 files; an inline script row), b-1207-land-and-launch (same command in 4 rows). Each cost a lead round to find. |
 | B9 | After the commit, if `run-checks.sh --hash` is unchanged, the lead re-runs only the rows whose command reads git history (`--git-rows`, §5); every other row keeps its earlier result. | Evidence: the runner re-ran every check after a commit that changed nothing, 0.5-1.9 min per build (cost analysis of 34 delegations, 2026-12-07/08). |
-| B10 | A build is checked twice (§5.1): scoped checks the lead picks from the diff run with the Done means rows, and the repo's full check runs once, after the final rebase, in parallel with the reviewer. No tool discovers a repo's checks. | His decision (2026-12-10): checks that prove the diff are cheap and run after every change; the full check is declared by the repo (`## Verify`) or falls back to the touched workspaces' own scripts, and runs once instead of after every fix. |
+| B10 | A build is checked twice (§5.1): scoped checks the lead picks from the diff run with the Done means rows, and the repo's full check runs once, after the final rebase, in parallel with the reviewer. No tool discovers a repo's checks. | His decision (2026-12-10): checks that prove the diff are cheap and run after every change; the lead picks each touched project's own composite check from the repo (`## Full check` in task.md; a repo's `## Verify` in its CLAUDE.md, when present, overrides it), and it runs once instead of after every fix. Fixed lint/typecheck/test fallback removed: it missed checks (a frontend with no typecheck script), and a required `## Verify` is setup and upkeep per repo. |
 
 ---
 
@@ -168,7 +168,7 @@ build).
 | Check commands with expected exit | **Check column** per Done-means row: a shell command (pass = exit 0) or `verifier: <what to observe>` | `/delegate` derives commands from the repo (package.json scripts, Makefile, test runner, CLAUDE.md); a row it cannot derive is a verifier row. The Done means rows are the user's properties; what proves the diff itself is the lead's `## Scoped checks` (§5.1) |
 | Check runner (`dod.sh` cache-get/set, result-write) | `skills/delegate/run-checks.sh <task dir> <worktree>`: reads the first table under `## Done means` in task.md, finds the `Check` and `Done means` columns by header name (case-insensitive), unescapes `\|`, strips surrounding backticks. Runs each command row with `bash -c` in the worktree (pass = exit 0), all rows even after a failure; rows with an identical command string run it once and share the first row's result, exit code and output (counted and listed like any row); a `verifier:` row is not run; the lines of the `## Scoped checks` section of task.md run after the Done means rows, each as a row labelled `scoped: <reason>` (§5.1). Writes `checks.md` in the task folder (time, `diff <hash12>`, table `Done means \| Check \| Result \| Exit`, last 20 output lines of each failed row). Prints one line `checks: <passed>/<command rows> pass, <v> verifier @ diff <hash12>` | Exit 0 all command rows pass, 1 any fails, 2 usage, parse or git error. No table, no Check column, no rows, or an empty Check or Done means cell is exit 2: a build task must have checks. Bash, pure parsing functions, TDD (`test-run-checks.sh`). No cache |
 | Git-rows rerun (new, no dod part) | `run-checks.sh --git-rows <task dir> <worktree>`: runs only the command rows whose command contains `git ` (the dedupe still applies). Every other row keeps Result and Exit from `<task dir>/checks.md`, matched by row number with an equal Check cell. Writes `checks.md` as usual, its header noting `git rows only, other rows kept from diff <h>`. Prints `checks: <p>/<m> pass, <v> verifier @ diff <hash12> (git rows only)`, p counting the kept passes. **Decision 5 (B9)**: the user approved this reinterpretation of his rule "re-verify the committed HEAD after hooks": after the commit, if `run-checks.sh --hash` is unchanged, re-run only the rows whose command reads git history (contains `git `); every other row keeps its earlier result. Evidence: the runner re-ran every check after a commit that changed nothing, 0.5-1.9 min per build (cost analysis of 34 delegations, 2026-12-07/08). Heuristic ceiling: the substring `git ` is the whole test, so a command that reads git history inside a script (`bash run-tests.sh`) keeps its old result; upgrade path: an explicit per-row marker | Exit as the full run (a kept fail stays a fail, exit 1). Exit 2, nothing run and `checks.md` untouched, when `checks.md` is missing, its header says `changed during checks`, its `@ diff <h>` is not the current hash, or a row differs from task.md (count or Check cell): run the full checks. After a rebase the hash changed, so the lead runs the full checks again |
-| Full run (new, no dod part) | `run-checks.sh --full <task dir> <worktree>`, run once by the lead after the final rebase, in the background while the reviewer runs. Parts are the repo's full check (§5.1). Runs each part in the worktree, writes `full.md` in the task folder (table `Part \| Command \| Result \| Exit`, `Base:`, `diff <hash12>`, last 20 output lines of each failed part) and prints as its last line `full: <passed>/<parts> pass @ diff <hash12>`. Each failing part is re-run alone on the base commit and labelled (§5.1). No parts: prints `full: none (repo declares no ## Verify; touched workspaces have no lint/typecheck/test script)` and exits 0 | Exit 0 all parts pass, 1 any fails or the tree changed during the run, 2 usage or git error. The lead requires its `diff <h>` to equal the checks line's and the `--hash` line's |
+| Full run (new, no dod part) | `run-checks.sh --full <task dir> <worktree>`, run once by the lead after the final rebase, in the background while the reviewer runs. Parts are the full check (§5.1): the repo's `## Verify`, else the lead's `## Full check`. Runs each part in the worktree, writes `full.md` in the task folder (table `Part \| Command \| Result \| Exit`, `Base:`, `diff <hash12>`, last 20 output lines of each failed part) and prints as its last line `full: <passed>/<parts> pass @ diff <hash12>`. Each failing part is re-run alone on the base commit and labelled (§5.1). `full.md` has a `Source:` line (`## Verify in CLAUDE.md` or `## Full check in task.md`). No parts: prints `full: none (no ## Verify in CLAUDE.md, no ## Full check in task.md)` and exits 0 | Exit 0 all parts pass, 1 any fails or the tree changed during the run, 2 usage or git error. The lead requires its `diff <h>` to equal the checks line's and the `--hash` line's |
 | Table lint (new, no dod part) | `run-checks.sh --lint <task dir>`: reads the Check column of task.md, runs nothing. Rows are numbered 1.. in table order. Prints every problem, not the first only: `fail: row <n> "<Done means label>": <rule text>` and `warn: rows <a>, <b>: same command "<cmd>" (runs once)`. Silent when clean. A table that cannot be read is one `fail: <message>` line. `verifier:` rows are checked only for empty cells. Rules: **R1** (warn) two or more rows with the same command; case b-1207-land-and-launch, rows 1-4 all `bash run-tests.sh`, 12 suite runs, 6.3 min (the runner now runs it once, B7). **R2** (fail) a tree-mutating command: the whole token `--fix` or `--write` (`--fix-dry-run` is fine), `-w` together with prettier, gofmt or goimports, `pnpm install` without `--frozen-lockfile`; case b-1207-netapp-axios-cve, `pnpm lint` ran `eslint --fix` and rewrote 6 untouched files ("changed during checks"); known gap: a script that hides `--fix` is not seen, because nothing is probed. **R3** (fail) prose mixed into a command: a backtick left after the outer pair is stripped, or `verifier:` inside a command cell, so bash would run the prose; case b-1207-meeting-triage, original row 4 `` `bash run-tests.sh` plus verifier: the test fails when ... `` ran as a command, exit 127 (`PASS: command not found`). **R4** (fail) an inline script: `node -e`/`--eval`, `python -c`, `python3 -c`, `perl -e`, `ruby -e`, or a heredoc `<<`; case b-1207-netapp-axios-cve row 6, eslint JSON piped into `node -e` counting errors against a hard-coded baseline of 25: untested code inside markdown, it belongs in a script file or a `verifier:` row. **R5** (fail) an empty Done means or Check cell, or no table, no Check column or no rows. | Exit 0 clean or warnings only, 2 any fail or usage error. Rejected: a rule "backtick inside a `verifier:` cell" (R3b). The prototype hit 21 rows in 14 healthy tasks (e.g. b-1206-kanban-board row 4), because verifier prose legitimately quotes commands, so `/delegate` would have rewritten good rows. Over all 34 real tables the rules fire only on the cases above. Fixtures: `skills/delegate/fixtures/run-checks-lint/` (one per rule, plus the 3 real tables, trimmed to title and Done means) |
 | Diff-hash binding (`dod_diff_hash` vs baseline) | The result line carries the first 12 hex chars of a sha1 over the base commit id, `git diff --binary <base>` (base = `git merge-base HEAD main`, the local main; tracked changes, committed or not) and path and content hash of each untracked, non-ignored file. `run-checks.sh --hash <worktree>` prints the current one as `diff <hash12>` | Committing a change keeps the hash (the base does not move); any edit, new untracked file or rebase onto a newer local main changes it. An untracked entry that cannot be hashed (unreadable file, nested repo) is exit 2. No local `main` ref: exit 2. The hash is taken before and after the checks; if they differ (a check changed the tree) the line ends `(changed during checks)` with the after hash, and the exit is 1. A pass whose hash differs from the current hash is stale. The /goal requires the last quoted result line and a current hash line to match |
 | `dod-reviewer` (fresh, lenses: scope creep/gap, spec, correctness) | `reviewer` role (§3), polish rules (§6) | Scope lens: a change the user's words do not ask for is creep, even when a Done means row covers it; a row the words ask for and the diff does not attempt is a gap |
@@ -188,13 +188,14 @@ Example Done means for a build:
 
 ### 5.1 Scoped checks and the full check
 
-A build is checked two ways. Nothing is discovered: the repo declares its full check, or a fixed
-fallback applies. Both live in task.md and the task folder, never in the worktree or the branch.
+A build is checked two ways. Nothing is discovered and no repo has to describe its checks: the lead
+reads the repo (package.json, scripts) and chooses both, the reviewer judges the choice. Both live in
+task.md and the task folder, never in the worktree or the branch.
 
 **Scoped checks: the lead's, from the diff.** After the last implement step the lead writes a
 `## Scoped checks` section into task.md, after `## Done means`: the checks that prove this diff, picked
-from the changed files. Typically lint on the changed files, the typecheck of the touched workspace and
-the tests related to the changed files. One line each:
+from the changed files: the touched project's own granular scripts (lint, compile or typecheck, tests),
+whatever the project calls them, not a fixed trio. One line each:
 
 ```
 ## Scoped checks
@@ -209,33 +210,35 @@ the tests related to the changed files. One line each:
   dedupe and `checks.md`. A row's label is `scoped: <reason>`; it counts in `checks: p/m` like any row.
 - `/delegate` writes none: the Done means rows are the user's properties, the scoped rows are the
   lead's proof of the diff. A failing scoped row goes to a fix implementor like any failing row.
-- The reviewer reads `## Scoped checks` and `checks.md` next to the diff. A gap is blocking: a touched
-  workspace with no typecheck, a changed file with no related test run.
+- The reviewer reads `## Scoped checks`, `## Full check` and `checks.md`, `full.md` next to the diff. A gap
+  is blocking: a touched project whose granular scripts or composite check the lead did not run.
 
-**The full check: once, after the final rebase.** The lead runs `run-checks.sh --full <task dir>
-<worktree>` once, after the last rebase, in the background while the reviewer runs (not after every
-fix). The "full" check is the first of these that exists:
+**The full check: once, after the final rebase.** After the last implement step the lead also writes a
+`## Full check` section into task.md: each touched project's own composite check (e.g. a
+`frontend:complete-check` script), one line each, same format and mandatory reason as the scoped checks.
+The lead runs `run-checks.sh --full <task dir> <worktree>` once, after the last rebase, in the
+background while the reviewer runs (not after every fix). The parts are the first of these that exists:
 
-1. The repo's CLAUDE.md `## Verify`, one line per part: `- <name>: <command>`. The command is verbatim
-   (backticks around it are stripped) and runs from the worktree root, so a command that needs a
-   directory starts with `cd <dir> && `. Only the lines of that section count (it ends at the next
-   `## `).
+1. The repo's CLAUDE.md `## Verify`, one line per part: `- <name>: <command>`. It is an optional
+   override: when present it wins over the lead's choice. The command is verbatim (backticks around it
+   are stripped) and runs from the worktree root, so a command that needs a directory starts with
+   `cd <dir> && `. Only the lines of that section count (it ends at the next `## `).
    ```
    ## Verify
    - frontend: pnpm run frontend:complete-check
    - backend: cd backend && pnpm run lint && pnpm run test
    ```
-2. Else the touched workspaces' own checks. For each changed path (diff against the merge-base with the
-   local `main`, plus untracked, non-ignored files) the nearest ancestor directory with a `package.json`
-   is a workspace; for each its scripts `lint`, `typecheck` and `test` that exist (these exact names,
-   nothing else) run as `cd <dir> && CI=1 <pm> run <script>`, `<pm>` from the lockfile in that directory
-   or its nearest ancestor (pnpm-lock.yaml, yarn.lock, bun.lock or bun.lockb, else npm).
-3. Else none: it prints `full: none (repo declares no ## Verify; touched workspaces have no
-   lint/typecheck/test script)` and exits 0. The lead says so in the done ping, and the info block
-   tells the user at launch (`full check: the repo declares none ...`) when the repo's CLAUDE.md has no
-   `## Verify`. It is not a failure.
+2. Else the lines of `## Full check` in task.md: ``- `<command>` — <reason>``, run from the worktree
+   root, the part labelled by its reason. A line without a reason or a backticked command is a failing
+   part.
+3. Else none: it prints `full: none (no ## Verify in CLAUDE.md, no ## Full check in task.md)` and exits
+   0. The reviewer judges that as a gap unless the lead says why no touched project has a composite
+   check; the lead names it in the done ping. The info block tells the user at launch (`full check: the
+   repo declares none ...`) when the repo's CLAUDE.md has no `## Verify`, and that the lead picks the
+   checks. It is not a failure.
 
-`full.md` in the task folder holds the table of parts and the `diff <hash12>`; the last stdout line is
+`full.md` in the task folder holds a `Source:` line (which of the two parts sources ran), the table of
+parts and the `diff <hash12>`; the last stdout line is
 `full: <passed>/<parts> pass @ diff <hash12>`.
 
 **Base re-run (the full check only).** A part that already fails on main can never pass, and a fix

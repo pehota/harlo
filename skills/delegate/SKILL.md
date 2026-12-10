@@ -110,7 +110,8 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
   The Done means rows are the user's properties. What proves the diff itself is the lead's: it writes a
   `## Scoped checks` section in task.md from the diff, each line a command with a one-line reason; the
   intake writes none. The check runner runs them after the Done means rows, and `run-checks.sh --full`
-  runs the repo's full check at the end.
+  runs the full check at the end: the lead's `## Full check` (each touched project's composite check), or the
+  repo CLAUDE.md `## Verify` when it has one.
 
 Clarity test: could two careful researchers read the user's words and answer different questions (build:
 could two careful engineers make different changes)? Only then is there something to ask the user

@@ -59,8 +59,8 @@ load natively. The lead commits there and never pushes.
 lead's scoped checks (`## Scoped checks` in task.md, picked from the diff) in the
 worktree and writes `checks.md` in the task folder. Its summary line binds the
 result to a diff hash. `--full` runs the repo's full check once after the final
-rebase (`## Verify` in its CLAUDE.md, else the touched workspaces' lint, typecheck
-and test scripts, else none) and writes `full.md`.
+rebase (`## Verify` in its CLAUDE.md when it has one, else the lead's `## Full check`
+in task.md, else none) and writes `full.md`.
 
 **Push fence**:
 `skills/delegate/git-hooks/`, set as `core.hooksPath` in a build lead's launch
