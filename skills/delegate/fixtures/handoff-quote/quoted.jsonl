@@ -1,3 +1,0 @@
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Starting."}]}}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"It's done when the gate denies a handoff that skips the quote."}]}}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"| Gate denies an unquoted handoff | the quote check | `bash test-handoff-gate.sh` |\n| Gate allows a quoted handoff | no false deny | `bash test-handoff-gate.sh` |"}]}}

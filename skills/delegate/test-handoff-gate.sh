@@ -153,32 +153,6 @@ assert_eq "" "$(task 2/8 "3 abc m1" "4 abc m1" | gate_reason 3)" "progress, unde
 r="$(task 8/8 "3 abc m1" "3 abc m1" | gate_reason 9)"
 assert_has "$CAP_CAUSE" "$r" "cap and no progress both hold -> cap reason first"
 
-# ---- quote_reason (pure): stdin task.md, arg transcript path ------------------
-# Fixtures: fixtures/handoff-quote (a task.md and transcripts: what the lead
-# said as assistant text, vs the same lines only in user and tool messages).
-QUOTE_FIX="$PWD/fixtures/handoff-quote"
-QUOTE_TASK="$QUOTE_FIX/task.md"
-QUOTE_PREFIX="handoff blocked by handoff-gate.sh (quote check)"
-# A ## Scoped checks section (its `- <cmd> — <reason>` lines) is no Done when text and no Done means row.
-SCOPED_TASK="$(printf '## Done when\nShip it.\n\n## Done means\n| Done means | Proves | Check |\n|---|---|---|\n| a | b | `true` |\n\n## Scoped checks\n- `pnpm test` — covers the change\n\n## Stop point\nx\n')"
-assert_eq "D	Ship it.
-R	| a | b | \`true\` |" "$(printf '%s\n' "$SCOPED_TASK" | required_quotes)" "required_quotes: the ## Scoped checks section adds no quote"
-assert_eq "" "$(quote_reason "$QUOTE_FIX/quoted.jsonl" < "$QUOTE_TASK")" "quote: Done when and every row quoted -> allowed"
-r="$(quote_reason "$QUOTE_FIX/no-done-when.jsonl" < "$QUOTE_TASK")"
-assert_has "$QUOTE_PREFIX" "$r" "quote: Done when missing -> denied"
-assert_has "Done when" "$r" "quote: the reason names Done when"
-assert_has "the gate denies a handoff that skips the quote." "$r" "quote: the reason quotes the missing Done when"
-r="$(quote_reason "$QUOTE_FIX/missing-row.jsonl" < "$QUOTE_TASK")"
-assert_has "$QUOTE_PREFIX" "$r" "quote: a Done means row missing -> denied"
-assert_has "| Gate allows a quoted handoff |" "$r" "quote: the reason names the missing row"
-case "$r" in *"Gate denies an unquoted"*) bad "quote: the reason lists a row that was quoted" ;; *) ok "quote: the reason lists only the missing rows" ;; esac
-r="$(quote_reason "$QUOTE_FIX/user-only.jsonl" < "$QUOTE_TASK")"
-assert_has "$QUOTE_PREFIX" "$r" "quote: quoted only in user and tool messages -> denied"
-r="$(quote_reason "$QUOTE_FIX/none.jsonl" < "$QUOTE_TASK")"
-assert_has "$QUOTE_PREFIX" "$r" "quote: unreadable transcript -> denied (fails closed)"
-assert_has "transcript" "$r" "quote: unreadable transcript reason says transcript"
-assert_eq "" "$(printf 'Type: build\n\n## Plan\nx\n' | quote_reason "$QUOTE_FIX/none.jsonl")" "quote: task.md with no Done when and no rows -> nothing to quote, allowed"
-
 # ---- script modes: hook (stdin JSON) and direct (<task.md> [name]) ------------
 GATE="$(pwd)/handoff-gate.sh"
 FIX_DIR="$(mktemp -d)" || exit 1
@@ -387,32 +361,15 @@ run_hook "hc run --bg --name t-x-9 --label role=lead claude --agent lead"
 assert_eq "0|" "$RC|$OUT" "hook: no task label -> fail open, exit 0"
 assert_has "task" "$ERR" "hook: no task label -> stderr note"
 
-# The quote check at the successor launch: the hook input carries transcript_path.
-QID=b-1209-quote
+# No quote gate: the successor launch is allowed whatever the lead's transcript holds.
+# The task has a Done when and a Done means row; the transcript is user-only (inline).
+QID=b-1210-noquote
 mkdir -p "$FIX_DIR/$QID"
-cp "$QUOTE_TASK" "$FIX_DIR/$QID/task.md"
-run_quote_hook() {  # <transcript path or "">
-  local errf="$FIX_DIR/err"
-  OUT="$(jq -n --arg c "$(launch "$QID" 1)" --arg t "$1" '{tool_name:"Bash",tool_input:{command:$c}} + (if $t == "" then {} else {transcript_path:$t} end)' \
-    | HC_SESSION=leads DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$errf")"; RC=$?
-  ERR="$(cat "$errf")"
-}
-run_quote_hook "$QUOTE_FIX/quoted.jsonl"
-assert_eq "0||" "$RC|$OUT|$ERR" "hook: launch with Done when and rows quoted -> exit 0, silent"
-run_quote_hook "$QUOTE_FIX/no-done-when.jsonl"
-assert_eq "2|" "$RC|$OUT" "hook: launch, Done when not quoted -> exit 2"
-assert_has "$QUOTE_PREFIX" "$ERR" "hook: Done when deny names the quote check"
-run_quote_hook "$QUOTE_FIX/missing-row.jsonl"
-assert_eq 2 "$RC" "hook: launch, one row not quoted -> exit 2"
-run_quote_hook "$QUOTE_FIX/user-only.jsonl"
-assert_eq 2 "$RC" "hook: launch, quote only in user and tool messages -> exit 2"
-run_quote_hook ""
-assert_eq 2 "$RC" "hook: launch without transcript_path -> exit 2 (fails closed)"
-assert_has "transcript_path" "$ERR" "hook: missing transcript_path reason names it"
-run_quote_hook "$FIX_DIR/no-such.jsonl"
-assert_eq 2 "$RC" "hook: launch with an unreadable transcript -> exit 2"
-bash "$GATE" "$FIX_DIR/$QID/task.md" "t-$QID-1" >/dev/null 2>&1; RC=$?
-assert_eq 0 "$RC" "direct: no transcript in direct mode -> quote check skipped, exit 0"
+printf 'Type: build\nIteration: 1/8\n\n## Done when\nShip it.\n\n## Done means\n| Done means | Proves | Check |\n|---|---|---|\n| a | b | `true` |\n' > "$FIX_DIR/$QID/task.md"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"hello"}}' > "$FIX_DIR/user-only.jsonl"
+OUT="$(jq -n --arg c "$(launch "$QID" 1)" --arg t "$FIX_DIR/user-only.jsonl" '{tool_name:"Bash",tool_input:{command:$c},transcript_path:$t}' \
+  | HC_SESSION=leads DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$FIX_DIR/err")"; RC=$?
+assert_eq "0||" "$RC|$OUT|$(cat "$FIX_DIR/err")" "hook: launch with no Done when or rows quoted in the transcript -> exit 0, silent"
 
 ERR="$(bash "$GATE" "$FIX_DIR/$ID/task.md" "t-$ID-9" 2>&1 >/dev/null)"; RC=$?
 assert_eq 2 "$RC" "direct: successor past the cap -> exit 2"

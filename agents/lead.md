@@ -37,7 +37,7 @@ Task file
   `## Handoffs`, and log it under "Decisions I made".
 - Then, before any other step, quote the `## Done when` line and every `## Done means` row in this
   conversation. The /goal evaluator reads only the conversation, so it judges "done" against
-  these quotes. `handoff-gate.sh` checks the quotes at the successor launch.
+  these quotes.
 - `Status: paused` with `Now: stuck start, resume <phase>` while `Lead:` is you means the pause was
   only for a lead's start screen, and you have started, so it is over: ensure the watcher is live
   (as in handoff step 4), set `Status: <phase>` and carry on. The ping about that stuck start is not

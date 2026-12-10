@@ -15,14 +15,6 @@
 #   direct mode: handoff-gate.sh <task.md> [successor name]
 # Fails open (exit 0, note on stderr) when task.md or the task label is missing:
 # a broken gate must not strand a lead.
-# Quote check (hook mode only, after cap and no progress): the hook input's
-# `transcript_path` (the lead's conversation, JSONL) must hold the task's
-# `## Done when` text and every `## Done means` table row in assistant text
-# (whitespace-normalized, a row as its full markdown line); else exit 2 naming
-# what to quote. Fails CLOSED when transcript_path is missing or unreadable:
-# the check is the point of the gate, and skipping it would let the quote be
-# skipped by a lead whose hook input is broken. Direct mode skips it (no
-# transcript). A task.md with no Done when and no rows has nothing to quote.
 # Agent/Task tool (hook mode): also denies any spawn made inside a harlo role
 # (hook input `agent_type` is a role: roles never spawn subagents), a per-call
 # `model` on a harlo role. Bash tool (hook mode, lead and roles alike): denies
@@ -206,70 +198,8 @@ gate_reason() {
   printf 'handoff blocked by handoff-gate.sh (%s): do not hand off. Set Iteration:, Lead: and the ## Restart line back to your own values; send a need-you ping that says what is stuck, with Q: continue or stop?; set Status: paused; end your turn.\n' "$cause"
 }
 
-# ---- quote check (pure) ------------------------------------------------------------
-
-# Collapse every run of whitespace to one space and trim the ends.
-normalize_ws() {
-  tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'
-}
-
-# Print what the lead must quote, one item per line, whitespace-normalized,
-# `<kind><TAB><text>`: kind D = the `## Done when` text (its lines joined), kind
-# R = each data row of the `## Done means` table (header and separator skipped).
-# Stdin: task.md.
-required_quotes() {
-  awk '
-    function norm(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
-    /^## / { sec = ($0 ~ /^## Done when/) ? "dw" : (($0 ~ /^## Done means/) ? "dm" : ""); hdr = 0; next }
-    sec == "dw" && NF { dw = dw " " $0 }
-    sec == "dm" && /^[ \t]*\|/ {
-      row = norm($0)
-      if (row ~ /^\|[-| :]*$/) next                # |---|---| separator
-      if (!hdr) { hdr = 1; next }                   # header row
-      rows[++n] = row
-    }
-    END {
-      dw = norm(dw)
-      if (dw != "") print "D\t" dw
-      for (i = 1; i <= n; i++) print "R\t" rows[i]
-    }'
-}
-
-# Print the text of the assistant messages of a transcript (JSONL), whitespace-
-# normalized. User and tool-result messages are not assistant text. A line that
-# is not JSON is skipped. Args: <transcript path>
-assistant_text() {
-  jq -R -r 'fromjson? | select(.type == "assistant") | (.message.content // "") | if type == "string" then . else (map(select(.type == "text") | .text) | join("\n")) end' "$1" | normalize_ws
-}
-
-# Print the block reason when the lead has not quoted the task's Done when and
-# every Done means row in assistant text, or nothing to allow. Stdin: task.md.
-# Args: <transcript path, "" when the hook input had none>.
-quote_reason() {
-  local transcript="$1" required text kind item missing=""
-  required="$(required_quotes)"
-  [ -n "$required" ] || return 0
-  if [ -z "$transcript" ]; then
-    printf 'handoff blocked by handoff-gate.sh (quote check): the hook input has no transcript_path, so the quote of Done when and the Done means rows cannot be checked. Quote the task.md `## Done when` text and every `## Done means` row verbatim in your own message, then run the launch again.\n'
-    return 0
-  fi
-  if [ ! -r "$transcript" ] || ! text="$(assistant_text "$transcript")"; then
-    printf 'handoff blocked by handoff-gate.sh (quote check): cannot read the transcript %s, so the quote of Done when and the Done means rows cannot be checked. Quote the task.md `## Done when` text and every `## Done means` row verbatim in your own message, then run the launch again.\n' "$transcript"
-    return 0
-  fi
-  while IFS=$'\t' read -r kind item; do
-    case "$text" in *"$item"*) continue ;; esac
-    if [ "$kind" = D ]; then missing="$missing
-Done when: $item"; else missing="$missing
-$item"; fi
-  done <<< "$required"
-  [ -n "$missing" ] || return 0
-  printf 'handoff blocked by handoff-gate.sh (quote check): before the handoff, quote the task.md `## Done when` text and every `## Done means` row verbatim (each row as its full table line) in your own message, then run the launch again. Not quoted yet:%s\n' "$missing"
-}
-
 # ---- impure: decide for one task.md, exit like a PreToolUse hook ---------------
-# Args: <task.md> <task id> <successor name or ""> [<transcript path or "">].
-# The fourth argument (even empty) turns the quote check on; hook mode passes it.
+# Args: <task.md> <task id> <successor name or "">.
 # Exits 2 with the reason on stderr when blocked, else 0. Missing task.md: note
 # on stderr, exit 0.
 decide() {
@@ -282,7 +212,6 @@ decide() {
   # the research Findings count comes from findings.md (when the task has one), not from the typed row
   if [ -f "$(dirname "$file")/findings.md" ]; then count="$(findings_count "$(dirname "$file")")"; fi
   reason="$(gate_reason "$(successor_number "$id" "$name")" "$count" < "$file")"
-  if [ -z "$reason" ] && [ "$#" -ge 4 ]; then reason="$(quote_reason "$4" < "$file")"; fi
   [ -n "$reason" ] || exit 0
   printf '%s\n' "$reason" >&2
   exit 2
@@ -440,8 +369,7 @@ hook() {
     echo "handoff-gate: lead launch without --label task=<id>, launch allowed" >&2
     exit 0
   fi
-  decide "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/$id/task.md" "$id" "$name" \
-    "$(printf '%s' "$input" | jq -r '.transcript_path // empty')"
+  decide "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/$id/task.md" "$id" "$name"
 }
 
 main() {

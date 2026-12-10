@@ -15,7 +15,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   the `handoff-gate.sh` hook blocks it, and a test fails on a bare `hc` call in these scripts; a task.md
   without `Ping-session` is a legacy task in the default session), the
   `delegation-watch.sh` watcher (pings dead, hung, stalled or never-started leads; starts queued chained tasks), the hook scripts
-  `handoff-gate.sh` (lead PreToolUse: cap, no-progress and quote gate on the handoff
+  `handoff-gate.sh` (lead PreToolUse: cap and no-progress gate on the handoff
   launch, a deny for an Agent call that sets `model` on a harlo role, a deny for any `git stash` by the lead or its roles
   (refs/stash is shared across worktrees; build-tasks.md §9 stash fence); also holds the task.md parsers), `lead-hooks.sh` (lead SessionStart
   leftover kill, Notification blocked ping), `close-done-leads.sh` (his
