@@ -705,6 +705,14 @@ assert_contains "full: 1/3 pass @ diff $hfw" "$out" "full: a line without a reas
 assert_eq 1 "$rc" "full: an invalid ## Full check line exits 1"
 assert_contains "no reason" "$(cat "$FT/full.md")" "full.md: the reasonless line is a part"
 
+# an invalid line is never run, not even on the base, and gets no base label
+rm -f "$FT/base.md" "$TMP_ROOT/base-marker"
+printf '# Task\n\n## Full check\n\n- `true` — fine\n- `touch %s`\n' "$TMP_ROOT/base-marker" > "$FT/task.md"
+out="$(bash "$RUNNER" --full "$FT" "$FW" 2>&1)"; rc=$?
+assert_eq "1|full: 1/2 pass @ diff $hfw" "$rc|$out" "full: an invalid line is a failing part with no base: line"
+[ ! -e "$TMP_ROOT/base-marker" ] && ok "full: an invalid line runs nothing on the base" || bad "full: an invalid line ran on the base"
+assert_eq 0 "$(cat "$FT/base.md" 2>/dev/null | grep -c 'invalid:')" "full: base.md caches no invalid row"
+
 printf '# Repo\n\n## Verify\n\n- from claude: `true`\n' > "$FW/CLAUDE.md"
 printf '# Task\n\n## Full check\n\n- `exit 9` — lead pick\n' > "$FT/task.md"
 hfw="$(diff_hash "$FW")"

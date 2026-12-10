@@ -44,7 +44,7 @@
 # command, result, exit; `Base:` header; a `Source:` header, `## Verify in CLAUDE.md` or
 # `## Full check in task.md`; the diff hash) and prints as the last line
 #   full: <passed>/<parts> pass @ diff <hash12>
-# Each failing part is re-run alone on the base commit (run_on_base, cached in base.md) and
+# Each failing part, except an invalid line (never run), is re-run alone on the base commit (run_on_base, cached in base.md) and
 # one line per part is printed before the summary and noted in full.md:
 #   base: <name> failing on main (also fails on base <sha12>)
 #   base: <name> broken by the change (passes on base <sha12>)
@@ -513,12 +513,14 @@ label_failing_parts() {
   : > "$RUN_TMP/need"
   for ((i = 1; i <= N_ROWS; i++)); do
     [ "${R_RESULT[$i]}" = fail ] || continue
+    [[ "${R_CHECK[$i]}" != invalid:* ]] || continue
     [ -n "$(base_cached "$task_dir/base.md" "$BASE_SHA" full "${R_CHECK[$i]}")" ] ||
       printf 'full\t%s\n' "${R_CHECK[$i]}" >> "$RUN_TMP/need"
   done
   [ ! -s "$RUN_TMP/need" ] || run_on_base "$task_dir" "$wt" "$RUN_TMP/need" || true
   for ((i = 1; i <= N_ROWS; i++)); do
     [ "${R_RESULT[$i]}" = fail ] || continue
+    [[ "${R_CHECK[$i]}" != invalid:* ]] || continue
     cached="$(base_cached "$task_dir/base.md" "$BASE_SHA" full "${R_CHECK[$i]}")"
     case "$cached" in
       fail) BASE_NOTES+=("base: ${R_LABEL[$i]} failing on main (also fails on base $short)") ;;
