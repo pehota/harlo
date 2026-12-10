@@ -332,10 +332,10 @@ answer a dialog on the lead's screen and never kill its terminal: both are the u
 
 ## 9. Tell the user
 
-**Launch succeeded** (hc returned without error and `launch-checks.sh started` exited 0): print only the output of
-`bash ${CLAUDE_SKILL_DIR}/info-block.sh ~/.harlo/delegations/<id>`, plus for a build the repo-scan warnings
-from step 7 (incl. `node-path.sh`'s warning) as a short list under it, and
-nothing else: no /goal, paths or internals. It is for the user to judge, not to approve.
+**Launch succeeded** (hc returned without error and `launch-checks.sh started` exited 0): print the output of
+`bash ${CLAUDE_SKILL_DIR}/info-block.sh ~/.harlo/delegations/<id>` verbatim. For a build, add the repo-scan
+warnings from step 7 (incl. `node-path.sh`'s warning) as a short list under it. It is for the user to judge,
+not to approve.
 
 The script prints the title, the Done when, the Done means table verbatim from task.md (with the Check
 column for a build), for a build with a verifier row the `cp -n` lines for the repo's gitignored `.env`

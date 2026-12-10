@@ -378,7 +378,7 @@ Build tasks (Type: build)
   and quote its result line here. A failing row (output in checks.md): a fresh implementor with that row
   only, then run the checks again. Then the verifier with the `verifier:` rows; quote its
   evidence (PROXY). Evidence the verifier marks `PROXY (faked: <what>)` keeps that label verbatim in
-  findings.md, task.md and the done ping; it never counts as plain PROXY. A row not met goes back to an implementor like a failing check. These loops
+  findings.md and the done ping; it never counts as plain PROXY. A row not met goes back to an implementor like a failing check. These loops
   stay inside the phase, so they do not use up iterations; max 2 fix attempts per row, because a
   row that still fails (one already failing on main, a verifier that cannot start the app)
   will not pass with more. Still failing: send a need-you ping with the row, its failing output
