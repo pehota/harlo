@@ -14,7 +14,7 @@ push stays yours).
 | `/delegate` skill | `skills/delegate/SKILL.md` | Derives a Done when and Done means table from your words, launches the lead without an approval step, and shows you both |
 | Task file template | `skills/delegate/task-template.md` | The lead's only memory (`task.md`) |
 | `delegation-watch` | `skills/delegate/delegation-watch.sh` | Watcher: nudges a stopped lead once, then pings you; closes finished lead terminals |
-| `run-checks.sh` | `skills/delegate/run-checks.sh` | Build tasks: runs the command rows of the Done means table in the worktree, writes `checks.md` and prints one summary line with the diff hash |
+| `run-checks.sh` | `skills/delegate/run-checks.sh` | Build tasks: runs the command rows of the Done means table and the lead's scoped checks in the worktree, writes `checks.md` and prints one summary line with the diff hash; `--full` runs the repo's full check once at the end |
 | `context-used.sh` | `skills/delegate/context-used.sh` | Measures the lead's context; exit 1 or 2 triggers a self-handoff |
 | `git-hooks/` (push fence) | `skills/delegate/git-hooks/` | Set as `core.hooksPath` in a build lead's launch env; `pre-push` refuses every push |
 | lead | `agents/lead.md` | Runs one task to its stop point; never does the research or certifies its own result |

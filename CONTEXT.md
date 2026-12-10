@@ -55,9 +55,12 @@ the build lead's cwd, so the repo's own settings, hooks, skills, agents and CLAU
 load natively. The lead commits there and never pushes.
 
 **run-checks.sh / checks.md**:
-`skills/delegate/run-checks.sh` runs the command rows of Done means in the
+`skills/delegate/run-checks.sh` runs the command rows of Done means and the
+lead's scoped checks (`## Scoped checks` in task.md, picked from the diff) in the
 worktree and writes `checks.md` in the task folder. Its summary line binds the
-result to a diff hash.
+result to a diff hash. `--full` runs the repo's full check once after the final
+rebase (`## Verify` in its CLAUDE.md, else the touched workspaces' lint, typecheck
+and test scripts, else none) and writes `full.md`.
 
 **Push fence**:
 `skills/delegate/git-hooks/`, set as `core.hooksPath` in a build lead's launch
@@ -79,7 +82,7 @@ chairs it in `meeting.md`, at most 3 rounds, and decides the outcome.
 
 **Phase**:
 One step of a task. Research: plan, research, meeting (only if needed), report,
-verify. Build: plan, implement, check, review, commit.
+verify. Build: plan, implement, check, commit, review.
 
 **Handoff**:
 At a phase boundary the lead hands the task to a fresh copy of itself

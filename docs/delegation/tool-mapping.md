@@ -290,23 +290,17 @@ to the watcher (it owns the chain); nothing in his main checkout (his own work l
 task folder, not the delegator's context (the lead reads only the task folder); only work a later step will
 use, no polling. It applies to every delegation, not only chains.
 
-**Gate and checks (build).** The repo's mechanical gate is resolved once, at intake, by
-`gate-candidates.sh --gate <repo>`: the repo's CLAUDE.md `## Verify`, else the proposal file in
-`~/.harlo/gate-proposals/`, else discovery. The proposal file records two hashes in its header
-(`harlo:` the content of `gate-candidates.sh`, `manifests:` the manifests, lockfiles and workflows it read);
-a missing or different one makes it stale and it is regenerated atomically. A failed `--gate` exits 1
-with empty stdout and `discovery failed: <reason>` on stderr; the intake stops and never uses a proposal file itself. Discovery drops any candidate
-holding `${{` or `$GITHUB_` and takes a workflow `run:` line only for a workspace no manifest script covers.
-The result is written into task.md's `## Gate` section; from then on `run-checks.sh` reads the gate from
-there only, so a deleted or regenerated proposal file changes nothing for a running task (a legacy task.md
-without the section is resolved once and gets it written). There is no up-front baseline run and no hook
-that blocks the implementor: when a gate fails, `run-checks.sh` re-runs it on the base commit (the
-merge-base with local main, a temporary worktree, cached in `base.md`) and labels it `failing on main` or
-`broken by the change`. Only the second goes to a fix implementor; the first is a need-you ping (he fixes
-main, or accepts, after which the lead writes `accepted failing on main: <ws> @ <sha12>` into `## Gate` and
-the gate is skipped while it still fails). After the commit phase's `git rebase main`, the lead runs
-`run-checks.sh --rebased`, which re-runs only the gates the change or the rebased-in main commits touch.
-Details: [build-tasks.md §5.1](build-tasks.md).
+**Checks (build).** `/delegate` writes only the Done means rows (the user's properties, each a command or a
+`verifier:` row); it discovers and writes no gate. The lead writes a `## Scoped checks` section into task.md
+from the diff after the last implement step (`- \`<cmd>\` — <reason>` per line); `run-checks.sh` runs it
+with the Done means rows, and the reviewer treats a gap in it as blocking. After the commit phase's
+`git rebase main` and the check run, the lead runs `run-checks.sh --full` once, in parallel with the reviewer.
+"Full" is the repo CLAUDE.md `## Verify` (`- <name>: <cmd>` lines), else the touched workspaces' own
+`lint`, `typecheck` and `test` package.json scripts, else `full: none`, which the info block announces at
+launch when the repo declares no `## Verify`. A failing part is re-run alone on the base commit (the
+merge-base with local main, a temporary worktree, cached in `base.md`) and labelled `failing on main` (a
+need-you ping: he fixes main or accepts) or `broken by the change` (one fix round, then the checks and the
+full check again). Details: [build-tasks.md §5.1](build-tasks.md).
 
 **Several units.** When his words name several units of work (several tickets, or tasks listed
 separately), steps 1-8 run per unit: one task each, with its own id, task.md, goal.txt, Done when, Done
