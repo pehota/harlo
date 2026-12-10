@@ -405,7 +405,7 @@ list stays at five.
 
 **An issue you spot yourself in the result.** Apply the reviewer's breaks test
 (`agents/reviewer.md`): it is blocking only when you can name what breaks (a Done means row, a
-test, a bug, a security hole, a spec violation, scope creep).
+test, a bug, a security hole, a spec violation, scope creep: a change the user's words do not ask for).
 
 - Blocking: offer the user a re-round. One ask, with a safe rec.
 - Otherwise: add it to the skipped list. Never ask.

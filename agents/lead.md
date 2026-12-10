@@ -158,6 +158,9 @@ Done
   path, the findings and the task file path (~/.harlo/delegations/<id>/task.md); not your view of
   them. Save its verdict in full as ~/.harlo/delegations/<id>/verdict-<round>.md, put one
   `Verdict: PASS|FAIL round <n> (verdict-<round>.md)` line per round in task.md and quote it here.
+- A judge's (reviewer's or refuter's) blocking finding stays blocking: you never reclassify it as
+  polish. The judge guards the user's words; a lead that downgraded flagged doc-vs-code differences
+  to polish shipped a report that was wrong.
 - Max 2 review-fix rounds, blocking findings only. Research, past that: no more rounds, apply the
   safe rec, list it under "Decisions I made", and ask the user only when no safe rec exists (a build
   sends a need-you instead, under Build tasks).
