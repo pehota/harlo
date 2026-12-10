@@ -76,6 +76,10 @@ Never ask the user what a lookup answers. Check, in order:
   `source: ...`, then `- <ws>: <cmd>` per workspace. Fresh proposal: tell the user its file path with the repo-scan warnings under the info block
   (step 9), so he can copy it into his CLAUDE.md as `## Verify`. Write nothing to the repo or worktree.
   The output goes into task.md's `## Gate` section (step 4); the proposal file is read at intake only.
+  When `--gate` exits non-zero (stdout empty, stderr `discovery failed: <reason>`), the intake stops: tell
+  the user discovery failed, with the stderr reason. Never read, copy or use a proposal file (in
+  `~/.harlo/gate-proposals/` or anywhere) yourself instead, and write no `## Gate` from an old proposal.
+  The intake never sets `GATE_KEEP_PROPOSAL`.
 
 Note what you found; it goes into findings.md (step 5) as known context.
 
@@ -103,6 +107,8 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
 - Each row's **Check** is either a real command from the repo, run in the worktree (pass = exit 0),
   e.g. `pnpm test -- export.spec.ts`, or `verifier: <what to observe>` for behaviour no command
   covers, e.g. `verifier: run the app locally, click Export on /reports, file downloads (PROXY)`.
+  A verifier row names the app folder(s) whose `.env` the check needs, as whole repo-relative paths, e.g.
+  `verifier: start projects/service and projects/frontend locally, click Export, file downloads`.
   Only commands the lookup found in the repo; never invent one. A logic change's Check runs the unit test
   next to the changed unit. Name no other test file in Done means or Findings. Command rows come before
   verifier rows in the table.
@@ -344,7 +350,7 @@ nothing else: no /goal, paths or internals. It is for the user to judge, not to 
 
 The script prints the title, the Done when, the Done means table verbatim from task.md (with the Check
 column for a build), for a build with a verifier row the `cp -n` lines for the repo's gitignored `.env`
-files, and the stop line (its `HC_SESSION` prefix is the leads session name `hc-session.sh` prints).
+files in the folders the verifier rows name (none named: one line listing the folders that hold such files), and the stop line (its `HC_SESSION` prefix is the leads session name `hc-session.sh` prints).
 `t-<id>` in the stop line is the first lead, which plans the
 task, so it is the lead while the user reads this block, the moment the user is most likely to spot a wrong
 Done when. After its first handoff the lead is `t-<id>-<n>`; a "stop" sent to the old name then

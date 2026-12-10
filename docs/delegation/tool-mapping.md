@@ -294,7 +294,8 @@ use, no polling. It applies to every delegation, not only chains.
 `gate-candidates.sh --gate <repo>`: the repo's CLAUDE.md `## Verify`, else the proposal file in
 `~/.harlo/gate-proposals/`, else discovery. The proposal file records two hashes in its header
 (`harlo:` the content of `gate-candidates.sh`, `manifests:` the manifests, lockfiles and workflows it read);
-a missing or different one makes it stale and it is regenerated atomically. Discovery drops any candidate
+a missing or different one makes it stale and it is regenerated atomically. A failed `--gate` exits 1
+with empty stdout and `discovery failed: <reason>` on stderr; the intake stops and never uses a proposal file itself. Discovery drops any candidate
 holding `${{` or `$GITHUB_` and takes a workflow `run:` line only for a workspace no manifest script covers.
 The result is written into task.md's `## Gate` section; from then on `run-checks.sh` reads the gate from
 there only, so a deleted or regenerated proposal file changes nothing for a running task (a legacy task.md
@@ -699,7 +700,7 @@ Decisions:
   Done means table with a Proves column from his words (modelled on the dod plugin's `works_when`
   and `proves`), writes them into task.md under his verbatim words, and launches without asking.
   It asks one question only on two readings of his words or a blocker only he can fix. After launch
-  it prints the output of `info-block.sh` (title, Done when, the table, for a build with a verifier row the `.env` copy lines, how to stop). The /goal is one fixed text
+  it prints the output of `info-block.sh` (title, Done when, the table, for a build with a verifier row the `.env` copy lines for the folders the verifier rows name, how to stop). The /goal is one fixed text
   pointing at task.md, with a stopped exit; the lead quotes Done when and the rows into its
   conversation; the refuter checks Done when and each row; the done ping opens with Done when.
 
