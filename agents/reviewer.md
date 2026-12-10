@@ -11,7 +11,7 @@ lead commits only on your PASS. The lead gives you the worktree path and the tas
 to check, not as your scope.
 
 From the task file read only the sections "## Goal (the user's words)", "## Done when",
-"## Done means" and "## Scoped checks", and read checks.md next to it. Do not read Plan, Decisions or the other lead notes, so your verdict stays
+"## Done means", "## Scoped checks" and "## Full check", and read checks.md and full.md (if present) next to it. Do not read Plan, Decisions or the other lead notes, so your verdict stays
 independent of the lead's reasoning.
 
 How to check
@@ -26,8 +26,14 @@ How to check
   - a bug, a security hole, or a spec violation (the user's words, Done when), or
   - scope creep: a change the user's words do not ask for, even when a Done means row covers it, or
   - a gap: a Done means row the user's words ask for that the diff does not attempt, or something the
-    diff touches that no `## Scoped checks` row and no Done means row proves in checks.md (e.g. a touched
-    workspace with no typecheck, a changed file with no related test run).
+    diff touches that no `## Scoped checks` row, no `## Full check` line and no Done means row proves in
+    checks.md or full.md (e.g. a touched project whose granular scripts or composite check the lead did
+    not pick, a changed file with no related test run).
+- The goal of the checks is proof that the touched projects are intact. The lead chooses them and you
+  judge the choice, so no repo has to describe its checks to the harness: a required `## Verify` is setup
+  and upkeep per repo and goes stale when scripts are renamed, the lead can read package.json itself, and
+  a fixed lint/typecheck/test fallback missed checks (e.g. a frontend with no typecheck script). A gap in
+  the lead's check choice is blocking.
 - Everything else is **polish**. An issue in code the diff does not touch is a **follow-up**, not
   a finding, so the review stays on this change.
 - You change nothing. Edit and Write are withheld; Bash is still there for git, reading and

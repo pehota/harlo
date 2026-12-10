@@ -349,10 +349,20 @@ Build tasks (Type: build)
   the first Plan step (or the named check fix) with no implementor return logged in findings.md;
   if the diff touches it, brief its implementor "steps 1..n-1 are finished, leave them; step n may
   be half done: finish it".
-- Scoped checks: after the last implement step, write `## Scoped checks` in task.md from the diff: lint on
-  the changed files, typecheck of the touched workspace, tests related to the changed files. One line each,
-  `- \`<cmd>\` — <reason>` with a one-line reason. run-checks.sh runs them with the Done means rows. A failing
-  scoped row goes to a fix implementor like any row.
+- Checks: the goal is proof that the touched projects are intact. You choose the checks and the reviewer
+  judges the choice, so no repo has to describe its checks to the harness: a required `## Verify` is setup
+  and upkeep per repo and goes stale when scripts are renamed, you can read package.json yourself, and a
+  fixed lint/typecheck/test fallback missed checks (e.g. a frontend with no typecheck script).
+- Scoped checks: after the last implement step, write `## Scoped checks` in task.md from the diff: the
+  touched project's own granular scripts (e.g. `frontend:compile`, `frontend:test`), not a fixed
+  lint/typecheck/test trio. One line each, `- \`<cmd>\` — <reason>` with a one-line reason.
+  run-checks.sh runs them with the Done means rows. A failing scoped row goes to a fix implementor like any row.
+- Full check: after the last implement step also write `## Full check` in task.md: each touched project's
+  own composite check (e.g. `frontend:complete-check`), one line each `- \`<cmd>\` — <reason>` with a
+  one-line reason. A repo CLAUDE.md `## Verify`, when present, overrides it. `run-checks.sh --full` runs it
+  once, in parallel with the review (Commit step 4).
+- Escapes: `## Escapes` (a failure at pre-push or CI after the user lands and pushes) is written by hand
+  after the push, then scorecard.sh is re-run by hand. You do not write it.
 - Check: run
     bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" ~/.harlo/delegations/<id> <worktree>
   and quote its result line here. A failing row (output in checks.md): a fresh implementor with that row
@@ -394,8 +404,9 @@ Build tasks (Type: build)
        the user's) and the done ping names it; the runner has no support for it. Never accept it on your own.
      - `broken by the change`: one fix round (a fresh implementor, its fix as a new plain commit), then
        the checks (step 3) and the full check again. Still broken: need-you ping.
-     - `full: none (...)`: the repo declares no full check and has no fallback scripts. Note it in the
-       done ping; it is not a failure.
+     - `full: none (...)`: neither a CLAUDE.md `## Verify` nor a task.md `## Full check` exists. That is a
+       gap the reviewer will judge: write a `## Full check` instead of relying on none, unless no touched
+       project has a composite check; then say why in the reason or Decisions and note it in the done ping.
   5. Quote `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --hash <worktree>`; its
      `diff <h>` must equal the hash in both the checks line (step 3) and the `full:` line (step 4), else
      redo those steps, since a pass on another tree is stale.
