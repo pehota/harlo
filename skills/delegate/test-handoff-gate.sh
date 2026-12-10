@@ -159,10 +159,10 @@ assert_has "$CAP_CAUSE" "$r" "cap and no progress both hold -> cap reason first"
 QUOTE_FIX="$PWD/fixtures/handoff-quote"
 QUOTE_TASK="$QUOTE_FIX/task.md"
 QUOTE_PREFIX="handoff blocked by handoff-gate.sh (quote check)"
-# A ## Gate section (its `- <ws>: <cmd>` lines) is no Done when text and no Done means row.
-GATE_TASK="$(printf '## Done when\nShip it.\n\n## Done means\n| Done means | Proves | Check |\n|---|---|---|\n| a | b | `true` |\n\n## Gate\nsource: CLAUDE.md ## Verify\n- frontend: pnpm test\n\n## Stop point\nx\n')"
+# A ## Scoped checks section (its `- <cmd> — <reason>` lines) is no Done when text and no Done means row.
+SCOPED_TASK="$(printf '## Done when\nShip it.\n\n## Done means\n| Done means | Proves | Check |\n|---|---|---|\n| a | b | `true` |\n\n## Scoped checks\n- `pnpm test` — covers the change\n\n## Stop point\nx\n')"
 assert_eq "D	Ship it.
-R	| a | b | \`true\` |" "$(printf '%s\n' "$GATE_TASK" | required_quotes)" "required_quotes: the ## Gate section adds no quote"
+R	| a | b | \`true\` |" "$(printf '%s\n' "$SCOPED_TASK" | required_quotes)" "required_quotes: the ## Scoped checks section adds no quote"
 assert_eq "" "$(quote_reason "$QUOTE_FIX/quoted.jsonl" < "$QUOTE_TASK")" "quote: Done when and every row quoted -> allowed"
 r="$(quote_reason "$QUOTE_FIX/no-done-when.jsonl" < "$QUOTE_TASK")"
 assert_has "$QUOTE_PREFIX" "$r" "quote: Done when missing -> denied"

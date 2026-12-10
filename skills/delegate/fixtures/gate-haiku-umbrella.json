@@ -1,8 +1,0 @@
-{"commands": [
-  {"command": "npm run lint", "category": "lint", "needs_services": false},
-  {"command": "npm run check", "category": "other", "needs_services": false},
-  {"command": "npm run test", "category": "test", "needs_services": false},
-  {"command": "npm run web:check", "category": "other", "needs_services": false},
-  {"command": "cd web && npm run lint", "category": "lint", "needs_services": false},
-  {"command": "cd web && npm run test", "category": "test", "needs_services": false}
-]}

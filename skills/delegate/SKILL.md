@@ -69,17 +69,6 @@ Never ask the user what a lookup answers. Check, in order:
   (`git rev-parse --show-toplevel`); take its absolute path. Read its CLAUDE.md, README,
   package.json scripts, Makefile and test config to find the real test, build, typecheck and lint
   commands for the Check column (step 4). No repo found: a blocker to ask about (step 6).
-- Build, the repo's gate (the commands that must pass, one per workspace):
-  `bash "$(cd ~/.claude/skills/delegate && pwd -P)/gate-candidates.sh" --gate <repo>`. It reads the
-  repo CLAUDE.md `## Verify` section first (found: no discovery), else the proposal file in
-  `~/.harlo/gate-proposals/`, else discovers the candidates and writes a proposal there. First line
-  `source: ...`, then `- <ws>: <cmd>` per workspace. Fresh proposal: tell the user its file path with the repo-scan warnings under the info block
-  (step 9), so he can copy it into his CLAUDE.md as `## Verify`. Write nothing to the repo or worktree.
-  The output goes into task.md's `## Gate` section (step 4); the proposal file is read at intake only.
-  When `--gate` exits non-zero (stdout empty, stderr `discovery failed: <reason>`), the intake stops: tell
-  the user discovery failed, with the stderr reason. Never read, copy or use a proposal file (in
-  `~/.harlo/gate-proposals/` or anywhere) yourself instead, and write no `## Gate` from an old proposal.
-  The intake never sets `GATE_KEEP_PROPOSAL`.
 
 Note what you found; it goes into findings.md (step 5) as known context.
 
@@ -112,19 +101,16 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
   Only commands the lookup found in the repo; never invent one. A logic change's Check runs the unit test
   next to the changed unit. Name no other test file in Done means or Findings. Command rows come before
   verifier rows in the table.
-  When step 3 found a gate, write exactly one mandatory row for it: label
-  `Repo gate: lint, format, typecheck, test, build`, Proves e.g. `whole gate runs for the workspaces the change touches`,
-  Check `repo gate` (the literal text). Write the `--gate` output of step 3 into task.md's `## Gate` section, right
-  after the Done means table: the `source: ...` line and the `- <ws>: <cmd>` lines exactly as printed. Write no
-  per-workspace `gate <ws>: <cmd>` rows: `run-checks.sh` reads the gate from `## Gate` only (never from the proposal
-  file or `gate-candidates.sh`), so a missing, emptied or hand-edited proposal file changes nothing for a running task;
-  the `repo gate` row stays the single gate row, one run per workspace the diff touches. The gate goes into task.md
-  only, never into the worktree or branch. Hand-picked rows only add to the gate row; never replace or drop it. Every build has at least one
+  Every build has at least one
   command row (the repo's tests or build). A repo with none: say so in a verifier row
   (`verifier: no test or build command in the repo; ...`). Escape a literal `|` in a cell as `\|`
   (`a \|\| b`); the check runner unescapes it.
   Write a Check cell so `--lint` (step 5) passes: one bare or backticked command, or `verifier: <prose>`;
   never prose and a command in one cell, no `--fix`/`--write`, no inline script (`node -e`, a heredoc).
+  The Done means rows are the user's properties. What proves the diff itself is the lead's: it writes a
+  `## Scoped checks` section in task.md from the diff, each line a command with a one-line reason; the
+  intake writes none. The check runner runs them after the Done means rows, and `run-checks.sh --full`
+  runs the repo's full check at the end.
 
 Clarity test: could two careful researchers read the user's words and answer different questions (build:
 could two careful engineers make different changes)? Only then is there something to ask the user
@@ -155,7 +141,7 @@ spelled out, because the evaluator sees only this text:
 ```
 /goal Deliver the build task in ~/.harlo/delegations/<id>/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
-Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed) and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or more commits on build/<id>, rebased onto local main, and git status there is clean; task.md says Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text are quoted here and in task.md.
+Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed), a "full: <p>/<p> pass @ diff <h>" line (or "full: none (...)") from run-checks.sh --full at the same <h>, and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or more commits on build/<id>, rebased onto local main, and git status there is clean; task.md says Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
@@ -345,7 +331,7 @@ answer a dialog on the lead's screen and never kill its terminal: both are the u
 
 **Launch succeeded** (hc returned without error and `launch-checks.sh started` exited 0): print only the output of
 `bash ${CLAUDE_SKILL_DIR}/info-block.sh ~/.harlo/delegations/<id>`, plus for a build the repo-scan warnings
-from step 7 (incl. `node-path.sh`'s warning and a fresh gate-proposal path) as a short list under it, and
+from step 7 (incl. `node-path.sh`'s warning) as a short list under it, and
 nothing else: no /goal, paths or internals. It is for the user to judge, not to approve.
 
 The script prints the title, the Done when, the Done means table verbatim from task.md (with the Check

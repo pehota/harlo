@@ -10,11 +10,15 @@
 # whose repo-relative folder a verifier row names as a whole path token (`.` or
 # `./` for the repo root). No folder named: no cp lines, one line listing the
 # folders that hold such files.
+# A build whose repo CLAUDE.md (the Worktree's, else the Repo's) declares no full check
+# (no `- <name>: <cmd>` line under `## Verify`, read with verify_parts from run-checks.sh)
+# gets one line saying so.
 # The stop line is text only; the guard in test-hc-session.sh forbids a bare
 # hc call here, so the command name is held in a variable.
 
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/run-checks.sh" || exit 1
 
 dir="${1:-}"
 task_md="$dir/task.md"
@@ -53,6 +57,15 @@ if [ "$(task_field "$task_md" Status)" = "queued" ] && [ -n "$pred" ]; then
   echo "Starts after $pred is done. Stopping $pred cancels it."
 else
   echo "Wrong? Stop it: HC_SESSION=$HARLO_LEADS_SESSION $cli send t-$id \"stop\". I'll ping you when it's done or needs you."
+fi
+
+if [ "$(task_field "$task_md" Type)" = "build" ]; then
+  claude_dir="$(task_field "$task_md" Worktree)"
+  { [ -z "$claude_dir" ] || [ "$claude_dir" = "-" ]; } && claude_dir="$(task_field "$task_md" Repo)"
+  claude_md="$claude_dir/CLAUDE.md"
+  if [ ! -f "$claude_md" ] || [ -z "$(verify_parts < "$claude_md")" ]; then
+    echo "full check: the repo declares none (no ## Verify in CLAUDE.md); the lead runs the touched workspaces' lint/typecheck/test scripts at the end"
+  fi
 fi
 
 if [ "$(task_field "$task_md" Type)" = "build" ] && printf '%s\n' "$table" | grep -Eq '(^|[^\\])\| *verifier:'; then

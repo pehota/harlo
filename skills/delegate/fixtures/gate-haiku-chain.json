@@ -1,6 +1,0 @@
-{"commands": [
-  {"command": "pnpm run complete-check", "category": "other", "needs_services": false},
-  {"command": "pnpm run test", "category": "test", "needs_services": false},
-  {"command": "cd projects/frontend && pnpm run complete-check", "category": "other", "needs_services": false},
-  {"command": "cd projects/service && pnpm run complete-check", "category": "other", "needs_services": false}
-]}

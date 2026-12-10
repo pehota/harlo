@@ -32,10 +32,17 @@ verdict_body="$(awk '/^## /{sec = ($0 == "## Verdict"); next} sec' "$TEMPLATE")"
 case "$verdict_body" in *"one "*"Verdict:"*"per round"*"verdict-<round>.md"*) ok "template: ## Verdict describes one Verdict: line per round to verdict-<round>.md" ;; *) bad "template: ## Verdict comment lacks the per-round pointer: $verdict_body" ;; esac
 if printf '%s\n' "$verdict_body" | grep -q '^Verdict:'; then bad "template: a real Verdict: line sits under ## Verdict"; else ok "template: no Verdict: line under ## Verdict"; fi
 
-# build tasks hold the gate in a ## Gate section right after the Done means table (run-checks.sh reads it there)
-if awk '/^## Done means$/{d=1;next} /^## /{ if (d && $0=="## Gate") f=1; d=0 } END{exit !f}' "$TEMPLATE"; then ok "template: ## Gate follows ## Done means"; else bad "template: ## Gate does not directly follow ## Done means"; fi
-gate_body="$(awk '/^## /{sec = ($0 == "## Gate"); next} sec' "$TEMPLATE")"
-case "$gate_body" in *"source: "*"- <ws>: <cmd>"*) ok "template: ## Gate has the source: line and a - <ws>: <cmd> line" ;; *) bad "template: ## Gate lacks source: or - <ws>: <cmd>: $gate_body" ;; esac
+# build tasks hold an empty ## Scoped checks section right after the Done means table (the lead fills it)
+if awk '/^## Done means$/{d=1;next} /^## /{ if (d && $0=="## Scoped checks") f=1; d=0 } END{exit !f}' "$TEMPLATE"; then ok "template: ## Scoped checks follows ## Done means"; else bad "template: ## Scoped checks does not directly follow ## Done means"; fi
+scoped_body="$(awk '/^## /{sec = ($0 == "## Scoped checks"); next} sec && NF' "$TEMPLATE")"
+if [ -z "$scoped_body" ]; then ok "template: ## Scoped checks is empty"; else bad "template: ## Scoped checks has a body: $scoped_body"; fi
+if grep -q '<reason>' "$TEMPLATE"; then ok "template: the Scoped checks line format is documented"; else bad "template: no <reason> format comment"; fi
+
+# the deleted gate machinery is gone from the template (literals built from parts)
+g1="## ""Gate"; g2="repo ""gate"; g3="gate-""candidates"
+for lit in "$g1" "$g2" "$g3"; do
+  if grep -qF -- "$lit" "$TEMPLATE"; then bad "template: still names $lit"; else ok "template: no $lit"; fi
+done
 
 echo "---"
 echo "$PASS passed, $FAIL failed"

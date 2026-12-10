@@ -59,12 +59,28 @@ make_task() {
   echo "$d"
 }
 
-# A ## Gate section in task.md stays out of the block.
-g="$(make_task g1 build "$CLEAN" 'bash test.sh')"
-printf '\n## Gate\nsource: CLAUDE.md ## Verify\n- frontend: pnpm test\n' >> "$g/task.md"
-out="$(bash "$BLOCK" "$g")"
-lacks "$out" "pnpm test" "build: the ## Gate lines are not in the block"
-lacks "$out" "source:" "build: the ## Gate source line is not in the block"
+# The full-check line: a build whose repo CLAUDE.md (task.md Worktree, else Repo) declares none says so.
+NONE_LINE="full check: the repo declares none (no ## Verify in CLAUDE.md); the lead runs the touched workspaces' lint/typecheck/test scripts at the end"
+out="$(bash "$BLOCK" "$(make_task v1 build "$CLEAN" 'bash test.sh')")"
+has "$out" "$NONE_LINE" "build: no CLAUDE.md -> says no full check"
+out="$(bash "$BLOCK" "$(make_task v2 research - -)")"
+lacks "$out" "full check:" "research: no full check line"
+
+mkdir -p "$TMP/wt"
+printf '# Demo\n\n## Verify\n- tests: bash run-tests.sh\n' > "$TMP/wt/CLAUDE.md"
+out="$(bash "$BLOCK" "$(make_task v3 build "$CLEAN" 'bash test.sh')")"
+lacks "$out" "full check:" "build: Worktree CLAUDE.md declares one -> no line"
+printf '# Demo\n\n## Verify\nrun the tests by hand\n' > "$TMP/wt/CLAUDE.md"
+out="$(bash "$BLOCK" "$(make_task v4 build "$CLEAN" 'bash test.sh')")"
+has "$out" "$NONE_LINE" "build: ## Verify without a '- name: cmd' line -> says none"
+rm -rf "$TMP/wt"
+
+printf '## Verify\n- tests: bash run-tests.sh\n' > "$CLEAN/CLAUDE.md"
+v5="$(make_task v5 build "$CLEAN" 'bash test.sh')"
+sed -i.bak 's#| Worktree: .*#| Worktree: -#' "$v5/task.md"
+out="$(bash "$BLOCK" "$v5")"
+lacks "$out" "full check:" "build: no Worktree -> Repo CLAUDE.md is read"
+rm -f "$CLEAN/CLAUDE.md"
 
 STOP_TAIL='"stop". I'"'"'ll ping you when it'"'"'s done or needs you.'
 
