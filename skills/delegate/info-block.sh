@@ -6,7 +6,10 @@
 # (lines copied verbatim), the stop line (a queued chained task, Status queued
 # with After: <pred>, gets `Starts after <pred> is done...` instead), and, for a build with a `verifier:`
 # Check row, one `cp -n` line per gitignored .env file of the Repo main
-# checkout (the worktree has none; the verifier needs them).
+# checkout (the worktree has none; the verifier needs them), only for the files
+# whose repo-relative folder a verifier row names as a whole path token (`.` or
+# `./` for the repo root). No folder named: no cp lines, one line listing the
+# folders that hold such files.
 # The stop line is text only; the guard in test-hc-session.sh forbids a bare
 # hc call here, so the command name is held in a variable.
 
@@ -26,6 +29,14 @@ section() {
 ignored_env_files() {
   git -C "$1" ls-files --others --ignored --exclude-standard --directory 2>/dev/null |
     awk -F/ '$NF == ".env" || $NF ~ /^\.env\./'
+}
+
+# Whole-token words of the verifier rows' Check text, one per line: backticks,
+# quotes, trailing punctuation and `/` stripped (a lone `.` is kept).
+verifier_tokens() {
+  printf '%s\n' "$1" | grep -E '(^|[^\\])\| *verifier:' |
+    sed -E 's/^.*(^|[^\\])\| *verifier:/ /' | tr -s ' \t' '\n\n' |
+    sed -E "s/[\`\"'(]//g; s/[,;:)!?]+\$//; s#/+\$##; /^\.\$/! s/\.+\$//" | awk 'NF'
 }
 
 id="$(head -1 "$task_md" | sed 's/^# //; s/ .*//')"
@@ -49,9 +60,18 @@ if [ "$(task_field "$task_md" Type)" = "build" ] && printf '%s\n' "$table" | gre
   worktree="$(task_field "$task_md" Worktree)"
   files="$(ignored_env_files "$repo")"
   if [ -n "$files" ]; then
-    echo "Before the verifier runs, copy:"
-    printf '%s\n' "$files" | while IFS= read -r f; do
-      echo "cp -n $repo/$f $worktree/$f"
-    done
+    tokens="$(verifier_tokens "$table")"
+    folders="$(printf '%s\n' "$files" | while IFS= read -r f; do dirname "$f"; done | sort -u)"
+    selected="$(printf '%s\n' "$files" | while IFS= read -r f; do
+      printf '%s\n' "$tokens" | grep -Fxq -- "$(dirname "$f")" && echo "$f"
+    done)"
+    if [ -n "$selected" ]; then
+      echo "Before the verifier runs, copy:"
+      printf '%s\n' "$selected" | while IFS= read -r f; do
+        echo "cp -n $repo/$f $worktree/$f"
+      done
+    else
+      echo "No cp -n lines: name the app folder in the verifier row, one of: $(printf '%s\n' "$folders" | paste -sd, - | sed 's/,/, /g')"
+    fi
   fi
 fi

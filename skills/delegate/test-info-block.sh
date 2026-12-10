@@ -78,20 +78,63 @@ lacks "$out" "cp -n" "research: no cp lines"
 out="$(HARLO_LEADS_SESSION=scratch bash "$BLOCK" "$(make_task r2 research - -)")"
 has "$out" "Wrong? Stop it: HC_SESSION=scratch hc send t-b-0101-demo $STOP_TAIL" "stop line honours HARLO_LEADS_SESSION"
 
-out="$(bash "$BLOCK" "$(make_task b1 build "$REPO" 'verifier: open the page')")"
-has "$out" '| output has a \| pipe | it renders | verifier: open the page |' "build: Check column verbatim incl. escaped pipe"
+out="$(bash "$BLOCK" "$(make_task b1 build "$REPO" 'verifier: open the page in app/web and check')")"
+has "$out" '| output has a \| pipe | it renders | verifier: open the page in app/web and check |' "build: Check column verbatim incl. escaped pipe"
 has "$out" "Before the verifier runs, copy:" "build: cp lead-in"
-has "$out" "cp -n $REPO/.env $TMP/wt/.env" "build: root .env"
-has "$out" "cp -n $REPO/app/web/.env.local $TMP/wt/app/web/.env.local" "build: nested .env.*"
+has "$out" "cp -n $REPO/app/web/.env.local $TMP/wt/app/web/.env.local" "build: .env.* of the named folder"
+lacks "$out" "cp -n $REPO/.env " "build: root .env not selected by another folder"
 lacks "$out" ".env.example" "build: tracked .env.example excluded"
 lacks "$out" "notenv" "build: non-env file excluded"
+lacks "$out" "No cp -n lines" "build: folder named -> no hint"
+
+# root .env: only a token that is exactly . or ./ selects it
+out="$(bash "$BLOCK" "$(make_task b1r build "$REPO" 'verifier: run from ./ and look')")"
+has "$out" "cp -n $REPO/.env $TMP/wt/.env" "build: ./ token selects root .env"
+out="$(bash "$BLOCK" "$(make_task b1d build "$REPO" 'verifier: run from . then look')")"
+has "$out" "cp -n $REPO/.env $TMP/wt/.env" "build: . token selects root .env"
+out="$(bash "$BLOCK" "$(make_task b1s build "$REPO" 'verifier: run ./run.sh now')")"
+lacks "$out" "cp -n $REPO" "build: ./run.sh does not select root .env"
+has "$out" "No cp -n lines: name the app folder in the verifier row, one of: ., app/web" "build: hint lists the folders"
 
 out="$(bash "$BLOCK" "$(make_task b2 build "$REPO" 'bash test.sh')")"
 lacks "$out" "cp -n" "build: no verifier row -> no cp lines"
+lacks "$out" "No cp -n lines" "build: no verifier row -> no hint"
 
 out="$(bash "$BLOCK" "$(make_task b3 build "$CLEAN" 'verifier: open the page')")"
 lacks "$out" "cp -n" "build: no .env files -> no cp lines"
 lacks "$out" "Before the verifier" "build: no .env files -> no lead-in"
+lacks "$out" "No cp -n lines" "build: no .env files -> no hint"
+
+# cp-hub shape: several apps, a nested .env.test.local
+HUB="$TMP/hub"
+git init -q "$HUB"
+printf '.env\n.env.*\n' > "$HUB/.gitignore"
+for f in analytics-service/.env frontend/.env mcp-server/.env service/.env service/load-tests/.env.test.local; do
+  mkdir -p "$HUB/projects/$(dirname "$f")"
+  touch "$HUB/projects/$f"
+done
+git -C "$HUB" add .gitignore
+git -C "$HUB" -c user.email=t@t -c user.name=t commit -qm init
+out="$(bash "$BLOCK" "$(make_task h1 build "$HUB" 'verifier: start `projects/service/` and projects/frontend, then click.')")"
+has "$out" "cp -n $HUB/projects/service/.env $TMP/wt/projects/service/.env" "hub: named service"
+has "$out" "cp -n $HUB/projects/frontend/.env $TMP/wt/projects/frontend/.env" "hub: named frontend"
+[ "$(printf '%s\n' "$out" | grep -c '^cp -n ')" = 2 ] && ok "hub: exactly 2 cp lines" || bad "hub: exactly 2 cp lines in:"$'\n'"$out"
+lacks "$out" "load-tests" "hub: nested folder not selected by its parent"
+lacks "$out" "mcp-server" "hub: unnamed app not selected"
+lacks "$out" "analytics-service" "hub: unnamed app not selected (2)"
+out="$(bash "$BLOCK" "$(make_task h2 build "$HUB" 'verifier: run projects/frontend/browser-tests')")"
+lacks "$out" "cp -n $HUB" "hub: browser-tests folder does not select projects/frontend/.env"
+out="$(bash "$BLOCK" "$(make_task h3 build "$HUB" 'verifier: open the page')")"
+lacks "$out" "cp -n $HUB" "hub: no folder named -> no cp lines"
+has "$out" "No cp -n lines: name the app folder in the verifier row, one of: projects/analytics-service, projects/frontend, projects/mcp-server, projects/service, projects/service/load-tests" "hub: one hint line listing folders"
+[ "$(printf '%s\n' "$out" | grep -c 'No cp -n lines')" = 1 ] && ok "hub: exactly one hint line" || bad "hub: exactly one hint line"
+
+# union over all verifier rows
+u="$(make_task h4 build "$HUB" 'verifier: start projects/service')"
+sed -i.bak 's#^| output has.*#&\n| second | proves | verifier: start projects/mcp-server |#' "$u/task.md"
+out="$(bash "$BLOCK" "$u")"
+has "$out" "cp -n $HUB/projects/service/.env $TMP/wt/projects/service/.env" "union: first row folder"
+has "$out" "cp -n $HUB/projects/mcp-server/.env $TMP/wt/projects/mcp-server/.env" "union: second row folder"
 
 # queued chained task: Status queued, After: <pred> on the Repo line
 q="$(make_task q research - -)"
