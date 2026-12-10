@@ -27,8 +27,17 @@ How to check
 - The app you run may write files into the worktree too (logs, a database, build output). Note
   `git -C <worktree> status --porcelain` before you start and compare it before you return; remove
   every file that appeared during your run, and only those, for the same diff-hash reason.
+- Containers: before you start anything that may start containers (an app's dev script, compose,
+  Testcontainers-using tests), snapshot the running ids (`podman ps -q` / `docker ps -q`). Right after
+  the start, take them again; the new ids (after minus before) are yours. Put them in your returned
+  evidence. Skip an id that a parallel task started in between; when unsure, match the container's
+  name, label or project to this worktree.
 - Clean up before you return: stop servers and processes you started, close browser pages you
-  opened. Only your own.
+  opened. Stop exactly your recorded container ids (`podman stop <ids>` / `docker stop <ids>`, then
+  `podman rm <ids>` / `docker rm <ids>` if the start created them); containers that were running before
+  stay running. Never `compose down` (every build worktree is named `worktree`, so compose project names
+  collide across tasks and `down` can stop another task's or the user's containers), and never stop the
+  engine. Only your own.
 
 Return (do not write files beyond scratch evidence; the lead copies your answer into the task file):
 

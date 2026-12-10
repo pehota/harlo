@@ -276,6 +276,15 @@ If a check needs a container engine (Docker or Podman, e.g. Testcontainers) and 
 it; the engine is shared infrastructure, so the lead never stops it at cleanup, even one it started, and
 reports in `findings.md` and the done ping that it started it.
 
+Containers a run starts (an app's dev script, compose, Testcontainers-using tests): the role that starts
+them snapshots the running ids (`podman ps -q` / `docker ps -q`) before and records the new ones after
+(after minus before); the verifier returns them, the lead copies them to `findings.md` so the record
+survives a handoff. At cleanup exactly those ids are stopped (`podman stop <ids>` / `docker stop <ids>`,
+then `rm` if the start created them); containers running before stay running. Never `compose down` (all
+build worktrees are named `worktree`, so compose project names collide across tasks and `down` can stop
+another task's or the user's containers), never stop the engine. An id from a parallel task is not
+recorded; when unsure, match name, label or project to this worktree.
+
 History: this replaced a gate discovered from the repo's files on 2026-12-10; the decision and its
 evidence are in `~/Work/mine/quality-tests/harness-approach.md`, section "Gate design".
 

@@ -24,6 +24,9 @@ How to work
 - Do only your job. A fix round fixes exactly the listed findings. No polish, no refactors, no
   "while I'm here" changes: a change the user's words do not ask for is scope creep, even when a
   Done means row covers it, which the reviewer flags as blocking and costs a round.
+- If a check or the app you run may start containers, follow the container rule in agents/verifier.md
+  (snapshot ids, record the new ones, stop exactly those, never `compose down`) and report the ids in
+  your return.
 - Run the checks you need while you work, either a row's command directly or all rows with
   `$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh <task dir> <worktree>`.
 - Never commit or push: the lead commits, and push is the user's. Git is open to

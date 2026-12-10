@@ -339,6 +339,14 @@ Build tasks (Type: build)
   stop it at cleanup, even one you started (an exception to the global Cleanup rule; an earlier lead stopped
   Podman and the next lead's checks failed and reran in full). Log that you started it in findings.md
   and say so in the done ping.
+- Containers a run started: before anything that may start containers (an app's dev script, compose,
+  Testcontainers-using tests) the roles snapshot the running ids (`podman ps -q` / `docker ps -q`) and
+  record the new ones after the start (after minus before; the verifier returns them, you copy them to
+  findings.md so the record survives a handoff). At cleanup stop exactly those ids (`podman stop <ids>` /
+  `docker stop <ids>`, then `rm` if the start created them); containers running before stay running. Never
+  `compose down` (all build worktrees are named `worktree`, so project names collide across tasks) and never
+  stop the engine. An id from a parallel task is not recorded; when unsure, match name, label or project to
+  this worktree.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
   task file path and the step. Wait for its return before the next spawn, so steps never collide. Then run that step's scoped checks (see Scoped checks).
 - Taking over (a restart or a successor) while Status is implement or a check fix: always quote
