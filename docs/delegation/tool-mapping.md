@@ -495,6 +495,8 @@ and §3.5 (the gate). All commands go through `$HOME/.claude/skills/delegate/`, 
 - It registers only when /delegate is invoked in a session, and the invoking prompt itself is not hooked. It sweeps on every later prompt in that session.
 - Nothing runs at session end. A lead whose task finishes after his last prompt stays live until a later session runs /delegate and a prompt, or he runs `hc kill <name>`.
 - /clear and /resume remove the skill hook until he runs /delegate again.
+- After the sweep the same hook starts `scorecard.sh` in one detached job for every done or landed task without
+  a scorecard (long-running.md §3.7); `bash skills/delegate/scorecard.sh --summary` prints the table across tasks.
 - Why not SessionEnd or his `settings.json`: SessionEnd does not fire from skill frontmatter (probe, claude 2.1.337), and `${CLAUDE_SKILL_DIR}` is not expanded in hook commands, so the command uses `$HOME/.claude/skills/delegate/`.
 
 ### Leads session

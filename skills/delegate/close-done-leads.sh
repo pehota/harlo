@@ -12,15 +12,21 @@
 # labels), reads Status: only for those tasks, and kills the live leads of
 # done, landed or landing tasks (covers "stop"-ed tasks too, which send no done ping).
 # Never kills leads of unfinished, launching or paused tasks: they outlive his session.
+# After the kills it starts scorecard.sh (long-running.md §3.7) for every done or
+# landed task without scorecard.md or scorecard.log: one detached background job
+# that scores them one after another, output to each task's scorecard.log. The
+# log is the started marker: delete it to score the task again.
 # Never prints to stdout (UserPromptSubmit stdout joins his context); logs go
 # to stderr; always exits 0, so it never blocks his prompt.
-# Env: DELEGATIONS_DIR (default ~/.harlo/delegations).
+# Env: DELEGATIONS_DIR (default ~/.harlo/delegations), SCORECARD_SH (default the
+# scorecard.sh next to this file; tests stub it).
 # Sourcing this file only defines the functions; main runs only when executed,
 # so test-close-done-leads.sh can drive done_kill and lead_task directly.
 
 set -u
 
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
+SCORECARD_SH="${SCORECARD_SH:-$(dirname "${BASH_SOURCE[0]}")/scorecard.sh}"
 
 # The task.md parsers (status_line, status_word) live in handoff-gate.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 0
@@ -102,12 +108,41 @@ sweep() {
   sweep_session default "${ids[@]}"
 }
 
+# Print yes when a task with this status word gets a scorecard, else no.
+# Args: <status word>
+score_due() {
+  case "$1" in done|landed) echo yes ;; *) echo no ;; esac
+}
+
+# Start one detached job that scores every finished task without scorecard.md
+# or scorecard.log. The log is created here, before the job starts, so the next
+# prompt does not start the same task again. Nothing reaches the hook's stdout.
+score_done_tasks() {
+  local file dir todo=()
+  for file in "$DELEGATIONS_DIR"/*/task.md; do
+    [ -f "$file" ] || continue
+    dir="$(dirname "$file")"
+    if [ -e "$dir/scorecard.md" ] || [ -e "$dir/scorecard.log" ]; then continue; fi
+    [ "$(score_due "$(status_word "$(status_line < "$file")")")" = yes ] || continue
+    : > "$dir/scorecard.log" 2>/dev/null || continue
+    todo+=("$dir")
+  done
+  [ ${#todo[@]} -gt 0 ] || return 0
+  # shellcheck disable=SC2016  # $1 and $@ expand in the job, not here
+  nohup bash -c 'sc="$1"; shift; for d in "$@"; do bash "$sc" "$d" >> "$d/scorecard.log" 2>&1; done' \
+    _ "$SCORECARD_SH" "${todo[@]}" </dev/null >/dev/null 2>&1 &
+  echo "close-done-leads: scoring ${#todo[@]} finished task(s) in the background" >&2
+}
+
 main() {
   local json event
   command -v jq >/dev/null || { echo "close-done-leads: jq not on PATH" >&2; exit 0; }
   json="$(cat)"
   event="$(printf '%s\n' "$json" | jq -r '.hook_event_name // empty' 2>/dev/null)"
-  [ "$event" = UserPromptSubmit ] && sweep
+  if [ "$event" = UserPromptSubmit ]; then
+    sweep
+    score_done_tasks
+  fi
   exit 0
 }
 
