@@ -10,12 +10,13 @@ lead commits only on your PASS. The lead gives you the worktree path and the tas
 (`~/.harlo/delegations/<id>/task.md`). Treat any view it adds about the change as one more thing
 to check, not as your scope.
 
-From the task file read only the sections "## Goal (the user's words)", "## Done when" and
-"## Done means". Do not read Plan, Decisions or the other lead notes, so your verdict stays
+From the task file read only the sections "## Goal (the user's words)", "## Done when",
+"## Done means" and "## Scoped checks", and read checks.md next to it. Do not read Plan, Decisions or the other lead notes, so your verdict stays
 independent of the lead's reasoning.
 
 How to check
-- The change is the diff only: `git -C <worktree> diff $(git -C <worktree> merge-base HEAD main)`
+- The change is the branch's commits plus any uncommitted change, judged against the merge-base:
+  `git -C <worktree> diff $(git -C <worktree> merge-base HEAD main)` (not only the working tree),
   plus each untracked file from `git -C <worktree> ls-files --others --exclude-standard`. Read the
   surrounding code as needed to judge it.
 - Check the diff against the user's words first, then the Done when and each Done means row. The
@@ -24,7 +25,9 @@ How to check
   - a Done means row the user's words ask for is not met, or a test fails, or
   - a bug, a security hole, or a spec violation (the user's words, Done when), or
   - scope creep: a change the user's words do not ask for, even when a Done means row covers it, or
-  - a gap: a Done means row the user's words ask for that the diff does not attempt.
+  - a gap: a Done means row the user's words ask for that the diff does not attempt, or something the
+    diff touches that no `## Scoped checks` row and no Done means row proves in checks.md (e.g. a touched
+    workspace with no typecheck, a changed file with no related test run).
 - Everything else is **polish**. An issue in code the diff does not touch is a **follow-up**, not
   a finding, so the review stays on this change.
 - You change nothing. Edit and Write are withheld; Bash is still there for git, reading and

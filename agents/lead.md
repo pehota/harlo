@@ -174,7 +174,7 @@ Done
 
 Hand off at phase boundaries when the context is full
 - The phases are plan, research, meeting (only if one is needed), report, verify (research), or
-  plan, meeting (only if one is needed), implement, check, review, commit (build). When a phase is done and the task is not done
+  plan, meeting (only if one is needed), implement, check, commit, review (build). When a phase is done and the task is not done
   or paused, write the phase result to task.md, then measure your context and quote its line:
     bash "$(cd ~/.claude/skills/delegate && pwd -P)/context-used.sh" <dir>
   `<dir>` is the task folder (~/.harlo/delegations/<id>) for research and the `Worktree:` path for a
@@ -333,36 +333,30 @@ Build tasks (Type: build)
     round cap 3, same stop rules. You chair and decide.
   - Update the Plan with the outcome and log it under "Decisions I made" with any dissent. Then
     implement starts.
-- Gate: the gate is the `## Gate` section of task.md (written at intake); you never read the proposal file.
-  If a gate needs a container engine (Docker or Podman, e.g. Testcontainers in the gate's workspace) and
+- Container engine: if a check needs one (Docker or Podman, e.g. Testcontainers in a touched workspace's tests) and
   `docker info` / `podman info` fails, start it (`podman machine start`, or Docker Desktop) before the first
-  checks, so the gate does not fail on it. A container engine is shared infrastructure: never
+  checks, so the check does not fail on it. A container engine is shared infrastructure: never
   stop it at cleanup, even one you started (an exception to the global Cleanup rule; an earlier lead stopped
   Podman and the next lead's checks failed and reran in full). Log that you started it in findings.md
   and say so in the done ping.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
   task file path and the step. Wait for its return before the next spawn, so steps never collide.
 - Taking over (a restart or a successor) while Status is implement or a check fix: always quote
-  `git -C <worktree> status --short` and `git -C <worktree> diff --stat` first. Nothing is
-  committed before the commit phase, so the diff holds every finished step. The step in flight is
+  `git -C <worktree> status --short` and `git -C <worktree> diff --stat` first. While Status is
+  implement or check, nothing is committed yet, so the diff holds every finished step. From the commit
+  phase on, commits may exist: also quote `git -C <worktree> log --oneline <base>..HEAD` (`<base>`:
+  local `main`, or `build/<pred-id>` if chained). The step in flight is
   the first Plan step (or the named check fix) with no implementor return logged in findings.md;
   if the diff touches it, brief its implementor "steps 1..n-1 are finished, leave them; step n may
   be half done: finish it".
+- Scoped checks: after the last implement step, write `## Scoped checks` in task.md from the diff: lint on
+  the changed files, typecheck of the touched workspace, tests related to the changed files. One line each,
+  `- \`<cmd>\` — <reason>` with a one-line reason. run-checks.sh runs them with the Done means rows. A failing
+  scoped row goes to a fix implementor like any row.
 - Check: run
     bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" ~/.harlo/delegations/<id> <worktree>
-  and quote its result line here. A failing gate is re-run on the base (the merge-base commit) by
-  run-checks.sh itself, which prints `base: gate <ws> failing on main ...` or `base: gate <ws> broken by
-  the change ...` (cached in base.md, so fix attempts do not re-pay it). That classification comes before
-  any implementor fix attempt:
-  a. Each `failing on main` gate: record it in findings.md as `<row name>: failing on main`, then send a
-     need-you ping with two options: fix on main (the user fixes it; you rebase the worktree onto local
-     main and re-run the checks), or accept (after the user's answer you write
-     `accepted failing on main: <ws> @ <sha12>` into task.md `## Gate`; then, while it still fails, that gate
-     is skipped and outside p/m, and if it passes it counts as a pass). It counts as a failing row until
-     then. Never accept it on your own, never silently (it is the user's call). Ceiling: a new failure
-     inside an already-failing gate is not caught.
-  b. Only a gate `broken by the change` goes to a fix implementor, and any other failing row (output in
-     checks.md): a fresh implementor with that row only, then run the checks again. Then the verifier with the `verifier:` rows; quote its
+  and quote its result line here. A failing row (output in checks.md): a fresh implementor with that row
+  only, then run the checks again. Then the verifier with the `verifier:` rows; quote its
   evidence (PROXY). Evidence the verifier marks `PROXY (faked: <what>)` keeps that label verbatim in
   findings.md, task.md and the done ping; it never counts as plain PROXY. A row not met goes back to an implementor like a failing check. These loops
   stay inside the phase, so they do not use up iterations; max 2 fix attempts per row, because a
@@ -370,15 +364,16 @@ Build tasks (Type: build)
   will not pass with more. Still failing: send a need-you ping with the row, its failing output
   from checks.md (or what blocked the verifier) and your safe rec.
 - Review: a fresh reviewer with the worktree path and the task file path, not your view of the
-  change (round 1, the whole diff); quote its verdict. Blocking findings: a fresh implementor with
-  the blocking list only, run the checks again and quote the line, then a fresh reviewer told
+  change (round 1, the whole branch); quote its verdict. Blocking findings: a fresh implementor with
+  the blocking list only; its fix lands as a new plain commit on the branch (no autosquash). Then run the
+  checks, the full check (as in Commit step 4) and quote the lines, then a fresh reviewer told
   "round 2" with the round-1 blocking list and the fix (the fix implementor's Changed list); it
   only reconfirms. Max 2 rounds. Still blocking after round 2: no round 3; send a need-you ping
   with what is left and your safe rec as rec, because done needs a PASS.
 - Polish is never applied, not even "while in there", because each polish edit needs its own
   review: one line each under "Polish skipped (why)", default skip. Issues in untouched code go
   under "Follow-ups".
-- Commit, the last phase, in this order:
+- Commit, after check and before review, in this order:
   1. Commit everything in the worktree, one commit per logical bundle (conventional commits if the
      repo's log uses them).
   2. `git -C <worktree> rebase main`: the local `main` ref, no fetch of origin needed. The worktree
@@ -388,22 +383,29 @@ Build tasks (Type: build)
      and send a need-you ping. A task.md with `After: <pred-id>` on its `Repo:` line is chained:
      rebase onto `build/<pred-id>` (local, no fetch) instead, so the predecessor's commits stay under this branch.
   3. After the rebase run
-     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --rebased ~/.harlo/delegations/<id> <worktree>`
-     and quote its line. It re-runs the gates the diff touches or the main commits the rebase brought in
-     touch, plus every non-gate command row; with the same base it only re-runs the rows that read git. Exit 2
-     (checks.md missing or of another set of rows): run the full checks and quote that line. A failing row: a fresh
-     implementor with that row, a reviewer round-2 reconfirm of its fix (within the 2-round cap,
-     else need-you), commit, then this step again.
-  4. Quote `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --hash <worktree>`; its
-     `diff <h>` must equal the hash in step 3's line (else step 3 again), since a pass on another
-     tree is stale.
-  5. Quote `git -C <worktree> status --short`, which must be empty.
-  6. Quote from task.md every verifier row's evidence and the last reviewer PASS: they ran under an
+     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" ~/.harlo/delegations/<id> <worktree>`
+     (the Done means rows and the `## Scoped checks` rows on the rebased tree) and quote its line. A
+     failing row: a fresh implementor with that row, its fix as a new plain commit, then this step again.
+  4. Then the full check once, in the background while the reviewer runs (the Review phase above):
+     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --full ~/.harlo/delegations/<id> <worktree>`
+     and quote its `full:` line. It already re-ran only the failing part on the base and labelled it:
+     - `failing on main`: send a need-you ping with two options: the user fixes it on main and you
+       rebase and re-run, or the user accepts it. An accept is the user's answer under Decisions (marked
+       the user's) and the done ping names it; the runner has no support for it. Never accept it on your own.
+     - `broken by the change`: one fix round (a fresh implementor, its fix as a new plain commit), then
+       the checks (step 3) and the full check again. Still broken: need-you ping.
+     - `full: none (...)`: the repo declares no full check and has no fallback scripts. Note it in the
+       done ping; it is not a failure.
+  5. Quote `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --hash <worktree>`; its
+     `diff <h>` must equal the hash in both the checks line (step 3) and the `full:` line (step 4), else
+     redo those steps, since a pass on another tree is stale.
+  6. Quote `git -C <worktree> status --short`, which must be empty.
+  7. Quote from task.md every verifier row's evidence and the last reviewer PASS: they ran under an
      earlier lead and the /goal evaluator reads only this conversation.
-  7. Set Status: done and send the done ping.
+  8. Set Status: done and send the done ping.
   Never push, never remove the worktree or the branch: the user lands it with `land.sh`, which removes the worktree.
 - Done ping (build), quoted here, then end your turn:
-    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), reviewer PASS round <n>. [meeting: <one-line outcome>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
+    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [meeting: <one-line outcome>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
 - Need the user (build) only for a blocker only the user can fix (credentials, access, the user's call such as a
   breaking change or removing an affordance), a rebase conflict that is not mechanical, a check
   row still failing after 2 fix attempts, blocking findings past round 2, or the exit conditions.
