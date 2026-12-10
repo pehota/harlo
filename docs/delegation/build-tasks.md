@@ -443,6 +443,27 @@ the exit conditions (long-running.md).
 Parallel safety: one worktree and one branch per task; task ids are unique; two leads on one repo
 never share a checkout.
 
+**Stash fence.** `refs/stash` is shared by all worktrees of a repo: a `git stash pop` in a task
+worktree applied his own unrelated stash (seen). So `handoff-gate.sh` (lead PreToolUse, matcher
+`Bash`, from `lead-settings.json`) denies every `git stash` form (exit 2): bare, push, save, pop,
+apply, drop, list. The `--settings` hooks fire for the lead's role subagents too (the same hook's
+role spawn deny reads their `agent_type`), so the roles are fenced as well. The check first
+cleans the command: heredoc bodies are dropped; quote marks go and quoted text loses its
+separators (`$(...)` and backticks inside double quotes are kept: they run); a backslash and its
+char become blanks. Then it splits on newline `;` `&` `|` `(` `)` backtick and `$(`, skips leading
+`VAR=x` and wrappers (`if then do else elif while until ! {`, `sudo`, `rtk`, `rtk proxy`, `env`,
+`command`, `exec`, `time`, `nohup`, `timeout <dur>`, `xargs`, with their `-x` options), then git's
+global options (`-C`, `-c`, `--git-dir`, `--no-pager`, ...), and denies when the subcommand is
+`stash`. So `git -C <path> stash`, `rtk git stash`, `cd x && git stash`, `{ git stash; }`,
+`if ...; then git stash; fi` and `echo "$(git stash)"` block, while `git commit -m "no stash"`,
+`git commit -m "deny stash (git stash pop)"`, a commit heredoc naming `git stash`,
+`grep 'git stash' f` and `git log --grep=stash` pass. The deny says why and the way out: commit
+on the task branch, or `git diff > file` and `git apply file`. Known limits (it stops accidents,
+like the push fence, §11 q1): `bash -c '...'`, `sh -c`, `eval`, a script file, a shell alias or
+function, a git alias for stash and a global option value with a space (`git -C "/a b" stash`)
+get through; quotes inside a `$(...)` are not parsed, so a
+`;` quoted there splits (safe side). Proof: `test-handoff-gate.sh`.
+
 **Accepted risks of the repo cwd** (he accepted them 2026-12-06):
 
 - The repo's deny rules and hooks govern the lead and cannot be overridden from `--settings`.

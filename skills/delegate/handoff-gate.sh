@@ -5,11 +5,13 @@
 #
 # Two ways to run it; both exit 2 with the block reason on stderr when the
 # launch must not happen, else exit 0:
-#   hook mode (no args): a PreToolUse hook on the lead's Bash calls; stdin is
-#     the hook JSON. Acts only on a command with `hc run` and `--label role=lead`
-#     (the successor launch): task id from `--label task=<id>`, task.md under
-#     DELEGATIONS_DIR, successor number m from `--name t-<id>-<m>` (0 without a
-#     suffix). Anything else exits 0 silently.
+#   hook mode (no args): a PreToolUse hook on the lead's Bash and Agent/Task
+#     calls (its role subagents' too); stdin is the hook JSON. The cap gate acts
+#     only on a command with `hc run` and `--label role=lead` (the successor
+#     launch): task id from `--label task=<id>`, task.md under DELEGATIONS_DIR,
+#     successor number m from `--name t-<id>-<m>` (0 without a suffix). The
+#     denies below (git stash, bare hc send, role spawns and role models) act on
+#     any call. Anything else exits 0 silently.
 #   direct mode: handoff-gate.sh <task.md> [successor name]
 # Fails open (exit 0, note on stderr) when task.md or the task label is missing:
 # a broken gate must not strand a lead.
@@ -23,7 +25,9 @@
 # transcript). A task.md with no Done when and no rows has nothing to quote.
 # Agent/Task tool (hook mode): also denies any spawn made inside a harlo role
 # (hook input `agent_type` is a role: roles never spawn subagents), a per-call
-# `model` on a harlo role.
+# `model` on a harlo role. Bash tool (hook mode, lead and roles alike): denies
+# any `git stash` (refs/stash is shared across worktrees; see block_git_stash)
+# and, in the leads session, a bare `hc send` (see block_bare_send).
 #
 # Also the one home of the task.md parsers; delegation-watch.sh sources it.
 # Sourcing this file only defines the functions; main runs only when executed,
@@ -308,6 +312,86 @@ block_bare_send() {
   exit 2
 }
 
+# No `git stash` in a lead or its roles: refs/stash is shared by all worktrees
+# of a repo, so a pop in a task worktree can apply the user's own stash. Every
+# session (the hook runs only under lead-settings.json). First the command text
+# is cleaned: heredoc bodies are dropped; quote marks go and, inside quotes, the
+# separators below and `<` become blanks (so a commit message or grep pattern
+# naming `git stash` passes), except a `$(...)` or backtick inside double quotes,
+# which runs and is kept; a backslash and the char after it become blanks. Then
+# it is split on newline ; & | ( ) ` and `$(`, and a segment is a stash when,
+# after leading VAR=x and wrappers (if then do else elif while until ! { sudo
+# rtk proxy env command exec time nohup timeout xargs, with their -x options;
+# timeout also its duration), the word is git (any path) and, past git's global
+# options (-C -c --git-dir --work-tree --namespace --exec-path --config-env take
+# a value), the subcommand is stash. Exits 2 on a stash.
+# Args: <command, newlines kept>
+GIT_STASH_AWK='
+function emit(x) { out = out x; line = line x }
+function blank(c) { emit(c ~ /[;&|()`<$\n]/ ? " " : c) }
+function heredoc_word(   s) {
+  if (!match(line, /(^|[^<])<<-?[[:space:]]*[A-Za-z_][A-Za-z0-9_]*/)) return ""
+  s = substr(line, RSTART, RLENGTH); sub(/^.*<<-?[[:space:]]*/, "", s); return s
+}
+function wrapper(w) { return w ~ /^(if|then|do|else|elif|while|until|!|\{|sudo|rtk|proxy|env|command|exec|time|nohup|timeout|xargs)$/ }
+function is_stash(s,   w, k, m, prev) {
+  m = split(s, w, /[[:space:]]+/); k = 1
+  while (k <= m) {
+    if (w[k] == "" || w[k] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { k++; continue }
+    if (!wrapper(w[k])) break
+    prev = w[k]; k++
+    for (; k <= m && w[k] ~ /^-/; k++) if (w[k] ~ /^-[ugpCDUskILPnsdEaS]$/) k++
+    if (prev == "timeout") k++
+  }
+  if (k > m || w[k] !~ /^([^[:space:]]*\/)?git$/) return 0
+  for (k++; k <= m && w[k] ~ /^-/; k++)
+    if (w[k] ~ /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/) k++
+  return w[k] == "stash"
+}
+{ text = text $0 "\n" }
+END {
+  n = length(text); i = 1; st = 0   # st: 0 plain, 1 single, 2 double, 3 $( in double, 4 backtick in double
+  while (i <= n) {
+    c = substr(text, i, 1); two = substr(text, i, 2)
+    if (st == 0) {
+      if (c == "\\") { emit("  "); i += 2; continue }
+      if (c == "\047") st = 1
+      else if (c == "\"") st = 2
+      else if (c == "\n") {
+        emit("\n"); d = heredoc_word(); line = ""
+        if (d != "") while (i < n) {
+          j = index(substr(text, i + 1), "\n"); if (j == 0) { i = n; break }
+          l = substr(text, i + 1, j - 1); i += j
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "", l); if (l == d) break
+        }
+      }
+      else emit(c)
+    } else if (st == 1) {
+      if (c == "\047") st = 0; else blank(c)
+    } else if (st == 2) {
+      if (c == "\\") { emit("  "); i += 2; continue }
+      if (c == "\"") st = 0
+      else if (two == "$(") { emit("\n"); st = 3; depth = 1; i += 2; continue }
+      else if (c == "`") { emit("\n"); st = 4 }
+      else blank(c)
+    } else if (st == 3) {
+      if (c == "(") depth++
+      if (c == ")" && --depth == 0) { emit("\n"); st = 2 } else emit(c)
+    } else {
+      if (c == "`") { emit("\n"); st = 2 } else emit(c)
+    }
+    i++
+  }
+  gsub(/\$\(|[;&|()`]/, "\n", out); k = split(out, segs, "\n")
+  for (i = 1; i <= k; i++) if (is_stash(segs[i])) exit 0
+  exit 1
+}'
+block_git_stash() {
+  printf '%s\n' "$1" | awk "$GIT_STASH_AWK" || return 0
+  echo 'git stash blocked by handoff-gate.sh: refs/stash is shared by all worktrees of the repo, so a stash pop or apply here can apply the user'"'"'s own stash. To park changes, commit them on the task branch, or save a patch with `git diff > file` (re-apply with `git apply file`).' >&2
+  exit 2
+}
+
 # Harlo roles never spawn subagents. The hook input's `agent_type` is the
 # subagent's type when the call is made inside one (Claude Code hooks docs), so
 # a role name there means a role is spawning. The lead's own calls (agent_type
@@ -345,6 +429,7 @@ hook() {
   esac
   # one line: a launch may be split with `\` continuations
   raw_cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty')"
+  block_git_stash "$raw_cmd"
   block_bare_send "$raw_cmd"
   cmd="$(printf '%s' "$raw_cmd" | sed 's/\\$//' | tr '\n' ' ')"
   case "$cmd" in *"hc run"*) ;; *) exit 0 ;; esac

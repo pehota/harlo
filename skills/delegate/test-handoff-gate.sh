@@ -336,6 +336,49 @@ assert_eq "0||" "$RC|$OUT|$ERR" "hook: HC_SESSION-prefixed lead launch within th
 run_hook "git status"
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: unrelated command -> ignored, exit 0, silent"
 
+# git stash is denied in every form: refs/stash is shared by all worktrees of a
+# repo, so a pop in a task worktree can apply the user's own stash. Any session.
+STASH_MSG="git stash blocked by handoff-gate.sh: refs/stash is shared"
+for c in 'git stash' 'git stash pop' 'git stash push -m wip' 'git stash save x' 'git stash apply' \
+  'git stash drop' 'git stash list' 'git -C /w/b-1 stash pop' 'git -c core.x=y stash' \
+  'git --no-pager -C /w stash list' 'git --git-dir=/r/.git stash' 'rtk git stash pop' \
+  '/usr/bin/git stash' 'cd /w && git stash' 'git add -A; git stash' 'git stash list | head' \
+  'true || git stash' 'X=1 git stash' 'env X=1 git stash' 'echo "$(git stash)"' "git 'stash'" \
+  'git status
+git stash pop' 'if ! git diff --quiet; then git stash; fi' '{ git stash; }' \
+  'for f in x; do git stash; done' '! git stash' 'sudo git stash' 'else git stash' \
+  'while true; do git stash; done' 'until false; do git stash; done' 'elif git stash' \
+  'env -i git stash' 'env -u HOME git stash' 'timeout 5 git stash' 'timeout -s KILL 5 git stash' \
+  'xargs git stash' 'xargs -n 1 git stash' 'rtk proxy git stash' 'sudo -u me git stash' \
+  'echo "x" && git stash' 'echo "a `git stash` b"' "echo 'x'; git stash" 'git \
+stash' 'git commit -F - <<EOF
+x
+EOF
+git stash' "\"git\" stash"; do
+  run_hook "$c"
+  assert_eq "2|" "$RC|$OUT" "hook: '$c' -> exit 2"
+  assert_has "$STASH_MSG" "$ERR" "hook: '$c' deny message"
+done
+assert_has 'git diff > file' "$ERR" "hook: git stash deny names the alternative"
+HOOK_SESSION=default run_hook 'git stash pop'
+assert_eq 2 "$RC" "hook: git stash in the default session -> exit 2"
+for c in 'git status' 'git commit -m "no stash"' 'grep stash file' 'git log --grep=stash' \
+  'git log --grep stash' 'echo stash' 'git stashx' "cat > f <<'EOF'
+stash pop
+EOF" "grep -nE 'git stash|x' f" "git commit -F - <<'EOF'
+feat: deny \`git stash\` in leads
+EOF" 'git commit -m "deny stash (git stash pop, apply)"' "cat <<-EOF > f
+	x; git stash
+	EOF" 'git commit -m "a
+b; git stash pop"' "echo 'it\$(git stash)'" 'echo "x \"; git stash\""' 'cat <<<"x; git stash"' \
+  "git commit -m 'no stash' && git status"; do
+  run_hook "$c"
+  assert_eq "0||" "$RC|$OUT|$ERR" "hook: '$c' -> exit 0, silent"
+done
+# the hc send fence (leads session only) would block this pattern on its own words
+HOOK_SESSION=default run_hook "grep -nE 'hc send|git stash' f"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: grep pattern naming git stash -> not a stash (default session)"
+
 run_hook "$(launch b-1206-none 9)"
 assert_eq "0|" "$RC|$OUT" "hook: missing task.md -> fail open, exit 0"
 assert_has "task.md" "$ERR" "hook: missing task.md -> stderr note"
