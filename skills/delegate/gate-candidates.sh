@@ -40,13 +40,20 @@
 #      discovery reads, path plus content, sorted). It is reused only when both equal the current
 #      values. A proposal missing either line or with a mismatch is stale: it is rediscovered and
 #      replaced atomically (temp file in the same dir, then mv), and 'source:' says why. When that
-#      rediscovery fails the old file stays and the exit is non-zero.
+#      rediscovery fails the old file stays, but it is not used.
 #   3. discovery: candidates -> ${GATE_CLASSIFY_CMD:-claude -p --model haiku} (the prompt and
 #      the candidates on stdin, JSON on stdout) -> --validate -> the proposal file, written
 #      with noclobber when no file exists, never overwritten (a file that appears meanwhile is used instead).
-#      GATE_KEEP_PROPOSAL=1 (run-checks.sh, a legacy task.md): when 1-3 yield no gate, an existing proposal
-#      file's gate lines are printed as they are (header-less or stale), 'source:' saying it was kept.
 #      The proposal file holds the same '## Verify' section, so one parser reads both 1 and 2.
+#
+# --gate failure: when 1-3 yield no gate (no candidates, the classifier failed, the time box was hit, no
+# gate left after validation, a write failure) --gate exits 1, prints nothing on stdout (no gate line, no
+# 'source:' line) and prints 'discovery failed: <why>' on stderr (progress lines may precede it). For a
+# stale proposal it also says on stderr that the old proposal at <path> was not used. The caller stops: it
+# never reads a proposal file itself instead.
+# GATE_KEEP_PROPOSAL=1 is the one exception: only run-checks.sh sets it, for a running legacy task.md, and
+# the intake never does. When 1-3 yield no gate, an existing proposal file's gate lines are printed as they
+# are (header-less or stale), 'source:' saying it was kept, and the exit is 0.
 #
 # Rules (comma-joined in the last column), ported from the dod plugin:
 #   script / target / manifest / ci   where the candidate came from
@@ -403,7 +410,7 @@ chain_remainder() {
   local rows="$1" cands="$2" cmd src body seg alias abody aseg kept=""
   cmd="$(awk -F'\t' '$1 == "G" && $2 == "." && $3 == 0 { print $4; exit }' <<<"$rows")"
   if [ -z "$cmd" ]; then return 1; fi
-  src="$(awk -F'\t' -v c="$cmd" '$1 == "." && $3 == c { print $2; exit }' <<<"$cands")"
+  src="$(c="$cmd" awk -F'\t' 'BEGIN { c = ENVIRON["c"] } $1 == "." && $3 == c { print $2; exit }' <<<"$cands")"
   if [ -z "$src" ]; then return 1; fi
   body="$(jq -r --arg n "${cmd##* }" '.scripts[$n] // empty' "$src")"
   if [ -z "$body" ]; then return 1; fi
@@ -418,7 +425,7 @@ chain_remainder() {
       if [ -z "$aseg" ]; then continue; fi
       # ponytail: matches by dir basename; package.json name matching deferred.
       if [[ "$aseg" =~ ^(npm|pnpm|yarn|bun)\ (run\ --filter|--filter)\ ([^[:space:]]+)\ (run\ )?(complete-)?check$ ]] &&
-        awk -F'\t' -v y="${BASH_REMATCH[3]}" '$1 == "G" && $3 == 0 && $2 != "." { n = split($2, p, "/"); if (p[n] == y) f = 1 } END { exit !f }' <<<"$rows"; then
+        y="${BASH_REMATCH[3]}" awk -F'\t' 'BEGIN { y = ENVIRON["y"] } $1 == "G" && $3 == 0 && $2 != "." { n = split($2, p, "/"); if (p[n] == y) f = 1 } END { exit !f }' <<<"$rows"; then
         continue
       fi
       if ! grep -qxF -- "$aseg" <<<"$kept"; then kept="${kept:+$kept$'\n'}$aseg"; fi
@@ -432,7 +439,9 @@ validate() {
   if [ -z "$cands" ]; then cands="$(print_candidates)" || return 1; fi
   rows="$(valid_rows "$cands" "$classified" | gate_rows)" || return 1
   if rest="$(chain_remainder "$rows" "$cands")"; then
-    rows="$(awk -F'\t' -v rest="${rest//$'\n'/ && }" '$1 == "G" && $2 == "." && $3 == 0 { print "X\t.\t" $4 "\tchains workspace gates"; if (rest != "") print "G\t.\t1\t" rest; next } $1 == "G" && $2 == "." { next } { print }' <<<"$rows")"
+    # joined by awk: a '&' in a ${x//pat/repl} replacement means the match under bash >= 5.2
+    rest="$(awk 'NR > 1 { printf " && " } { printf "%s", $0 }' <<<"$rest")"
+    rows="$(rest="$rest" awk -F'\t' 'BEGIN { rest = ENVIRON["rest"] } $1 == "G" && $2 == "." && $3 == 0 { print "X\t.\t" $4 "\tchains workspace gates"; if (rest != "") print "G\t.\t1\t" rest; next } $1 == "G" && $2 == "." { next } { print }' <<<"$rows")"
   fi
   gate="$(awk -F'\t' '$1 == "G" {
       ws = $2
@@ -481,7 +490,7 @@ classify() {
   local pid
   progress "classifier call starts on $(grep -c . <<<"$1") candidates"
   set -m
-  ( classify_input "$1" | bash -c "${GATE_CLASSIFY_CMD:-claude -p --model haiku}" | sed '/^```/d' >"$2" ) &
+  ( set -o pipefail; classify_input "$1" | bash -c "${GATE_CLASSIFY_CMD:-claude -p --model haiku}" | sed '/^```/d' >"$2" ) &
   pid=$!
   set +m
   trap 'kill -TERM -- "-$pid" 2>/dev/null; exit 130' INT TERM
@@ -530,8 +539,17 @@ keep_proposal() {
   print_gate "proposal $proposal (kept for a running task, not regenerated)" "$lines"
 }
 
+# gate_failed: --gate found no gate. Nothing on stdout, one 'discovery failed: <why>' line on stderr,
+# and, for a stale proposal, a line saying it was not used. Exit 1.
+gate_failed() {
+  echo "discovery failed: ${fail_reason:-unknown}" >&2
+  if [ -n "$stale_proposal" ]; then echo "the old proposal at $stale_proposal was not used" >&2; fi
+  return 1
+}
+
 gate() {
   local lines dir proposal cands json
+  fail_reason=""; stale_proposal=""
   if [ -f CLAUDE.md ] && lines="$(verify_lines CLAUDE.md)" && [ -n "$lines" ]; then
     print_gate "CLAUDE.md ## Verify" "$lines"; return
   fi
@@ -548,22 +566,23 @@ gate() {
       print_gate "proposal $proposal (reused, no discovery)" "$lines"; return
     fi
   fi
-  cands="$(print_candidates)" || return 1
-  if [ "$cands" = none ]; then echo "no gate candidates in $PWD" >&2; return 1; fi
+  if [ -n "$stale" ]; then stale_proposal="$proposal"; fi
+  cands="$(print_candidates)" || { fail_reason="time box hit (GATE_DISCOVERY_TIMEOUT=${timeout_s}s) during the scan"; return 1; }
+  if [ "$cands" = none ]; then fail_reason="no gate candidates in $PWD"; return 1; fi
   json="$(mktemp)"
   classify "$cands" "$json"; local rc=$?
-  if [ "$rc" -eq 124 ]; then rm -f "$json"; return 1; fi
-  if [ "$rc" -ne 0 ]; then rm -f "$json"; echo "classifier failed" >&2; return 1; fi
+  if [ "$rc" -eq 124 ]; then rm -f "$json"; fail_reason="time box hit (GATE_DISCOVERY_TIMEOUT=${timeout_s}s) during the classifier call"; return 1; fi
+  if [ "$rc" -ne 0 ]; then rm -f "$json"; fail_reason="classifier failed"; return 1; fi
   classified="$json"; CANDS="$cands"
   local proposal_text
-  proposal_text="$(validate)" || { rm -f "$json"; echo "no gate left after validation" >&2; return 1; }
+  proposal_text="$(validate)" || { rm -f "$json"; fail_reason="no gate left after validation"; return 1; }
   rm -f "$json"
   mkdir -p "$dir"
   local file_text
   file_text="$(printf 'harlo: %s\nmanifests: %s\n\n%s' "$harlo_hash" "$manifests" "$proposal_text")"
   if [ -n "$stale" ]; then
     local tmp_proposal; tmp_proposal="$(mktemp "$dir/.proposal.XXXXXX")"
-    printf '%s\n' "$file_text" >"$tmp_proposal" && mv -f "$tmp_proposal" "$proposal" || { rm -f "$tmp_proposal"; return 1; }
+    printf '%s\n' "$file_text" >"$tmp_proposal" && mv -f "$tmp_proposal" "$proposal" || { rm -f "$tmp_proposal"; fail_reason="cannot write the proposal $proposal"; return 1; }
     print_gate "proposal $proposal (stale: $stale, rediscovered)" "$(verify_lines "$proposal")"
   elif (set -C; printf '%s\n' "$file_text" >"$proposal") 2>/dev/null; then
     print_gate "discovered, proposal written to $proposal" "$(verify_lines "$proposal")"
@@ -575,5 +594,5 @@ gate() {
 case "$mode" in
   candidates) print_candidates ;;
   validate) validate ;;
-  gate) gate || keep_proposal ;;
+  gate) gate || keep_proposal || gate_failed ;;
 esac

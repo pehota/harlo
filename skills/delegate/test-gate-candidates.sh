@@ -305,6 +305,26 @@ verify="$(section Verify "$out")"
 if grep -qxF -- "- .: pnpm run complete-check" <<<"$verify"; then ok "a root umbrella with a non-alias segment keeps its gate line"
 else bad "root umbrella with a non-alias segment lost its gate line: $verify"; fi
 
+# the cp-hub shape: three kept segments are joined with && under every bash (bash >= 5.2 treats & in a
+# ${x//pat/repl} replacement as the matched text) and awk gets no newline in a string
+mk_chain cphub "$UMB" "pnpm run test:a && pnpm run test:b && pnpm run test:c && pnpm run --filter frontend complete-check" "pnpm run --filter service complete-check"
+bashes=(/bin/bash)
+for b in $(type -ap bash) /opt/homebrew/bin/bash /usr/local/bin/bash; do
+  [ -x "$b" ] && [[ " ${bashes[*]} " != *" $b "* ]] && bashes+=("$b")
+done
+new_bash=0
+for b in "${bashes[@]}"; do
+  v="$("$b" -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+  if [ "${v%%.*}" -gt 5 ] || { [ "${v%%.*}" -eq 5 ] && [ "${v#*.}" -ge 2 ]; }; then new_bash=1; fi
+  out="$("$b" "$CANDIDATES" --validate "$TMP/cphub" "$FIX/gate-haiku-chain.json" 2>"$TMP/cphub.err")"
+  verify="$(section Verify "$out")"
+  assert_eq "- .: pnpm run test:a && pnpm run test:b && pnpm run test:c
+- projects/frontend: cd projects/frontend && pnpm run complete-check
+- projects/service: cd projects/service && pnpm run complete-check" "$verify" "cp-hub chain under bash $v ($b): root joins the kept segments with &&"
+  assert_eq "" "$(grep 'awk' "$TMP/cphub.err")" "cp-hub chain under bash $v: no awk error on stderr"
+done
+if [ "$new_bash" = 0 ]; then echo "skip - no bash >= 5.2 installed: the patsub_replacement variant did not run"; fi
+
 bash "$CANDIDATES" --validate "$TMP/empty" "$FIX/gate-haiku-parts.json" >/dev/null 2>&1; rc=$?
 if [ "$rc" -ne 0 ]; then ok "--validate with no gate left fails"; else bad "--validate with no gate exited 0"; fi
 
@@ -370,13 +390,26 @@ rm -f "$LOUD"
 out="$(bash "$CANDIDATES" --gate "$TMP/reuse")"
 if [ -e "$LOUD" ] && grep -q 'stale' <<<"$out" && grep -q '^manifests: ' "$(prop reuse)"; then ok "header-less proposal regenerates"; else bad "header-less: $out"; fi
 
-# a failed rediscovery keeps the old proposal and fails
+# a failed rediscovery keeps the old proposal file, fails, and prints no gate (GATE_KEEP_PROPOSAL unset)
 printf '## Verify\n- .: make check\n' > "$(prop reuse)"
 export GATE_CLASSIFY_CMD="exit 1"
-bash "$CANDIDATES" --gate "$TMP/reuse" >/dev/null 2>&1; rc=$?
+bash "$CANDIDATES" --gate "$TMP/reuse" >"$TMP/f.out" 2>"$TMP/f.err"; rc=$?
 assert_eq "## Verify
 - .: make check" "$(cat "$(prop reuse)")" "failed rediscovery keeps the old proposal"
 if [ "$rc" -ne 0 ]; then ok "failed rediscovery exits non-zero"; else bad "failed rediscovery exited 0"; fi
+assert_eq "" "$(cat "$TMP/f.out")" "failed rediscovery: empty stdout (no gate line, no source line, old proposal not printed)"
+if grep -q '^discovery failed: classifier failed' "$TMP/f.err"; then ok "failed rediscovery: stderr says discovery failed and why"; else bad "stderr: $(cat "$TMP/f.err")"; fi
+if grep -qF "old proposal at $(prop reuse) was not used" "$TMP/f.err"; then ok "failed rediscovery: stderr says the old proposal was not used"; else bad "stderr: $(cat "$TMP/f.err")"; fi
+lacks "$(cat "$TMP/f.out" "$TMP/f.err")" "make check"
+
+# the same with a wrong harlo hash (stale, not header-less)
+printf 'harlo: 000000000000\nmanifests: 000000000000\n\n## Verify\n- .: make check\n' > "$(prop reuse)"
+bash "$CANDIDATES" --gate "$TMP/reuse" >"$TMP/f.out" 2>"$TMP/f.err"; rc=$?
+if [ "$rc" -ne 0 ] && [ ! -s "$TMP/f.out" ] && grep -q '^discovery failed: ' "$TMP/f.err"; then ok "stale proposal + failed rediscovery: fails, empty stdout, discovery failed on stderr"; else bad "stale: rc=$rc out=$(cat "$TMP/f.out") err=$(cat "$TMP/f.err")"; fi
+
+# GATE_KEEP_PROPOSAL=1 (run-checks.sh, a running legacy task) still prints the old proposal's gate
+out="$(GATE_KEEP_PROPOSAL=1 bash "$CANDIDATES" --gate "$TMP/reuse" 2>/dev/null)"; rc=$?
+if [ "$rc" -eq 0 ] && grep -q 'kept for a running task' <<<"$out" && grep -qxF -- "- .: make check" <<<"$out"; then ok "GATE_KEEP_PROPOSAL=1 keeps the old proposal's gate"; else bad "keep: rc=$rc out=$out"; fi
 
 export GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json"
 out="$(bash "$CANDIDATES" --gate "$TMP/parts")"
@@ -428,6 +461,22 @@ for cmd in "exit 1" "echo not-json"; do
   bash "$CANDIDATES" --gate "$TMP/broken" >/dev/null 2>&1; rc=$?
   if [ "$rc" -ne 0 ] && [ ! -e "$(prop broken)" ]; then ok "classifier '$cmd' fails loud, no proposal"; else bad "classifier '$cmd': rc=$rc"; fi
 done
+
+# no proposal at all + failed discovery: non-zero, empty stdout, 'discovery failed: <why>' on stderr
+export GATE_CLASSIFY_CMD="exit 1"
+bash "$CANDIDATES" --gate "$TMP/broken" >"$TMP/f.out" 2>"$TMP/f.err"; rc=$?
+if [ "$rc" -ne 0 ]; then ok "no proposal + classifier fails: non-zero"; else bad "exited 0"; fi
+assert_eq "" "$(cat "$TMP/f.out")" "no proposal + classifier fails: empty stdout"
+if grep -q '^discovery failed: classifier failed' "$TMP/f.err"; then ok "no proposal + classifier fails: stderr reason"; else bad "stderr: $(cat "$TMP/f.err")"; fi
+lacks "$(cat "$TMP/f.err")" "was not used"
+export GATE_CLASSIFY_CMD="echo '{\"commands\": []}'"
+bash "$CANDIDATES" --gate "$TMP/broken" >"$TMP/f.out" 2>"$TMP/f.err"
+assert_eq "" "$(cat "$TMP/f.out")" "no gate after validation: empty stdout"
+if grep -q '^discovery failed: no gate left after validation' "$TMP/f.err"; then ok "no gate after validation: stderr reason"; else bad "stderr: $(cat "$TMP/f.err")"; fi
+mk_repo nocands
+printf '# nothing\n' > "$TMP/nocands/README.md"; track nocands
+bash "$CANDIDATES" --gate "$TMP/nocands" >"$TMP/f.out" 2>"$TMP/f.err"; rc=$?
+if [ "$rc" -ne 0 ] && [ ! -s "$TMP/f.out" ] && grep -q '^discovery failed: no gate candidates in ' "$TMP/f.err"; then ok "no candidates: fails with the reason, empty stdout"; else bad "nocands: rc=$rc err=$(cat "$TMP/f.err")"; fi
 
 # ---- installed workspaces only: nearest lockfile dir needs node_modules ----------
 # a non-installed root drops its package.json, Makefile, playwright and CI candidates
@@ -508,6 +557,7 @@ printf '{ "scripts": { "test": "x" } }\n' > "$TMP/tbox/package.json"
 track tbox
 GATE_DISCOVERY_TIMEOUT=0 GATE_CLASSIFY_CMD="cat $FIX/gate-haiku-parts.json" bash "$CANDIDATES" --gate "$TMP/tbox" >/dev/null 2>"$TMP/g.err"; rc=$?
 if [ "$rc" -ne 0 ] && [ ! -e "$(prop tbox)" ]; then ok "--gate scan timeout: non-zero, no proposal"; else bad "--gate scan timeout: rc=$rc"; fi
+if grep -q '^discovery failed: time box hit' "$TMP/g.err"; then ok "--gate scan timeout: stderr has the discovery failed line"; else bad "stderr: $(cat "$TMP/g.err")"; fi
 start=$(date +%s)
 GATE_DISCOVERY_TIMEOUT=1 GATE_CLASSIFY_CMD="sleep 5.25" bash "$CANDIDATES" --gate "$TMP/tbox" >"$TMP/g.out" 2>"$TMP/g.err"; rc=$?
 elapsed=$(( $(date +%s) - start ))
@@ -515,6 +565,7 @@ if [ "$rc" -ne 0 ]; then ok "classifier time box: non-zero exit"; else bad "clas
 if [ ! -e "$(prop tbox)" ]; then ok "classifier time box: no proposal written"; else bad "proposal written after a timeout"; fi
 if [ "$elapsed" -lt 4 ]; then ok "classifier time box: returned in ${elapsed}s, well before the 5 s stub"; else bad "took ${elapsed}s"; fi
 if grep -q 'GATE_DISCOVERY_TIMEOUT=1s.*classifier' "$TMP/g.err"; then ok "classifier time box: stderr names the box and the phase"; else bad "stderr: $(cat "$TMP/g.err")"; fi
+if grep -q '^discovery failed: time box hit' "$TMP/g.err"; then ok "classifier time box: stderr has the discovery failed line"; else bad "stderr: $(cat "$TMP/g.err")"; fi
 if grep -q 'classifier call starts' "$TMP/g.err"; then ok "progress before the classifier call"; else bad "stderr: $(cat "$TMP/g.err")"; fi
 assert_eq "" "$(cat "$TMP/g.out")" "classifier time box: nothing on stdout"
 if command -v pgrep >/dev/null; then

@@ -207,8 +207,10 @@ output line says which (`source: ...`), then the `- <ws>: <cmd>` lines:
 1. the repo's CLAUDE.md `## Verify`: found, no discovery;
 2. the proposal file (below): reused when fresh, no discovery; a stale one is rediscovered;
 3. discovery: candidates, classifier, validation, then the proposal file is written. Nothing
-   detected, no gate left after validation, a failed classifier or a hit time box (below) is exit 1
-   with a message on stderr. A time box hit writes no proposal.
+   detected, no gate left after validation, a failed classifier, a hit time box (below) or a failed
+   proposal write is exit 1 with nothing on stdout and `discovery failed: <reason>` on stderr. A time
+   box hit writes no proposal. The intake then stops and tells the user; it never reads or copies a
+   proposal file itself instead, and writes no `## Gate` from an old one.
 
 **Discovery.**
 - Candidates: `gate-candidates.sh <repo>` reads tracked files only (`git ls-files`) and prints one
@@ -274,7 +276,7 @@ from: `harlo: <12 hex>` (sha1 of the content of `gate-candidates.sh`) and `manif
 the manifests, lockfiles and workflows discovery reads, path plus content, sorted). It is reused only when
 both equal the current values; a proposal without either line, or with a mismatch, is stale and is
 rediscovered and replaced atomically (temp file in the same directory, then `mv`; `source:` says why). When
-that rediscovery fails, the old file stays and the exit is non-zero. A first write uses noclobber: a file
+that rediscovery fails, the old file stays, is not used (stderr says so), and the exit is non-zero. A first write uses noclobber: a file
 that appears while discovery runs is used instead of the new one (a parallel task on the same repo reuses
 it). It is read by the same parser as CLAUDE.md. The info
 block names its path when it is new; the user adopts it by copying the `## Verify` section into the
