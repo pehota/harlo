@@ -184,6 +184,48 @@ printf '# Checks\n' > "$TMP/b-git/checks.md"
 bash "$SCORECARD" "$TMP/b-git" >/dev/null 2>&1
 assert_eq "n/a (no Base: in checks.md)" "$(card "$TMP/b-git" files_changed)" "no Base -> n/a with the reason"
 
+# ---- full check and escapes -------------------------------------------------------------
+assert_eq none "$(card "$B" full_check_source)" "no full.md -> full check source none"
+assert_eq 0 "$(card "$B" full_check_commands)" "no full.md -> 0 chosen commands"
+assert_eq 0 "$(card "$B" escapes)" "no ## Escapes section -> 0 escapes"
+grep -q '^### Escapes' "$B/scorecard.md"; assert_eq 0 "$?" "evidence has an Escapes list"
+
+cp -R "$FIX/tasks/b-1210-fix" "$TMP/b-fc-lead"
+# shellcheck disable=SC2016  # backticks are markdown
+cat >> "$TMP/b-fc-lead/task.md" <<'EOF'
+
+## Full check
+- `pnpm --filter api test` — api: its own composite check
+- `pnpm --filter web lint` — web lint
+
+## Escapes
+- CI: web typecheck failed on the shared type
+- pre-push: lint hook rejected a.ts
+EOF
+# shellcheck disable=SC2016
+printf '# Full check 2026-12-10 11:00 @ diff abc123abc123\nSource: ## Full check in task.md\n\n| Part | Check | Result | Exit |\n|---|---|---|---|\n| api: its own composite check | `pnpm --filter api test` | pass | 0 |\n| web lint | `pnpm --filter web lint` | pass | 0 |\n' > "$TMP/b-fc-lead/full.md"
+bash "$SCORECARD" "$TMP/b-fc-lead" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
+L="$TMP/b-fc-lead"
+assert_eq lead "$(card "$L" full_check_source)" "Source: ## Full check in task.md -> lead"
+assert_eq 2 "$(card "$L" full_check_commands)" "two chosen commands"
+grep -q '^- `pnpm --filter api test` — api: its own composite check$' "$L/scorecard.md"; assert_eq 0 "$?" "evidence lists a chosen command with its reason, verbatim"
+grep -q 'web lint' "$L/scorecard.md"; assert_eq 0 "$?" "evidence lists the second chosen command"
+assert_eq 2 "$(card "$L" escapes)" "two escape lines"
+grep -q '^- CI: web typecheck failed on the shared type$' "$L/scorecard.md"; assert_eq 0 "$?" "evidence lists an escape verbatim"
+grep -q '^- pre-push: lint hook rejected a.ts$' "$L/scorecard.md"; assert_eq 0 "$?" "evidence lists the second escape"
+
+# ## Verify overrode: the parts actually run, from full.md, not the task.md choice
+cp -R "$TMP/b-fc-lead" "$TMP/b-fc-verify"
+rm -f "$TMP/b-fc-verify/scorecard.md"
+# shellcheck disable=SC2016
+printf '# Full check 2026-12-10 11:00 @ diff abc123abc123\nSource: ## Verify in CLAUDE.md\n\n| Part | Check | Result | Exit |\n|---|---|---|---|\n| lint | `bun run lint` | pass | 0 |\n| test | `bun test` | pass | 0 |\n| types | `bun run typecheck` | pass | 0 |\n\n## Failed: x\n| not a row |\n' > "$TMP/b-fc-verify/full.md"
+bash "$SCORECARD" "$TMP/b-fc-verify" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
+V="$TMP/b-fc-verify"
+assert_eq verify "$(card "$V" full_check_source)" "Source: ## Verify in CLAUDE.md -> verify"
+assert_eq 3 "$(card "$V" full_check_commands)" "verify: the parts run, from full.md"
+grep -q '^- lint: `bun run lint`$' "$V/scorecard.md"; assert_eq 0 "$?" "verify evidence lists part and command"
+grep -q 'pnpm --filter api test' "$V/scorecard.md"; assert_eq 1 "$?" "verify evidence ignores the task.md Full check lines"
+
 # ---- usage errors ----------------------------------------------------------------------
 bash "$SCORECARD" "$TMP/nope" >/dev/null 2>&1
 assert_eq 2 "$?" "no task.md -> exit 2"
@@ -198,6 +240,9 @@ assert_eq 1 "$(printf '%s\n' "$sum" | grep -c -- '- env_reads > 0: 1 of 2 tasks'
 assert_eq 1 "$(printf '%s\n' "$sum" | grep -c -- '- test_files_outside_unit > 0: 1 of 1 tasks')" "summary: n/a tasks are left out of the count"
 assert_eq 1 "$(printf '%s\n' "$sum" | grep -c -- '- info_block retyped: 0 of 1 tasks')" "summary: info block recurrence"
 assert_eq 1 "$(printf '%s\n' "$sum" | grep -c '^Totals: .*tokens_output 4685')" "summary: totals line sums tokens"
+assert_eq 1 "$(printf '%s\n' "$sum" | grep -c '^Totals: .*escapes 0')" "summary: totals line sums escapes"
+sum2="$(bash "$SCORECARD" --summary "$L" "$V")"
+assert_eq 1 "$(printf '%s\n' "$sum2" | grep -c '^Totals: .*escapes 4')" "summary: escapes summed across tasks"
 assert_eq 1 "$(bash "$SCORECARD" --summary "$TMP/tasks/b-1210-fix" | grep -c '^| b-1210-fix ')" "summary: a task dir works too"
 assert_eq 2 "$(DELEGATIONS_DIR="$TMP/tasks" bash "$SCORECARD" --summary | grep -c '^| [br]-1210-fix ')" "summary: default dir is DELEGATIONS_DIR"
 

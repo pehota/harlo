@@ -12,6 +12,15 @@
 #       totals lines. A dir is a task dir or a parent of task dirs; default
 #       ${DELEGATIONS_DIR:-~/.harlo/delegations}. Reads only scorecard.md files.
 #
+# Full check and escapes (build): `full_check_source` is verify (full.md `Source:` is
+# `## Verify in CLAUDE.md`), lead (`## Full check in task.md`) or none (no full.md);
+# `full_check_commands` counts the chosen commands, listed in the evidence: the
+# `## Full check` lines of task.md (source lead), or the parts actually run, from the
+# table of full.md (source verify, which overrides the lead's choice). `escapes`
+# counts the lines of the `## Escapes` section of task.md, `- <pre-push|CI>: <what
+# failed>`, one per failure the harness checks missed after the user landed and
+# pushed; written by hand after the push, and scorecard.sh is re-run by hand then.
+#
 # Everything is resolved from task.md (H1 id, Type, Status, Repo, Worktree), never
 # from the folder path, so an archived copy of a task folder scores the same.
 # Transcripts (root ${CLAUDE_PROJECTS_DIR:-~/.claude/projects}):
@@ -172,6 +181,19 @@ outside_unit_tests() {
 # Args: <file> <heading prefix>
 section_lines() {
   awk -v h="## $2" '/^## / { on = (index($0, h) == 1); next } on' "$1"
+}
+
+# The `- <part>: <command>` lines of the table of a full.md (the parts run), one per
+# data row; the first table only (a `## Failed` block follows it). Args: <full.md>
+full_parts() {
+  awk '
+    /^\|/ && !done {
+      if (++n <= 2) next
+      line = substr($0, 3, length($0) - 4); c = split(line, f, " \\| ")
+      cmd = f[2]; for (i = 3; i <= c - 2; i++) cmd = cmd " | " f[i]
+      print "- " f[1] ": " cmd; next
+    }
+    n { done = 1 }' "$1"
 }
 
 # ---- transcripts -------------------------------------------------------------------
@@ -356,6 +378,17 @@ score_task() {
   files_json="$(printf '%s\n' "$changed" | grep . | jq -R . | jq -sc .)"
   outside_json="$(printf '%s\n' "$outside" | grep . | jq -R . | jq -sc .)"
 
+  local fc_source=none fc_lines escapes_json full_md="$dir/full.md" src_line
+  if [ -f "$full_md" ]; then
+    src_line="$(sed -n 's/^Source: *//p' "$full_md" | head -1)"
+    case "$src_line" in
+      "## Verify"*) fc_source=verify; fc_lines="$(full_parts "$full_md")" ;;
+      "## Full check"*) fc_source=lead; fc_lines="$(section_lines "$task_md" "Full check" | grep '^- ')" ;;
+    esac
+  fi
+  fc_lines="$(printf '%s\n' "${fc_lines:-}" | grep . | jq -R . | jq -sc .)"
+  escapes_json="$(section_lines "$task_md" "Escapes" | grep '^- ' | jq -R . | jq -sc .)"
+
   local tmp="$dir/scorecard.md.$$"
   printf '%s\n' "$events" | jq -sr "$SC_JQ_LIB"'
     def counts: group_by(.) | map("\(.[0]) \(length)") | join(", ");
@@ -414,6 +447,9 @@ score_task() {
         ["blocking_overruled", (if $has_lead then ($overruled | length | tostring) else $no_lead end)],
         ["gate_runs", (if $type != "build" then "n/a" elif $has_lead then withroles($gates | length; $gates | map(.mode) | counts) else $no_lead end)],
         ["gate_seconds", (if $type != "build" then "n/a" elif $has_lead then ($gates | map(.secs // 0) | add // 0 | rnd | tostring) else $no_lead end)],
+        ["full_check_source", $fc_source],
+        ["full_check_commands", ($fc_lines | length | tostring)],
+        ["escapes", ($escapes | length | tostring)],
         ["intake_seconds", (if $intake != null then ($intake.seconds | rnd | tostring) else $no_intake end)],
         ["phases", (if $has_lead then (if $phases == "" then "n/a (no done Status write)" else $phases end) else $no_lead end)],
         ["total_seconds", (if $done_t != null and $start != null then (($done_t | secs) - ($start | secs) | rnd | tostring) else "n/a (no done Status write)" end)],
@@ -444,6 +480,12 @@ score_task() {
       "### Gate runs",
       (if ($gates | length) == 0 then "- none" else ($gates[] | "- \(.mode) \(.t): \(if .secs then (.secs * 10 | rnd / 10 | tostring) + " s" else "no result" end)\(if .bg then " (background, ended at its notification)" else "" end)") end),
       "",
+      "### Full check commands (chosen, with reason; source \($fc_source))",
+      (if ($fc_lines | length) == 0 then "- none" else ($fc_lines[] | .) end),
+      "",
+      "### Escapes (what the harness checks missed, after the push)",
+      (if ($escapes | length) == 0 then "- none" else ($escapes[] | .) end),
+      "",
       "### Status timeline (lead)",
       (if ($tl | length) == 0 then "- none" else ($tl[] | "- \(.t) \(.w)") end),
       "",
@@ -452,6 +494,7 @@ score_task() {
       "- intake: \(if $intake != null then $intake.file else "not found" end)"
   ' --arg id "$id" --arg type "$type" --arg status "$status_w" --arg pdir "$pdir" \
     --argjson lead "$lead_count" --argjson spawns "$spawns" --argjson intake "$intake_json" \
+    --arg fc_source "$fc_source" --argjson fc_lines "$fc_lines" --argjson escapes "$escapes_json" \
     --argjson polish "$polish" --argjson open_needyou "$open_needyou" \
     --argjson changed_ok "$([ "$changed_ok" = yes ] && echo true || echo false)" --arg diff_note "$diff_note" \
     --argjson files "$files_json" --argjson outside "$outside_json" > "$tmp" \
@@ -505,9 +548,9 @@ summary() {
       for (i = 1; i <= t; i++) { c = cell(val[i, "info_block"]); if (c == "verbatim" || c == "retyped") { of++; if (c == "retyped") hit++ } }
       printf "- info_block retyped: %d of %d tasks\n", hit, of
       print ""
-      split("tokens_input tokens_output tokens_cache_read tokens_cache_create gate_seconds total_seconds", tk, " ")
+      split("tokens_input tokens_output tokens_cache_read tokens_cache_create gate_seconds total_seconds escapes", tk, " ")
       out = "Totals:"
-      for (r = 1; r <= 6; r++) {
+      for (r = 1; r <= 7; r++) {
         s = 0
         for (i = 1; i <= t; i++) { c = cell(val[i, tk[r]]); if (isnum(c)) s += c }
         out = out (r > 1 ? "," : "") " " tk[r] " " s

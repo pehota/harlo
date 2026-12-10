@@ -44,6 +44,13 @@ for lit in "$g1" "$g2" "$g3"; do
   if grep -qF -- "$lit" "$TEMPLATE"; then bad "template: still names $lit"; else ok "template: no $lit"; fi
 done
 
+# build tasks hold an empty ## Full check section right after ## Scoped checks and an empty ## Escapes section
+if awk '/^## Scoped checks$/{d=1;next} /^## /{ if (d && $0=="## Full check") f=1; d=0 } END{exit !f}' "$TEMPLATE"; then ok "template: ## Full check follows ## Scoped checks"; else bad "template: ## Full check does not directly follow ## Scoped checks"; fi
+for sec in "Full check" "Escapes"; do
+  body="$(awk -v h="## $sec" '/^## /{s = ($0 == h); next} s && NF && !/^\(/' "$TEMPLATE")"
+  if grep -qx "## $sec" "$TEMPLATE" && [ -z "$body" ]; then ok "template: ## $sec exists and is empty"; else bad "template: ## $sec missing or has a body: $body"; fi
+done
+
 echo "---"
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
