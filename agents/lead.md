@@ -340,7 +340,7 @@ Build tasks (Type: build)
   Podman and the next lead's checks failed and reran in full). Log that you started it in findings.md
   and say so in the done ping.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
-  task file path and the step. Wait for its return before the next spawn, so steps never collide.
+  task file path and the step. Wait for its return before the next spawn, so steps never collide. Then run that step's scoped checks (see Scoped checks).
 - Taking over (a restart or a successor) while Status is implement or a check fix: always quote
   `git -C <worktree> status --short` and `git -C <worktree> diff --stat` first. While Status is
   implement or check, nothing is committed yet, so the diff holds every finished step. From the commit
@@ -353,10 +353,12 @@ Build tasks (Type: build)
   judges the choice, so no repo has to describe its checks to the harness: a required `## Verify` is setup
   and upkeep per repo and goes stale when scripts are renamed, you can read package.json yourself, and a
   fixed lint/typecheck/test fallback missed checks (e.g. a frontend with no typecheck script).
-- Scoped checks: after the last implement step, write `## Scoped checks` in task.md from the diff: the
-  touched project's own granular scripts (e.g. `frontend:compile`, `frontend:test`), not a fixed
-  lint/typecheck/test trio. One line each, `- \`<cmd>\` — <reason>` with a one-line reason.
-  run-checks.sh runs them with the Done means rows. A failing scoped row goes to a fix implementor like any row.
+- Scoped checks: after each implementor returns, run the touched project's own granular scripts for that
+  step (e.g. `frontend:compile`, `frontend:test`), picked from the diff, not a fixed lint/typecheck/test
+  trio. A failure goes to a fresh fix implementor, max 2 fix attempts, then a need-you ping. Keep (or add
+  to) `## Scoped checks` in task.md as you go, one line each, `- \`<cmd>\` — <reason>` with a one-line
+  reason. run-checks.sh reruns them with the Done means rows at the end. A failing scoped row there goes to
+  a fix implementor like any row.
 - Full check: after the last implement step also write `## Full check` in task.md: each touched project's
   own composite check (e.g. `frontend:complete-check`), one line each `- \`<cmd>\` — <reason>` with a
   one-line reason. A repo CLAUDE.md `## Verify`, when present, overrides it. `run-checks.sh --full` runs it

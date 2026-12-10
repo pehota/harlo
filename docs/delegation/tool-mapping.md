@@ -292,7 +292,7 @@ use, no polling. It applies to every delegation, not only chains.
 
 **Checks (build).** `/delegate` writes only the Done means rows (the user's properties, each a command or a
 `verifier:` row); it discovers and writes no gate. The lead writes a `## Scoped checks` section into task.md
-from the diff after the last implement step: the touched project's own granular scripts (`- \`<cmd>\` — <reason>` per line);
+from the diff, running each after the implement step that touched it and adding it as steps land: the touched project's own granular scripts (`- \`<cmd>\` — <reason>` per line);
 `run-checks.sh` runs it with the Done means rows, and the reviewer treats a gap in it as blocking. After the commit phase's
 `git rebase main` and the check run, the lead runs `run-checks.sh --full` once, in parallel with the reviewer.
 "Full" is the repo CLAUDE.md `## Verify` (`- <name>: <cmd>` lines) when it has one, else the lead's

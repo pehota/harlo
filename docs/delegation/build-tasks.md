@@ -64,7 +64,7 @@ flowchart TD
   B --> W["skill: trust checks (delegations folder, repo), fetch, update local main, worktree build/id from main, repo scan"]
   W --> C["launch lead in the worktree (Status launching until its terminal is up, then plan), check it works, print info block"]
   C --> E["implementor: change code"]
-  E --> S["lead: writes Scoped checks from the diff"]
+  E --> S["lead: runs the step's granular scripts, adds them to Scoped checks"]
   S --> F["check runner: Done means rows + scoped rows, result + diff hash"]
   F -->|a row fails| E
   F --> G["verifier: rows without a command (PROXY)"]
@@ -91,7 +91,7 @@ Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the tr
 | plan | plan steps covering every Done means row (the worktree and repo setup exist already, §9) |
 | meeting | only when the triage verdict is `meeting` (§4.2): lensed researchers, then rounds; the outcome goes into the Plan. No start ping |
 | implement | one fresh implementor per plan step, one at a time |
-| check | the lead writes `## Scoped checks` from the diff; check runner (Done means rows and scoped rows); a failing row → fresh implementor with that row → check runner again; verifier for `verifier:` rows; a row not met loops the same way |
+| check | after each implement step the lead runs the touched project's granular scripts and adds them to `## Scoped checks` (a failure → fresh fix implementor, max 2, then need-you); at the end the check runner (Done means rows and scoped rows); a failing row → fresh implementor with that row → check runner again; verifier for `verifier:` rows; a row not met loops the same way |
 | commit | commit (one per logical bundle), rebase onto local main, check runner on the rebased tree |
 | review | reviewer round 1 (whole diff) with `run-checks.sh --full` in the background; blocking or a `broken by the change` full part → fresh implementor (blocking list only) → check runner and full check → reviewer round 2, given the round-1 blocking list and the fix implementor's Changed list as the fix; then `--hash` (equal to the hash of the checks line and the `full:` line), `git status`, quote the verifier evidence and the reviewer PASS from task.md (an earlier lead ran them; the /goal evaluator reads only the current conversation), Status: done, done ping |
 
@@ -192,8 +192,9 @@ A build is checked two ways. Nothing is discovered and no repo has to describe i
 reads the repo (package.json, scripts) and chooses both, the reviewer judges the choice. Both live in
 task.md and the task folder, never in the worktree or the branch.
 
-**Scoped checks: the lead's, from the diff.** After the last implement step the lead writes a
-`## Scoped checks` section into task.md, after `## Done means`: the checks that prove this diff, picked
+**Scoped checks: the lead's, from the diff.** After each implement step the lead runs the touched project's granular scripts (a failure goes to a fresh fix
+implementor, max 2 attempts, then need-you) and keeps a
+`## Scoped checks` section in task.md, after `## Done means`, growing as steps land: the checks that prove this diff, picked
 from the changed files: the touched project's own granular scripts (lint, compile or typecheck, tests),
 whatever the project calls them, not a fixed trio. One line each:
 
