@@ -112,9 +112,10 @@ run_hook() {  # args: <hook JSON>; prints exit code, hc calls go to HC_LOG
 }
 kills() { grep '^kill' "$HC_LOG" | sort | tr '\n' ' '; }
 
-start=$SECONDS
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }   # milliseconds: bash $SECONDS is whole seconds and flakes across a boundary
+start=$(now_ms)
 assert_eq 0 "$(run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"anything"}')" "prompt exits 0"
-assert_eq yes "$([ $((SECONDS - start)) -lt 2 ] && echo yes)" "prompt returns before the 3 s scorer ends: scoring never blocks the hook"
+assert_eq yes "$([ $(($(now_ms) - start)) -lt 2000 ] && echo yes)" "prompt returns before the 3 s scorer ends: scoring never blocks the hook"
 assert_eq "kill t-b-1-done kill t-b-10-landed kill t-b-4-done-2 kill t-b-6-legacy " "$(kills)" "sweep kills live leads of done and landed tasks only (not launching), in both sessions"
 assert_eq "leads kill t-b-1-done|leads kill t-b-4-done-2|leads kill t-b-10-landed|default kill t-b-6-legacy" "$(grep ' kill ' "$HC_LOG.sessions" | paste -sd'|' -)" "sweep kills in the session the lead was listed in"
 assert_eq 2 "$(grep -c '^ls' "$HC_LOG")" "sweep lists leads once per session"
