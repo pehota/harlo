@@ -14,7 +14,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   the user via `hc send`, reading `Ping` and `Ping-session` from task.md; leads never call `hc send` bare,
   the `handoff-gate.sh` hook blocks it, and a test fails on a bare `hc` call in these scripts; a task.md
   without `Ping-session` is a legacy task in the default session), the
-  `delegation-watch.sh` watcher (pings dead, hung, stalled or never-started leads; starts queued chained tasks), the hook scripts
+  `delegation-watch.sh` watcher (pings dead, hung, stalled or never-started leads; starts queued chained tasks; every `DISPATCH_EVERY_SEC` (15) runs `dispatch.sh`; does not exit while a Request is pending or the Coordinator is working or blocked), `request.sh` (`"<text>" [--repo <path>] [--source <name>]`: the only way into the intake queue: validates (exit 2 on empty text or a repo that is not a directory), writes one Request file `<YYYYMMDD-HHMMSS>-<n>.md` into `INTAKE_DIR` (default `~/.harlo/intake`, set once in `hc-session.sh`) under a temp name, publishes it atomically, makes sure the watcher is live, prints the path), `dispatch.sh` (run by the watcher: when the Coordinator is idle, claims the oldest Request by `mv` into `INTAKE_DIR/sent/` and `hc send`s `/delegate <body>` (plus `Repo: <path>`) to it, moving it back when the send fails; starts the Coordinator when it is not live; `--start-coordinator` is the one start line, also used by the board's `c`; `HARLO_COORDINATOR_CMD` (default `claude`) is the command it runs, for tests), the hook scripts
   `handoff-gate.sh` (lead PreToolUse: cap and no-progress gate on the handoff
   launch, a deny for an Agent call that sets `model` on a harlo role, a deny for any `git stash` by the lead or its roles
   (refs/stash is shared across worktrees; build-tasks.md §9 stash fence); also holds the task.md parsers), `lead-hooks.sh` (lead SessionStart
@@ -40,8 +40,9 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   will replace `board.sh` (spec: [`docs/delegation/board.md`](docs/delegation/board.md)). Build and run:
   `cd cli && go build -o harlo . && ./harlo board`; tests: `cd cli && go test ./...` (also run by `run-tests.sh`).
   It reads task rows through the bash `task_rows` of `handoff-gate.sh` and `hc` through the `hc` binary. Env overrides:
-  `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION`, `HARLO_INTAKE_CMD` (default `claude -p`), `REFRESH_SEC`, `DONE_DAYS`,
-  `STALE_MIN`, `LAUNCH_STALE_MIN`.
+  `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION`, `INTAKE_DIR`, `REFRESH_SEC`, `DONE_DAYS`, `STALE_MIN`,
+  `LAUNCH_STALE_MIN`. `n` writes a Request through `request.sh`; Request cards are read from `INTAKE_DIR`; `c` attaches to the
+  Coordinator (started through `dispatch.sh --start-coordinator`); the footer shows its state.
 - `agents/{lead,researcher,refuter,implementor,verifier,reviewer}.md` — the
   roles. Each symlinked into `~/.claude/agents/`.
 - `hooks/` — global hooks, not part of the delegation harness: they guard every Claude Code session. `env-guard.sh` (PreToolUse, Bash) denies reading `.env` content (`cat`, `grep`, `source`, dotenv, `--env-file`); the one allowed form is a bare `cp -n <src>/.env <dst>/.env`. Why: the `Read(*.env)` deny does not cover Bash, and in QT-01 runs 1-4 a verifier loaded `.env` with dotenv every time. A string match: it stops accidents, not a deliberate bypass. Install: symlink `~/.claude/hooks/env-guard.sh` to it and add a PreToolUse `Bash` entry running it to `~/.claude/settings.json`. Test: `hooks/test-env-guard.sh`.

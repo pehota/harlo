@@ -558,6 +558,7 @@ Unused capabilities:
 - hc templates: `hc run --bg <template> "task"` with ready roles (planner/implementor/reviewer/verifier). ~/.config/herdr-core/templates does not exist, and `hc templates` returns []. These roles exist today only as ad-hoc named claude panes in legacy herdr.
 - hc child reporting and waiting: `hc wait --children all/any`, `<hc from=...>` reports, and `blocked`/`error` notifications to the parent agent. These would let an orchestrator session supervise workers without Dimitar watching panes. No agent runs under hc yet.
 - hc agent status via OSC 7501: no Claude integration emits it, so every hc terminal has status null. Legacy herdr detects status itself; herdr-core does not.
+  - Note 2026-12-13: stale for Claude. A Claude session under hc reports a status (`idle`, `working`, `blocked`, `done`, `error`) in `hc get --json` `.status.state`; the watcher and `dispatch.sh` read it. A terminal that is not a Claude session, or one still starting, has `status` null, and `dispatch.sh` does not send to it.
 - hc machines (`hc machine add`) for remote/VPS workers: none configured.
 - herdr-app scripted spaces: `herdr-app do space.new --argv '["claude"]' --task ... --focus false` to open per-ticket spaces without stealing focus, plus worktrees.directory for the worktree mod. Not used.
 - ship P2 leaves parallelism and reachability to the environment. ship's claude adapter uses one-shot `claude -p`, against the hc skill's rule that agents stay interactive, watchable and steerable. ship and hc are not integrated.

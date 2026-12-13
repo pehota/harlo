@@ -22,7 +22,12 @@
 # no status or blocked on 2 checks in a row and the watcher never saw that lead
 # working, idle or done: likely stopped at a trust dialog, where the lead's hooks
 # are not loaded). It never kills a
-# terminal. It exits when no task is active (Lead: set, Status not done/landed/landing/launching/paused).
+# terminal. It exits when no task is active (Lead: set, Status not done/landed/landing/launching/paused)
+# and nothing is queued: a pending Request in the intake queue, or a Coordinator that is working or
+# blocked, keeps it alive.
+#
+# Every DISPATCH_EVERY_SEC it also runs dispatch.sh, which hands the oldest Request of the intake
+# queue to the Coordinator (docs/delegation/intake-queue.md); the checks above stay on CHECK_EVERY_MIN.
 #
 # The other checks run from hooks at their event:
 #   cap and no progress  handoff-gate.sh (PreToolUse on the lead's handoff `hc run`)
@@ -45,7 +50,8 @@
 set -u
 
 # ---- config (override any of these with an env var of the same name) --------
-CHECK_EVERY_MIN="${CHECK_EVERY_MIN:-5}"            # loop interval
+CHECK_EVERY_MIN="${CHECK_EVERY_MIN:-5}"            # interval of the checks on tasks and leads
+DISPATCH_EVERY_SEC="${DISPATCH_EVERY_SEC:-15}"     # interval of the intake dispatch (dispatch.sh)
 SPIN_MIN="${SPIN_MIN:-30}"                         # working or idle, no file changed this long => ping
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.pinged, <id>.dead (consecutive dead checks),
@@ -389,6 +395,47 @@ check_cycle() {
   return 0
 }
 
+# ---- the intake queue (docs/delegation/intake-queue.md) -------------------------------
+DISPATCH_SH="${DISPATCH_SH:-$(dirname "${BASH_SOURCE[0]}")/dispatch.sh}"
+
+# Hand the oldest Request to the Coordinator, if it is idle. The watcher is the one dispatcher.
+# Output goes to stderr and a failure is ignored: it must never stop the watcher's loop.
+run_dispatch() {
+  bash "$DISPATCH_SH" </dev/null >&2 || true
+  return 0
+}
+
+# Succeed while the intake keeps the watcher alive: a Request is pending in INTAKE_DIR (not in
+# sent/), or the Coordinator is working or blocked (its intake question may be unanswered).
+intake_busy() {
+  local f status
+  for f in "$INTAKE_DIR"/*.md; do
+    [ -f "$f" ] && return 0
+  done
+  status="$(hc_leads get coordinator --json 2>/dev/null | jq -r 'select(.state == "live") | .status.state // ""' 2>/dev/null)"
+  case "$status" in working|blocked) return 0 ;; esac
+  return 1
+}
+
+# Succeed when the watcher may leave: it takes the intake lock, looks at the queue once more and,
+# when nothing is pending, keeps the lock and returns (the caller exits at once: the lock's dead
+# owner tells request.sh that a watcher left, so it starts a new one even while hc still lists this
+# terminal as live). A request.sh that holds the lock is publishing: wait for it, then look again.
+# Fail (stay alive) when a Request is pending or the lock cannot be had.
+idle_exit_ok() {
+  intake_lock_acquire watcher 30 || return 1
+  if intake_busy; then
+    intake_lock_release
+    return 1
+  fi
+  return 0
+}
+
+# Succeed when the checks on tasks are due: CHECK_EVERY_MIN after the last one. Args: <last epoch> <now epoch>
+check_due() {
+  [ $(( $2 - $1 )) -ge $(( CHECK_EVERY_MIN * 60 )) ]
+}
+
 # ---- main loop -----------------------------------------------------------------------
 # Waits first: /delegate starts the watcher just before it launches the lead.
 main() {
@@ -397,11 +444,17 @@ main() {
     echo "delegation-watch needs hc and jq on PATH" >&2; exit 1
   fi
   mkdir -p "$WATCH_DIR" || exit 1
-  echo "$(date '+%F %T') delegation-watch: checking $DELEGATIONS_DIR every $CHECK_EVERY_MIN min"
+  local last now
+  echo "$(date '+%F %T') delegation-watch: checking $DELEGATIONS_DIR every $CHECK_EVERY_MIN min, dispatching $INTAKE_DIR every $DISPATCH_EVERY_SEC s"
+  last="$(date +%s)"
   while true; do
-    wait_draining $((CHECK_EVERY_MIN * 60))
+    wait_draining "$DISPATCH_EVERY_SEC"
+    run_dispatch
+    now="$(date +%s)"
+    check_due "$last" "$now" || continue
+    last="$now"
     check_cycle
-    if [ "$ACTIVE" -eq 0 ]; then
+    if [ "$ACTIVE" -eq 0 ] && ! intake_busy && idle_exit_ok; then
       echo "$(date '+%F %T') delegation-watch: no active task, exiting"
       exit 0
     fi

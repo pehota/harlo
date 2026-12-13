@@ -505,6 +505,112 @@ assert_eq "" "$([ -f "$SW/real/d/b-2-open/scorecard.log" ] && echo started)$([ -
 DELEGATIONS_DIR="$OLD_DD"; CLOSE_DONE_LEADS_SH="$OLD_CDL"
 rm -rf "$SW"
 
+# ---- the intake dispatch: every DISPATCH_EVERY_SEC, beside the CHECK_EVERY_MIN checks --------
+ID="$(mktemp -d)" || exit 1
+mkdir -p "$ID/bin" "$ID/q" "$ID/d"
+cat > "$ID/dispatch.sh" <<STUB
+#!/bin/bash
+echo "dispatch" >> "$ID/calls"
+echo "dispatch stdout noise"
+exit "\${DISPATCH_EXIT:-0}"
+STUB
+cat > "$ID/bin/hc" <<STUB
+#!/bin/bash
+if [ "\$1 \$2" = "get coordinator" ]; then cat "$ID/coord.json" 2>/dev/null || echo '{"error":"unknown"}'; fi
+exit 0
+STUB
+chmod +x "$ID/bin/hc"
+OLD_ENV_DD="$DELEGATIONS_DIR"; OLD_ENV_INTAKE="$INTAKE_DIR"; OLD_ENV_DISPATCH="${DISPATCH_SH:-}"; OLD_ENV_PATH="$PATH"
+DELEGATIONS_DIR="$ID/d"; INTAKE_DIR="$ID/q"; DISPATCH_SH="$ID/dispatch.sh"; PATH="$ID/bin:$PATH"
+
+assert_eq 15 "$(bash -c '. ./delegation-watch.sh; echo "$DISPATCH_EVERY_SEC"')" "DISPATCH_EVERY_SEC defaults to 15"
+assert_eq "$PWD/dispatch.sh" "$(bash -c 'unset DISPATCH_SH; . ./delegation-watch.sh; cd "$(dirname "$DISPATCH_SH")" && echo "$PWD/$(basename "$DISPATCH_SH")"')" "DISPATCH_SH defaults to the dispatch.sh next to the watcher"
+
+# check_due: the other checks stay on CHECK_EVERY_MIN
+CHECK_EVERY_MIN=5
+check_due 1000 1299; assert_eq 1 "$?" "check_due: 299 s after the last check is not due"
+check_due 1000 1300; assert_eq 0 "$?" "check_due: 300 s (CHECK_EVERY_MIN) after the last check is due"
+
+# run_dispatch: one call to dispatch.sh, output to stderr, never stops the loop
+: > "$ID/calls"
+run_dispatch > "$ID/out" 2> "$ID/err"
+assert_eq 1 "$(grep -c dispatch "$ID/calls")" "run_dispatch runs dispatch.sh once"
+assert_eq "" "$(cat "$ID/out")" "run_dispatch keeps stdout clean"
+DISPATCH_EXIT=1 run_dispatch > /dev/null 2>&1
+assert_eq 0 "$?" "a failing dispatch never stops the loop"
+DISPATCH_SH="$ID/missing.sh" run_dispatch > /dev/null 2>&1
+assert_eq 0 "$?" "a missing dispatch script never stops the loop"
+
+# intake_busy: a pending Request, or a working or blocked Coordinator, keeps the watcher alive
+rm -f "$ID/coord.json"
+intake_busy; assert_eq 1 "$?" "no Request, no Coordinator: not busy"
+echo '{"state":"live","status":{"state":"idle"}}' > "$ID/coord.json"
+intake_busy; assert_eq 1 "$?" "an idle Coordinator: not busy"
+echo '{"state":"live","status":{"state":"working"}}' > "$ID/coord.json"
+intake_busy; assert_eq 0 "$?" "a working Coordinator: busy"
+echo '{"state":"live","status":{"state":"blocked"}}' > "$ID/coord.json"
+intake_busy; assert_eq 0 "$?" "a blocked Coordinator: busy"
+echo '{"state":"exited","status":{"state":"working"}}' > "$ID/coord.json"
+intake_busy; assert_eq 1 "$?" "a Coordinator that is not live is not busy"
+rm -f "$ID/coord.json"
+printf 'Source: cli\n\nhello\n' > "$ID/q/20261213-100000-1.md"
+intake_busy; assert_eq 0 "$?" "a pending Request: busy"
+mkdir -p "$ID/q/sent"; rm "$ID/q/20261213-100000-1.md"; printf 'x' > "$ID/q/sent/20261213-100000-1.md"
+intake_busy; assert_eq 1 "$?" "a dispatched Request (in sent/) is not pending"
+
+# the loop itself: dispatch every tick, the checks on their own cadence, no idle exit while busy
+run_main() {  # args: <seconds to let it run>; env: DISPATCH_EVERY_SEC, CHECK_EVERY_MIN; prints main's exit status or "alive"
+  : > "$ID/calls"
+  ( bash -c '. ./delegation-watch.sh; main' < /dev/null > "$ID/main.out" 2>&1 ) &
+  local pid=$! i
+  for i in $(seq 1 "$1"); do sleep 1; kill -0 "$pid" 2>/dev/null || break; done
+  if kill -0 "$pid" 2>/dev/null; then pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo alive
+  else wait "$pid"; echo "exit $?"; fi
+}
+export DELEGATIONS_DIR INTAKE_DIR DISPATCH_SH PATH WATCH_DIR="$ID/watch"
+rm -f "$ID/q/sent"/*; rm -f "$ID/coord.json"
+out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=5 run_main 4)"
+assert_eq alive "$out" "with the checks 5 min apart the watcher keeps looping (no idle exit between checks)"
+n="$(grep -c dispatch "$ID/calls")"
+[ "$n" -ge 2 ] && ok "the loop dispatches every DISPATCH_EVERY_SEC (got $n calls in 4 s)" || bad "the loop dispatches every DISPATCH_EVERY_SEC (got $n calls in 4 s)"
+
+printf 'Source: cli\n\nhello\n' > "$ID/q/20261213-100000-1.md"
+out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 4)"
+assert_eq alive "$out" "no task active but a Request pending: the watcher does not exit"
+rm -f "$ID/q/20261213-100000-1.md"
+echo '{"state":"live","status":{"state":"working"}}' > "$ID/coord.json"
+out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 4)"
+assert_eq alive "$out" "no task active but the Coordinator working: the watcher does not exit"
+rm -f "$ID/coord.json"
+out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 6)"
+assert_eq "exit 0" "$out" "no task, no Request, no busy Coordinator: the watcher exits"
+
+
+# ---- the idle exit takes the intake lock (a request.sh may be publishing) -----------------------
+. ./hc-session.sh
+LK="$(mktemp -d)" || exit 1
+OLD_LK_INTAKE="$INTAKE_DIR"; INTAKE_DIR="$LK/q"; mkdir -p "$INTAKE_DIR"
+DISPATCH_SH="$ID/dispatch.sh"; PATH="$ID/bin:$PATH"
+rm -f "$ID/coord.json"
+idle_exit_ok; assert_eq 0 "$?" "idle_exit_ok: nothing pending, no lock: the watcher may leave"
+read -r kind pid < "$INTAKE_DIR/.lock/owner"
+assert_eq "watcher $$" "$kind $pid" "the exiting watcher keeps the lock, owner = itself (a dead owner once it exits)"
+rm -rf "$INTAKE_DIR/.lock"
+printf 'Source: cli\n\nhi\n' > "$INTAKE_DIR/20261213-100000-1.md"
+idle_exit_ok; assert_eq 1 "$?" "idle_exit_ok: a Request is pending: the watcher stays"
+assert_eq "no" "$([ -e "$INTAKE_DIR/.lock" ] && echo yes || echo no)" "a watcher that stays releases the lock"
+rm -f "$INTAKE_DIR"/*.md
+# a request.sh holding the lock: the watcher waits, then sees the Request published under it
+mkdir -p "$INTAKE_DIR/.lock"; sleep 5 & holder=$!
+echo "request $holder" > "$INTAKE_DIR/.lock/owner"
+( sleep 1; printf 'Source: cli\n\npublished\n' > "$INTAKE_DIR/20261213-100001-1.md"; rm -rf "$INTAKE_DIR/.lock" ) &
+idle_exit_ok; assert_eq 1 "$?" "idle_exit_ok waits for a publishing request.sh and then stays (the Request was published under its lock)"
+kill "$holder" 2>/dev/null; wait 2>/dev/null
+rm -f "$INTAKE_DIR"/*.md
+INTAKE_DIR="$OLD_LK_INTAKE"; rm -rf "$LK"
+DELEGATIONS_DIR="$OLD_ENV_DD"; INTAKE_DIR="$OLD_ENV_INTAKE"; DISPATCH_SH="$OLD_ENV_DISPATCH"; PATH="$OLD_ENV_PATH"
+rm -rf "$ID"
+
 echo
 echo "test-delegation-watch: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
