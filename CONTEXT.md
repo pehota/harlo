@@ -31,6 +31,30 @@ information, not for approval.
 The task file and the lead's only memory: Status line, Iteration, Lead, Ping,
 plan, findings, decisions, verdict, handoffs and the Restart line.
 
+**Machine**:
+A computer that runs tasks, as `hc machine ls` names it. A task runs on one
+machine, which holds its only folder; other machines read it there and never
+copy it.
+
+**Task address**:
+`<machine>/<id>`, e.g. `small-mack/b-1212-fix-login`: names a task across
+machines. The id alone is unique only on its machine; it names the task's folder,
+branch and lead terminal there.
+
+**Board**:
+The user's terminal view of every task, one column per phase. Selecting a task
+opens its current lead's chat, or its summary when it has no live lead. New tasks
+start from it.
+
+**Summary**:
+The Board's view of one task, computed from task.md: status, lead, the user's
+words, Done when, open questions, last verdict, checks. Never stored.
+
+**Coordinator**:
+The user's one chat session over all tasks. Reads every task's state, talks to
+their leads, starts and lands tasks. Every task's pings land here. Not a lead:
+it belongs to no task.
+
 **Lead**:
 The main thread of the task's background hc terminal (`t-<id>`, later
 `t-<id>-<n>`). Plans, picks roles, chairs meetings, keeps task.md current and
