@@ -3,7 +3,8 @@
 An interactive kanban board of the delegated tasks on this machine, in the
 terminal. It replaces `skills/delegate/board.sh` (read-only) with a board where
 you select a task and act on it: open its lead's chat, read its summary, or start
-a new task. Status: spec, not built.
+a new task. Status: built, next to `board.sh` until the cutover below. Build and run:
+`cd cli && go build -o harlo . && ./harlo board` (needs Go, `bash`, `hc`; `q` quits).
 
 Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.md).
 
@@ -19,14 +20,19 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
 ## Stack and layout
 
 - Go with Bubble Tea and Lip Gloss, code in `cli/` at the repo root, binary `harlo`.
-- `tea.ExecProcess` hands the terminal to `hc attach`, `$PAGER` or the intake
-  terminal and resumes the board when that exits.
+- The board always stays on screen. Every other view (Summary, task.md, intake
+  output, new task) is a popup drawn over the board, centred, with the board dimmed
+  behind it; `esc` closes the popup. The board keeps refreshing under it.
+- The one exception is attach: `tea.ExecProcess` hands the whole terminal to
+  `hc attach` (another program's screen) and resumes the board when it detaches.
 
 ## Screen
 
 The columns, card rows, signs, colours, sort order, ages and the 10 s refresh are
 ported 1:1 from `board.sh` (described in its header comments and the `board.sh` row
-of [`tool-mapping.md`](tool-mapping.md)). Only the frame changes:
+of [`tool-mapping.md`](tool-mapping.md)). Two things change: the frame, and every
+card is exactly 4 rows, each cut with `…` where `board.sh` wraps (the full title is
+in the Summary):
 
 ```
  Plan          │ ▶ Doing                │ Checking        │ Needs you            │ Done
@@ -49,27 +55,30 @@ of [`tool-mapping.md`](tool-mapping.md)). Only the frame changes:
 
 ## Keys
 
-| Key | Board | Summary |
-|---|---|---|
-| `h` `l` `←` `→` | select column | |
-| `j` `k` `↓` `↑` | select card in the column | |
-| `Enter` | live lead: attach to it; otherwise: open the Summary | live lead: attach to it |
-| `i` | open the Summary of any card | |
-| `o` | | open `task.md` in `$PAGER` (default `less`) |
-| `n` | start a new task | |
-| `esc` | | back to the board |
-| `q` | quit | |
+| Key | Board | Summary popup | Text popup (task.md, intake output) |
+|---|---|---|---|
+| `h` `l` `←` `→` | select column | | |
+| `j` `k` `↓` `↑` | select card in the column | scroll | scroll |
+| `Enter` | live lead: attach to it; otherwise: open the Summary popup | live lead: attach to it | |
+| `i` | open the Summary popup of any card | | |
+| `o` | | open task.md in a text popup | |
+| `n` | open the new task popup | | |
+| `esc` | | close the popup | back to the previous popup, or the board |
+| `q` | quit | close the popup | close the popup |
+
+A popup fits inside the terminal (at most 80 % of its width and height) and scrolls
+when its content is longer.
 
 Attach is `HC_SESSION=<leads session> hc attach <current lead>`; `ctrl+\` detaches
 and returns to the board. The current lead is the live terminal labelled
 `task=<id>` (`hc ls --json --label task=<id>`), so a handoff (`t-<id>-<n>`) needs no
 action from the user. A task with no live lead (launching, queued, dead, done,
-landed) opens its Summary instead. A starting card (intake, see New task) opens
-its intake output instead.
+landed) opens its Summary popup instead. A starting card (intake, see New task) opens
+its intake output in a text popup instead.
 
 ## State
 
-Every 10 s, and at once after an attach, pager or new task returns:
+Every 10 s, and at once after an attach returns or a new task starts:
 
 1. Rows: the existing awk `task_rows` from `skills/delegate/handoff-gate.sh`, run
    through bash over `DELEGATIONS_DIR` (default `~/.harlo/delegations`). It stays the
@@ -105,7 +114,7 @@ never stored:
 │ Verdict   FAIL round 1 (verdict-1.md)                                   │
 │ Checks    4/5 pass @ diff 3f2a…                                         │
 │                                                                         │
-│ Enter attach · o open task.md · esc back                                │
+│ Enter attach · o task.md · j/k scroll · esc close                       │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -139,11 +148,16 @@ shows them).
    stay on the board.
 4. While the intake terminal is live, Plan shows a starting card for it,
    `◌ starting: <ask>`, found through `hc ls --json --label role=intake` (so it
-   survives a board restart). Enter on it opens `hc read intake-<n>` in `$PAGER`.
-5. Intake exits 0: the board removes the terminal (`hc rm`); the task's own card has
-   appeared by then, from the task.md `/delegate` wrote.
+   survives a board restart). Enter on it shows its output (`hc read`) in a text popup. The board reads and removes
+   an intake only by the terminal address `hc ls` gives, never by name.
+5. Intake exits 0 and its output names a task id (`[rb]-<MMDD>-<slug>`) whose folder
+   exists under `DELEGATIONS_DIR`: the board removes the terminal (`hc rm`); the
+   task's own card has appeared by then. Exits 0 without such an id (for example it
+   stopped to ask a question it cannot ask headless): the card turns
+   `◌ intake done, no task → Enter`; Enter shows its output in a text popup, and the
+   board removes the terminal when that popup closes.
 6. Intake exits non-zero: the card turns `✖ intake failed → Enter`; Enter opens its
-   output (`hc read`) in `$PAGER`, and the board removes the terminal when the pager
+   output (`hc read`) in a text popup, and the board removes the terminal when the popup
    closes.
 
 Headless means intake never asks: where `/delegate` would ask its one intake question
