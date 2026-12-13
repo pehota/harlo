@@ -130,4 +130,7 @@ The ping sent when the lead cannot proceed without the user. The task goes to
 **Watcher**:
 `delegation-watch`, its own hc terminal. Checks every task on a fixed interval;
 nudges a stopped lead once, then pings the user; closes lead terminals that are
-no longer the current lead of an unfinished task.
+no longer the current lead of an unfinished task. Each cycle it also runs
+`close-done-leads.sh --sweep` (the same script as the hook, run without hook JSON): it closes the leads of done tasks and starts their
+scorecards, which matters for tasks the board started (headless `/delegate`, so
+the user's UserPromptSubmit hook never fires for them).

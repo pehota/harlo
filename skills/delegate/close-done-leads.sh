@@ -1,9 +1,13 @@
 #!/bin/bash
 #
-# close-done-leads.sh — the delegating session's hook that closes the lead
-# terminals of done, landed or landing tasks. Design: docs/delegation/long-running.md §3.6.
-# Runs as the `delegate` skill's UserPromptSubmit hook (skill frontmatter), so
-# it is live in his session once /delegate has been used in it.
+# close-done-leads.sh — closes the lead terminals of done, landed or landing tasks and
+# starts their scorecards. Design: docs/delegation/long-running.md §3.6.
+# Runs two ways. As the `delegate` skill's UserPromptSubmit hook (skill frontmatter),
+# live in his session once /delegate has been used in it: it reads the hook JSON on stdin
+# and sweeps only for a UserPromptSubmit event. And from the watcher (delegation-watch.sh,
+# once per check cycle) as `close-done-leads.sh --sweep`: no stdin, it sweeps and scores
+# at once. The watcher's run covers tasks the board started (headless /delegate), for
+# which the hook never fires. Running both is harmless.
 #
 # On every prompt (so also on a lead's `done: <id>` ping) it sweeps: ONE
 # `hc ls --json --label role=lead` call per hc session (the leads session, plus
@@ -137,6 +141,11 @@ score_done_tasks() {
 main() {
   local json event
   command -v jq >/dev/null || { echo "close-done-leads: jq not on PATH" >&2; exit 0; }
+  if [ "${1:-}" = --sweep ]; then   # the watcher's call: no hook JSON, sweep and score now
+    sweep
+    score_done_tasks
+    exit 0
+  fi
   json="$(cat)"
   event="$(printf '%s\n' "$json" | jq -r '.hook_event_name // empty' 2>/dev/null)"
   if [ "$event" = UserPromptSubmit ]; then

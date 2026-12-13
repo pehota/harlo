@@ -143,5 +143,30 @@ assert_eq "" "$(cat "$HC_LOG")" "SessionEnd calls no hc"
 assert_eq 0 "$(run_hook 'not json')" "bad JSON exits 0"
 assert_eq "" "$(cat "$HC_LOG")" "bad JSON calls no hc"
 
+# ---- --sweep: the watcher's call, no hook JSON on stdin ------------------------------
+# The real script with the fake hc: the done lead is killed and its scorecard started; an
+# unfinished or paused task's lead is not.
+SW="$TMP/sweep"
+mkdir -p "$SW/d/b-1-done" "$SW/d/b-2-open" "$SW/d/b-3-paused"
+for pair in "b-1-done:done" "b-2-open:implement" "b-3-paused:paused"; do
+  id="${pair%%:*}"; st="${pair#*:}"
+  printf '# %s Task\n\nStatus: %s | Now: x | Updated: 2026-12-06 20:00\nType: build | Iteration: 0/8 | Lead: t-%s | Ping: t9\n' "$id" "$st" "$id" > "$SW/d/$id/task.md"
+done
+SW_SCORE="$SW/score.log"; : > "$SW_SCORE"
+: > "$HC_LOG"; : > "$HC_LOG.sessions"
+PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$SW/d" SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SW_SCORE" \
+  bash ./close-done-leads.sh --sweep </dev/null > "$SW/out" 2> "$SW/err"
+assert_eq 0 "$?" "--sweep exits 0"
+assert_eq "kill t-b-1-done " "$(kills)" "--sweep kills the done task's lead, not the running or paused task's"
+assert_eq "" "$(cat "$SW/out")" "--sweep prints nothing on stdout"
+for _ in $(seq 1 100); do [ -f "$SW/d/b-1-done/scorecard.log" ] && break; sleep 0.1; done
+assert_eq yes "$([ -f "$SW/d/b-1-done/scorecard.log" ] && echo yes)" "--sweep starts the done task's scorecard (scorecard.log is the marker)"
+assert_eq "" "$([ -f "$SW/d/b-2-open/scorecard.log" ] && echo started)" "--sweep does not score the running task"
+assert_eq "" "$([ -f "$SW/d/b-3-paused/scorecard.log" ] && echo started)" "--sweep does not score the paused task"
+: > "$HC_LOG"
+PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$SW/d" SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SW_SCORE" \
+  bash ./close-done-leads.sh </dev/null >/dev/null 2>&1
+assert_eq "" "$(cat "$HC_LOG")" "hook mode is unchanged: empty stdin sweeps nothing"
+
 echo "# pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -11,6 +11,7 @@
 
 set -u
 cd "$(dirname "$0")" || exit 1
+HERE="$PWD"
 . ./delegation-watch.sh || { echo "cannot source delegation-watch.sh" >&2; exit 1; }
 
 PASS=0
@@ -436,6 +437,73 @@ assert_eq "$(cd "$LS_WT" && pwd -P)" "$(cat "$LS_REC" 2>/dev/null)" "launch.sh: 
 git -C "$CH/repo" worktree prune
 PATH="$OLD_PATH"; DELEGATIONS_DIR="$OLD_DELEGATIONS_DIR"
 rm -rf "$CH"
+
+# ---- every check cycle sweeps done leads (close-done-leads.sh, stubbed) -----------------
+# Board-started tasks run /delegate headless, so his UserPromptSubmit hook never fires for them.
+SW="$(mktemp -d)" || exit 1
+mkdir -p "$SW/d"
+cat > "$SW/close.sh" <<STUB
+#!/bin/bash
+echo "sweep" >> "$SW/calls"
+echo "stdout noise"
+echo "stderr noise" >&2
+exit "\${SWEEP_EXIT:-0}"
+STUB
+OLD_DD="$DELEGATIONS_DIR"; OLD_CDL="${CLOSE_DONE_LEADS_SH:-}"
+DELEGATIONS_DIR="$SW/d"; CLOSE_DONE_LEADS_SH="$SW/close.sh"
+: > "$SW/calls"
+check_cycle > "$SW/out" 2> "$SW/err"
+assert_eq 1 "$(grep -c sweep "$SW/calls")" "a check cycle runs the done-leads sweep once"
+assert_eq 0 "$ACTIVE" "an empty task folder: no active task"
+assert_eq "" "$(cat "$SW/out")" "the sweep's stdout never reaches the watcher's log (errors go to stderr only)"
+case "$(cat "$SW/err")" in *"stderr noise"*) ok "the sweep's stderr passes through to stderr" ;; *) bad "the sweep's stderr passes through to stderr" ;; esac
+case "$(cat "$SW/err")" in *"stdout noise"*) ok "the sweep's stdout is sent to stderr" ;; *) bad "the sweep's stdout is sent to stderr" ;; esac
+check_cycle > /dev/null 2>&1
+assert_eq 2 "$(grep -c sweep "$SW/calls")" "each cycle sweeps again"
+SWEEP_EXIT=7 check_cycle > /dev/null 2>&1
+assert_eq "0" "$?" "a failing sweep never stops the cycle"
+assert_eq 3 "$(grep -c sweep "$SW/calls")" "the failing sweep still ran"
+CLOSE_DONE_LEADS_SH="$SW/missing.sh"
+check_cycle > /dev/null 2>&1
+assert_eq "0" "$?" "a missing sweep script never stops the cycle"
+mkdir -p "$SW/d/b-1-x" "$SW/bin"
+printf '#!/bin/bash\necho {}\n' > "$SW/bin/hc"; chmod +x "$SW/bin/hc"   # read_task asks hc about the lead: a stub, never the real sessions
+OLD_SW_PATH="$PATH"; PATH="$SW/bin:$PATH"
+printf '# b-1-x t\n\nStatus: done | Now: x | Next: - | Blocked on: - | Updated: 2026-12-01 10:00\nType: build | Lead: t-b-1-x\n' > "$SW/d/b-1-x/task.md"
+CLOSE_DONE_LEADS_SH="$SW/close.sh"; : > "$SW/calls"
+check_cycle > /dev/null 2>&1
+assert_eq 1 "$(grep -c sweep "$SW/calls")" "the sweep also runs in the cycle that finds the last task done (before the watcher exits)"
+assert_eq 0 "$ACTIVE" "all tasks done: not active, the watcher may exit"
+PATH="$OLD_SW_PATH"
+
+# The watcher's own call (sweep_done_leads) against the REAL close-done-leads.sh: a stub hc, a
+# stub scorer and a temp task folder. The done lead is killed and its scorecard started; a
+# running and a paused task's leads are not.
+unset CLOSE_DONE_LEADS_SH
+CLOSE_DONE_LEADS_SH="$HERE/close-done-leads.sh"
+mkdir -p "$SW/real/d" "$SW/real/bin"
+for pair in "b-1-done:done" "b-2-open:implement" "b-3-paused:paused"; do
+  id="${pair%%:*}"; st="${pair#*:}"; mkdir -p "$SW/real/d/$id"
+  printf '# %s Task\n\nStatus: %s | Now: x | Updated: 2026-12-06 20:00\nType: build | Iteration: 0/8 | Lead: t-%s | Ping: t9\n' "$id" "$st" "$id" > "$SW/real/d/$id/task.md"
+done
+cat > "$SW/real/bin/hc" <<STUB
+#!/bin/bash
+echo "\$HC_SESSION \$*" >> "$SW/real/hc.log"
+[ "\$1" = ls ] && [ "\$HC_SESSION" != default ] && echo '{"terminals":[{"name":"t-b-1-done","state":"live"},{"name":"t-b-2-open","state":"live"},{"name":"t-b-3-paused","state":"live"}]}'
+[ "\$1" = ls ] && [ "\$HC_SESSION" = default ] && echo '{"terminals":[]}'
+exit 0
+STUB
+printf '#!/bin/bash\necho "$1" >> "%s"\n' "$SW/real/score.log" > "$SW/real/bin/scorecard.sh"
+chmod +x "$SW/real/bin/hc" "$SW/real/bin/scorecard.sh"
+OLD_P2="$PATH"; PATH="$SW/real/bin:$PATH"
+DELEGATIONS_DIR="$SW/real/d" SCORECARD_SH="$SW/real/bin/scorecard.sh" sweep_done_leads > /dev/null 2>&1
+for _ in $(seq 1 100); do [ -f "$SW/real/d/b-1-done/scorecard.log" ] && break; sleep 0.1; done
+PATH="$OLD_P2"
+assert_eq "kill t-b-1-done" "$(grep ' kill ' "$SW/real/hc.log" | sed 's/^[a-z]* //' | paste -sd'|' -)" "the watcher's sweep kills the done lead and only that one (real close-done-leads.sh)"
+assert_eq yes "$([ -f "$SW/real/d/b-1-done/scorecard.log" ] && echo yes)" "the watcher's sweep starts the done task's scorecard (scorecard.log appears)"
+assert_eq "" "$([ -f "$SW/real/d/b-2-open/scorecard.log" ] && echo started)$([ -f "$SW/real/d/b-3-paused/scorecard.log" ] && echo started)" "running and paused tasks are not scored"
+DELEGATIONS_DIR="$OLD_DD"; CLOSE_DONE_LEADS_SH="$OLD_CDL"
+rm -rf "$SW"
 
 echo
 echo "test-delegation-watch: $PASS passed, $FAIL failed"

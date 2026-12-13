@@ -351,6 +351,44 @@ wait_draining() {
   return 0
 }
 
+# The sweep that closes the leads of done tasks and starts their scorecards. His
+# UserPromptSubmit hook runs it too, but it never fires for tasks the board started
+# (/delegate runs headless there), so the watcher runs it once per cycle. Running it
+# twice is harmless. Its stdout goes to stderr (the log stays the watcher's own) and its
+# failure is ignored: it must never stop the watcher's loop.
+CLOSE_DONE_LEADS_SH="${CLOSE_DONE_LEADS_SH:-$(dirname "${BASH_SOURCE[0]}")/close-done-leads.sh}"
+sweep_done_leads() {
+  bash "$CLOSE_DONE_LEADS_SH" --sweep </dev/null >&2 || true
+  return 0
+}
+
+# One watcher pass over every task: read, classify, act; then the done-leads sweep. Sets
+# ACTIVE to 1 when any task still needs watching, else 0. Never returns non-zero.
+ACTIVE=0
+check_cycle() {
+  local dir action pinged deadc started nostartc
+  ACTIVE=0
+  for dir in "$DELEGATIONS_DIR"/*/; do
+    [ -f "$dir/task.md" ] || continue
+    read_task "$dir"
+    pinged="no"; deadc=0; started="no"; nostartc=0
+    if [ -n "$T_LEAD" ] && [ "$T_STATUS" != "done" ] && [ "$T_STATUS" != landed ] \
+      && [ "$T_STATUS" != landing ] && [ "$T_STATUS" != launching ] && [ "$T_STATUS" != paused ]; then
+      deadc="$(count_dead)"
+      started="$(lead_started)"
+      nostartc="$(count_nostart "$started")"
+      [ -f "$WATCH_DIR/$T_ID.pinged" ] && pinged="yes"
+    fi
+    action="$(classify status="$T_STATUS" lead="$T_LEAD" term="$T_TERM" prog="$T_PROG" \
+      recent="$T_RECENT" pinged="$pinged" deadc="$deadc" started="$started" nostartc="$nostartc" \
+      predexists="${T_PRED_EXISTS:-no}" predstatus="${T_PRED_STATUS:-}" prednow="${T_PRED_NOW:-}" predworking="${T_PRED_WORKING:-no}")"
+    act "$action"
+    [ "$action" = skip ] || ACTIVE=1
+  done
+  sweep_done_leads
+  return 0
+}
+
 # ---- main loop -----------------------------------------------------------------------
 # Waits first: /delegate starts the watcher just before it launches the lead.
 main() {
@@ -359,29 +397,11 @@ main() {
     echo "delegation-watch needs hc and jq on PATH" >&2; exit 1
   fi
   mkdir -p "$WATCH_DIR" || exit 1
-  local dir action active pinged deadc started nostartc
   echo "$(date '+%F %T') delegation-watch: checking $DELEGATIONS_DIR every $CHECK_EVERY_MIN min"
   while true; do
     wait_draining $((CHECK_EVERY_MIN * 60))
-    active=0
-    for dir in "$DELEGATIONS_DIR"/*/; do
-      [ -f "$dir/task.md" ] || continue
-      read_task "$dir"
-      pinged="no"; deadc=0; started="no"; nostartc=0
-      if [ -n "$T_LEAD" ] && [ "$T_STATUS" != "done" ] && [ "$T_STATUS" != landed ] \
-        && [ "$T_STATUS" != landing ] && [ "$T_STATUS" != launching ] && [ "$T_STATUS" != paused ]; then
-        deadc="$(count_dead)"
-        started="$(lead_started)"
-        nostartc="$(count_nostart "$started")"
-        [ -f "$WATCH_DIR/$T_ID.pinged" ] && pinged="yes"
-      fi
-      action="$(classify status="$T_STATUS" lead="$T_LEAD" term="$T_TERM" prog="$T_PROG" \
-        recent="$T_RECENT" pinged="$pinged" deadc="$deadc" started="$started" nostartc="$nostartc" \
-        predexists="${T_PRED_EXISTS:-no}" predstatus="${T_PRED_STATUS:-}" prednow="${T_PRED_NOW:-}" predworking="${T_PRED_WORKING:-no}")"
-      act "$action"
-      [ "$action" = skip ] || active=1
-    done
-    if [ "$active" -eq 0 ]; then
+    check_cycle
+    if [ "$ACTIVE" -eq 0 ]; then
       echo "$(date '+%F %T') delegation-watch: no active task, exiting"
       exit 0
     fi
