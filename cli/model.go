@@ -18,12 +18,11 @@ type tickMsg time.Time
 
 // loadedMsg is one read of the tasks and of hc.
 type loadedMsg struct {
-	cols    [5][]Card
-	tasks   []TaskInfo
-	intakes []IntakeTerm
-	asks    map[string]string // intake asks by address
-	errs    []string
-	at      time.Time
+	cols  [5][]Card
+	tasks []TaskInfo
+	coord string // the Coordinator's state, see parseCoordinator
+	errs  []string
+	at    time.Time
 }
 
 type summaryMsg struct {
@@ -42,15 +41,11 @@ type leadMsg struct {
 // execDoneMsg arrives when attach exits or an hc call made for a popup is done.
 type execDoneMsg struct{ err error }
 
-// textMsg is the text for a text popup (task.md or an intake's output).
-type textMsg struct {
-	title        string
-	text         string
-	removeIntake string // address of the intake terminal to remove when the popup closes
-	err          error
-}
+// requestDoneMsg is the answer of request.sh to a submitted new task.
+type requestDoneMsg struct{ err error }
 
-type intakeStartedMsg struct{ err error }
+// coordMsg says the Coordinator is live (started when it was not) and can be attached, or why not.
+type coordMsg struct{ err error }
 
 // ---- model ----------------------------------------------------------------------
 
@@ -65,15 +60,15 @@ const (
 // popup is the view drawn over the board. A text popup opened from a Summary keeps
 // it in from, and esc goes back to it.
 type popup struct {
-	kind         popupKind
-	scroll       int
-	card         Card    // summary
-	summary      Summary // summary
-	title        string  // text
-	text         string  // text
-	removeIntake string  // text: address of the intake terminal removed from hc when the popup closes
-	from         *popup  // text: the Summary it was opened from
-	form         newTask // new task
+	kind    popupKind
+	scroll  int
+	card    Card    // summary
+	summary Summary // summary
+	title   string  // text
+	text    string  // text
+	request string  // text: path of the pending Request shown (x deletes it)
+	from    *popup  // text: the Summary it was opened from
+	form    newTask // new task
 }
 
 type model struct {
@@ -84,8 +79,7 @@ type model struct {
 
 	cols    [5][]Card
 	tasks   []TaskInfo
-	intakes []IntakeTerm
-	asks    map[string]string // cache of intake asks by address
+	coord   string // the Coordinator's state in the footer
 	col     int
 	sel     [5]int
 	offs    [5]int
@@ -96,6 +90,7 @@ type model struct {
 
 	loading bool // a load is running: only one at a time
 	reload  bool // an action asked for a load while one was running
+	sending bool // request.sh is running for the open new task popup
 }
 
 // newModel starts with its first load in flight (Init starts it).
@@ -104,7 +99,7 @@ func newModel(cfg Config, host string) model {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(loadCmd(m.cfg, m.host, nil), tickCmd(m.cfg))
+	return tea.Batch(loadCmd(m.cfg, m.host), tickCmd(m.cfg))
 }
 
 // startLoad starts a load unless one is running. An action (queue) leaves one reload
@@ -115,20 +110,20 @@ func (m model) startLoad(queue bool) (model, tea.Cmd) {
 		return m, nil
 	}
 	m.loading = true
-	return m, loadCmd(m.cfg, m.host, m.asks)
+	return m, loadCmd(m.cfg, m.host)
 }
 
 func tickCmd(cfg Config) tea.Cmd {
 	return tea.Tick(time.Duration(cfg.RefreshSec)*time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
-// loadCmd runs loadBoard in the background. asks is the cache of intake asks by address.
-func loadCmd(cfg Config, host string, asks map[string]string) tea.Cmd {
-	return func() tea.Msg { return loadBoard(cfg, host, asks) }
+// loadCmd runs loadBoard in the background.
+func loadCmd(cfg Config, host string) tea.Cmd {
+	return func() tea.Msg { return loadBoard(cfg, host) }
 }
 
-// loadBoard reads the tasks and hc once. Intakes that are settled are removed from hc here.
-func loadBoard(cfg Config, host string, cache map[string]string) loadedMsg {
+// loadBoard reads the tasks, the intake queue and hc once.
+func loadBoard(cfg Config, host string) loadedMsg {
 	now := time.Now()
 	var errs []string
 	tasks, err := loadTasks(cfg, now)
@@ -139,22 +134,12 @@ func loadBoard(cfg Config, host string, cache map[string]string) loadedMsg {
 	for _, e := range liveErrs {
 		errs = append(errs, e.Error())
 	}
-	intakes, err := listIntakes(cfg)
+	requests, err := readRequests(cfg.IntakeDir)
 	if err != nil {
 		errs = append(errs, err.Error())
 	}
-	phases := map[string]string{}
-	for _, t := range tasks {
-		phases[t.Row.ID] = t.Row.Phase
-	}
-	intakes, settleErrs := settleIntakes(cfg, intakes, phases)
-	errs = append(errs, settleErrs...)
-	asks := fetchAsks(cfg, intakes, cache)
-	for i := range intakes {
-		intakes[i].Ask = asks[intakes[i].Address]
-	}
-	cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Intakes: intakes, Now: now, Host: host}, cfg)
-	return loadedMsg{cols: cols, tasks: tasks, intakes: intakes, asks: asks, errs: errs, at: now}
+	cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Requests: requests, Now: now, Host: host}, cfg)
+	return loadedMsg{cols: cols, tasks: tasks, coord: coordinatorState(cfg), errs: errs, at: now}
 }
 
 func summaryCmd(cfg Config, c Card) tea.Cmd {
@@ -174,33 +159,24 @@ func leadCmd(cfg Config, c Card) tea.Cmd {
 	}
 }
 
-func startIntakeCmd(cfg Config, r intakeRequest) tea.Cmd {
-	return func() tea.Msg { return intakeStartedMsg{err: startIntake(cfg, r)} }
+// writeRequestCmd queues the new task through request.sh.
+func writeRequestCmd(cfg Config, r newRequest) tea.Cmd {
+	return func() tea.Msg { return requestDoneMsg{err: writeRequest(cfg, r)} }
 }
 
-// removeIntakeCmd removes a finished intake terminal; its execDoneMsg then reloads the board.
-func removeIntakeCmd(cfg Config, address string) tea.Cmd {
-	return func() tea.Msg { return execDoneMsg{err: removeTerminal(cfg, address)} }
+// coordinatorCmd starts the Coordinator when it is not live, then says it can be attached.
+func coordinatorCmd(cfg Config) tea.Cmd {
+	return func() tea.Msg {
+		if coordinatorState(cfg) == "not running" {
+			return coordMsg{err: startCoordinator(cfg)}
+		}
+		return coordMsg{}
+	}
 }
 
 // attachCmd hands the whole terminal to hc attach, the one full-screen handoff.
 func attachCmd(lead LiveLead) tea.Cmd {
 	return tea.ExecProcess(hcCommand(lead.Session, "attach", lead.Name), func(err error) tea.Msg { return execDoneMsg{err: err} })
-}
-
-// readIntakeCmd reads an intake terminal's screen (hc read) for a text popup.
-func readIntakeCmd(cfg Config, t IntakeTerm) tea.Cmd {
-	return func() tea.Msg {
-		out, err := runHC(cfg.LeadsSession, "read", t.Address)
-		if err != nil {
-			return textMsg{err: err}
-		}
-		remove := ""
-		if !t.Live {
-			remove = t.Address
-		}
-		return textMsg{title: t.Name + " · intake output", text: out, removeIntake: remove}
-	}
 }
 
 // ---- selection ----------------------------------------------------------------
@@ -265,7 +241,11 @@ func (m model) popupBox(p *popup) box {
 		}
 		return summaryBox(p.summary, footer, min(w, 100))
 	default:
-		return textBox(p.text, boxSpec{Left: p.title, Footer: "j/k scroll · esc back · q close", Width: w})
+		footer := "j/k scroll · esc back · q close"
+		if p.request != "" {
+			footer = "j/k scroll · x delete the request · esc back · q close"
+		}
+		return textBox(p.text, boxSpec{Left: p.title, Footer: footer, Width: w})
 	}
 }
 
@@ -317,16 +297,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.popup = &popup{kind: popupSummary, card: msg.input.Card, summary: projectSummary(msg.input)}
 		return m, nil
-	case textMsg:
-		if m.formOpen() {
-			return m, nil
-		}
-		if msg.err != nil {
-			m.actErr = msg.err.Error()
-			return m, nil
-		}
-		m.popup = &popup{kind: popupText, title: msg.title, text: msg.text, removeIntake: msg.removeIntake, from: m.popup}
-		return m, nil
 	case leadMsg:
 		if m.formOpen() {
 			return m, nil
@@ -337,11 +307,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.actErr = msg.err.Error()
 		}
 		return m.startLoad(true)
-	case intakeStartedMsg:
+	case requestDoneMsg:
+		m.sending = false
+		if msg.err != nil { // the popup stays open with the typed text
+			m.actErr = msg.err.Error()
+			return m, nil
+		}
+		m.popup = nil
+		return m.startLoad(true)
+	case coordMsg:
+		if m.formOpen() {
+			return m, nil
+		}
 		if msg.err != nil {
 			m.actErr = msg.err.Error()
+			return m, nil
 		}
-		return m.startLoad(true)
+		return m, attachCmd(LiveLead{Name: coordinatorName, Session: m.cfg.LeadsSession})
 	}
 	if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "ctrl+c" {
 		return m, tea.Quit
@@ -367,7 +349,7 @@ func (m model) applyLoad(msg loadedMsg) model {
 	if c, ok := m.selected(); ok {
 		selID = c.ID
 	}
-	m.cols, m.tasks, m.intakes, m.asks, m.updated = msg.cols, msg.tasks, msg.intakes, msg.asks, msg.at
+	m.cols, m.tasks, m.coord, m.updated = msg.cols, msg.tasks, msg.coord, msg.at
 	m.loadErr = strings.Join(msg.errs, "; ")
 	m.clampSelection()
 	if selID != "" {
@@ -394,40 +376,48 @@ func (m model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case resultCancel:
 		m.popup = nil
 	case resultSubmit:
-		m.popup = nil
-		return m, startIntakeCmd(m.cfg, intakeRequest{Cwd: form.cwd, Text: form.text.Value()})
+		m.popup = &popup{kind: popupNewTask, form: form} // stays open until request.sh says it worked
+		if m.sending {
+			return m, nil
+		}
+		m.sending, m.actErr = true, ""
+		return m, writeRequestCmd(m.cfg, newRequest{Cwd: form.cwd, Text: form.text.Value()})
 	default:
 		m.popup = &popup{kind: popupNewTask, form: form}
 	}
 	return m, cmd
 }
 
-// closePopup closes the open popup; a text popup of an intake removes the terminal.
-// back: a text popup opened from a Summary returns to it instead of the board.
-func (m model) closePopup(back bool) (model, tea.Cmd) {
+// closePopup closes the open popup. back: a text popup opened from a Summary returns to it
+// instead of the board.
+func (m model) closePopup(back bool) model {
 	p := m.popup
 	m.popup = nil
 	if p.kind == popupText && back {
 		m.popup = p.from
 	}
-	if p.kind == popupText && p.removeIntake != "" {
-		return m, removeIntakeCmd(m.cfg, p.removeIntake)
-	}
-	return m, nil
+	return m
 }
 
 func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc":
-		return m.closePopup(true)
+		return m.closePopup(true), nil
 	case "q":
-		return m.closePopup(false)
+		return m.closePopup(false), nil
 	case "j", "down":
 		return m.scrollPopup(1), nil
 	case "k", "up":
 		return m.scrollPopup(-1), nil
 	}
 	p := m.popup
+	if p.kind == popupText && p.request != "" && k == "x" {
+		if err := deleteRequest(m.cfg.IntakeDir, p.request); err != nil {
+			m.actErr = err.Error()
+		}
+		m = m.closePopup(false)
+		return m.startLoad(true)
+	}
 	if p.kind != popupSummary {
 		return m, nil
 	}
@@ -464,6 +454,8 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 		form := newNewTask(distinctRepos(m.tasks), w, h)
 		m.popup = &popup{kind: popupNewTask, form: form}
 		return m, form.path.Focus()
+	case "c":
+		return m, coordinatorCmd(m.cfg)
 	case "enter":
 		return m.openSelected(true)
 	case "i":
@@ -474,19 +466,30 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 }
 
 // openSelected acts on the selected card. Enter on a task with a live lead attaches
-// to it; otherwise (and for i) a task opens its Summary popup. An intake card opens its output.
+// to it; otherwise (and for i) a task opens its Summary popup. A Request card opens its text.
 func (m model) openSelected(attach bool) (tea.Model, tea.Cmd) {
 	c, ok := m.selected()
 	if !ok {
 		return m, nil
 	}
 	switch {
-	case c.Kind == cardIntake:
-		return m, readIntakeCmd(m.cfg, c.Intake)
+	case c.Kind == cardRequest:
+		return m.openRequest(c.Request)
 	case attach && c.LeadLive:
 		return m, leadCmd(m.cfg, c)
 	}
 	return m, summaryCmd(m.cfg, c)
+}
+
+// openRequest shows a pending Request's file in a text popup; x in it deletes the Request.
+func (m model) openRequest(r Request) (tea.Model, tea.Cmd) {
+	content, err := os.ReadFile(r.Path)
+	if err != nil { // dispatched since the last refresh
+		m.actErr = "the Request is gone: " + r.Name
+		return m.startLoad(true)
+	}
+	m.popup = &popup{kind: popupText, title: r.Name + " · request", text: string(content), request: r.Path}
+	return m, nil
 }
 
 // ---- view -----------------------------------------------------------------------
@@ -534,11 +537,26 @@ func (m model) footer() string {
 	case m.loadErr != "":
 		return errStyle.Render(quoteLine(m.loadErr, m.width))
 	}
-	hint := "h/l column · j/k card · Enter open · i summary · n new task · q quit"
+	state := coordinatorText(m.coord)
+	hint := " · h/l column · j/k card · Enter open · i summary · n new task · c coordinator · q quit"
 	if !m.updated.IsZero() {
 		hint += " · updated " + m.updated.Format("15:04:05")
 	}
-	return dimStyle.Render(cutRunes(hint, m.width))
+	return coordinatorStyle(m.coord).Render(state) + dimStyle.Render(cutRunes(hint, max(0, m.width-runeLen(state))))
+}
+
+// coordinatorStyle colours the Coordinator in the footer: idle and not running dim, working
+// green, blocked magenta (an intake question or a prompt waits for the user), error red, starting dim.
+func coordinatorStyle(state string) lipgloss.Style {
+	switch state {
+	case "working":
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	case "blocked":
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("5"))
+	case "error":
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+	}
+	return dimStyle
 }
 
 // quoteLine quotes a message to fit width runes; a longer one ends in … so the

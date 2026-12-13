@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -197,7 +199,7 @@ func TestResultsNeverReplaceTheOpenForm(t *testing.T) {
 	m.popup = &popup{kind: popupNewTask, form: form}
 	msgs := []tea.Msg{
 		summaryMsg{input: SummaryInput{Card: m.cols[ColDoing][0]}},
-		textMsg{title: "x", text: "y"},
+		coordMsg{},
 		leadMsg{card: m.cols[ColDoing][0], lead: LiveLead{Name: "t-a", Session: "leads"}, found: true},
 	}
 	for _, msg := range msgs {
@@ -209,19 +211,6 @@ func TestResultsNeverReplaceTheOpenForm(t *testing.T) {
 		if cmd != nil {
 			t.Errorf("%T must be dropped, not acted on (an attach under the form)", msg)
 		}
-	}
-}
-
-func TestFailedIntakePopupRemovesTheTerminalOnClose(t *testing.T) {
-	m := boardModel()
-	m.popup = &popup{kind: popupText, title: "intake-1", text: "boom", removeIntake: "t7"}
-	_, cmd := press(m, "esc")
-	if cmd == nil {
-		t.Error("closing the intake output popup must remove the terminal")
-	}
-	m.popup = &popup{kind: popupText, title: "intake-1", text: "live output"}
-	if _, cmd := press(m, "esc"); cmd != nil {
-		t.Error("closing the output of a live intake removes nothing")
 	}
 }
 
@@ -293,5 +282,215 @@ func TestFrameDividersReachTheFooter(t *testing.T) {
 	}
 	if !strings.Contains(rows[len(rows)-1], "q quit") {
 		t.Errorf("the footer is the last row: %q", rows[len(rows)-1])
+	}
+}
+
+// fakeRequestEnv points INTAKE_DIR at a temp folder and puts a stub hc first on PATH (live
+// watcher and coordinator, logging every call), so request.sh and dispatch.sh run for real
+// without a real hc session. Returns the config and the hc call log path.
+func fakeRequestEnv(t *testing.T, coordLive bool) (Config, string) {
+	t.Helper()
+	cfg := testCfg
+	cfg.IntakeDir = filepath.Join(t.TempDir(), "q")
+	log := filepath.Join(t.TempDir(), "hc.log")
+	started := filepath.Join(t.TempDir(), "coordinator.started")
+	if coordLive {
+		os.WriteFile(started, nil, 0o644)
+	}
+	// the stub Coordinator is live once it is live from the start or `hc run` started it
+	fakeHC(t, `echo "$HC_SESSION $*" >> `+log+`
+case "$1 $2" in
+  "get delegation-watch") echo '{"state":"live"}' ;;
+  "get coordinator") if [ -f `+started+` ]; then echo '{"state":"live","status":{"state":"idle"}}'; else echo '{"error":"unknown"}'; fi ;;
+  "run --bg") touch `+started+` ;;
+esac`)
+	t.Setenv("INTAKE_DIR", cfg.IntakeDir)
+	return cfg, log
+}
+
+func TestSubmitKeepsThePopupUntilRequestShSaysOK(t *testing.T) {
+	cfg, _ := fakeRequestEnv(t, true)
+	repo := t.TempDir()
+	m := boardModel()
+	m.cfg = cfg
+	form := newNewTask([]string{repo}, 100, 30)
+	form.stage, form.cwd = stageText, repo
+	form.text.SetValue("fix the login")
+	m.popup = &popup{kind: popupNewTask, form: form}
+
+	next, cmd := m.Update(keyMsg("enter"))
+	m = next.(model)
+	if cmd == nil || !m.sending || m.popup == nil || m.popup.form.text.Value() != "fix the login" {
+		t.Fatalf("submit starts request.sh and keeps the popup: cmd=%v sending=%v popup=%+v", cmd != nil, m.sending, m.popup)
+	}
+	if again, cmd2 := m.Update(keyMsg("enter")); cmd2 != nil || !again.(model).sending {
+		t.Error("a second Enter while request.sh runs must not start another one")
+	}
+	done := cmd().(requestDoneMsg)
+	if done.err != nil {
+		t.Fatalf("request.sh failed: %v", done.err)
+	}
+	files, _ := os.ReadDir(cfg.IntakeDir)
+	if len(files) != 1 {
+		t.Fatalf("one Request file expected, got %d", len(files))
+	}
+	body, _ := os.ReadFile(filepath.Join(cfg.IntakeDir, files[0].Name()))
+	resolved, _ := filepath.EvalSymlinks(repo) // request.sh stores the absolute, symlink-free path (pwd -P)
+	if !strings.Contains(string(body), "Repo: "+resolved) || !strings.Contains(string(body), "Source: board") || !strings.HasSuffix(string(body), "fix the login\n") {
+		t.Errorf("Request file:\n%s", body)
+	}
+	next, _ = m.Update(done)
+	m = next.(model)
+	if m.popup != nil || m.sending || m.actErr != "" {
+		t.Errorf("success closes the popup: popup=%v sending=%v err=%q", m.popup, m.sending, m.actErr)
+	}
+}
+
+func TestFailedSubmitShowsTheCauseAndKeepsTheText(t *testing.T) {
+	cfg, _ := fakeRequestEnv(t, true)
+	m := boardModel()
+	m.cfg = cfg
+	form := newNewTask([]string{"/nope"}, 100, 30)
+	form.stage, form.cwd = stageText, "/does/not/exist"
+	form.text.SetValue("keep this text")
+	m.popup = &popup{kind: popupNewTask, form: form}
+	next, cmd := m.Update(keyMsg("enter"))
+	m = next.(model)
+	next, _ = m.Update(cmd())
+	m = next.(model)
+	if m.popup == nil || m.popup.kind != popupNewTask || m.popup.form.text.Value() != "keep this text" {
+		t.Fatalf("a failed request.sh keeps the popup and its text: %+v", m.popup)
+	}
+	if m.sending {
+		t.Error("the popup can be submitted again")
+	}
+	if !strings.HasPrefix(m.actErr, "request: --repo is not a directory") || !strings.Contains(m.actErr, "(request.sh)") {
+		t.Errorf("the cause comes first on the bottom line: %q", m.actErr)
+	}
+	if foot := ansi.Strip(m.footer()); !strings.Contains(foot, "--repo is not a directory") {
+		t.Errorf("footer = %q", foot)
+	}
+}
+
+func requestModel(t *testing.T) (model, Request) {
+	t.Helper()
+	cfg, _ := fakeRequestEnv(t, true)
+	os.MkdirAll(cfg.IntakeDir, 0o755)
+	path := filepath.Join(cfg.IntakeDir, "20261213-171500-1.md")
+	os.WriteFile(path, []byte("Repo: /w/app\nSource: board\nCreated: x\n\nfix the login\n"), 0o644)
+	reqs, _ := readRequests(cfg.IntakeDir)
+	m := boardModel()
+	m.cfg = cfg
+	m.cols = buildBoard(BuildInput{Requests: reqs, Now: testNow, Host: "mbp"}, cfg)
+	m.col = int(ColPlan)
+	return m, reqs[0]
+}
+
+func TestRequestCardOpensItsTextAndXDeletesIt(t *testing.T) {
+	m, r := requestModel(t)
+	for _, k := range []string{"enter", "i"} {
+		next, _ := m.Update(keyMsg(k))
+		got := next.(model)
+		if got.popup == nil || got.popup.kind != popupText || got.popup.request != r.Path || !strings.Contains(got.popup.text, "fix the login") {
+			t.Fatalf("%s on a Request card opens its text popup: %+v", k, got.popup)
+		}
+	}
+	next, _ := m.Update(keyMsg("enter"))
+	m = next.(model)
+	if !strings.Contains(m.popupBox(m.popup).all()[len(m.popupBox(m.popup).all())-2], "x delete") {
+		t.Error("the popup footer names x")
+	}
+	m.loading = false
+	next, cmd := m.Update(keyMsg("x"))
+	m = next.(model)
+	if m.popup != nil || cmd == nil {
+		t.Errorf("x closes the popup and reloads: popup=%v cmd=%v", m.popup, cmd != nil)
+	}
+	if _, err := os.Stat(r.Path); err == nil {
+		t.Error("x deletes the Request file")
+	}
+}
+
+func TestXIsIgnoredOutsideARequestPopupAndForADispatchedRequest(t *testing.T) {
+	m, r := requestModel(t)
+	m.popup = &popup{kind: popupText, title: "task.md", text: "x"}
+	next, _ := m.Update(keyMsg("x"))
+	if next.(model).popup == nil {
+		t.Error("x in a task.md popup does nothing")
+	}
+	os.MkdirAll(filepath.Join(m.cfg.IntakeDir, "sent"), 0o755)
+	sent := filepath.Join(m.cfg.IntakeDir, "sent", "20261213-171500-1.md")
+	os.Rename(r.Path, sent)
+	m.popup = &popup{kind: popupText, title: "r", text: "x", request: r.Path}
+	next, _ = m.Update(keyMsg("x"))
+	got := next.(model)
+	if !strings.Contains(got.actErr, "gone") || got.popup != nil {
+		t.Errorf("a Request dispatched meanwhile: popup closes, error says gone: %q", got.actErr)
+	}
+	if _, err := os.Stat(sent); err != nil {
+		t.Error("the dispatched copy in sent/ must survive")
+	}
+}
+
+func TestCStartsTheCoordinatorWhenNotLiveThenAttaches(t *testing.T) {
+	cfg, log := fakeRequestEnv(t, false)
+	m := boardModel()
+	m.cfg = cfg
+	next, cmd := m.Update(keyMsg("c"))
+	if cmd == nil {
+		t.Fatal("c must act")
+	}
+	msg := cmd()
+	if cm, ok := msg.(coordMsg); !ok || cm.err != nil {
+		t.Fatalf("coordMsg expected, got %#v", msg)
+	}
+	calls := readFile(t, log)
+	if !strings.Contains(calls, " run --bg --no-parent --name coordinator --label role=coordinator") {
+		t.Errorf("the not-live Coordinator is started with the shared start line:\n%s", calls)
+	}
+	_, attach := next.(model).Update(msg)
+	if attach == nil {
+		t.Error("then it attaches (tea.ExecProcess)")
+	}
+
+	cfg2, log2 := fakeRequestEnv(t, true)
+	m.cfg = cfg2
+	_, cmd = m.Update(keyMsg("c"))
+	cmd()
+	if strings.Contains(readFile(t, log2), " run ") {
+		t.Error("a live Coordinator is not started again")
+	}
+}
+
+func TestFooterShowsTheCoordinatorStateInItsColour(t *testing.T) {
+	m := boardModel()
+	m.width = 140
+	for state, want := range map[string]string{"idle": "coordinator: idle", "working": "coordinator: working", "blocked": "coordinator: blocked → c", "not running": "coordinator: not running"} {
+		m.coord = state
+		if got := ansi.Strip(m.footer()); !strings.HasPrefix(got, want) {
+			t.Errorf("%s: footer = %q", state, got)
+		}
+	}
+	m.coord = "working"
+	if !strings.Contains(m.footer(), "\x1b[32m") {
+		t.Errorf("working is green: %q", m.footer())
+	}
+	m.coord = "blocked"
+	if !strings.Contains(m.footer(), "\x1b[35m") {
+		t.Errorf("blocked is magenta: %q", m.footer())
+	}
+	m.coord = "idle"
+	if strings.Contains(m.footer(), "\x1b[32m") || strings.Contains(m.footer(), "\x1b[35m") {
+		t.Error("idle is dim, not green or magenta")
+	}
+	for _, dimState := range []string{"not running", "starting"} {
+		m.coord = dimState
+		if !strings.Contains(m.footer(), "\x1b[2m") || strings.Contains(m.footer(), "\x1b[31m") {
+			t.Errorf("%s is dim", dimState)
+		}
+	}
+	m.coord = "error"
+	if got := ansi.Strip(m.footer()); !strings.HasPrefix(got, "coordinator: error") || !strings.Contains(m.footer(), "\x1b[31m") {
+		t.Errorf("error is red: %q", m.footer())
 	}
 }

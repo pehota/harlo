@@ -170,9 +170,7 @@ func tildeHome(path, home string) string {
 func headerText(v CardView) string {
 	switch v.State.Sign {
 	case "?", "!", "⊘", "✖", "✓":
-		if v.Row1 == "" {
-			return v.State.Text
-		}
+		return v.State.Text
 	}
 	return rowOneText(v)
 }

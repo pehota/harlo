@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -67,5 +69,29 @@ func TestNewTaskPickScrollsTheWindow(t *testing.T) {
 	}
 	if !strings.Contains(plainView(n), "▶ /work/repo-30") {
 		t.Errorf("after 30 downs the window shows repo-30:\n%s", n.view())
+	}
+}
+
+func TestExpandPathIsAbsolute(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "repo")
+	os.Mkdir(sub, 0o755)
+	t.Chdir(dir)
+	for _, in := range []string{"repo", "./repo", "repo/", "."} {
+		got, err := expandPath(in)
+		if err != nil || !filepath.IsAbs(got) {
+			t.Errorf("expandPath(%q) = %q, %v: want an absolute path", in, got, err)
+		}
+	}
+	if got, _ := expandPath("repo"); got != sub {
+		// macOS temp dirs are symlinks: compare what the path resolves to
+		a, _ := filepath.EvalSymlinks(got)
+		b, _ := filepath.EvalSymlinks(sub)
+		if a != b {
+			t.Errorf("expandPath(repo) = %q, want %q", got, sub)
+		}
+	}
+	if _, err := expandPath("nope"); err == nil {
+		t.Error("a missing folder is an error")
 	}
 }

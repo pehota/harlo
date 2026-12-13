@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -26,30 +27,19 @@ type LiveLead struct {
 	Name, Session, HCStatus, Machine string
 }
 
-// IntakeTerm is one intake terminal started by the board.
-type IntakeTerm struct {
-	Name          string
-	Address       string // hc address in the leads session; rm, read and get use it
-	Ask           string
-	Live          bool
-	ExitCode      int  // meaningful when not Live; -1 when hc gave none
-	NoTask        bool // exited 0 but its output names no task of the board
-	TaskLaunching bool // exited 0 and named a task still `launching`: it may hold an intake question
-}
-
 type cardKind int
 
 const (
 	cardTask cardKind = iota
-	cardIntake
+	cardRequest
 )
 
 // Card is one card of the board.
 type Card struct {
 	Kind     cardKind
-	ID       string // task id, or the intake terminal's name
+	ID       string // task id, or the Request file name
 	Task     TaskInfo
-	Intake   IntakeTerm
+	Request  Request
 	Col      Column
 	View     CardView
 	AgeMin   int
@@ -60,11 +50,11 @@ type Card struct {
 
 // BuildInput is everything buildBoard needs, already read from disk and hc.
 type BuildInput struct {
-	Tasks   []TaskInfo
-	Live    []LiveLead // leads session first, then default
-	Intakes []IntakeTerm
-	Now     time.Time
-	Host    string
+	Tasks    []TaskInfo
+	Live     []LiveLead // leads session first, then default
+	Requests []Request  // pending Requests of the intake queue, oldest first
+	Now      time.Time
+	Host     string
 }
 
 const stampLayout = "2006-01-02 15:04"
@@ -196,36 +186,24 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 	}
 }
 
-// intakeCard is the starting card of an intake terminal: live while it runs, failed when it
-// exited non-zero, done without a task when it exited 0 but named no task, done with its task
-// launching when that task may still hold a question. An intake that exited 0 and named a task
-// that left launching has no card. Every card shows the user's first words (the ask) on row 2.
-func intakeCard(t IntakeTerm, host string) (Card, bool) {
-	view := CardView{Type: "intake", Path: host + "/" + t.Name, Title: t.Ask}
-	if view.Title == "" {
-		view.Title = t.Name // asks are not fetched for the one-shot print
+// firstWords is the user's words on one line, for row 2 of a Request card.
+func firstWords(body string) string {
+	return strings.Join(strings.Fields(body), " ")
+}
+
+// requestCard is the card of a pending Request: `· requested`, the first words, `request`, and the
+// repo folder name (– when it names none).
+func requestCard(r Request) Card {
+	folder := "–"
+	if r.Repo != "" {
+		folder = filepath.Base(r.Repo)
 	}
-	switch {
-	case t.Live:
-		view.State = State{4, "◌", "starting"}
-		view.Row1 = "starting"
-	case t.ExitCode == 0 && t.TaskLaunching:
-		view.State = State{2, "◌", "launching → Enter"}
-		view.Row1 = "launching → Enter"
-	case t.ExitCode == 0 && !t.NoTask:
-		return Card{}, false // settled: its task left launching and has its own card
-	case t.ExitCode == 0:
-		view.State = State{2, "◌", "intake done, no task → Enter"}
-		view.Row1 = "intake done, no task → Enter"
-	default:
-		view.State = State{0, "✖", "intake failed → Enter"}
-		view.Row1 = "intake failed → Enter"
-	}
-	return Card{Kind: cardIntake, ID: t.Name, Intake: t, Col: ColPlan, View: view}, true
+	view := CardView{Title: firstWords(r.Body), Type: "request", Path: folder, State: State{4, "·", "requested"}}
+	return Card{Kind: cardRequest, ID: r.Name, Request: r, Col: ColPlan, View: view}
 }
 
 // buildBoard returns the cards of each column: red, magenta, yellow, green, dim,
-// each group newest Updated first; intake cards after the tasks of their rank.
+// each group newest Updated first; Request cards after the tasks of their rank, oldest first.
 func buildBoard(in BuildInput, cfg Config) [5][]Card {
 	var buckets [5][5][]Card // column, rank
 	for _, t := range sortRows(in.Tasks) {
@@ -235,12 +213,11 @@ func buildBoard(in BuildInput, cfg Config) [5][]Card {
 		}
 		buckets[c.Col][c.View.State.Rank] = append(buckets[c.Col][c.View.State.Rank], c)
 	}
-	intakes := append([]IntakeTerm(nil), in.Intakes...)
-	sort.Slice(intakes, func(i, j int) bool { return intakes[i].Name < intakes[j].Name })
-	for _, t := range intakes {
-		if c, ok := intakeCard(t, in.Host); ok {
-			buckets[ColPlan][c.View.State.Rank] = append(buckets[ColPlan][c.View.State.Rank], c)
-		}
+	requests := append([]Request(nil), in.Requests...)
+	sort.Slice(requests, func(i, j int) bool { return requests[i].Name < requests[j].Name })
+	for _, r := range requests {
+		c := requestCard(r)
+		buckets[ColPlan][c.View.State.Rank] = append(buckets[ColPlan][c.View.State.Rank], c)
 	}
 	var cols [5][]Card
 	for col := range cols {

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-var testCfg = Config{DelegationsDir: "testdata/delegations", LeadsSession: "leads", IntakeCmd: "claude -p", RefreshSec: 10, DoneDays: 3, StaleMin: 30, LaunchStaleMin: 15}
+var testCfg = Config{DelegationsDir: "testdata/delegations", LeadsSession: "leads", IntakeDir: "testdata/intake", RefreshSec: 10, DoneDays: 3, StaleMin: 30, LaunchStaleMin: 15}
 
 func TestColumnOf(t *testing.T) {
 	tests := []struct {
@@ -147,11 +147,11 @@ func mustConfig(t *testing.T) Config {
 func TestEnvOverrides(t *testing.T) {
 	t.Setenv("DELEGATIONS_DIR", "/x/d")
 	t.Setenv("HARLO_LEADS_SESSION", "scratch")
-	t.Setenv("HARLO_INTAKE_CMD", "stub-intake")
+	t.Setenv("INTAKE_DIR", "/x/intake")
 	t.Setenv("REFRESH_SEC", "3")
 	t.Setenv("DONE_DAYS", "junk")
 	cfg := mustConfig(t)
-	if cfg.DelegationsDir != "/x/d" || cfg.LeadsSession != "scratch" || cfg.IntakeCmd != "stub-intake" || cfg.RefreshSec != 3 {
+	if cfg.DelegationsDir != "/x/d" || cfg.LeadsSession != "scratch" || cfg.IntakeDir != "/x/intake" || cfg.RefreshSec != 3 {
 		t.Errorf("env overrides not applied: %+v", cfg)
 	}
 	if cfg.DoneDays != 3 {
@@ -196,7 +196,7 @@ func TestDefaultsComeFromTheScripts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("delegation-watch.sh", `DELEGATIONS_DIR="${DELEGATIONS_DIR:-/from/the/script}"`)
+	write("delegation-watch.sh", `DELEGATIONS_DIR="${DELEGATIONS_DIR:-/from/the/script}"; INTAKE_DIR="${INTAKE_DIR:-/intake/from/the/script}"`)
 	write("hc-session.sh", `echo "${HARLO_LEADS_SESSION:-scripted-session}"`)
 	old := skillsDirOverride
 	skillsDirOverride = dir
@@ -204,7 +204,11 @@ func TestDefaultsComeFromTheScripts(t *testing.T) {
 
 	t.Setenv("DELEGATIONS_DIR", "")
 	t.Setenv("HARLO_LEADS_SESSION", "")
+	t.Setenv("INTAKE_DIR", "")
 	cfg := mustConfig(t)
+	if cfg.IntakeDir != "/intake/from/the/script" {
+		t.Errorf("INTAKE_DIR default must come from the scripts, got %q", cfg.IntakeDir)
+	}
 	if cfg.DelegationsDir != "/from/the/script" || cfg.LeadsSession != "scripted-session" {
 		t.Errorf("defaults must come from the scripts, got %+v", cfg)
 	}

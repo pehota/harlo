@@ -72,11 +72,11 @@ func printBoard(cfg Config) error {
 		return err
 	}
 	live, errs := listAllLive(cfg)
-	intakes, err := listIntakes(cfg)
+	requests, err := readRequests(cfg.IntakeDir)
 	if err != nil {
 		errs = append(errs, err)
 	}
-	cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Intakes: intakes, Now: now, Host: hostName()}, cfg)
+	cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Requests: requests, Now: now, Host: hostName()}, cfg)
 	fmt.Print(plainBoard(cols, termWidth()))
 	for _, e := range errs {
 		fmt.Fprintf(os.Stderr, "%q\n", e.Error())

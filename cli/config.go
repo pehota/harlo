@@ -13,18 +13,11 @@ import (
 type Config struct {
 	DelegationsDir string // DELEGATIONS_DIR
 	LeadsSession   string // HARLO_LEADS_SESSION
-	IntakeCmd      string // HARLO_INTAKE_CMD, the command that gets "/delegate <text>" appended
+	IntakeDir      string // INTAKE_DIR: the folder of pending Requests
 	RefreshSec     int    // REFRESH_SEC
 	DoneDays       int    // DONE_DAYS
 	StaleMin       int    // STALE_MIN
 	LaunchStaleMin int    // LAUNCH_STALE_MIN
-}
-
-func envOr(name, fallback string) string {
-	if v := os.Getenv(name); v != "" {
-		return v
-	}
-	return fallback
 }
 
 // envInt reads a whole number of at least min; anything else is the fallback.
@@ -49,9 +42,9 @@ func scriptOut(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// loadConfig reads the thresholds from the env and the two defaults that have one home in
-// the scripts: the leads session (`bash hc-session.sh` prints it) and DELEGATIONS_DIR
-// (set by delegation-watch.sh). Both scripts honour their env var, so overrides still win.
+// loadConfig reads the thresholds from the env and the defaults that have one home in the
+// scripts: the leads session (`bash hc-session.sh` prints it), DELEGATIONS_DIR and INTAKE_DIR
+// (set by delegation-watch.sh and hc-session.sh). The scripts honour their env vars, so overrides still win.
 func loadConfig() (Config, error) {
 	dir, err := skillsDir()
 	if err != nil {
@@ -61,14 +54,15 @@ func loadConfig() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	delegations, err := scriptOut("-c", `. "$1/delegation-watch.sh" && printf %s "$DELEGATIONS_DIR"`, "board", dir)
+	dirs, err := scriptOut("-c", `. "$1/delegation-watch.sh" && printf '%s\n%s' "$DELEGATIONS_DIR" "$INTAKE_DIR"`, "board", dir)
 	if err != nil {
 		return Config{}, err
 	}
+	delegations, intake, _ := strings.Cut(dirs, "\n")
 	return Config{
 		DelegationsDir: delegations,
 		LeadsSession:   session,
-		IntakeCmd:      envOr("HARLO_INTAKE_CMD", "claude -p"),
+		IntakeDir:      intake,
 		RefreshSec:     envInt("REFRESH_SEC", 10, 1),
 		DoneDays:       envInt("DONE_DAYS", 3, 0),
 		StaleMin:       envInt("STALE_MIN", 30, 0),

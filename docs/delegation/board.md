@@ -165,7 +165,7 @@ Coordinator are specified in [`intake-queue.md`](intake-queue.md).
 `intake-queue.md`). The footer shows its state from `hc get coordinator --json` on each
 refresh: `coordinator: idle` (dim), `working` (green), `blocked → c` (magenta: an intake
 question or a permission prompt waits, and the queue waits with it), `not running`
-(dim).
+(dim), `starting` (dim: live, no status yet), `error` (red). `dispatch.sh` sends only while it is `idle`.
 
 `/delegate` itself is unchanged and knows nothing about the board.
 

@@ -34,7 +34,6 @@ type CardView struct {
 	Path     string // <machine>/<lead>
 	State    State
 	NoTriage bool
-	Row1     string // when set, row 1 says this instead of the state text (intake cards)
 }
 
 func runeLen(s string) int { return utf8.RuneCountInString(s) }
@@ -100,9 +99,6 @@ func afterArrow(text string) string {
 // rowOneText picks what row 1 says next to the sign. Signs ? ! ⊘ ✖ say what the
 // user must do (the part from → on); ▶ ■ ⧗ say what the lead is doing.
 func rowOneText(c CardView) string {
-	if c.Row1 != "" {
-		return c.Row1
-	}
 	text := c.State.Text
 	switch c.State.Sign {
 	case "?", "!", "⊘", "✖":

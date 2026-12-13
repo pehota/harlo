@@ -82,7 +82,7 @@ func expandPath(p string) (string, error) {
 	if err != nil || !st.IsDir() {
 		return "", fmt.Errorf("not a directory: %s", p)
 	}
-	return p, nil
+	return filepath.Abs(p) // request.sh and /delegate run from another folder
 }
 
 func (n newTask) chosenPath() string {

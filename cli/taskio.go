@@ -61,6 +61,42 @@ func runBash(cfg Config, script string, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
+// runSkillScript runs one script of skills/delegate (request.sh, dispatch.sh) with the board's own
+// directories and session in its env, so it acts on what the board shows. A failure's error says
+// the cause (the script's stderr) first.
+func runSkillScript(cfg Config, script string, args ...string) (string, error) {
+	dir, err := skillsDir()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", append([]string{filepath.Join(dir, script)}, args...)...)
+	cmd.Env = append(os.Environ(), "DELEGATIONS_DIR="+cfg.DelegationsDir, "INTAKE_DIR="+cfg.IntakeDir, "HARLO_LEADS_SESSION="+cfg.LeadsSession)
+	cmd.WaitDelay = cmdWaitDelay
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", failure(ctx, failedCall{Err: err, Stderr: stderr.String(), Command: script})
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+// writeRequest hands the text to request.sh, which queues it (and starts the watcher when needed).
+func writeRequest(cfg Config, r newRequest) error {
+	_, err := runSkillScript(cfg, "request.sh", r.Text, "--repo", r.Cwd, "--source", "board")
+	return err
+}
+
+// newRequest is what the new task popup collects.
+type newRequest struct{ Cwd, Text string }
+
+// startCoordinator makes sure the Coordinator is live (dispatch.sh --start-coordinator, the one start line).
+func startCoordinator(cfg Config) error {
+	_, err := runSkillScript(cfg, "dispatch.sh", "--start-coordinator")
+	return err
+}
+
 // readTaskRows runs the shared task_rows awk (handoff-gate.sh) over every task.md under
 // DELEGATIONS_DIR. It drops done and landed tasks older than the cutoff.
 func readTaskRows(cfg Config, now time.Time) ([]TaskRow, error) {

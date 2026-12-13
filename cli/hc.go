@@ -8,21 +8,16 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 )
 
 // hcTerminal is one entry of `hc ls --json`.
 type hcTerminal struct {
-	Address  string            `json:"address"`
-	Name     string            `json:"name"`
-	State    string            `json:"state"`
-	Status   json.RawMessage   `json:"status"`
-	Machine  string            `json:"machine"`
-	ExitCode *int              `json:"exit_code"`
-	Labels   map[string]string `json:"labels"`
+	Name    string          `json:"name"`
+	State   string          `json:"state"`
+	Status  json.RawMessage `json:"status"`
+	Machine string          `json:"machine"`
 }
 
 type hcList struct {
@@ -131,184 +126,6 @@ func listAllLive(cfg Config) ([]LiveLead, []error) {
 	return live, errs
 }
 
-// askLabelMax is how many characters of the task text the ask label keeps.
-const askLabelMax = 40
-
-// listIntakes returns the intake terminals of the leads session, finished ones too.
-func listIntakes(cfg Config) ([]IntakeTerm, error) {
-	out, err := runHC(cfg.LeadsSession, "ls", "--json", "--all", "--label", "role=intake")
-	if err != nil {
-		return nil, err
-	}
-	terms, err := parseHCList(out)
-	if err != nil {
-		return nil, err
-	}
-	var intakes []IntakeTerm
-	for _, t := range terms {
-		if t.Name == "" || t.Address == "" {
-			continue
-		}
-		it := IntakeTerm{Name: t.Name, Address: t.Address, Live: t.State == "live", ExitCode: -1}
-		if t.ExitCode != nil {
-			it.ExitCode = *t.ExitCode
-		}
-		intakes = append(intakes, it)
-	}
-	return intakes, nil
-}
-
-// fetchAsks returns the ask of each intake by address: from the cache, else one `hc get`
-// (an ask label never changes). Only these intakes are in the result, so the entry of a
-// vanished terminal drops out.
-func fetchAsks(cfg Config, intakes []IntakeTerm, cache map[string]string) map[string]string {
-	asks := map[string]string{}
-	for _, t := range intakes {
-		if ask, ok := cache[t.Address]; ok {
-			asks[t.Address] = ask
-			continue
-		}
-		asks[t.Address] = intakeAsk(cfg, t.Address, t.Name)
-	}
-	return asks
-}
-
-// intakeAsk reads the ask label of an intake terminal (ls --json carries no labels).
-// It asks by address: a name can belong to several terminals.
-func intakeAsk(cfg Config, address, name string) string {
-	out, err := runHC(cfg.LeadsSession, "get", address, "--json")
-	if err != nil {
-		return name
-	}
-	var t hcTerminal
-	if json.Unmarshal([]byte(out), &t) != nil {
-		return name
-	}
-	if ask := t.Labels["ask"]; ask != "" {
-		return ask
-	}
-	return name
-}
-
-// taskIDPattern matches a task id of the board in an intake's output; an id inside a longer word does not count.
-var taskIDPattern = regexp.MustCompile(`(?:^|[^a-z0-9-])([rb]-\d{4}-[a-z0-9-]+)`)
-
-// taskIDInOutput returns the first task id in out whose task exists ("" when none).
-func taskIDInOutput(out string, exists func(string) bool) string {
-	for _, m := range taskIDPattern.FindAllStringSubmatch(out, -1) {
-		if id := strings.TrimRight(m[1], "-"); exists(id) {
-			return id
-		}
-	}
-	return ""
-}
-
-// settleIntakes removes the finished intakes whose output names a task of the board that is no
-// longer `launching` (it has its own card and the question, if any, was asked). The other ones that
-// exited 0 stay: NoTask when no task is named, TaskLaunching when its task is still launching
-// (/delegate writes task.md before its one intake question). Everything goes by address.
-// phases maps a task id to its Status phase, from the task rows of the same refresh; an id
-// missing from it (or no map at all, when loading the tasks failed) keeps the intake.
-func settleIntakes(cfg Config, intakes []IntakeTerm, phases map[string]string) (kept []IntakeTerm, errs []string) {
-	exists := func(id string) bool {
-		st, err := os.Stat(filepath.Join(cfg.DelegationsDir, id))
-		return err == nil && st.IsDir()
-	}
-	for _, t := range intakes {
-		if t.Live || t.ExitCode != 0 {
-			kept = append(kept, t)
-			continue
-		}
-		out, err := runHC(cfg.LeadsSession, "read", t.Address)
-		if err != nil {
-			errs = append(errs, err.Error())
-			t.NoTask = true
-			kept = append(kept, t)
-			continue
-		}
-		id := taskIDInOutput(out, exists)
-		if id == "" {
-			t.NoTask = true
-			kept = append(kept, t)
-			continue
-		}
-		phase, known := phases[id]
-		if !known || phase == "launching" { // cannot tell: keep it, a lost question costs more than a card
-			t.TaskLaunching = true
-			kept = append(kept, t)
-			continue
-		}
-		if err := removeTerminal(cfg, t.Address); err != nil {
-			errs = append(errs, err.Error())
-			kept = append(kept, t)
-		}
-	}
-	return kept, errs
-}
-
-// removeTerminal removes a finished terminal by address (a name can match a newer terminal).
-func removeTerminal(cfg Config, address string) error {
-	_, err := runHC(cfg.LeadsSession, "rm", address)
-	return err
-}
-
-// nextIntakeName is intake-<n> for the lowest n not among the names.
-func nextIntakeName(names []string) string {
-	used := map[string]bool{}
-	for _, n := range names {
-		used[n] = true
-	}
-	for n := 1; ; n++ {
-		if name := fmt.Sprintf("intake-%d", n); !used[name] {
-			return name
-		}
-	}
-}
-
-// intakeRequest is one new task: the terminal name, where it runs and the user's text.
-type intakeRequest struct {
-	Name, Cwd, Text string
-}
-
-// intakeArgs is the hc run argument list of one headless intake. The ask label is
-// the first askLabelMax characters of the text, newlines as spaces.
-func intakeArgs(cfg Config, r intakeRequest) []string {
-	ask := strings.Join(strings.Fields(r.Text), " ")
-	ask = cutRunes(ask, askLabelMax)
-	args := []string{"run", "--bg", "--no-parent", "--name", r.Name,
-		"--label", "role=intake", "--label", "ask=" + ask, "--cwd", r.Cwd}
-	args = append(args, strings.Fields(cfg.IntakeCmd)...)
-	return append(args, "/delegate "+r.Text)
-}
-
-// freshIntakeName lists every terminal of the leads session now and picks the lowest free intake-<n>.
-func freshIntakeName(cfg Config) (string, error) {
-	out, err := runHC(cfg.LeadsSession, "ls", "--json", "--all")
-	if err != nil {
-		return "", err
-	}
-	terms, err := parseHCList(out)
-	if err != nil {
-		return "", err
-	}
-	names := make([]string, len(terms))
-	for i, t := range terms {
-		names[i] = t.Name
-	}
-	return nextIntakeName(names), nil
-}
-
-// startIntake runs the intake under the lowest free name (r.Name is set here).
-func startIntake(cfg Config, r intakeRequest) error {
-	name, err := freshIntakeName(cfg)
-	if err != nil {
-		return err
-	}
-	r.Name = name
-	_, err = runHC(cfg.LeadsSession, intakeArgs(cfg, r)...)
-	return err
-}
-
 // currentLead finds the live lead of a task by its task=<id> label, in the leads session,
 // then in the default session. ok is false when no session has one.
 func currentLead(cfg Config, id string) (LiveLead, bool, error) {
@@ -335,4 +152,50 @@ func currentLead(cfg Config, id string) (LiveLead, bool, error) {
 		}
 	}
 	return LiveLead{}, false, firstErr
+}
+
+// parseCoordinator maps `hc get coordinator --json` to the footer state, the way dispatch.sh reads it:
+// idle (also done) is the only state it sends to; working, blocked and error are shown as they are;
+// starting is a live terminal with no status yet; not running is not live, an error object or not JSON.
+func parseCoordinator(out string) string {
+	var t struct {
+		State  string `json:"state"`
+		Status *struct {
+			State string `json:"state"`
+		} `json:"status"`
+	}
+	if json.Unmarshal([]byte(out), &t) != nil || t.State != "live" {
+		return "not running"
+	}
+	if t.Status == nil {
+		return "starting"
+	}
+	switch t.Status.State {
+	case "idle", "done":
+		return "idle"
+	case "working", "blocked", "error":
+		return t.Status.State
+	}
+	return "starting"
+}
+
+// coordinatorState reads the Coordinator's state. A failing hc reads as not running: hc failures
+// already show on the bottom line through the other calls of the same refresh.
+func coordinatorState(cfg Config) string {
+	out, err := runHC(cfg.LeadsSession, "get", coordinatorName, "--json")
+	if err != nil {
+		return "not running"
+	}
+	return parseCoordinator(out)
+}
+
+// coordinatorName is the hc name of the one Coordinator terminal.
+const coordinatorName = "coordinator"
+
+// coordinatorText is the footer words of a Coordinator state.
+func coordinatorText(state string) string {
+	if state == "blocked" {
+		return "coordinator: blocked → c"
+	}
+	return "coordinator: " + state
 }

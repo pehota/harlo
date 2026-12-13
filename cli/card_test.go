@@ -207,13 +207,6 @@ func TestCardRows(t *testing.T) {
 			want:  []string{"▶ a very long now", "text that is never", "cut 12m", "  T", "  build", "  p"},
 			rank:  3,
 		},
-		{
-			name:  "intake starting card says its own row 1",
-			card:  CardView{Type: "intake", Path: "mbp/intake-1", State: State{4, "◌", "starting"}, Row1: "starting"},
-			width: 40,
-			want:  []string{"◌ starting", "", "  intake", "  mbp/intake-1"},
-			rank:  4,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
