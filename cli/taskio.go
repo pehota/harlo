@@ -82,18 +82,33 @@ func runSkillScript(cfg Config, script string, args ...string) (string, error) {
 	return strings.TrimSpace(stdout.String()), nil
 }
 
-// writeRequest hands the text to request.sh, which queues it (and starts the watcher when needed).
-func writeRequest(cfg Config, r newRequest) error {
-	_, err := runSkillScript(cfg, "request.sh", r.Text, "--repo", r.Cwd, "--source", "board")
-	return err
+// newRequest is what the board asks request.sh for: a new task (Type, maybe Cwd, Text), an answer to a
+// task's intake question (ID, Answer, Text) or a retry of a task that could not launch (ID, Text "-").
+type newRequest struct {
+	Type, Cwd, Text, ID string
+	Answer              bool
 }
 
-// newRequest is what the new task popup collects.
-type newRequest struct{ Cwd, Text string }
+// requestArgs is the request.sh argument list of a newRequest; the source is always the board.
+func requestArgs(r newRequest) []string {
+	args := []string{r.Text}
+	if r.ID != "" {
+		args = append(args, "--id", r.ID)
+		if r.Answer {
+			args = append(args, "--answer")
+		}
+	} else {
+		args = append(args, "--type", r.Type)
+	}
+	if r.Cwd != "" {
+		args = append(args, "--repo", r.Cwd)
+	}
+	return append(args, "--source", "board")
+}
 
-// startCoordinator makes sure the Coordinator is live (dispatch.sh --start-coordinator, the one start line).
-func startCoordinator(cfg Config) error {
-	_, err := runSkillScript(cfg, "dispatch.sh", "--start-coordinator")
+// writeRequest hands the request to request.sh, which queues it (and starts the watcher when needed).
+func writeRequest(cfg Config, r newRequest) error {
+	_, err := runSkillScript(cfg, "request.sh", requestArgs(r)...)
 	return err
 }
 

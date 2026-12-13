@@ -516,7 +516,13 @@ exit "\${DISPATCH_EXIT:-0}"
 STUB
 cat > "$ID/bin/hc" <<STUB
 #!/bin/bash
-if [ "\$1 \$2" = "get coordinator" ]; then cat "$ID/coord.json" 2>/dev/null || echo '{"error":"unknown"}'; fi
+echo "\$HC_SESSION \$*" >> "$ID/hc.log"
+if [ "\$1" = ls ]; then
+  case "\$*" in
+    *--all*) cat "$ID/all.json" 2>/dev/null || echo '{"terminals":[]}' ;;
+    *) cat "$ID/live.json" 2>/dev/null || echo '{"terminals":[]}' ;;
+  esac
+fi
 exit 0
 STUB
 chmod +x "$ID/bin/hc"
@@ -541,18 +547,14 @@ assert_eq 0 "$?" "a failing dispatch never stops the loop"
 DISPATCH_SH="$ID/missing.sh" run_dispatch > /dev/null 2>&1
 assert_eq 0 "$?" "a missing dispatch script never stops the loop"
 
-# intake_busy: a pending Request, or a working or blocked Coordinator, keeps the watcher alive
-rm -f "$ID/coord.json"
-intake_busy; assert_eq 1 "$?" "no Request, no Coordinator: not busy"
-echo '{"state":"live","status":{"state":"idle"}}' > "$ID/coord.json"
-intake_busy; assert_eq 1 "$?" "an idle Coordinator: not busy"
-echo '{"state":"live","status":{"state":"working"}}' > "$ID/coord.json"
-intake_busy; assert_eq 0 "$?" "a working Coordinator: busy"
-echo '{"state":"live","status":{"state":"blocked"}}' > "$ID/coord.json"
-intake_busy; assert_eq 0 "$?" "a blocked Coordinator: busy"
-echo '{"state":"exited","status":{"state":"working"}}' > "$ID/coord.json"
-intake_busy; assert_eq 1 "$?" "a Coordinator that is not live is not busy"
-rm -f "$ID/coord.json"
+# intake_busy: a pending Request, or a live intake, keeps the watcher alive
+rm -f "$ID/live.json"
+intake_busy; assert_eq 1 "$?" "no Request, no intake: not busy"
+echo '{"terminals":[{"name":"intake-b-1213-x","address":"t4","state":"live"}]}' > "$ID/live.json"
+intake_busy; assert_eq 0 "$?" "a live intake: busy"
+echo '{"terminals":[{"name":"intake-b-1213-x","address":"t4","state":"finished","exit_code":0}]}' > "$ID/live.json"
+intake_busy; assert_eq 1 "$?" "a finished intake is not busy"
+rm -f "$ID/live.json"
 printf 'Source: cli\n\nhello\n' > "$ID/q/20261213-100000-1.md"
 intake_busy; assert_eq 0 "$?" "a pending Request: busy"
 mkdir -p "$ID/q/sent"; rm "$ID/q/20261213-100000-1.md"; printf 'x' > "$ID/q/sent/20261213-100000-1.md"
@@ -568,7 +570,7 @@ run_main() {  # args: <seconds to let it run>; env: DISPATCH_EVERY_SEC, CHECK_EV
   else wait "$pid"; echo "exit $?"; fi
 }
 export DELEGATIONS_DIR INTAKE_DIR DISPATCH_SH PATH WATCH_DIR="$ID/watch"
-rm -f "$ID/q/sent"/*; rm -f "$ID/coord.json"
+rm -f "$ID/q/sent"/*; rm -f "$ID/live.json"
 out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=5 run_main 4)"
 assert_eq alive "$out" "with the checks 5 min apart the watcher keeps looping (no idle exit between checks)"
 n="$(grep -c dispatch "$ID/calls")"
@@ -578,12 +580,12 @@ printf 'Source: cli\n\nhello\n' > "$ID/q/20261213-100000-1.md"
 out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 4)"
 assert_eq alive "$out" "no task active but a Request pending: the watcher does not exit"
 rm -f "$ID/q/20261213-100000-1.md"
-echo '{"state":"live","status":{"state":"working"}}' > "$ID/coord.json"
+echo '{"terminals":[{"name":"intake-b-1213-x","address":"t4","state":"live"}]}' > "$ID/live.json"
 out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 4)"
-assert_eq alive "$out" "no task active but the Coordinator working: the watcher does not exit"
-rm -f "$ID/coord.json"
+assert_eq alive "$out" "no task active but an intake live: the watcher does not exit"
+rm -f "$ID/live.json"
 out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 6)"
-assert_eq "exit 0" "$out" "no task, no Request, no busy Coordinator: the watcher exits"
+assert_eq "exit 0" "$out" "no task, no Request, no live intake: the watcher exits"
 
 
 # ---- the idle exit takes the intake lock (a request.sh may be publishing) -----------------------
@@ -591,7 +593,7 @@ assert_eq "exit 0" "$out" "no task, no Request, no busy Coordinator: the watcher
 LK="$(mktemp -d)" || exit 1
 OLD_LK_INTAKE="$INTAKE_DIR"; INTAKE_DIR="$LK/q"; mkdir -p "$INTAKE_DIR"
 DISPATCH_SH="$ID/dispatch.sh"; PATH="$ID/bin:$PATH"
-rm -f "$ID/coord.json"
+rm -f "$ID/live.json"
 idle_exit_ok; assert_eq 0 "$?" "idle_exit_ok: nothing pending, no lock: the watcher may leave"
 read -r kind pid < "$INTAKE_DIR/.lock/owner"
 assert_eq "watcher $$" "$kind $pid" "the exiting watcher keeps the lock, owner = itself (a dead owner once it exits)"
@@ -608,6 +610,41 @@ idle_exit_ok; assert_eq 1 "$?" "idle_exit_ok waits for a publishing request.sh a
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 rm -f "$INTAKE_DIR"/*.md
 INTAKE_DIR="$OLD_LK_INTAKE"; rm -rf "$LK"
+
+# ---- finished intakes are removed by address; failed ones stay for the board ------------------
+mkdir -p "$ID/d/b-1213-ok"; : > "$ID/d/b-1213-ok/task.md"   # the intake that made its task; intake-b-1213-notask made none
+echo '{"terminals":[
+ {"name":"intake-b-1213-ok","address":"t1","state":"finished","exit_code":0},
+ {"name":"intake-b-1213-notask","address":"t6","state":"finished","exit_code":0},
+ {"name":"intake-b-1213-bad","address":"t2","state":"finished","exit_code":3},
+ {"name":"intake-b-1213-run","address":"t3","state":"live"},
+ {"name":"intake-b-1213-killed","address":"t5","state":"finished"}]}' > "$ID/all.json"
+: > "$ID/hc.log"
+reap_intakes
+assert_eq "scratch rm t1" "$(grep ' rm ' "$ID/hc.log" | sed 's/^[^ ]* /scratch /' | paste -sd'|' -)" "reap_intakes removes only the terminal that exited 0 and left a task.md, by address (one with no task is kept for the board)"
+case "$(grep ' ls ' "$ID/hc.log" | head -1)" in *"ls --json --all --label role=intake") ok "it lists finished role=intake terminals" ;; *) bad "it lists finished role=intake terminals: $(grep ' ls ' "$ID/hc.log" | head -1)" ;; esac
+case "$(grep ' rm ' "$ID/hc.log")" in *"intake-"*) bad "no removal by name" ;; *) ok "no removal by name" ;; esac
+rm -f "$ID/all.json"
+: > "$ID/hc.log"; reap_intakes; assert_eq 0 "$?" "reap_intakes with nothing finished does nothing"
+assert_eq 0 "$(grep -c ' rm ' "$ID/hc.log")" "and removes nothing"
+
+# ---- a task paused by its intake is not a dead or stalled lead --------------------------------
+PZ="$(mktemp -d)" || exit 1
+for now in "intake question" "can't launch: repo not trusted"; do
+  id="b-1213-$(echo "$now" | tr -c 'a-z' '-' | cut -c1-8)"
+  mkdir -p "$PZ/$id"
+  printf '# %s t\n\nStatus: paused | Now: %s | Next: x | Blocked on: - | Updated: 2026-12-01 10:00\nType: build | Iteration: 0/8 | Lead: t-%s | Ping: board | Ping-session: leads\n' "$id" "$now" "$id" > "$PZ/$id/task.md"
+done
+OLD_PZ_DD="$DELEGATIONS_DIR"; OLD_PZ_WD="$WATCH_DIR"; DELEGATIONS_DIR="$PZ"; WATCH_DIR="$PZ/.watch"; mkdir -p "$WATCH_DIR"
+: > "$ID/hc.log"; : > "$ID/pings"
+ping() { echo "ping $*" >> "$ID/pings"; }   # the watcher's ping path, recorded instead of sent
+check_cycle > /dev/null 2>&1
+assert_eq 0 "$ACTIVE" "paused tasks (intake question, can't launch): not active, the watcher may leave"
+assert_eq 0 "$(wc -l < "$ID/pings" | tr -d ' ')" "no dead or stalled ping for a task paused by its intake (there is no lead yet)"
+assert_eq 0 "$(ls "$WATCH_DIR" | wc -l | tr -d ' ')" "and no dead/stalled bookkeeping is kept for them"
+unset -f ping
+assert_action skip "paused by an intake question -> skip, whatever the lead terminal says" $HEALTHY status=paused term=missing deadc=2 prog= recent=no
+DELEGATIONS_DIR="$OLD_PZ_DD"; WATCH_DIR="$OLD_PZ_WD"; rm -rf "$PZ"
 DELEGATIONS_DIR="$OLD_ENV_DD"; INTAKE_DIR="$OLD_ENV_INTAKE"; DISPATCH_SH="$OLD_ENV_DISPATCH"; PATH="$OLD_ENV_PATH"
 rm -rf "$ID"
 

@@ -7,7 +7,8 @@
 #   Type: build | Iteration: 0/8 | Lead: t-x | Ping: t5q | Ping-session: default
 # and runs `HC_SESSION=<session> hc send <target> <text>`: terminal ids are
 # unique only per session, so a bare `hc send <target>` from the leads session
-# could land on the wrong terminal. Exits non-zero, loud, when the task.md or
+# could land on the wrong terminal. With `Ping: board` (tasks started by an intake) it appends
+# `<YYYY-MM-DD HH:MM:SS><TAB><id><TAB><text>` to DELEGATIONS_DIR/.pings instead and exits 0. Exits non-zero, loud, when the task.md or
 # the target is missing or hc refuses; hc's exit code and stderr pass through.
 # task.md under DELEGATIONS_DIR (default ~/.harlo/delegations).
 
@@ -23,6 +24,17 @@ task_md="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/$id/task.md"
 
 target="$(task_field "$task_md" "Ping")"
 [ -n "$target" ] || { echo "ping.sh: no Ping: target in $task_md" >&2; exit 1; }
+
+# The board is not an hc terminal: its target is a line in its inbox, DELEGATIONS_DIR/.pings, which
+# the board reads on every refresh (docs/delegation/intake-queue.md). Tabs and newlines in the text
+# become spaces, so one ping is one line.
+if [ "$target" = board ]; then
+  inbox="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/.pings"
+  flat="$(printf '%s' "$text" | tr '\t\n' '  ')"
+  printf '%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$id" "$flat" >> "$inbox" || exit 1
+  exit 0
+fi
+
 session="$(task_field "$task_md" "Ping-session")"
 
 HC_SESSION="${session:-default}" hc send "$target" "$text"

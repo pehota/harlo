@@ -102,6 +102,10 @@ func rowOneText(c CardView) string {
 	text := c.State.Text
 	switch c.State.Sign {
 	case "?", "!", "⊘", "✖":
+		if strings.HasPrefix(text, cantLaunch) || strings.HasPrefix(text, "intake failed") ||
+			strings.HasPrefix(text, "intake made no task") || strings.HasPrefix(text, "dispatch failed") {
+			return text // these say what happened before the arrow
+		}
 		return "→ " + afterArrow(text)
 	case "✓":
 		if strings.Contains(text, "→ ") {

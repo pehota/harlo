@@ -13,7 +13,7 @@ import (
 // INTAKE_DIR with `Key: value` header lines, a blank line, then the user's words. It is a plain
 // file written by request.sh, not a task.md, so Go reads it itself.
 type Request struct {
-	Path, Name, Repo, Source, Created, Body string
+	Path, Name, Repo, Source, Created, Error, Body string
 }
 
 // parseRequest reads a Request file's content. Only lines before the first blank line are headers.
@@ -32,6 +32,8 @@ func parseRequest(name, content string) Request {
 			r.Source = value
 		case "Created":
 			r.Created = value
+		case "Error":
+			r.Error = value
 		}
 	}
 	r.Body = strings.TrimRight(body, "\n")
@@ -80,4 +82,56 @@ func deleteRequest(dir, path string) error {
 		return err
 	}
 	return nil
+}
+
+// requeueRequest moves a failed Request back into the intake queue under the lowest free name of its
+// timestamp (never replacing a pending one or a name in sent/), without its Error line. Only a file
+// directly in dir/failed can be re-queued.
+func requeueRequest(dir, path string) error {
+	path = filepath.Clean(path)
+	if filepath.Dir(path) != filepath.Join(filepath.Clean(dir), "failed") || !strings.HasSuffix(path, ".md") {
+		return fmt.Errorf("not a failed Request of %s: %s", dir, path)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var kept []string
+	header := true
+	for _, line := range strings.Split(string(content), "\n") {
+		if line == "" {
+			header = false
+		}
+		if header && strings.HasPrefix(line, "Error: ") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	name := filepath.Base(path)
+	stamp := strings.TrimSuffix(name, ".md")
+	if i := strings.LastIndex(stamp, "-"); i > 0 {
+		stamp = stamp[:i]
+	}
+	for n := 1; ; n++ {
+		target := filepath.Join(dir, fmt.Sprintf("%s-%d.md", stamp, n))
+		if _, err := os.Stat(filepath.Join(dir, "sent", filepath.Base(target))); err == nil {
+			continue
+		}
+		f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		_, werr := f.WriteString(strings.Join(kept, "\n"))
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			os.Remove(target)
+			return werr
+		}
+		return os.Remove(path)
+	}
 }

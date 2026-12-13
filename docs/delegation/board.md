@@ -65,8 +65,8 @@ in the Summary):
 | `i` | open the Summary popup of any card | | |
 | `o` | | open task.md in a text popup | |
 | `n` | open the new task popup | | |
-| `x` | | | Request popup: delete it; failed intake: remove it |
-| `r` | | | can't-launch popup: retry the task |
+| `x` | | | Request popup: delete it; failed intake: remove it; failed Request: delete it |
+| `r` | | | can't-launch popup: retry the task; failed Request: re-queue it |
 | `esc` | | close the popup | back to the previous popup, or the board |
 | `q` | quit | close the popup | close the popup |
 
@@ -157,7 +157,12 @@ intake and the ping inbox are specified in [`intake-queue.md`](intake-queue.md).
    card `◌ intake` with the first words of its Request; once task.md exists the task's
    own card takes its place. A finished intake that exited non-zero is a red card
    `✖ intake failed → Enter`: Enter shows its output (`hc read`, by address), `x` there
-   removes the terminal.
+   removes the terminal. An intake that exited 0 but left no task.md is the same kind of
+   card, `✖ intake made no task → Enter` (output, `x` removes it); one that left its task
+   is removed by the watcher.
+   A Request dispatch could not start (`INTAKE_DIR/failed/`, with its `Error:` line) is a
+   red Plan card `✖ dispatch failed → Enter`: Enter shows its text and the error, `r`
+   re-queues it (moves it back into `INTAKE_DIR` under a free name), `x` deletes it.
 5. A task paused by its intake shows in Needs you:
    - `Now: intake question`: `? → answer the intake question`. Enter opens a popup with
      the question (from `## Open questions (need you)`) and an answer field; submit runs
@@ -168,7 +173,8 @@ intake and the ping inbox are specified in [`intake-queue.md`](intake-queue.md).
 
 Pings: every refresh the board reads `DELEGATIONS_DIR/.pings`. Lines past the last one
 seen (`DELEGATIONS_DIR/.pings.seen` holds that line count) ring the terminal bell once and
-open a pings popup, newest first (`<id> · <text>`); Enter on one jumps to that task
+open a pings popup listing only the unseen lines, newest first (`<id> · <text>`); a seen count
+above the inbox's line count means it was truncated and counts as 0; Enter on one jumps to that task
 (attach when its lead is live, else its Summary), `esc` closes it and marks all seen. On
 start, unseen pings open the popup the same way.
 

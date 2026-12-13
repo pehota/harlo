@@ -51,6 +51,22 @@ assert_eq "session=default args=send t5q hi there" "$out" "missing Ping-session 
 out="$(PATH="$TMP/bin:$PATH" HC_SESSION=leads bash "$PING" newer "hi")"
 assert_eq "session=mine args=send t9 hi" "$out" "Ping-session wins over the caller's HC_SESSION"
 
+# ---- Ping: board — a line in the board's inbox, no hc send ------------------------------------
+printf 'Status: x\nType: build | Iteration: 0/8 | Lead: t-x | Ping: board | Ping-session: leads\n' > "$(task_dir boardtask)"
+rm -f "$DELEGATIONS_DIR/.pings"
+out="$(PATH="$TMP/bin:$PATH" bash "$PING" boardtask "done: b-1 ready to land")"; rc=$?
+assert_eq "0" "$rc" "Ping: board exits 0"
+assert_eq "" "$out" "Ping: board calls no hc (the stub would print)"
+line="$(cat "$DELEGATIONS_DIR/.pings")"
+ts="${line%%$'\t'*}"; rest="${line#*$'\t'}"
+case "$ts" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]" "[0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ok "the inbox line starts with <YYYY-MM-DD HH:MM:SS>" ;; *) bad "the inbox line starts with a timestamp: '$ts'" ;; esac
+assert_eq "boardtask"$'\t'"done: b-1 ready to land" "$rest" "then <TAB><id><TAB><text>"
+PATH="$TMP/bin:$PATH" bash "$PING" boardtask $'two\nlines\tand a tab' > /dev/null
+assert_eq "2" "$(wc -l < "$DELEGATIONS_DIR/.pings" | tr -d ' ')" "a second ping appends one more line"
+assert_eq "boardtask"$'\t'"two lines and a tab" "$(tail -1 "$DELEGATIONS_DIR/.pings" | cut -f2-)" "newlines and tabs in the text become spaces, so one ping is one line"
+rm -rf "$TMP/nodir"; printf 'Status: x\nType: build | Lead: t-x | Ping: board\n' > "$(task_dir boardnosession)"
+PATH="$TMP/bin:$PATH" bash "$PING" boardnosession "no session needed" >/dev/null; assert_eq "0" "$?" "Ping: board needs no Ping-session"
+
 err="$(PATH="$TMP/bin:$PATH" bash "$PING" nope hi 2>&1 >/dev/null)"; rc=$?
 if [ "$rc" -ne 0 ] && [ -n "$err" ]; then ok "missing task.md fails loud"; else bad "missing task.md: rc=$rc err='$err'"; fi
 err="$(PATH="$TMP/bin:$PATH" bash "$PING" notarget hi 2>&1 >/dev/null)"; rc=$?

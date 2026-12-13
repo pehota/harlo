@@ -23,11 +23,14 @@
 # working, idle or done: likely stopped at a trust dialog, where the lead's hooks
 # are not loaded). It never kills a
 # terminal. It exits when no task is active (Lead: set, Status not done/landed/landing/launching/paused)
-# and nothing is queued: a pending Request in the intake queue, or a Coordinator that is working or
-# blocked, keeps it alive.
+# and nothing is queued: a pending Request in the intake queue, or a live intake (a headless
+# `claude -p "/delegate ..."` terminal, role=intake), keeps it alive.
 #
-# Every DISPATCH_EVERY_SEC it also runs dispatch.sh, which hands the oldest Request of the intake
-# queue to the Coordinator (docs/delegation/intake-queue.md); the checks above stay on CHECK_EVERY_MIN.
+# Every DISPATCH_EVERY_SEC it also runs dispatch.sh, which starts one headless intake per pending
+# Request (docs/delegation/intake-queue.md), and removes the finished intakes that exited 0 and left a
+# task.md (a non-zero exit, or an exit 0 with no task, is kept for the board); the checks above stay on CHECK_EVERY_MIN. A task a
+# headless intake paused (Now: intake question, can't launch: ...) has no lead yet and is never a
+# dead or stalled one: paused is skipped.
 #
 # The other checks run from hooks at their event:
 #   cap and no progress  handoff-gate.sh (PreToolUse on the lead's handoff `hc run`)
@@ -398,23 +401,36 @@ check_cycle() {
 # ---- the intake queue (docs/delegation/intake-queue.md) -------------------------------
 DISPATCH_SH="${DISPATCH_SH:-$(dirname "${BASH_SOURCE[0]}")/dispatch.sh}"
 
-# Hand the oldest Request to the Coordinator, if it is idle. The watcher is the one dispatcher.
+# Start the intakes of the pending Requests. The watcher is the one dispatcher.
 # Output goes to stderr and a failure is ignored: it must never stop the watcher's loop.
 run_dispatch() {
   bash "$DISPATCH_SH" </dev/null >&2 || true
   return 0
 }
 
+# Remove the finished role=intake terminals that exited 0 and left their task (DELEGATIONS_DIR/<id>/task.md,
+# the id being the name without `intake-`), by address (names are not unique over time). A non-zero exit
+# stays, and so does an exit 0 that made no task: the board shows both with their output. Never fails.
+reap_intakes() {
+  local name addr
+  hc_leads ls --json --all --label role=intake 2>/dev/null \
+    | jq -r '.terminals[] | select(.state != "live" and .exit_code == 0) | [.name // "", .address // ""] | @tsv' 2>/dev/null \
+    | while IFS=$'\t' read -r name addr; do
+        [ -n "$addr" ] && [ -f "$DELEGATIONS_DIR/${name#intake-}/task.md" ] || continue
+        hc_leads rm "$addr" >/dev/null 2>&1 || true
+      done
+  return 0
+}
+
 # Succeed while the intake keeps the watcher alive: a Request is pending in INTAKE_DIR (not in
-# sent/), or the Coordinator is working or blocked (its intake question may be unanswered).
+# sent/), or a headless intake is running.
 intake_busy() {
-  local f status
+  local f live
   for f in "$INTAKE_DIR"/*.md; do
     [ -f "$f" ] && return 0
   done
-  status="$(hc_leads get coordinator --json 2>/dev/null | jq -r 'select(.state == "live") | .status.state // ""' 2>/dev/null)"
-  case "$status" in working|blocked) return 0 ;; esac
-  return 1
+  live="$(hc_leads ls --json --label role=intake 2>/dev/null | jq -r '[.terminals[] | select(.state == "live")] | length' 2>/dev/null)"
+  [ "${live:-0}" -gt 0 ]
 }
 
 # Succeed when the watcher may leave: it takes the intake lock, looks at the queue once more and,
@@ -450,6 +466,7 @@ main() {
   while true; do
     wait_draining "$DISPATCH_EVERY_SEC"
     run_dispatch
+    reap_intakes
     now="$(date +%s)"
     check_due "$last" "$now" || continue
     last="$now"

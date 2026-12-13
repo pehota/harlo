@@ -32,6 +32,8 @@ type cardKind int
 const (
 	cardTask cardKind = iota
 	cardRequest
+	cardIntake
+	cardFailedRequest // a Request dispatch could not start, kept in INTAKE_DIR/failed/
 )
 
 // Card is one card of the board.
@@ -40,6 +42,8 @@ type Card struct {
 	ID       string // task id, or the Request file name
 	Task     TaskInfo
 	Request  Request
+	Intake   IntakeTerm
+	Pause    string // why an intake paused the task: question, cantlaunch, or ""
 	Col      Column
 	View     CardView
 	AgeMin   int
@@ -53,6 +57,8 @@ type BuildInput struct {
 	Tasks    []TaskInfo
 	Live     []LiveLead // leads session first, then default
 	Requests []Request  // pending Requests of the intake queue, oldest first
+	Intakes  []IntakeTerm
+	Failed   []Request // Requests in INTAKE_DIR/failed/, with their Error
 	Now      time.Time
 	Host     string
 }
@@ -177,7 +183,7 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 		title = row.ID
 	}
 	return Card{
-		Kind: cardTask, ID: row.ID, Task: t, AgeMin: age, TotalMin: total, Lead: lead, LeadLive: live,
+		Kind: cardTask, ID: row.ID, Task: t, Pause: pauseOf(row.Phase, row.Now), AgeMin: age, TotalMin: total, Lead: lead, LeadLive: live,
 		Col: columnOf(ColumnInput{Phase: row.Phase, AgeMin: age, Type: row.Type, Now: row.Now}, cfg),
 		View: CardView{
 			Title: title, Type: row.Type, AgeText: ageText, Now: row.Now,
@@ -202,8 +208,40 @@ func requestCard(r Request) Card {
 	return Card{Kind: cardRequest, ID: r.Name, Request: r, Col: ColPlan, View: view}
 }
 
+// idWords is a task id read as words, for the card of an intake whose Request is not a task yet:
+// the id without its `<r|b>-<MMDD>-` prefix, dashes as spaces.
+func idWords(id string) string {
+	rest := id
+	if len(id) > 7 && (id[0] == 'r' || id[0] == 'b') && id[1] == '-' && id[6] == '-' {
+		rest = id[7:]
+	}
+	return strings.ReplaceAll(rest, "-", " ")
+}
+
+// intakeCard is the card of a headless intake: `◌ intake` while it runs, red `✖ intake failed → Enter`
+// when it exited non-zero (Enter shows its output).
+func intakeCard(t IntakeTerm) Card {
+	view := CardView{Title: idWords(t.ID), Type: "intake", Path: "–", State: State{4, "◌", "intake"}}
+	switch {
+	case t.NoTask:
+		view.State = State{0, "✖", "intake made no task → Enter"}
+	case !t.Live:
+		view.State = State{0, "✖", "intake failed → Enter"}
+	}
+	return Card{Kind: cardIntake, ID: "intake-" + t.ID, Intake: t, Col: ColPlan, View: view}
+}
+
+// failedRequestCard is the red card of a Request that dispatch could not start.
+func failedRequestCard(r Request) Card {
+	c := requestCard(r)
+	c.Kind = cardFailedRequest
+	c.ID = "failed/" + r.Name
+	c.View.State = State{0, "✖", "dispatch failed → Enter"}
+	return c
+}
+
 // buildBoard returns the cards of each column: red, magenta, yellow, green, dim,
-// each group newest Updated first; Request cards after the tasks of their rank, oldest first.
+// each group newest Updated first; intake cards, then Request cards (oldest first), after the tasks of their rank.
 func buildBoard(in BuildInput, cfg Config) [5][]Card {
 	var buckets [5][5][]Card // column, rank
 	for _, t := range sortRows(in.Tasks) {
@@ -212,6 +250,23 @@ func buildBoard(in BuildInput, cfg Config) [5][]Card {
 			continue
 		}
 		buckets[c.Col][c.View.State.Rank] = append(buckets[c.Col][c.View.State.Rank], c)
+	}
+	hasTask := map[string]bool{}
+	for _, t := range in.Tasks {
+		hasTask[t.Row.ID] = true
+	}
+	for _, t := range in.Intakes {
+		if t.Live && hasTask[t.ID] {
+			continue // once task.md exists the task's own card takes its place
+		}
+		c := intakeCard(t)
+		buckets[ColPlan][c.View.State.Rank] = append(buckets[ColPlan][c.View.State.Rank], c)
+	}
+	failed := append([]Request(nil), in.Failed...)
+	sort.Slice(failed, func(i, j int) bool { return failed[i].Name < failed[j].Name })
+	for _, r := range failed {
+		c := failedRequestCard(r)
+		buckets[ColPlan][0] = append(buckets[ColPlan][0], c)
 	}
 	requests := append([]Request(nil), in.Requests...)
 	sort.Slice(requests, func(i, j int) bool { return requests[i].Name < requests[j].Name })

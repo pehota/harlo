@@ -5,7 +5,11 @@ own: anything writes a Request into the intake queue; the watcher dispatches eve
 Request, up to `MAX_INTAKES` at once, to its own headless intake (`claude -p
 "/delegate …"`), which writes the task's contract and launches its lead. An intake never
 waits on a person: a question becomes task state the board shows, so a loop is never
-blocked. Status: spec, not built.
+blocked. Status: built. Use: `bash skills/delegate/request.sh "<text>" --type research|build [--repo <path>]`
+(or `n` on `harlo board`) queues a Request; the watcher starts its intake within `DISPATCH_EVERY_SEC` (up to
+`MAX_INTAKES` at once); a question or a stop shows on the board, where the answer or `r` writes a follow-up
+Request; pings of these tasks land in the board's inbox. Env: `INTAKE_DIR`, `HARLO_LEADS_SESSION`,
+`DELEGATIONS_DIR`, `DISPATCH_EVERY_SEC`, `MAX_INTAKES`.
 Decisions: [ADR 0003](../adr/0003-one-headless-intake-per-task.md) (supersedes ADR 0002).
 Terms: Request, Intake queue, Intake, Watcher in [`CONTEXT.md`](../../CONTEXT.md).
 
@@ -51,11 +55,16 @@ Fix the login redirect loop on Safari after SSO.
 
 1. Refuses empty text, a missing or unknown `--type` on a new Request, a `build` without
    `--repo`, a `--repo` that is not a directory, or an `--id` whose task folder does not
-   exist (exit 2, message on stderr). With `--id`, the type comes from the task.
+   exist (exit 2, message on stderr). With `--id`, the type comes from the task, and the
+   follow-up must fit it: the task is `paused` with `Now: intake question` for an answer or
+   `Now: can't launch …` for a retry (read with `task_field`), no `intake-<id>` terminal is
+   live, and no Request with that `Id:` is pending. Otherwise exit 2 with the reason, which
+   the board shows on its bottom line.
 2. Stores `--repo` as an absolute path (`cd && pwd -P`).
 3. Publishes atomically (temp file, then `ln` + `rm`, so an existing Request is never
    replaced), holding the intake lock, and makes sure the watcher is live (passing the
-   env overrides through `env`, since `hc run` drops the caller's environment).
+   env overrides through `env`, since `hc run` drops the caller's environment: `INTAKE_DIR`,
+   `HARLO_LEADS_SESSION`, `DELEGATIONS_DIR`, the watcher's tuning variables and `PATH`).
 4. Prints the Request's path; exit 0.
 
 ## dispatch.sh
@@ -67,14 +76,23 @@ fit: while a Request is pending and fewer than `MAX_INTAKES` (default 3) termina
 1. Claim the oldest Request (`ln` + `rm` into `INTAKE_DIR/sent/`; a lost race: next).
 2. Id: the Request's `Id:` when present; else, in code, `<r|b>-<MMDD>-<slug>`: `r` for
    research, `b` for build, `MMDD` today, slug the first words of the body lowercased,
-   non-alphanumerics to `-`, at most 30 characters, trimmed of `-`; when
+   non-alphanumerics to `-` (runs collapse), at most 16 characters (hc names are at most 32
+   and the terminal is `intake-<id>`: 32 − 7 − 7 − 2 = 16; a first run with 30 was rejected by hc),
+   trimmed of `-`; when
    `DELEGATIONS_DIR/<id>` exists or an `intake-<id>` terminal is live, append `-2`, `-3`,
    … to the first free.
 3. Start the intake in the leads session:
    `hc run --bg --no-parent --name intake-<id> --label task=<id> --label role=intake
    --cwd <Repo, else DELEGATIONS_DIR> env HARLO_PING=board <env overrides> claude -p
-   "<prompt>"`.
-4. `hc run` failed: move the Request back under a free name, print the error, stop.
+   "<prompt>" --disallowedTools AskUserQuestion` (an intake never asks, so the tool is
+   off; the env overrides include `PATH` and the watcher's tuning, since `hc` starts the
+   terminal with its own environment and a watcher an intake starts must keep them).
+4. The Request cannot start: no or unknown `Type:` (and no `Id:`; never defaulted), a given
+   `Id:` or a free id whose terminal name `intake-<id>` would exceed 32 characters, or
+   `hc run` failing. It moves to `INTAKE_DIR/failed/` with an `Error: <message>` header
+   line, the message is printed on stderr, and dispatch goes on with the next Request: one
+   bad Request never blocks the queue. Nothing prunes `failed/`; the board re-queues or
+   deletes from there.
 
 Intake prompt, new task (and a retry after a stop: `Id:` without `Answer:`, the body
 read again from the task's `## Goal (the user's words)`):
@@ -121,8 +139,8 @@ send`; exit 0. Every other target: unchanged.
 
 `delegation-watch.sh` runs `dispatch.sh` every `DISPATCH_EVERY_SEC` (default 15); its
 other checks stay every `CHECK_EVERY_MIN` (default 5). Each cycle it removes finished
-`role=intake` terminals that exited 0 (by address); a non-zero exit is kept for the
-board. It does not exit while a Request is pending or an intake is live. The intake lock
+`role=intake` terminals that exited 0 and left `DELEGATIONS_DIR/<id>/task.md` (by
+address); a non-zero exit, or an exit 0 that made no task, is kept for the board. It does not exit while a Request is pending or an intake is live. The intake lock
 (`INTAKE_DIR/.lock`) closes the race between a new Request and the watcher exiting. It
 never treats a task in `paused` with `Now: intake question` or `Now: can't launch` as a
 dead or stalled lead (there is no lead yet).

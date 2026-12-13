@@ -14,7 +14,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   the user via `hc send`, reading `Ping` and `Ping-session` from task.md; leads never call `hc send` bare,
   the `handoff-gate.sh` hook blocks it, and a test fails on a bare `hc` call in these scripts; a task.md
   without `Ping-session` is a legacy task in the default session), the
-  `delegation-watch.sh` watcher (pings dead, hung, stalled or never-started leads; starts queued chained tasks; every `DISPATCH_EVERY_SEC` (15) runs `dispatch.sh`; does not exit while a Request is pending or the Coordinator is working or blocked), `request.sh` (`"<text>" [--repo <path>] [--source <name>]`: the only way into the intake queue: validates (exit 2 on empty text or a repo that is not a directory), writes one Request file `<YYYYMMDD-HHMMSS>-<n>.md` into `INTAKE_DIR` (default `~/.harlo/intake`, set once in `hc-session.sh`) under a temp name, publishes it atomically, makes sure the watcher is live, prints the path), `dispatch.sh` (run by the watcher: when the Coordinator is idle, claims the oldest Request by `mv` into `INTAKE_DIR/sent/` and `hc send`s `/delegate <body>` (plus `Repo: <path>`) to it, moving it back when the send fails; starts the Coordinator when it is not live; `--start-coordinator` is the one start line, also used by the board's `c`; `HARLO_COORDINATOR_CMD` (default `claude`) is the command it runs, for tests), the hook scripts
+  `delegation-watch.sh` watcher (pings dead, hung, stalled or never-started leads; starts queued chained tasks; every `DISPATCH_EVERY_SEC` (15) runs `dispatch.sh` and removes finished `role=intake` terminals that exited 0; does not exit while a Request is pending or an intake is live; a task paused by its intake is never dead or stalled), `request.sh` (`"<text>" --type research|build [--repo <path>] [--source <name>] [--id <id> [--answer]]`: the only way into the intake queue: validates (exit 2 on empty text, a missing or unknown type, a build without a repo, a repo that is not a directory, `--answer` without `--id`, an `--id` with no task folder, a follow-up for a task that is not paused on what it answers, a live `intake-<id>` or a pending Request of that id; with `--id` the type and repo come from the task), writes one Request file `<YYYYMMDD-HHMMSS>-<n>.md` into `INTAKE_DIR` (default `~/.harlo/intake`, set once in `hc-session.sh`) under a temp name, publishes it atomically under the intake lock, makes sure the watcher is live, prints the path), `dispatch.sh` (run by the watcher: while a Request is pending and fewer than `MAX_INTAKES` (3) `role=intake` terminals are live, claims the oldest Request into `INTAKE_DIR/sent/`, computes the task id in code (`<r|b>-<MMDD>-<slug>`, `-2`/`-3` on a clash) and starts `claude -p "/delegate ..."` as the terminal `intake-<id>` with `HARLO_PING=board`; a Request that cannot start (no or unknown Type, a name over 32 characters, `hc run` failing) moves to `INTAKE_DIR/failed/` with an `Error:` header line and the queue goes on; the intake runs with `--disallowedTools AskUserQuestion` and the caller's `PATH`), the hook scripts
   `handoff-gate.sh` (lead PreToolUse: cap and no-progress gate on the handoff
   launch, a deny for an Agent call that sets `model` on a harlo role, a deny for any `git stash` by the lead or its roles
   (refs/stash is shared across worktrees; build-tasks.md §9 stash fence); also holds the task.md parsers), `lead-hooks.sh` (lead SessionStart
@@ -41,8 +41,10 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   `cd cli && go build -o harlo . && ./harlo board`; tests: `cd cli && go test ./...` (also run by `run-tests.sh`).
   It reads task rows through the bash `task_rows` of `handoff-gate.sh` and `hc` through the `hc` binary. Env overrides:
   `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION`, `INTAKE_DIR`, `REFRESH_SEC`, `DONE_DAYS`, `STALE_MIN`,
-  `LAUNCH_STALE_MIN`. `n` writes a Request through `request.sh`; Request cards are read from `INTAKE_DIR`; `c` attaches to the
-  Coordinator (started through `dispatch.sh --start-coordinator`); the footer shows its state.
+  `LAUNCH_STALE_MIN`. `n` writes a Request through `request.sh` (research/build toggle, repo required for build); Request cards
+  are read from `INTAKE_DIR` (failed ones from `failed/`: Enter, `r` re-queue, `x` delete); live and failed intakes come from `hc ls`; a task paused by its intake opens an answer or a
+  can't-launch popup (answer and `r` retry go through `request.sh --id`); the ping inbox `DELEGATIONS_DIR/.pings` rings and opens a
+  popup, `.pings.seen` holds the seen line count.
 - `agents/{lead,researcher,refuter,implementor,verifier,reviewer}.md` — the
   roles. Each symlinked into `~/.claude/agents/`.
 - `hooks/` — global hooks, not part of the delegation harness: they guard every Claude Code session. `env-guard.sh` (PreToolUse, Bash) denies reading `.env` content (`cat`, `grep`, `source`, dotenv, `--env-file`); the one allowed form is a bare `cp -n <src>/.env <dst>/.env`. Why: the `Read(*.env)` deny does not cover Bash, and in QT-01 runs 1-4 a verifier loaded `.env` with dotenv every time. A string match: it stops accidents, not a deliberate bypass. Install: symlink `~/.claude/hooks/env-guard.sh` to it and add a PreToolUse `Bash` entry running it to `~/.claude/settings.json`. Test: `hooks/test-env-guard.sh`.
@@ -75,7 +77,7 @@ All in [`docs/delegation/`](docs/delegation/):
 - [`board.md`](docs/delegation/board.md) — `harlo board`, the interactive
   board.
 - [`intake-queue.md`](docs/delegation/intake-queue.md) — Requests, `request.sh`,
-  `dispatch.sh` and the Coordinator that starts every queued task.
+  `dispatch.sh`, the headless intake per task and the ping inbox.
 
 Decisions: [`docs/adr/`](docs/adr/). Terms: [`CONTEXT.md`](CONTEXT.md).
 

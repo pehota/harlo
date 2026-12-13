@@ -102,32 +102,87 @@ func TestDeleteRequestOnlyInsideIntakeDir(t *testing.T) {
 	}
 }
 
-func TestParseCoordinator(t *testing.T) {
-	tests := []struct{ out, want string }{
-		{`{"state":"live","status":{"state":"idle"}}`, "idle"},
-		{`{"state":"live","status":{"state":"done"}}`, "idle"},
-		{`{"state":"live","status":{"state":"working"}}`, "working"},
-		{`{"state":"live","status":{"state":"blocked"}}`, "blocked"},
-		{`{"state":"live","status":null}`, "starting"},
-		{`{"state":"live"}`, "starting"},
-		{`{"state":"live","status":{"state":""}}`, "starting"},
-		{`{"state":"live","status":{"state":"error"}}`, "error"},
-		{`{"state":"finished","status":{"state":"working"}}`, "not running"},
-		{`{"error":"unknown terminal"}`, "not running"},
-		{`not json`, "not running"},
-		{``, "not running"},
+func TestRequestArgs(t *testing.T) {
+	tests := []struct {
+		name string
+		in   newRequest
+		want string
+	}{
+		{"a research task without a repo", newRequest{Type: "research", Text: "who owns it"}, "who owns it|--type|research|--source|board"},
+		{"a build task", newRequest{Type: "build", Cwd: "/w/app", Text: "fix it"}, "fix it|--type|build|--repo|/w/app|--source|board"},
+		{"an answer", newRequest{ID: "b-1213-x", Answer: true, Text: "drop it"}, "drop it|--id|b-1213-x|--answer|--source|board"},
+		{"a retry", newRequest{ID: "b-1213-x", Text: "-"}, "-|--id|b-1213-x|--source|board"},
 	}
 	for _, tt := range tests {
-		if got := parseCoordinator(tt.out); got != tt.want {
-			t.Errorf("parseCoordinator(%q) = %q, want %q", tt.out, got, tt.want)
+		if got := strings.Join(requestArgs(tt.in), "|"); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
 		}
 	}
 }
 
-func TestCoordinatorFooterWords(t *testing.T) {
-	for state, want := range map[string]string{"idle": "coordinator: idle", "working": "coordinator: working", "blocked": "coordinator: blocked → c", "not running": "coordinator: not running", "starting": "coordinator: starting", "error": "coordinator: error"} {
-		if got := coordinatorText(state); got != want {
-			t.Errorf("coordinatorText(%q) = %q, want %q", state, got, want)
-		}
+func TestParseRequestReadsTheErrorHeader(t *testing.T) {
+	r := parseRequest("x.md", "Type: research\nError: hc: name taken\nSource: cli\n\nbody")
+	if r.Error != "hc: name taken" || r.Body != "body" {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestFailedRequestCardsAreRedAndFirst(t *testing.T) {
+	failed := []Request{{Name: "20261213-100000-1.md", Path: "/q/failed/20261213-100000-1.md", Body: "fix the thing", Error: "missing Type", Repo: "/w/app"}}
+	cols := buildBoard(BuildInput{Failed: failed, Requests: []Request{{Name: "20261213-100001-1.md", Body: "pending"}}, Now: testNow, Host: "mbp"}, testCfg)
+	first := cols[ColPlan][0]
+	if first.Kind != cardFailedRequest || first.View.State.Rank != 0 {
+		t.Fatalf("a failed Request is a red card in front: %+v", first)
+	}
+	rows := texts(cardLines(first.View, 40, false))
+	if want := "✖ dispatch failed → Enter|  fix the thing|  request|  app"; strings.Join(rows, "|") != want {
+		t.Errorf("rows = %q, want %q", strings.Join(rows, "|"), want)
+	}
+	if first.ID == cols[ColPlan][1].ID {
+		t.Error("card ids must differ between a failed and a pending Request of the same name")
+	}
+}
+
+func TestRequeueMovesAFailedRequestBackUnderAFreeName(t *testing.T) {
+	dir := t.TempDir()
+	failedDir := filepath.Join(dir, "failed")
+	os.MkdirAll(failedDir, 0o755)
+	os.MkdirAll(filepath.Join(dir, "sent"), 0o755)
+	path := filepath.Join(failedDir, "20261213-100000-1.md")
+	os.WriteFile(path, []byte("Type: research\nError: hc: name taken\nSource: cli\n\nthe words\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "20261213-100000-1.md"), []byte("a new pending one"), 0o644)
+	os.WriteFile(filepath.Join(dir, "sent", "20261213-100000-2.md"), []byte("history"), 0o644)
+	if err := requeueRequest(dir, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("the failed copy is gone")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "20261213-100000-1.md")); string(b) != "a new pending one" {
+		t.Error("a pending Request is never replaced")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "20261213-100000-3.md"))
+	if err != nil {
+		t.Fatalf("free name skips the pending and the sent ones: %v", err)
+	}
+	if strings.Contains(string(b), "Error:") || !strings.HasSuffix(string(b), "\n\nthe words\n") || !strings.HasPrefix(string(b), "Type: research\nSource: cli") {
+		t.Errorf("re-queued without the Error line, words intact:\n%s", b)
+	}
+	if err := requeueRequest(dir, filepath.Join(dir, "20261213-100000-1.md")); err == nil {
+		t.Error("only a file in failed/ can be re-queued")
+	}
+}
+
+func TestDeleteAFailedRequest(t *testing.T) {
+	dir := t.TempDir()
+	failedDir := filepath.Join(dir, "failed")
+	os.MkdirAll(failedDir, 0o755)
+	p := filepath.Join(failedDir, "a.md")
+	os.WriteFile(p, []byte("x"), 0o644)
+	if err := deleteRequest(failedDir, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteRequest(failedDir, filepath.Join(dir, "b.md")); err == nil {
+		t.Error("only files of failed/ are deleted by x there")
 	}
 }

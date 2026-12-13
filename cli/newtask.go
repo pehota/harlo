@@ -16,7 +16,8 @@ import (
 type newTaskStage int
 
 const (
-	stageCwd newTaskStage = iota
+	stageType newTaskStage = iota
+	stageCwd
 	stageText
 )
 
@@ -28,9 +29,10 @@ const (
 	resultSubmit
 )
 
-// newTask is the popup of `n`: pick a cwd, then type the task.
+// newTask is the popup of `n`: pick research or build, pick a cwd (required for build), type the task.
 type newTask struct {
 	stage newTaskStage
+	typ   string // research or build
 	repos []string
 	pick  int // index in repos; len(repos) is the typed-path row
 	path  textinput.Model
@@ -55,10 +57,9 @@ func newNewTask(repos []string, maxW, maxH int) newTask {
 	text.SetWidth(inner)
 	text.SetHeight(max(1, min(6, maxH-borderRows-5)))
 	text.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("ctrl+enter", "alt+enter"))
-	n := newTask{repos: repos, path: path, text: text, width: inner, maxH: maxH}
+	n := newTask{repos: repos, path: path, text: text, width: inner, maxH: maxH, typ: "research"}
 	if len(repos) == 0 {
 		n.pick = 0
-		n.path.Focus()
 	}
 	return n
 }
@@ -106,6 +107,21 @@ func (n *newTask) movePick(delta int) tea.Cmd {
 func (n newTask) update(msg tea.Msg) (newTask, tea.Cmd, newTaskResult) {
 	if k, ok := msg.(tea.KeyPressMsg); ok {
 		switch n.stage {
+		case stageType:
+			switch k.String() {
+			case "esc":
+				return n, nil, resultCancel
+			case "tab", "shift+tab", "left", "right":
+				n.typ = map[string]string{"research": "build", "build": "research"}[n.typ]
+				return n, nil, resultNone
+			case "enter":
+				n.stage = stageCwd
+				if n.onTypedRow() {
+					return n, n.path.Focus(), resultNone
+				}
+				return n, nil, resultNone
+			}
+			return n, nil, resultNone
 		case stageCwd:
 			switch k.String() {
 			case "esc":
@@ -115,6 +131,14 @@ func (n newTask) update(msg tea.Msg) (newTask, tea.Cmd, newTaskResult) {
 			case "down":
 				return n, n.movePick(1), resultNone
 			case "enter":
+				if strings.TrimSpace(n.chosenPath()) == "" && n.typ == "research" {
+					n.cwd, n.err, n.stage = "", "", stageText // research needs no repo
+					return n, n.text.Focus(), resultNone
+				}
+				if strings.TrimSpace(n.chosenPath()) == "" {
+					n.err = "a build needs a repo folder"
+					return n, nil, resultNone
+				}
 				cwd, err := expandPath(n.chosenPath())
 				if err != nil {
 					n.err = err.Error()
@@ -151,13 +175,25 @@ var (
 	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 )
 
+// typeRow is the research/build toggle: the chosen one in brackets.
+func (n newTask) typeRow() string {
+	if n.typ == "build" {
+		return "  research   [build]"
+	}
+	return "  [research]   build"
+}
+
 // view draws the form in at most n.maxH rows. The title, the typed-path row, the hint
 // and an error stay in view; the repo list scrolls to keep the pick visible.
 func (n newTask) view() string {
 	var head, list, tail []string
 	switch n.stage {
+	case stageType:
+		head = []string{"New task: what kind?", ""}
+		list = []string{n.typeRow()}
+		tail = []string{"", dimStyle.Render("tab switches · Enter next · esc cancel")}
 	case stageCwd:
-		head = []string{"New task: where does it run?", ""}
+		head = []string{"New " + n.typ + " task: where does it run?", ""}
 		for i, r := range n.repos {
 			mark := "  "
 			if i == n.pick {
@@ -169,9 +205,17 @@ func (n newTask) view() string {
 		if n.onTypedRow() {
 			mark = "▶ "
 		}
-		tail = []string{mark + n.path.View(), "", dimStyle.Render("↑↓ choose · Enter next · esc cancel")}
+		hint := "↑↓ choose · Enter next · esc cancel"
+		if n.typ == "research" {
+			hint = "↑↓ choose · empty path: no repo · Enter next · esc cancel"
+		}
+		tail = []string{mark + n.path.View(), "", dimStyle.Render(hint)}
 	case stageText:
-		head = []string{"New task in " + n.cwd, ""}
+		where := n.cwd
+		if where == "" {
+			where = "no repo"
+		}
+		head = []string{"New " + n.typ + " task in " + where, ""}
 		list = strings.Split(n.text.View(), "\n")
 		tail = []string{"", dimStyle.Render("Enter start · ctrl+enter or alt+enter new line · esc cancel")}
 	}

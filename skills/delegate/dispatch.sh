@@ -1,25 +1,31 @@
 #!/bin/bash
 #
-# dispatch.sh — hands the oldest Request of the intake queue to the Coordinator
+# dispatch.sh — starts one headless intake per pending Request of the intake queue
 # (docs/delegation/intake-queue.md). Run only by the watcher, so there is one dispatcher.
 #
-#   dispatch.sh                     one call sends at most one Request
-#   dispatch.sh --start-coordinator start the Coordinator when it is not live (the board's `c`)
+#   dispatch.sh
 #
-# A call: no Request -> nothing. Coordinator not live -> start it, nothing more (it is sent to on
-# a later call). Coordinator status not idle or done (working, blocked, starting) -> nothing.
-# Else claim the oldest Request by moving it into INTAKE_DIR/sent/ (a failed move means it is gone:
-# nothing), `hc send coordinator "/delegate <body>"` (plus a blank line and `Repo: <path>` when the
-# Request has one) and, when the send fails, move the Request back and exit 1. Every move is `ln` then
-# `rm`: unlike mv it never replaces a file, so no Request is ever lost to a name clash.
-# Env: INTAKE_DIR, HARLO_LEADS_SESSION (hc-session.sh), HARLO_COORDINATOR_CMD (what the
-# Coordinator runs, default `claude`; tests and smoke runs stub it).
+# One call starts as many intakes as fit: while a Request is pending and fewer than MAX_INTAKES
+# (default 3) terminals labelled role=intake are live in the leads session it
+#   1. claims the oldest Request by moving it into INTAKE_DIR/sent/ (a lost race: next),
+#   2. computes the task id in code: the Request's `Id:` (a follow-up), else <r|b>-<MMDD>-<slug>
+#      (r research, b build, slug the first words of the body), with -2, -3, ... when a task folder or a
+#      live intake-<id> terminal already has the id,
+#   3. starts `claude -p "/delegate ..."` as the terminal intake-<id> (labels task=<id>, role=intake) in
+#      the Repo (else DELEGATIONS_DIR), with HARLO_PING=board and the env overrides `hc run` would drop,
+#   4. when it cannot start (no or unknown Type, an Id too long for a terminal name, hc run failing) moves the
+#      Request into INTAKE_DIR/failed/ with an `Error: <message>` header line and goes on with the next one
+#      (exit 1 at the end), so one bad Request never blocks the queue.
+# Every move is `ln` then `rm`: unlike mv it never replaces a file, so no Request is lost to a name clash.
+# Env: INTAKE_DIR, HARLO_LEADS_SESSION (hc-session.sh), DELEGATIONS_DIR, MAX_INTAKES.
+# Sourcing this file only defines the functions; main runs only when executed, so test-dispatch.sh
+# can drive the pure ones.
 
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/hc-session.sh" || { echo "dispatch: cannot source hc-session.sh" >&2; exit 1; }
-HARLO_COORDINATOR_CMD="${HARLO_COORDINATOR_CMD:-claude}"
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
+MAX_INTAKES="${MAX_INTAKES:-3}"
 
 # ---- pure parsers of a Request file ------------------------------------------------
 
@@ -35,15 +41,79 @@ request_body() {
   awk 'body { print } /^$/ && !body { body = 1 }' "$1"
 }
 
-# Print the text sent to the Coordinator. Arg: <file>
-send_text() {
-  local repo
-  repo="$(request_field "$1" Repo)"
-  printf '/delegate %s' "$(request_body "$1")"
-  [ -z "$repo" ] || printf '\n\nRepo: %s' "$repo"
+# Print the user's words of a task: the `## Goal (the user's words)` section of its task.md. Arg: <task.md>
+task_goal() {
+  awk '/^## / { sec = ($0 ~ /^## Goal \(the user.s words\)/); next } sec { print }' "$1"
 }
 
-# Print the oldest Request file (by name) or nothing. No file reads.
+# ---- pure: the task id ---------------------------------------------------------------
+
+# The most characters of a slug. hc terminal names are at most 32 characters and the intake is named
+# intake-<id>: 32 - len("intake-") - len("<r|b>-<MMDD>-") - len("-<n>" collision suffix) = 16. (The first
+# spec said 30; hc rejected the name, found by a real run.)
+SLUG_MAX=16
+
+# Print the slug of a body: the first words lowercased, every run of non-alphanumerics one `-`, at most
+# SLUG_MAX characters, trimmed of `-` ("task" when nothing is left). Arg: <body>
+slug_of() {
+  local s
+  s="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c 'a-z0-9' '-' | LC_ALL=C tr -s '-')"
+  s="${s:0:$SLUG_MAX}"
+  s="${s#-}"; s="${s%-}"
+  printf '%s\n' "${s:-task}"
+}
+
+# Print the id base <r|b>-<MMDD>-<slug>. Args: <type> <body> <MMDD>
+id_base() {
+  local prefix=r
+  [ "$1" != build ] || prefix=b
+  printf '%s-%s-%s\n' "$prefix" "$3" "$(slug_of "$2")"
+}
+
+# Print the first free id from a base: the base, else base-2, base-3, ... A name is taken by a task folder
+# under DELEGATIONS_DIR or by a live intake-<id> terminal (LIVE_NAMES, one name per line). Fails, printing
+# nothing, when the first free id would make intake-<id> longer than an hc name allows.
+# Args: <base>
+free_id() {
+  local base="$1" n=1 cand="$1"
+  while [ -e "$DELEGATIONS_DIR/$cand" ] || printf '%s\n' "${LIVE_NAMES:-}" | grep -qx "intake-$cand"; do
+    n=$(( n + 1 ))
+    cand="$base-$n"
+  done
+  name_fits "$cand" || return 1
+  printf '%s\n' "$cand"
+}
+
+# The longest hc terminal name: the intake is named intake-<id>.
+NAME_MAX=32
+
+# Succeed when intake-<id> fits an hc name. Arg: <id>
+name_fits() {
+  [ $(( 7 + ${#1} )) -le "$NAME_MAX" ]
+}
+
+# ---- pure: the prompt ----------------------------------------------------------------
+
+# Print the intake prompt of a Request file with its id. A follow-up with `Answer: yes` is a resume; a
+# follow-up without it is a retry, whose words are read again from the task's task.md.
+# Args: <file> <id>
+intake_prompt() {
+  local file="$1" id="$2" type repo body
+  type="$(request_field "$file" Type)"
+  repo="$(request_field "$file" Repo)"
+  if [ -n "$(request_field "$file" Id)" ]; then
+    if [ "$(request_field "$file" Answer)" = yes ]; then
+      printf '/delegate resume Id: %s\n\n%s' "$id" "$(request_body "$file")"
+      return 0
+    fi
+    body="$(task_goal "$DELEGATIONS_DIR/$id/task.md")"
+  else
+    body="$(request_body "$file")"
+  fi
+  printf '/delegate Id: %s | Type: %s | Repo: %s\n\n%s' "$id" "$type" "${repo:--}" "$body"
+}
+
+# Print the oldest Request file (by name) or nothing.
 oldest_request() {
   local f
   for f in "$INTAKE_DIR"/*.md; do
@@ -54,76 +124,88 @@ oldest_request() {
 
 # ---- impure --------------------------------------------------------------------------
 
-# Print the Coordinator's hc state and status: "<state> <status>" (state missing when unknown).
-coordinator_state() {
-  local st
-  st="$(hc_leads get coordinator --json 2>/dev/null \
-    | jq -r '[(.state // "missing"), (.status.state // "")] | join(" ")' 2>/dev/null)"
-  printf '%s\n' "${st:-missing }"
+# Set LIVE_NAMES to the names of the live role=intake terminals of the leads session, one per line.
+# Returns 1 when hc does not answer.
+list_live_intakes() {
+  local out
+  out="$(hc_leads ls --json --label role=intake 2>/dev/null)" || return 1
+  LIVE_NAMES="$(printf '%s' "$out" | jq -r '.terminals[] | select(.state == "live") | .name // empty' 2>/dev/null)" || return 1
 }
 
-# Start the Coordinator in the leads session. A second start fails on the name (hc keeps it
-# unique among live terminals), so there is never a second one. It runs in the delegations folder,
-# which /delegate already needs trusted (a trust dialog on the home folder lasts one session only
-# and would block every start), with the env /delegate in it needs: `hc run` drops ours.
-start_coordinator() {
+# Start the intake of one claimed Request. Args: <claimed file> <id>
+start_intake() {
+  local file="$1" id="$2" repo cwd
+  repo="$(request_field "$file" Repo)"
+  cwd="${repo:-$DELEGATIONS_DIR}"
+  [ -d "$cwd" ] || cwd="$DELEGATIONS_DIR"
   mkdir -p "$DELEGATIONS_DIR" || return 1
-  set_env_args INTAKE_DIR HARLO_LEADS_SESSION DELEGATIONS_DIR
-  # shellcheck disable=SC2086   # the command is split on purpose: HARLO_COORDINATOR_CMD="cmd arg"
-  hc_leads run --bg --no-parent --name coordinator --label role=coordinator --cwd "$DELEGATIONS_DIR" env ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} $HARLO_COORDINATOR_CMD >/dev/null
+  # hc starts the terminal with the core's env, not ours: pass what the intake and a watcher it starts need.
+  # The prompt comes before --disallowedTools (a variadic option): an intake never asks, so the tool is off.
+  set_env_args INTAKE_DIR HARLO_LEADS_SESSION DELEGATIONS_DIR PATH DISPATCH_EVERY_SEC MAX_INTAKES CHECK_EVERY_MIN
+  hc_leads run --bg --no-parent --name "intake-$id" --label "task=$id" --label role=intake --cwd "$cwd" \
+    env HARLO_PING=board ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} claude -p "$(intake_prompt "$file" "$id")" --disallowedTools AskUserQuestion >/dev/null
 }
 
-# Start the Coordinator when it is not live, then wait until it is (a few checks).
-ensure_coordinator() {
-  local st i
-  st="$(coordinator_state)"
-  [ "${st%% *}" != live ] || return 0
-  start_coordinator || return 1
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    st="$(coordinator_state)"
-    [ "${st%% *}" != live ] || return 0
-    sleep 0.5
-  done
-  return 1
-}
-
-dispatch_once() {
-  local req st state status name text claimed back
-  req="$(oldest_request)"
-  [ -n "$req" ] || return 0
-  st="$(coordinator_state)"; state="${st%% *}"; status="${st#* }"
-  if [ "$state" != live ]; then
-    start_coordinator || { echo "dispatch: could not start the coordinator" >&2; return 1; }
-    return 0
+# Move a claimed Request that cannot start into INTAKE_DIR/failed/ with an `Error: <message>` header line,
+# under a free name (never replacing a file). The queue goes on with the next Request. Args: <claimed> <name> <message>
+fail_request() {
+  local claimed="$1" name="$2" msg="$3" tmp
+  mkdir -p "$INTAKE_DIR/failed" || return 1
+  tmp="$(mktemp "$INTAKE_DIR/failed/.fail.XXXXXX")" || return 1
+  E="Error: $(printf '%s' "$msg" | tr '\n' ' ')" awk '
+    !done && /^$/ { print ENVIRON["E"]; done = 1 }
+    { print }
+    END { if (!done) print ENVIRON["E"] }' "$claimed" > "$tmp"
+  if place_file "$tmp" "$INTAKE_DIR/failed" "$name" >/dev/null; then
+    rm -f "$claimed"
+    echo "dispatch: $name failed: $msg (kept in failed/)" >&2
+  else
+    rm -f "$tmp"
+    echo "dispatch: $name failed: $msg (and could not be moved to failed/: it stays in $claimed)" >&2
   fi
-  case "$status" in idle|done) ;; *) return 0 ;; esac
-  name="$(basename "$req")"
-  mkdir -p "$INTAKE_DIR/sent" || return 1
-  # Claim: fails when the file is gone (someone else claimed it) or the name is taken in sent/;
-  # neither ever replaces a file the way mv does.
-  claimed="$INTAKE_DIR/sent/$name"
-  claim_file "$req" "$claimed" || return 0
-  text="$(send_text "$claimed")"
-  if ! hc_leads send coordinator "$text" >/dev/null; then
-    # Back into the queue under the lowest free name of its stamp: a Request that took its name
-    # meanwhile is never overwritten.
-    if back="$(place_file "$claimed" "$INTAKE_DIR" "$name")"; then
-      echo "dispatch: sending to the coordinator failed, $(basename "$back") is back in the queue" >&2
-    else
-      echo "dispatch: sending to the coordinator failed and the Request could not be moved back: $claimed" >&2
+}
+
+dispatch_all() {
+  local req name claimed id type err rc=0
+  list_live_intakes || { echo "dispatch: could not list the intakes" >&2; return 1; }
+  while :; do
+    req="$(oldest_request)"
+    [ -n "$req" ] || return $rc
+    [ "$(printf '%s\n' "$LIVE_NAMES" | grep -c .)" -lt "$MAX_INTAKES" ] || return $rc
+    name="$(basename "$req")"
+    mkdir -p "$INTAKE_DIR/sent" || return 1
+    claimed="$INTAKE_DIR/sent/$name"
+    if ! claim_file "$req" "$claimed"; then
+      [ ! -e "$req" ] || return $rc   # the name is taken in sent/: leave it for a person, never spin
+      continue                        # a lost race: the next Request
     fi
-    return 1
-  fi
-  return 0
+    id="$(request_field "$claimed" Id)"
+    if [ -z "$id" ]; then
+      type="$(request_field "$claimed" Type)"
+      case "$type" in
+        research|build) ;;
+        '') fail_request "$claimed" "$name" "missing Type"; rc=1; continue ;;
+        *)  fail_request "$claimed" "$name" "unknown Type: $type"; rc=1; continue ;;
+      esac
+      id="$(free_id "$(id_base "$type" "$(request_body "$claimed")" "$(date +%m%d)")")" || {
+        fail_request "$claimed" "$name" "no free task id that fits an hc terminal name of $NAME_MAX characters"; rc=1; continue; }
+    elif ! name_fits "$id"; then
+      fail_request "$claimed" "$name" "the Id $id is too long: the terminal intake-$id has $(( 7 + ${#id} )) characters, hc allows $NAME_MAX"
+      rc=1; continue
+    fi
+    if ! err="$(start_intake "$claimed" "$id" 2>&1)"; then
+      fail_request "$claimed" "$name" "$err"; rc=1; continue
+    fi
+    LIVE_NAMES="$(printf '%s\nintake-%s' "$LIVE_NAMES" "$id")"
+  done
 }
 
 main() {
   command -v hc >/dev/null && command -v jq >/dev/null || { echo "dispatch: needs hc and jq on PATH" >&2; exit 1; }
-  case "${1:-}" in
-    --start-coordinator) ensure_coordinator || { echo "dispatch: the coordinator did not come up" >&2; exit 1; }; exit 0 ;;
-    '') dispatch_once; exit $? ;;
-    *) echo "usage: dispatch.sh [--start-coordinator]" >&2; exit 2 ;;
-  esac
+  [ $# -eq 0 ] || { echo "usage: dispatch.sh" >&2; exit 2; }
+  [ -n "$(oldest_request)" ] || exit 0   # nothing queued: no hc call at all
+  dispatch_all
+  exit $?
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

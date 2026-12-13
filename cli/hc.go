@@ -8,16 +8,19 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
 // hcTerminal is one entry of `hc ls --json`.
 type hcTerminal struct {
-	Name    string          `json:"name"`
-	State   string          `json:"state"`
-	Status  json.RawMessage `json:"status"`
-	Machine string          `json:"machine"`
+	Address  string          `json:"address"`
+	ExitCode *int            `json:"exit_code"`
+	Name     string          `json:"name"`
+	State    string          `json:"state"`
+	Status   json.RawMessage `json:"status"`
+	Machine  string          `json:"machine"`
 }
 
 type hcList struct {
@@ -154,48 +157,56 @@ func currentLead(cfg Config, id string) (LiveLead, bool, error) {
 	return LiveLead{}, false, firstErr
 }
 
-// parseCoordinator maps `hc get coordinator --json` to the footer state, the way dispatch.sh reads it:
-// idle (also done) is the only state it sends to; working, blocked and error are shown as they are;
-// starting is a live terminal with no status yet; not running is not live, an error object or not JSON.
-func parseCoordinator(out string) string {
-	var t struct {
-		State  string `json:"state"`
-		Status *struct {
-			State string `json:"state"`
-		} `json:"status"`
-	}
-	if json.Unmarshal([]byte(out), &t) != nil || t.State != "live" {
-		return "not running"
-	}
-	if t.Status == nil {
-		return "starting"
-	}
-	switch t.Status.State {
-	case "idle", "done":
-		return "idle"
-	case "working", "blocked", "error":
-		return t.Status.State
-	}
-	return "starting"
+// IntakeTerm is one headless intake terminal (`intake-<id>`, role=intake) of the leads session.
+type IntakeTerm struct {
+	ID       string // the task id: the terminal name without `intake-`
+	Address  string // by address: rm and read never go by name
+	Live     bool
+	ExitCode int  // -1 when hc gives none (a killed terminal)
+	NoTask   bool // exited 0 but left no task.md: nothing took its place on the board
 }
 
-// coordinatorState reads the Coordinator's state. A failing hc reads as not running: hc failures
-// already show on the bottom line through the other calls of the same refresh.
-func coordinatorState(cfg Config) string {
-	out, err := runHC(cfg.LeadsSession, "get", coordinatorName, "--json")
+// listIntakes returns the live and finished intake terminals of the leads session in one hc call. One
+// that exited 0 and left its task.md is the watcher's to remove and is not listed; one that exited 0
+// with no task.md is NoTask; ls --json carries no labels, so the id
+// is the terminal name without its `intake-` prefix.
+func listIntakes(cfg Config) ([]IntakeTerm, error) {
+	out, err := runHC(cfg.LeadsSession, "ls", "--json", "--all", "--label", "role=intake")
 	if err != nil {
-		return "not running"
+		return nil, err
 	}
-	return parseCoordinator(out)
+	terms, err := parseHCList(out)
+	if err != nil {
+		return nil, err
+	}
+	var intakes []IntakeTerm
+	for _, t := range terms {
+		id, ok := strings.CutPrefix(t.Name, "intake-")
+		if !ok || id == "" || t.Address == "" {
+			continue
+		}
+		it := IntakeTerm{ID: id, Address: t.Address, Live: t.State == "live", ExitCode: -1}
+		if t.ExitCode != nil {
+			it.ExitCode = *t.ExitCode
+		}
+		if !it.Live && it.ExitCode == 0 {
+			if _, err := os.Stat(filepath.Join(cfg.DelegationsDir, id, "task.md")); err == nil {
+				continue
+			}
+			it.NoTask = true
+		}
+		intakes = append(intakes, it)
+	}
+	return intakes, nil
 }
 
-// coordinatorName is the hc name of the one Coordinator terminal.
-const coordinatorName = "coordinator"
+// removeTerminal removes a finished terminal by address.
+func removeTerminal(cfg Config, address string) error {
+	_, err := runHC(cfg.LeadsSession, "rm", address)
+	return err
+}
 
-// coordinatorText is the footer words of a Coordinator state.
-func coordinatorText(state string) string {
-	if state == "blocked" {
-		return "coordinator: blocked → c"
-	}
-	return "coordinator: " + state
+// readTerminal returns a terminal's screen and history by address (hc read).
+func readTerminal(cfg Config, address string) (string, error) {
+	return runHC(cfg.LeadsSession, "read", address)
 }

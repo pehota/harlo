@@ -99,6 +99,11 @@ func stateOf(in StateInput, cfg Config) State {
 			return State{2, "⧗", "setup stuck → check /delegate"}
 		}
 		return State{4, "…", "setting up"}
+	case in.Phase == "paused" && in.Now == "intake question":
+		return State{1, "?", "intake question → answer the intake question"}
+	case in.Phase == "paused" && strings.HasPrefix(in.Now, cantLaunch):
+		reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(in.Now, cantLaunch), ":"))
+		return State{1, "✖", cantLaunch + " → " + reason}
 	case in.Phase == "paused":
 		return State{1, "?", "needs you → answer the ping"}
 	case in.Phase == "queued":
@@ -122,6 +127,23 @@ func stateOf(in StateInput, cfg Config) State {
 		return State{2, "⧗", fmt.Sprintf("no progress %dm → read screen", cfg.StaleMin)}
 	}
 	return State{3, "▶", "working"}
+}
+
+// cantLaunch starts the Now of a task its intake could not launch: `can't launch: <reason>`.
+const cantLaunch = "can't launch"
+
+// pauseOf says why an intake paused a task: "question" (Now: intake question), "cantlaunch"
+// (Now: can't launch: ...), "" otherwise.
+func pauseOf(phase, now string) string {
+	switch {
+	case phase != "paused":
+		return ""
+	case now == "intake question":
+		return "question"
+	case strings.HasPrefix(now, cantLaunch):
+		return "cantlaunch"
+	}
+	return ""
 }
 
 // fmtAge prints minutes as 12m, 3h or 2d ("?" when unknown).

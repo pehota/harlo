@@ -199,7 +199,6 @@ func TestResultsNeverReplaceTheOpenForm(t *testing.T) {
 	m.popup = &popup{kind: popupNewTask, form: form}
 	msgs := []tea.Msg{
 		summaryMsg{input: SummaryInput{Card: m.cols[ColDoing][0]}},
-		coordMsg{},
 		leadMsg{card: m.cols[ColDoing][0], lead: LiveLead{Name: "t-a", Session: "leads"}, found: true},
 	}
 	for _, msg := range msgs {
@@ -286,30 +285,23 @@ func TestFrameDividersReachTheFooter(t *testing.T) {
 }
 
 // fakeRequestEnv points INTAKE_DIR at a temp folder and puts a stub hc first on PATH (live
-// watcher and coordinator, logging every call), so request.sh and dispatch.sh run for real
+// watcher, logging every call), so request.sh and dispatch.sh run for real
 // without a real hc session. Returns the config and the hc call log path.
-func fakeRequestEnv(t *testing.T, coordLive bool) (Config, string) {
+func fakeRequestEnv(t *testing.T) (Config, string) {
 	t.Helper()
 	cfg := testCfg
 	cfg.IntakeDir = filepath.Join(t.TempDir(), "q")
 	log := filepath.Join(t.TempDir(), "hc.log")
-	started := filepath.Join(t.TempDir(), "coordinator.started")
-	if coordLive {
-		os.WriteFile(started, nil, 0o644)
-	}
-	// the stub Coordinator is live once it is live from the start or `hc run` started it
 	fakeHC(t, `echo "$HC_SESSION $*" >> `+log+`
 case "$1 $2" in
   "get delegation-watch") echo '{"state":"live"}' ;;
-  "get coordinator") if [ -f `+started+` ]; then echo '{"state":"live","status":{"state":"idle"}}'; else echo '{"error":"unknown"}'; fi ;;
-  "run --bg") touch `+started+` ;;
 esac`)
 	t.Setenv("INTAKE_DIR", cfg.IntakeDir)
 	return cfg, log
 }
 
 func TestSubmitKeepsThePopupUntilRequestShSaysOK(t *testing.T) {
-	cfg, _ := fakeRequestEnv(t, true)
+	cfg, _ := fakeRequestEnv(t)
 	repo := t.TempDir()
 	m := boardModel()
 	m.cfg = cfg
@@ -347,7 +339,7 @@ func TestSubmitKeepsThePopupUntilRequestShSaysOK(t *testing.T) {
 }
 
 func TestFailedSubmitShowsTheCauseAndKeepsTheText(t *testing.T) {
-	cfg, _ := fakeRequestEnv(t, true)
+	cfg, _ := fakeRequestEnv(t)
 	m := boardModel()
 	m.cfg = cfg
 	form := newNewTask([]string{"/nope"}, 100, 30)
@@ -374,7 +366,7 @@ func TestFailedSubmitShowsTheCauseAndKeepsTheText(t *testing.T) {
 
 func requestModel(t *testing.T) (model, Request) {
 	t.Helper()
-	cfg, _ := fakeRequestEnv(t, true)
+	cfg, _ := fakeRequestEnv(t)
 	os.MkdirAll(cfg.IntakeDir, 0o755)
 	path := filepath.Join(cfg.IntakeDir, "20261213-171500-1.md")
 	os.WriteFile(path, []byte("Repo: /w/app\nSource: board\nCreated: x\n\nfix the login\n"), 0o644)
@@ -432,65 +424,348 @@ func TestXIsIgnoredOutsideARequestPopupAndForADispatchedRequest(t *testing.T) {
 	}
 }
 
-func TestCStartsTheCoordinatorWhenNotLiveThenAttaches(t *testing.T) {
-	cfg, log := fakeRequestEnv(t, false)
+// pausedTasksEnv writes a delegations folder with a task paused on an intake question and one that could not
+// launch, and returns a model whose Needs you column shows them.
+func pausedTasksEnv(t *testing.T) (model, string) {
+	t.Helper()
+	cfg, log := fakeRequestEnv(t)
+	cfg.DelegationsDir = t.TempDir()
+	t.Setenv("DELEGATIONS_DIR", cfg.DelegationsDir)
+	repo := t.TempDir()
+	write := func(id, now, next, extra string) {
+		os.MkdirAll(filepath.Join(cfg.DelegationsDir, id), 0o755)
+		body := "# " + id + " A task\n\nStatus: paused | Now: " + now + " | Next: " + next + " | Blocked on: - | Updated: 2026-12-13 10:00\n" +
+			"Type: build | Iteration: 0/8 | Lead: t-" + id + " | Ping: board | Ping-session: leads | Created: 2026-12-13 09:00\nRepo: " + repo + " | Worktree: -\n\n" +
+			"## Goal (the user's words)\nfix the thing\n\n" + extra
+		os.WriteFile(filepath.Join(cfg.DelegationsDir, id, "task.md"), []byte(body), 0o644)
+	}
+	write("b-1213-q", "intake question", "answer it on the board", "## Open questions (need you)\nQ: Which cookie do you mean? rec: the session cookie\n")
+	write("b-1213-l", "can't launch: repo not trusted", "open claude in the repo once, then retry", "")
+	tasks, err := loadTasks(cfg, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
 	m := boardModel()
 	m.cfg = cfg
-	next, cmd := m.Update(keyMsg("c"))
-	if cmd == nil {
-		t.Fatal("c must act")
-	}
-	msg := cmd()
-	if cm, ok := msg.(coordMsg); !ok || cm.err != nil {
-		t.Fatalf("coordMsg expected, got %#v", msg)
-	}
-	calls := readFile(t, log)
-	if !strings.Contains(calls, " run --bg --no-parent --name coordinator --label role=coordinator") {
-		t.Errorf("the not-live Coordinator is started with the shared start line:\n%s", calls)
-	}
-	_, attach := next.(model).Update(msg)
-	if attach == nil {
-		t.Error("then it attaches (tea.ExecProcess)")
-	}
+	m.loading = false
+	m.tasks = tasks
+	m.cols = buildBoard(BuildInput{Tasks: tasks, Now: testNow, Host: "mbp"}, cfg)
+	m.col = int(ColNeeds)
+	return m, log
+}
 
-	cfg2, log2 := fakeRequestEnv(t, true)
-	m.cfg = cfg2
-	_, cmd = m.Update(keyMsg("c"))
-	cmd()
-	if strings.Contains(readFile(t, log2), " run ") {
-		t.Error("a live Coordinator is not started again")
+func selectCard(t *testing.T, m model, id string) model {
+	t.Helper()
+	if !m.follow(id) {
+		t.Fatalf("no card %s", id)
+	}
+	return m
+}
+
+func TestQuestionCardOpensTheAnswerPopupAndSubmitsAnAnswerRequest(t *testing.T) {
+	m, _ := pausedTasksEnv(t)
+	m = selectCard(t, m, "b-1213-q")
+	c, _ := m.selected()
+	if c.Pause != "question" {
+		t.Fatalf("pause = %q", c.Pause)
+	}
+	if r := texts(cardLines(c.View, 50, false))[0]; !strings.HasPrefix(r, "? → answer the intake question") {
+		t.Errorf("card row 1 = %q", r)
+	}
+	next, cmd := m.Update(keyMsg("enter"))
+	m = next.(model)
+	msg := cmd()
+	if sm, ok := msg.(summaryMsg); !ok || sm.intent != "question" || sm.err != nil {
+		t.Fatalf("Enter loads the task for the answer popup: %#v", msg)
+	}
+	next, _ = m.Update(msg)
+	m = next.(model)
+	if m.popup == nil || m.popup.kind != popupAnswer {
+		t.Fatalf("the answer popup opens: %+v", m.popup)
+	}
+	if v := ansi.Strip(m.popupView(m.popup)); !strings.Contains(v, "Which cookie do you mean?") || !strings.Contains(v, "b-1213-q") {
+		t.Errorf("the popup shows the question:\n%s", v)
+	}
+	// an empty answer is not sent; a typed one is
+	next, cmd = m.Update(keyMsg("enter"))
+	m = next.(model)
+	if cmd != nil || m.sending {
+		t.Error("an empty answer sends nothing")
+	}
+	m.popup.answer.text.SetValue("the legacy cookie")
+	next, cmd = m.Update(keyMsg("enter"))
+	m = next.(model)
+	if cmd == nil || !m.sending || m.popup == nil {
+		t.Fatalf("a typed answer starts request.sh and keeps the popup: cmd=%v sending=%v", cmd != nil, m.sending)
+	}
+	done := cmd().(requestDoneMsg)
+	if done.err != nil {
+		t.Fatalf("request.sh: %v", done.err)
+	}
+	files, _ := os.ReadDir(m.cfg.IntakeDir)
+	if len(files) != 1 {
+		t.Fatalf("one Request file, got %d", len(files))
+	}
+	body, _ := os.ReadFile(filepath.Join(m.cfg.IntakeDir, files[0].Name()))
+	for _, want := range []string{"Type: build", "Id: b-1213-q", "Answer: yes", "Source: board", "\n\nthe legacy cookie\n"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("the answer Request lacks %q:\n%s", want, body)
+		}
+	}
+	next, _ = m.Update(done)
+	if got := next.(model); got.popup != nil || got.sending {
+		t.Errorf("success closes the popup: %+v", got.popup)
 	}
 }
 
-func TestFooterShowsTheCoordinatorStateInItsColour(t *testing.T) {
+func TestACardWithoutAPauseKeepsEnterAsBefore(t *testing.T) {
+	m, _ := pausedTasksEnv(t)
+	m = selectCard(t, m, "b-1213-q")
+	_, cmd := m.Update(keyMsg("i"))
+	if sm, ok := cmd().(summaryMsg); !ok || sm.intent != "" {
+		t.Errorf("i always opens the Summary: %#v", cmd())
+	}
+}
+
+func TestCantLaunchCardShowsReasonAndFixAndRRetries(t *testing.T) {
+	m, _ := pausedTasksEnv(t)
+	m = selectCard(t, m, "b-1213-l")
+	c, _ := m.selected()
+	if r := texts(cardLines(c.View, 60, false))[0]; !strings.HasPrefix(r, "✖ can't launch → repo not trusted") {
+		t.Errorf("card row 1 = %q", r)
+	}
+	next, cmd := m.Update(keyMsg("enter"))
+	m = next.(model)
+	msg := cmd()
+	if sm, ok := msg.(summaryMsg); !ok || sm.intent != "cantlaunch" {
+		t.Fatalf("Enter loads the task for the reason popup: %#v", msg)
+	}
+	next, _ = m.Update(msg)
+	m = next.(model)
+	if m.popup == nil || m.popup.kind != popupText || m.popup.retry != "b-1213-l" {
+		t.Fatalf("the popup: %+v", m.popup)
+	}
+	v := ansi.Strip(m.popupView(m.popup))
+	for _, want := range []string{"Can't launch: repo not trusted", "Fix: open claude in the repo once, then retry", "r retry the task"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("the popup lacks %q:\n%s", want, v)
+		}
+	}
+	next, cmd = m.Update(keyMsg("r"))
+	m = next.(model)
+	if cmd == nil || !m.sending {
+		t.Fatal("r starts the retry")
+	}
+	if done := cmd().(requestDoneMsg); done.err != nil {
+		t.Fatalf("request.sh: %v", done.err)
+	}
+	files, _ := os.ReadDir(m.cfg.IntakeDir)
+	body, _ := os.ReadFile(filepath.Join(m.cfg.IntakeDir, files[0].Name()))
+	if !strings.Contains(string(body), "Id: b-1213-l") || strings.Contains(string(body), "Answer:") || !strings.HasSuffix(string(body), "\n\n-\n") {
+		t.Errorf("a retry is a follow-up with the body -:\n%s", body)
+	}
+}
+
+func TestFailedIntakeCardShowsOutputAndXRemovesItByAddress(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "hc.log")
+	fakeHC(t, `echo "$HC_SESSION $*" >> `+log+`
+[ "$1" = read ] && echo "claude: boom, exit 3"
+exit 0`)
 	m := boardModel()
-	m.width = 140
-	for state, want := range map[string]string{"idle": "coordinator: idle", "working": "coordinator: working", "blocked": "coordinator: blocked → c", "not running": "coordinator: not running"} {
-		m.coord = state
-		if got := ansi.Strip(m.footer()); !strings.HasPrefix(got, want) {
-			t.Errorf("%s: footer = %q", state, got)
+	m.cfg = testCfg
+	m.cols = buildBoard(BuildInput{Intakes: []IntakeTerm{{ID: "b-1213-bad", Address: "t9", ExitCode: 3}, {ID: "b-1213-run", Address: "t8", Live: true, ExitCode: -1}}, Now: testNow, Host: "mbp"}, testCfg)
+	m.col = int(ColPlan)
+	m = selectCard(t, m, "intake-b-1213-run")
+	if _, cmd := m.Update(keyMsg("enter")); cmd != nil {
+		t.Error("Enter on a running intake does nothing")
+	}
+	m = selectCard(t, m, "intake-b-1213-bad")
+	next, cmd := m.Update(keyMsg("enter"))
+	m = next.(model)
+	msg := cmd()
+	next, _ = m.Update(msg)
+	m = next.(model)
+	if m.popup == nil || m.popup.kind != popupText || m.popup.intake != "t9" || !strings.Contains(m.popup.text, "boom, exit 3") {
+		t.Fatalf("Enter shows the output in a text popup: %+v", m.popup)
+	}
+	if !strings.Contains(readFile(t, log), " read t9") {
+		t.Errorf("hc read goes by address:\n%s", readFile(t, log))
+	}
+	next, cmd = m.Update(keyMsg("x"))
+	m = next.(model)
+	if m.popup != nil || cmd == nil {
+		t.Fatal("x closes the popup and removes the terminal")
+	}
+	cmd()
+	if !strings.Contains(readFile(t, log), " rm t9") || strings.Contains(readFile(t, log), "intake-b-1213-bad") {
+		t.Errorf("hc rm goes by address, not name:\n%s", readFile(t, log))
+	}
+}
+
+func TestPingsRingOnceOpenThePopupAndEscMarksSeen(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testCfg
+	cfg.DelegationsDir = dir
+	m := boardModel()
+	m.cfg = cfg
+	pings := []Ping{{"t1", "b-1-a", "done: one"}, {"t2", "b-2-b", "need you: two"}}
+	next, ring := m.applyLoad(loadedMsg{cols: m.cols, pings: pings, seen: 0, at: testNow})
+	m = next
+	if ring == nil {
+		t.Error("new pings ring the bell")
+	}
+	if m.popup == nil || m.popup.kind != popupPings {
+		t.Fatalf("unseen pings open the popup: %+v", m.popup)
+	}
+	v := ansi.Strip(m.popupView(m.popup))
+	if i1, i2 := strings.Index(v, "b-2-b · need you: two"), strings.Index(v, "b-1-a · done: one"); i1 < 0 || i2 < 0 || i1 > i2 {
+		t.Errorf("newest first:\n%s", v)
+	}
+	if _, ring := m.applyLoad(loadedMsg{cols: m.cols, pings: pings, seen: 0, at: testNow}); ring != nil {
+		t.Error("the bell rings once for the same lines")
+	}
+	if _, ring := m.applyLoad(loadedMsg{cols: m.cols, pings: append(pings, Ping{"t3", "b-3-c", "stalled"}), seen: 0, at: testNow}); ring == nil {
+		t.Error("a new line rings again")
+	}
+	next2, _ := m.Update(keyMsg("esc"))
+	m = next2.(model)
+	if m.popup != nil || m.seen != 2 {
+		t.Errorf("esc closes the popup and marks all seen: popup=%v seen=%d", m.popup, m.seen)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".pings.seen")); strings.TrimSpace(string(b)) != "2" {
+		t.Errorf(".pings.seen = %q, want 2", b)
+	}
+	if next3, _ := m.applyLoad(loadedMsg{cols: m.cols, pings: pings, seen: 2, at: testNow}); next3.popup != nil {
+		t.Error("all seen: the popup stays closed")
+	}
+}
+
+func TestPingsPopupDoesNotReplaceAnOpenForm(t *testing.T) {
+	m := boardModel()
+	m.cfg.DelegationsDir = t.TempDir()
+	form := newNewTask([]string{"/a"}, 100, 30)
+	form.stage = stageText
+	form.text.SetValue("typed words")
+	m.popup = &popup{kind: popupNewTask, form: form}
+	next, ring := m.applyLoad(loadedMsg{pings: []Ping{{"t1", "b-1-a", "done"}}, at: testNow})
+	if ring == nil {
+		t.Error("the bell still rings")
+	}
+	if next.popup.kind != popupNewTask || next.popup.form.text.Value() != "typed words" {
+		t.Errorf("the form and its text survive: %+v", next.popup)
+	}
+}
+
+func TestPingsEnterJumpsToTheTask(t *testing.T) {
+	dir := t.TempDir()
+	m := boardModel()
+	m.cfg = testCfg
+	m.cfg.DelegationsDir = dir
+	m.pings = []Ping{{"t1", "a", "done"}, {"t2", "b", "stalled"}}
+	m.popup = &popup{kind: popupPings}
+	// the newest ping is b: a card without a live lead opens its Summary
+	m.col = 0
+	next, cmd := m.Update(keyMsg("enter"))
+	got := next.(model)
+	if got.popup != nil || got.seen != 2 {
+		t.Errorf("Enter closes the popup and marks all seen: popup=%v seen=%d", got.popup, got.seen)
+	}
+	if c, ok := got.selected(); !ok || c.ID != "b" {
+		t.Errorf("the task's card is selected: %+v", c)
+	}
+	if cmd == nil {
+		t.Fatal("Enter acts on the task")
+	}
+	if sm, ok := cmd().(summaryMsg); !ok || sm.intent != "" {
+		t.Errorf("a task without a live lead opens its Summary: %#v", cmd())
+	}
+	// j moves the selection to the older ping: task a has a live lead (attach, resolved by a lookup)
+	m.popup = &popup{kind: popupPings}
+	next, _ = m.Update(keyMsg("j"))
+	m = next.(model)
+	if m.popup.sel != 1 {
+		t.Fatalf("j selects the next ping: %d", m.popup.sel)
+	}
+	_, cmd = m.Update(keyMsg("enter"))
+	if _, ok := cmd().(leadMsg); !ok {
+		t.Errorf("a live lead is attached: %#v", cmd())
+	}
+	// a ping of a task that is not on the board says so
+	m.popup = &popup{kind: popupPings, sel: 0}
+	m.pings = []Ping{{"t1", "ghost", "x"}}
+	next, cmd = m.Update(keyMsg("enter"))
+	if cmd != nil || !strings.Contains(next.(model).actErr, "no card for ghost") {
+		t.Errorf("an unknown task is reported: %q", next.(model).actErr)
+	}
+}
+
+func TestPingsEnterJumpsWithinTheUnseenLines(t *testing.T) {
+	m := boardModel()
+	m.cfg = testCfg
+	m.cfg.DelegationsDir = t.TempDir()
+	m.pings = []Ping{{"t0", "a", "old"}, {"t1", "b", "new"}}
+	m.seen = 1
+	m.popup = &popup{kind: popupPings}
+	next, cmd := m.Update(keyMsg("enter"))
+	got := next.(model)
+	if c, _ := got.selected(); c.ID != "b" || cmd == nil || got.seen != 2 {
+		t.Errorf("the first line of the list is the newest unseen one (b): %+v seen %d", c.ID, got.seen)
+	}
+}
+
+func TestFailedRequestCardOpensTextAndRRequeuesXDeletes(t *testing.T) {
+	cfg, _ := fakeRequestEnv(t)
+	failedDir := filepath.Join(cfg.IntakeDir, "failed")
+	os.MkdirAll(failedDir, 0o755)
+	path := filepath.Join(failedDir, "20261213-100000-1.md")
+	os.WriteFile(path, []byte("Type: research\nError: hc: name taken\nSource: cli\n\nthe words\n"), 0o644)
+	build := func() model {
+		reqs, _ := readRequests(failedDir)
+		m := boardModel()
+		m.cfg, m.loading = cfg, false
+		m.cols = buildBoard(BuildInput{Failed: reqs, Now: testNow, Host: "mbp"}, cfg)
+		m.col = int(ColPlan)
+		return m
+	}
+	m := build()
+	next, _ := m.Update(keyMsg("enter"))
+	m = next.(model)
+	if m.popup == nil || m.popup.failed != path || !strings.Contains(m.popup.text, "Error: hc: name taken") || !strings.Contains(m.popup.text, "the words") {
+		t.Fatalf("Enter shows the text and the error: %+v", m.popup)
+	}
+	if foot := m.popupBox(m.popup).all(); !strings.Contains(strings.Join(foot, "\n"), "r re-queue") {
+		t.Error("the footer names r and x")
+	}
+	next, cmd := m.Update(keyMsg("r"))
+	m = next.(model)
+	if m.popup != nil || cmd == nil {
+		t.Fatalf("r closes the popup and reloads: popup=%v cmd=%v", m.popup, cmd != nil)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("the failed copy is gone")
+	}
+	files, _ := os.ReadDir(cfg.IntakeDir)
+	var pending []string
+	for _, f := range files {
+		if !f.IsDir() {
+			pending = append(pending, f.Name())
 		}
 	}
-	m.coord = "working"
-	if !strings.Contains(m.footer(), "\x1b[32m") {
-		t.Errorf("working is green: %q", m.footer())
+	if len(pending) != 1 {
+		t.Fatalf("one pending Request after r: %v", pending)
 	}
-	m.coord = "blocked"
-	if !strings.Contains(m.footer(), "\x1b[35m") {
-		t.Errorf("blocked is magenta: %q", m.footer())
+	body, _ := os.ReadFile(filepath.Join(cfg.IntakeDir, pending[0]))
+	if strings.Contains(string(body), "Error:") {
+		t.Errorf("the re-queued Request has no Error line:\n%s", body)
 	}
-	m.coord = "idle"
-	if strings.Contains(m.footer(), "\x1b[32m") || strings.Contains(m.footer(), "\x1b[35m") {
-		t.Error("idle is dim, not green or magenta")
-	}
-	for _, dimState := range []string{"not running", "starting"} {
-		m.coord = dimState
-		if !strings.Contains(m.footer(), "\x1b[2m") || strings.Contains(m.footer(), "\x1b[31m") {
-			t.Errorf("%s is dim", dimState)
-		}
-	}
-	m.coord = "error"
-	if got := ansi.Strip(m.footer()); !strings.HasPrefix(got, "coordinator: error") || !strings.Contains(m.footer(), "\x1b[31m") {
-		t.Errorf("error is red: %q", m.footer())
+	// x deletes
+	os.WriteFile(path, []byte("Type: research\nError: boom\n\nagain\n"), 0o644)
+	m = build()
+	next, _ = m.Update(keyMsg("enter"))
+	m = next.(model)
+	m.loading = false
+	next, cmd = m.Update(keyMsg("x"))
+	if _, err := os.Stat(path); err == nil || cmd == nil {
+		t.Errorf("x deletes the failed Request: err=%v cmd=%v", err, cmd != nil)
 	}
 }

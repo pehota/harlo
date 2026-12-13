@@ -20,14 +20,24 @@ type tickMsg time.Time
 type loadedMsg struct {
 	cols  [5][]Card
 	tasks []TaskInfo
-	coord string // the Coordinator's state, see parseCoordinator
+	pings []Ping // the board's inbox
+	seen  int    // how many of its lines were seen
 	errs  []string
 	at    time.Time
 }
 
+// summaryMsg carries a task's task.md for a popup. intent says which: "" the Summary, "question" the
+// answer popup of a task paused on an intake question, "cantlaunch" the reason-and-fix popup.
 type summaryMsg struct {
-	input SummaryInput
-	err   error
+	input  SummaryInput
+	intent string
+	err    error
+}
+
+// textMsg is the text of a failed intake's output (hc read) for a text popup.
+type textMsg struct {
+	title, text, intake string
+	err                 error
 }
 
 // leadMsg is the answer to "which live lead does this card's task have now".
@@ -44,9 +54,6 @@ type execDoneMsg struct{ err error }
 // requestDoneMsg is the answer of request.sh to a submitted new task.
 type requestDoneMsg struct{ err error }
 
-// coordMsg says the Coordinator is live (started when it was not) and can be attached, or why not.
-type coordMsg struct{ err error }
-
 // ---- model ----------------------------------------------------------------------
 
 type popupKind int
@@ -55,6 +62,8 @@ const (
 	popupSummary popupKind = iota
 	popupText
 	popupNewTask
+	popupAnswer // the answer to a task's intake question
+	popupPings  // the board's inbox
 )
 
 // popup is the view drawn over the board. A text popup opened from a Summary keeps
@@ -67,8 +76,13 @@ type popup struct {
 	title   string  // text
 	text    string  // text
 	request string  // text: path of the pending Request shown (x deletes it)
+	intake  string  // text: address of the failed intake terminal shown (x removes it)
+	retry   string  // text: id of the task that could not launch (r retries it)
+	failed  string  // text: path of the failed Request shown (r re-queues it, x deletes it)
 	from    *popup  // text: the Summary it was opened from
 	form    newTask // new task
+	answer  answerForm
+	sel     int // pings: the selected line, newest first
 }
 
 type model struct {
@@ -79,7 +93,9 @@ type model struct {
 
 	cols    [5][]Card
 	tasks   []TaskInfo
-	coord   string // the Coordinator's state in the footer
+	pings   []Ping // the board's inbox and how much of it was seen
+	seen    int
+	rung    int // lines the bell has rung for
 	col     int
 	sel     [5]int
 	offs    [5]int
@@ -90,7 +106,7 @@ type model struct {
 
 	loading bool // a load is running: only one at a time
 	reload  bool // an action asked for a load while one was running
-	sending bool // request.sh is running for the open new task popup
+	sending bool // request.sh is running for the open popup
 }
 
 // newModel starts with its first load in flight (Init starts it).
@@ -122,7 +138,7 @@ func loadCmd(cfg Config, host string) tea.Cmd {
 	return func() tea.Msg { return loadBoard(cfg, host) }
 }
 
-// loadBoard reads the tasks, the intake queue and hc once.
+// loadBoard reads the tasks, the intake queue, the headless intakes, the ping inbox and hc once.
 func loadBoard(cfg Config, host string) loadedMsg {
 	now := time.Now()
 	var errs []string
@@ -138,15 +154,40 @@ func loadBoard(cfg Config, host string) loadedMsg {
 	if err != nil {
 		errs = append(errs, err.Error())
 	}
-	cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Requests: requests, Now: now, Host: host}, cfg)
-	return loadedMsg{cols: cols, tasks: tasks, coord: coordinatorState(cfg), errs: errs, at: now}
+	failed, err := readRequests(filepath.Join(cfg.IntakeDir, "failed"))
+	if err != nil {
+		errs = append(errs, err.Error())
+	}
+	intakes, err := listIntakes(cfg)
+	if err != nil {
+		errs = append(errs, err.Error())
+	}
+	pings, seen, err := readPings(cfg.DelegationsDir)
+	if err != nil {
+		errs = append(errs, err.Error())
+	}
+	cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Requests: requests, Failed: failed, Intakes: intakes, Now: now, Host: host}, cfg)
+	return loadedMsg{cols: cols, tasks: tasks, pings: pings, seen: seen, errs: errs, at: now}
 }
 
-func summaryCmd(cfg Config, c Card) tea.Cmd {
+func summaryCmd(cfg Config, c Card, intent string) tea.Cmd {
 	return func() tea.Msg {
 		in, err := loadSummaryInput(cfg, c)
-		return summaryMsg{input: in, err: err}
+		return summaryMsg{input: in, intent: intent, err: err}
 	}
+}
+
+// readIntakeCmd shows a failed intake's output (hc read, by address) in a text popup.
+func readIntakeCmd(cfg Config, t IntakeTerm) tea.Cmd {
+	return func() tea.Msg {
+		out, err := readTerminal(cfg, t.Address)
+		return textMsg{title: "intake-" + t.ID + " · output", text: out, intake: t.Address, err: err}
+	}
+}
+
+// removeIntakeCmd removes a failed intake terminal by address; its execDoneMsg reloads the board.
+func removeIntakeCmd(cfg Config, address string) tea.Cmd {
+	return func() tea.Msg { return execDoneMsg{err: removeTerminal(cfg, address)} }
 }
 
 func leadCmd(cfg Config, c Card) tea.Cmd {
@@ -162,16 +203,6 @@ func leadCmd(cfg Config, c Card) tea.Cmd {
 // writeRequestCmd queues the new task through request.sh.
 func writeRequestCmd(cfg Config, r newRequest) tea.Cmd {
 	return func() tea.Msg { return requestDoneMsg{err: writeRequest(cfg, r)} }
-}
-
-// coordinatorCmd starts the Coordinator when it is not live, then says it can be attached.
-func coordinatorCmd(cfg Config) tea.Cmd {
-	return func() tea.Msg {
-		if coordinatorState(cfg) == "not running" {
-			return coordMsg{err: startCoordinator(cfg)}
-		}
-		return coordMsg{}
-	}
 }
 
 // attachCmd hands the whole terminal to hc attach, the one full-screen handoff.
@@ -234,6 +265,16 @@ func (m model) popupMax() (w, h int) {
 func (m model) popupBox(p *popup) box {
 	w, _ := m.popupMax()
 	switch p.kind {
+	case popupPings:
+		var body []string
+		for i, ping := range newestFirst(m.unseenPings()) {
+			mark := "  "
+			if i == p.sel {
+				mark = "▶ "
+			}
+			body = append(body, mark+pingLine(ping))
+		}
+		return newBox(body, boxSpec{Left: "pings", Footer: "j/k choose · Enter jump to the task · esc close, all seen", Width: min(w, 100)})
 	case popupSummary:
 		footer := "o task.md · j/k scroll · esc close"
 		if p.card.LeadLive {
@@ -242,8 +283,15 @@ func (m model) popupBox(p *popup) box {
 		return summaryBox(p.summary, footer, min(w, 100))
 	default:
 		footer := "j/k scroll · esc back · q close"
-		if p.request != "" {
+		switch {
+		case p.request != "":
 			footer = "j/k scroll · x delete the request · esc back · q close"
+		case p.failed != "":
+			footer = "r re-queue · x delete · j/k scroll · esc back · q close"
+		case p.intake != "":
+			footer = "j/k scroll · x remove the failed intake · esc back · q close"
+		case p.retry != "":
+			footer = "r retry the task · j/k scroll · esc back · q close"
 		}
 		return textBox(p.text, boxSpec{Left: p.title, Footer: footer, Width: w})
 	}
@@ -251,11 +299,19 @@ func (m model) popupBox(p *popup) box {
 
 // popupView draws the open popup, scrolled.
 func (m model) popupView(p *popup) string {
-	if p.kind == popupNewTask {
+	switch p.kind {
+	case popupNewTask:
 		return p.form.view()
+	case popupAnswer:
+		return p.answer.view()
 	}
 	_, h := m.popupMax()
-	lines, _ := m.popupBox(p).fit(p.scroll, h)
+	box := m.popupBox(p)
+	scroll := p.scroll
+	if p.kind == popupPings { // keep the selected line in view
+		scroll = max(0, p.sel-box.visibleBody(h)+1)
+	}
+	lines, _ := box.fit(scroll, h)
 	return strings.Join(lines, "\n")
 }
 
@@ -280,13 +336,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m, load := m.startLoad(false)
 		return m, tea.Batch(load, tickCmd(m.cfg))
 	case loadedMsg:
-		m = m.applyLoad(msg)
+		m, ring := m.applyLoad(msg)
 		m.loading = false
 		if m.reload {
 			m.reload = false
-			return m.startLoad(false)
+			var load tea.Cmd
+			m, load = m.startLoad(false)
+			return m, tea.Batch(ring, load)
 		}
-		return m, nil
+		return m, ring
 	case summaryMsg:
 		if m.formOpen() {
 			return m, nil // a late result never replaces the form or its typed text
@@ -295,7 +353,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.actErr = msg.err.Error()
 			return m, nil
 		}
-		m.popup = &popup{kind: popupSummary, card: msg.input.Card, summary: projectSummary(msg.input)}
+		return m.openFromSummary(msg), nil
+	case textMsg:
+		if m.formOpen() {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.actErr = msg.err.Error()
+			return m, nil
+		}
+		m.popup = &popup{kind: popupText, title: msg.title, text: msg.text, intake: msg.intake}
 		return m, nil
 	case leadMsg:
 		if m.formOpen() {
@@ -315,15 +382,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.popup = nil
 		return m.startLoad(true)
-	case coordMsg:
-		if m.formOpen() {
-			return m, nil
-		}
-		if msg.err != nil {
-			m.actErr = msg.err.Error()
-			return m, nil
-		}
-		return m, attachCmd(LiveLead{Name: coordinatorName, Session: m.cfg.LeadsSession})
 	}
 	if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "ctrl+c" {
 		return m, tea.Quit
@@ -341,22 +399,61 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// formOpen reports whether the new task form is open.
-func (m model) formOpen() bool { return m.popup != nil && m.popup.kind == popupNewTask }
+// formOpen reports whether a form with typed text is open (new task or answer).
+func (m model) formOpen() bool {
+	return m.popup != nil && (m.popup.kind == popupNewTask || m.popup.kind == popupAnswer)
+}
 
-func (m model) applyLoad(msg loadedMsg) model {
+// openFromSummary opens the popup a task's task.md was loaded for.
+func (m model) openFromSummary(msg summaryMsg) model {
+	c := msg.input.Card
+	w, h := m.popupMax()
+	switch msg.intent {
+	case "question":
+		sections := splitSections(msg.input.TaskMD)
+		body, _ := sectionByPrefix(sections, "Open questions")
+		question := contentLines(body, false)
+		if len(question) == 0 {
+			question = []string{"(no question found in task.md)"}
+		}
+		m.popup = &popup{kind: popupAnswer, answer: newAnswerForm(c.ID, question, w, h)}
+	case "cantlaunch":
+		reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(c.Task.Row.Now, cantLaunch), ":"))
+		text := "Can't launch: " + reason + "\n\nFix: " + msg.input.Next + "\n\nThen press r to retry the task."
+		m.popup = &popup{kind: popupText, title: c.ID + " · can't launch", text: text, retry: c.ID}
+	default:
+		m.popup = &popup{kind: popupSummary, card: c, summary: projectSummary(msg.input)}
+	}
+	return m
+}
+
+func (m model) applyLoad(msg loadedMsg) (model, tea.Cmd) {
 	selID := ""
 	if c, ok := m.selected(); ok {
 		selID = c.ID
 	}
-	m.cols, m.tasks, m.coord, m.updated = msg.cols, msg.tasks, msg.coord, msg.at
+	m.cols, m.tasks, m.updated = msg.cols, msg.tasks, msg.at
+	m.pings, m.seen = msg.pings, msg.seen
 	m.loadErr = strings.Join(msg.errs, "; ")
 	m.clampSelection()
 	if selID != "" {
 		m.follow(selID)
 	}
 	m.syncScroll()
-	return m
+	var ring tea.Cmd
+	if len(m.pings) < m.rung { // the inbox was truncated: start counting again
+		m.rung = 0
+	}
+	if shouldRing(len(m.pings), m.seen, m.rung) {
+		m.rung = len(m.pings)
+		ring = tea.Raw("\a")
+	}
+	// Unseen pings open the popup, unless a popup is open (typed text is never replaced); the next
+	// refresh tries again.
+	if len(m.pings) > m.seen && m.popup == nil {
+		m.popup = &popup{kind: popupPings}
+	}
+	return m, ring
 }
 
 func (m model) onLead(msg leadMsg) (tea.Model, tea.Cmd) {
@@ -367,10 +464,27 @@ func (m model) onLead(msg leadMsg) (tea.Model, tea.Cmd) {
 		m.popup = nil
 		return m, attachCmd(msg.lead)
 	}
-	return m, summaryCmd(m.cfg, msg.card)
+	return m, summaryCmd(m.cfg, msg.card, "")
 }
 
 func (m model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.popup.kind == popupAnswer {
+		form, cmd, result := m.popup.answer.update(msg)
+		switch result {
+		case resultCancel:
+			m.popup = nil
+		case resultSubmit:
+			m.popup = &popup{kind: popupAnswer, answer: form}
+			if m.sending {
+				return m, nil
+			}
+			m.sending, m.actErr = true, ""
+			return m, writeRequestCmd(m.cfg, newRequest{ID: form.id, Answer: true, Text: form.text.Value()})
+		default:
+			m.popup = &popup{kind: popupAnswer, answer: form}
+		}
+		return m, cmd
+	}
 	form, cmd, result := m.popup.form.update(msg)
 	switch result {
 	case resultCancel:
@@ -381,7 +495,7 @@ func (m model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.sending, m.actErr = true, ""
-		return m, writeRequestCmd(m.cfg, newRequest{Cwd: form.cwd, Text: form.text.Value()})
+		return m, writeRequestCmd(m.cfg, newRequest{Type: form.typ, Cwd: form.cwd, Text: form.text.Value()})
 	default:
 		m.popup = &popup{kind: popupNewTask, form: form}
 	}
@@ -400,6 +514,9 @@ func (m model) closePopup(back bool) model {
 }
 
 func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
+	if m.popup.kind == popupPings {
+		return m.pingsKey(k)
+	}
 	switch k {
 	case "esc":
 		return m.closePopup(true), nil
@@ -411,6 +528,30 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 		return m.scrollPopup(-1), nil
 	}
 	p := m.popup
+	if p.kind == popupText && p.failed != "" && (k == "r" || k == "x") {
+		var err error
+		if k == "r" {
+			err = requeueRequest(m.cfg.IntakeDir, p.failed)
+		} else {
+			err = deleteRequest(filepath.Join(m.cfg.IntakeDir, "failed"), p.failed)
+		}
+		if err != nil {
+			m.actErr = err.Error()
+		}
+		m = m.closePopup(false)
+		return m.startLoad(true)
+	}
+	if p.kind == popupText && p.intake != "" && k == "x" {
+		m = m.closePopup(false)
+		return m, removeIntakeCmd(m.cfg, p.intake)
+	}
+	if p.kind == popupText && p.retry != "" && k == "r" {
+		if m.sending {
+			return m, nil
+		}
+		m.sending, m.actErr = true, ""
+		return m, writeRequestCmd(m.cfg, newRequest{ID: p.retry, Text: "-"})
+	}
 	if p.kind == popupText && p.request != "" && k == "x" {
 		if err := deleteRequest(m.cfg.IntakeDir, p.request); err != nil {
 			m.actErr = err.Error()
@@ -454,8 +595,6 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 		form := newNewTask(distinctRepos(m.tasks), w, h)
 		m.popup = &popup{kind: popupNewTask, form: form}
 		return m, form.path.Focus()
-	case "c":
-		return m, coordinatorCmd(m.cfg)
 	case "enter":
 		return m.openSelected(true)
 	case "i":
@@ -475,10 +614,19 @@ func (m model) openSelected(attach bool) (tea.Model, tea.Cmd) {
 	switch {
 	case c.Kind == cardRequest:
 		return m.openRequest(c.Request)
+	case c.Kind == cardFailedRequest:
+		return m.openFailedRequest(c.Request)
+	case c.Kind == cardIntake:
+		if c.Intake.Live {
+			return m, nil // running: nothing to read yet
+		}
+		return m, readIntakeCmd(m.cfg, c.Intake)
+	case attach && c.Pause != "":
+		return m, summaryCmd(m.cfg, c, c.Pause)
 	case attach && c.LeadLive:
 		return m, leadCmd(m.cfg, c)
 	}
-	return m, summaryCmd(m.cfg, c)
+	return m, summaryCmd(m.cfg, c, "")
 }
 
 // openRequest shows a pending Request's file in a text popup; x in it deletes the Request.
@@ -489,6 +637,17 @@ func (m model) openRequest(r Request) (tea.Model, tea.Cmd) {
 		return m.startLoad(true)
 	}
 	m.popup = &popup{kind: popupText, title: r.Name + " · request", text: string(content), request: r.Path}
+	return m, nil
+}
+
+// openFailedRequest shows a failed Request (its text and Error) in a text popup: r re-queues it, x deletes it.
+func (m model) openFailedRequest(r Request) (tea.Model, tea.Cmd) {
+	content, err := os.ReadFile(r.Path)
+	if err != nil {
+		m.actErr = "the failed Request is gone: " + r.Name
+		return m.startLoad(true)
+	}
+	m.popup = &popup{kind: popupText, title: r.Name + " · dispatch failed", text: string(content), failed: r.Path}
 	return m, nil
 }
 
@@ -537,26 +696,14 @@ func (m model) footer() string {
 	case m.loadErr != "":
 		return errStyle.Render(quoteLine(m.loadErr, m.width))
 	}
-	state := coordinatorText(m.coord)
-	hint := " · h/l column · j/k card · Enter open · i summary · n new task · c coordinator · q quit"
+	hint := "h/l column · j/k card · Enter open · i summary · n new task · q quit"
+	if unseen := len(m.pings) - m.seen; unseen > 0 {
+		hint += fmt.Sprintf(" · %d unseen pings", unseen)
+	}
 	if !m.updated.IsZero() {
 		hint += " · updated " + m.updated.Format("15:04:05")
 	}
-	return coordinatorStyle(m.coord).Render(state) + dimStyle.Render(cutRunes(hint, max(0, m.width-runeLen(state))))
-}
-
-// coordinatorStyle colours the Coordinator in the footer: idle and not running dim, working
-// green, blocked magenta (an intake question or a prompt waits for the user), error red, starting dim.
-func coordinatorStyle(state string) lipgloss.Style {
-	switch state {
-	case "working":
-		return lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	case "blocked":
-		return lipgloss.NewStyle().Foreground(lipgloss.Color("5"))
-	case "error":
-		return lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
-	}
-	return dimStyle
+	return dimStyle.Render(cutRunes(hint, m.width))
 }
 
 // quoteLine quotes a message to fit width runes; a longer one ends in … so the
@@ -578,4 +725,61 @@ func overlay(content, popup string, term size) string {
 	y := max(0, (term.H-lipgloss.Height(popup))/2)
 	layers := lipgloss.NewCompositor(lipgloss.NewLayer(content), lipgloss.NewLayer(popup).X(x).Y(y).Z(1))
 	return lipgloss.NewCanvas(term.W, term.H).Compose(layers).Render()
+}
+
+// unseenPings are the lines of the inbox past the last one seen.
+func (m model) unseenPings() []Ping {
+	if m.seen >= len(m.pings) {
+		return nil
+	}
+	return m.pings[m.seen:]
+}
+
+// markSeen records every ping of the inbox as seen, so the popup does not open again for them.
+func (m model) markSeen() model {
+	if err := markPingsSeen(m.cfg.DelegationsDir, len(m.pings)); err != nil {
+		m.actErr = err.Error()
+	}
+	m.seen = len(m.pings)
+	return m
+}
+
+// pingsKey handles a key in the pings popup: j/k choose, Enter jumps to the task of the ping, esc or q
+// close. Closing marks every ping seen.
+func (m model) pingsKey(k string) (tea.Model, tea.Cmd) {
+	list := newestFirst(m.unseenPings())
+	p := *m.popup
+	switch k {
+	case "j", "down":
+		p.sel = min(max(0, len(list)-1), p.sel+1)
+		m.popup = &p
+	case "k", "up":
+		p.sel = max(0, p.sel-1)
+		m.popup = &p
+	case "esc", "q":
+		m.popup = nil
+		return m.markSeen(), nil
+	case "enter":
+		m.popup = nil
+		m = m.markSeen()
+		if len(list) == 0 {
+			return m, nil
+		}
+		return m.jumpTo(list[p.sel].ID)
+	}
+	return m, nil
+}
+
+// jumpTo selects the card of a task and opens it: attach when its lead is live, else its Summary.
+func (m model) jumpTo(id string) (tea.Model, tea.Cmd) {
+	if !m.follow(id) {
+		m.actErr = "no card for " + id + " on the board"
+		return m, nil
+	}
+	m.syncScroll()
+	c, _ := m.selected()
+	if c.Kind == cardTask && c.LeadLive {
+		return m, leadCmd(m.cfg, c)
+	}
+	return m, summaryCmd(m.cfg, c, "")
 }
