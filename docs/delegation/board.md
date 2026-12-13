@@ -65,8 +65,8 @@ in the Summary):
 | `i` | open the Summary popup of any card | | |
 | `o` | | open task.md in a text popup | |
 | `n` | open the new task popup | | |
-| `c` | attach to the Coordinator (start it if not live) | | |
-| `x` | | | Request popup: delete the Request |
+| `x` | | | Request popup: delete it; failed intake: remove it |
+| `r` | | | can't-launch popup: retry the task |
 | `esc` | | close the popup | back to the previous popup, or the board |
 | `q` | quit | close the popup | close the popup |
 
@@ -138,36 +138,39 @@ Sections are split on `## ` headings by Go. An empty or template-only section is
 hidden. Left out on purpose: Done means, Plan, Decisions, Handoffs, Restart (`o`
 shows them).
 
-## New task (`n`) and the Coordinator (`c`)
+## New task (`n`), intake cards and pings
 
-The board starts no task itself: it writes a Request into the intake queue, and the
-watcher hands it to the Coordinator, which runs `/delegate`. Queue, dispatch and the
-Coordinator are specified in [`intake-queue.md`](intake-queue.md).
+The board starts no task itself: it writes a Request into the intake queue
+(`request.sh`), and the watcher starts one headless intake per Request. Queue, ids,
+intake and the ping inbox are specified in [`intake-queue.md`](intake-queue.md).
 
-1. `n` opens the new task popup. Pick a cwd: the distinct `Repo:` values of the tasks
-   on the board, or type a path.
-2. Type the task in a multi-line input: `Enter` submits, `ctrl+enter` adds a line,
-   `esc` cancels. `alt+enter` also adds a line, for terminals that cannot tell
-   `ctrl+enter` from `Enter` (no kitty keyboard protocol).
-3. Submit runs `skills/delegate/request.sh "<text>" --repo <cwd> --source board`; the
-   popup closes and you stay on the board. A failure shows on the bottom line and the
-   popup keeps the text.
-4. Plan shows each pending Request (a file in `INTAKE_DIR`, default `~/.harlo/intake/`)
-   as a card: row 1 `· requested`, row 2 the user's first words, row 3 `request`, row 4
-   the repo folder name. Requests sort after tasks of the same urgency, oldest first.
-   Enter or `i` on it opens its text in a text popup; `x` in that popup deletes the
-   Request (`rm` of its file, only while it is still in `INTAKE_DIR`).
-5. Once dispatched the Request leaves `INTAKE_DIR` and its card goes; the task's own
-   card appears in Plan as `launching` when `/delegate` writes its task.md.
+1. `n` opens the new task popup: a research/build toggle (`tab` switches, research by
+   default), then the cwd (the distinct `Repo:` values of the tasks on the board, or a
+   typed path; required for build), then the task text: `Enter` submits, `ctrl+enter`
+   or `alt+enter` adds a line, `esc` cancels.
+2. Submit runs `request.sh "<text>" --type <t> --repo <abs cwd> --source board`; the popup
+   closes. A failure shows on the bottom line and the popup keeps the text.
+3. A pending Request (a file in `INTAKE_DIR`) is a Plan card: `· requested`, the first
+   words, `request`, the repo folder name; Enter or `i` shows its text, `x` there deletes
+   it while it is still pending.
+4. A live intake (terminal labelled `role=intake`, its id from its `task=` label) is a Plan
+   card `◌ intake` with the first words of its Request; once task.md exists the task's
+   own card takes its place. A finished intake that exited non-zero is a red card
+   `✖ intake failed → Enter`: Enter shows its output (`hc read`, by address), `x` there
+   removes the terminal.
+5. A task paused by its intake shows in Needs you:
+   - `Now: intake question`: `? → answer the intake question`. Enter opens a popup with
+     the question (from `## Open questions (need you)`) and an answer field; submit runs
+     `request.sh "<answer>" --id <id> --answer --source board`.
+   - `Now: can't launch: <reason>`: `✖ can't launch → <reason>`. Enter opens a popup with
+     the reason and the fix (the Status line's `Next:`); `r` there runs
+     `request.sh "-" --id <id> --source board` to retry once fixed.
 
-`c` attaches to the Coordinator (`HC_SESSION=<leads session> hc attach coordinator`,
-`ctrl+\` back), starting it first when it is not live (the start line in
-`intake-queue.md`). The footer shows its state from `hc get coordinator --json` on each
-refresh: `coordinator: idle` (dim), `working` (green), `blocked → c` (magenta: an intake
-question or a permission prompt waits, and the queue waits with it), `not running`
-(dim), `starting` (dim: live, no status yet), `error` (red). `dispatch.sh` sends only while it is `idle`.
-
-`/delegate` itself is unchanged and knows nothing about the board.
+Pings: every refresh the board reads `DELEGATIONS_DIR/.pings`. Lines past the last one
+seen (`DELEGATIONS_DIR/.pings.seen` holds that line count) ring the terminal bell once and
+open a pings popup, newest first (`<id> · <text>`); Enter on one jumps to that task
+(attach when its lead is live, else its Summary), `esc` closes it and marks all seen. On
+start, unseen pings open the popup the same way.
 
 A failed `hc` or `request.sh` call shows its error quoted on the bottom line; the board
 keeps running and never retries on its own.

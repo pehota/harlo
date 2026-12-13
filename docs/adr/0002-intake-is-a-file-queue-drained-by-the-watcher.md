@@ -1,3 +1,7 @@
+---
+Status: superseded by ADR 0003
+---
+
 # Intake is a file queue, drained by the watcher into the Coordinator
 
 New tasks are started by writing a Request file into `~/.harlo/intake/` (`request.sh`);

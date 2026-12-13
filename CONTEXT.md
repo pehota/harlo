@@ -50,15 +50,15 @@ start from it as Requests.
 The Board's view of one task, computed from task.md: status, lead, the user's
 words, Done when, open questions, last verdict, checks. Never stored.
 
-**Coordinator**:
-The one long-lived chat session (terminal `coordinator`) that runs `/delegate` for
-every Request. The tasks it starts ping it, and their intake questions are answered
-in it. Not a lead: it belongs to no task.
+**Intake**:
+The headless `/delegate` run that turns one Request into a task: it writes the
+contract (Done when, Done means) and launches the lead. One per Request, started by the
+watcher; it never waits on a person: a question or a launch blocker pauses the task
+instead.
 
 **Request**:
 An ask for a task that does not exist yet: the user's words and an optional repo, as
-one file in the intake queue. It becomes a task when the Coordinator runs
-`/delegate` on it. Not a queued task (a chained task waiting for the one before it).
+one file in the intake queue. It becomes a task when its Intake runs. Not a queued task (a chained task waiting for the one before it).
 
 **Intake queue**:
 The folder of pending Requests, `~/.harlo/intake/`, oldest first. Anything adds to
@@ -129,8 +129,9 @@ carries on. Logged in `## Handoffs`.
 stops and asks "continue or stop?"; a "continue" raises the cap.
 
 **Ping**:
-A message the lead or watcher sends to the user's hc terminal (`hc send`): done,
-need-you or stalled.
+A message the lead or watcher sends to the task's `Ping:` target: done, need-you or
+stalled. A session target gets it through `hc send`; the target `board` (tasks started
+by an Intake) gets it as a line in the board's inbox, and the board rings.
 
 **Need-you**:
 The ping sent when the lead cannot proceed without the user. The task goes to
@@ -142,4 +143,4 @@ nudges a stopped lead once, then pings the user; closes lead terminals that are
 no longer the current lead of an unfinished task. Each cycle it also runs
 `close-done-leads.sh --sweep` (the same script as the hook, run without hook JSON): it closes the leads of done tasks and starts their
 scorecards, which matters when no session with that hook gets a prompt. Every
-15 s it dispatches the oldest Request to the Coordinator when the Coordinator is idle.
+15 s it starts an Intake for each pending Request, a few at a time.

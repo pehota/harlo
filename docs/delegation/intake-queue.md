@@ -1,33 +1,32 @@
-# Intake queue and Coordinator
+# Intake queue and per-task intake
 
 How a new task gets started without the user typing `/delegate` in a session of his
-own: anything writes a Request into the intake queue, the watcher dispatches it to the
-Coordinator, and the Coordinator runs `/delegate` on it. Status: built. Use: `bash skills/delegate/request.sh "<text>" [--repo <path>]` (or `n` on
-`harlo board`) queues a Request; the watcher dispatches it within `DISPATCH_EVERY_SEC`; attach to
-the Coordinator with `c` on the board or `HC_SESSION=leads hc attach coordinator`. Env:
-`INTAKE_DIR`, `HARLO_LEADS_SESSION`, `DISPATCH_EVERY_SEC`, and `HARLO_COORDINATOR_CMD` (the command the
-Coordinator runs, default `claude`; tests and smoke runs stub it).
-Decision: [ADR 0002](../adr/0002-intake-is-a-file-queue-drained-by-the-watcher.md).
-Terms: Request, Intake queue, Coordinator, Watcher in [`CONTEXT.md`](../../CONTEXT.md).
+own: anything writes a Request into the intake queue; the watcher dispatches every
+Request, up to `MAX_INTAKES` at once, to its own headless intake (`claude -p
+"/delegate …"`), which writes the task's contract and launches its lead. An intake never
+waits on a person: a question becomes task state the board shows, so a loop is never
+blocked. Status: spec, not built.
+Decisions: [ADR 0003](../adr/0003-one-headless-intake-per-task.md) (supersedes ADR 0002).
+Terms: Request, Intake queue, Intake, Watcher in [`CONTEXT.md`](../../CONTEXT.md).
 
 ```
- producers                       queue (files)                    consumer
- board: n → popup ─┐
- loop / cron      ─┼─► request.sh ─► ~/.harlo/intake/*.md ─► watcher, every 15 s:
- any script, you  ─┘   (atomic)      one file = one Request     dispatch.sh
-                                                                  │ Coordinator idle?
-                                                                  │ claim oldest (mv → sent/)
-                                                                  ▼ hc send coordinator
-                                               Coordinator: runs /delegate, may ask the user,
-                                               is the ping target, its hook sweeps done leads
+ producers                      queue (files)                watcher, every 15 s: dispatch.sh
+ board: n → popup  ─┐                                         for each Request, up to MAX_INTAKES live:
+ loop / cron       ─┼─► request.sh ─► ~/.harlo/intake/*.md ─►   id in code → hc run intake-<id>
+ any script, you   ─┘                                           claude -p "/delegate …"
+                                                                   │
+            clear         → contract, lead launched, Ping: board, exit 0
+            question      → task.md paused with the question, no lead, exit 0
+            can't launch  → task.md with the reason and the fix, no lead, exit 0
+            crash         → exit ≠ 0, terminal kept for its output
 ```
 
 ## Request
 
-A file `~/.harlo/intake/<YYYYMMDD-HHMMSS>-<n>.md` (`INTAKE_DIR` overrides the folder;
-`<n>` makes names unique within a second):
+A file `~/.harlo/intake/<YYYYMMDD-HHMMSS>-<n>.md` (`INTAKE_DIR` overrides the folder):
 
 ```
+Type: build
 Repo: /Users/localadmin/Work/mine/app
 Source: board
 Created: 2026-12-13 17:15
@@ -35,88 +34,100 @@ Created: 2026-12-13 17:15
 Fix the login redirect loop on Safari after SSO.
 ```
 
-- `Repo:` optional: the folder `/delegate` treats as the repo (it reads a repo named in
-  the user's words, SKILL.md step 2). Absent: `/delegate` decides as it does today.
+- `Type:` `research` or `build`, required on a new Request: it fixes the id's prefix
+  before any model runs.
+- `Repo:` absolute path; required for `build`, optional for `research`.
+- `Id:` only on a follow-up Request (an answer or a retry, below): the existing task's id.
+- `Answer:` `yes` only on an answer Request: the body is the user's answer to the task's
+  open question.
 - `Source:` who wrote it (`board`, a loop's name, `cli`). Informational.
-- Body: the user's words, verbatim; never empty.
+- Body: the user's words (or answer), verbatim; never empty.
 - Oldest first by file name.
 
 ## request.sh
 
-`skills/delegate/request.sh "<text>" [--repo <path>] [--source <name>]`, the only way
-in:
+`skills/delegate/request.sh "<text>" --type research|build [--repo <path>] [--source <name>]
+[--id <id> [--answer]]`, the only way in:
 
-1. Refuses empty text or a `--repo` that is not a directory (exit 2, message on stderr).
-2. Writes the Request to a temp file in `INTAKE_DIR` and `mv`s it to its final name, so
-   a reader never sees half a file.
-3. Makes sure the watcher is live in the leads session, starting it as `/delegate` does
-   (SKILL.md, the `delegation-watch` start line) when it is not.
+1. Refuses empty text, a missing or unknown `--type` on a new Request, a `build` without
+   `--repo`, a `--repo` that is not a directory, or an `--id` whose task folder does not
+   exist (exit 2, message on stderr). With `--id`, the type comes from the task.
+2. Stores `--repo` as an absolute path (`cd && pwd -P`).
+3. Publishes atomically (temp file, then `ln` + `rm`, so an existing Request is never
+   replaced), holding the intake lock, and makes sure the watcher is live (passing the
+   env overrides through `env`, since `hc run` drops the caller's environment).
 4. Prints the Request's path; exit 0.
 
 ## dispatch.sh
 
-`skills/delegate/dispatch.sh`, run only by the watcher (one dispatcher, so there is no
-race on the Coordinator). One call sends at most one Request:
+`skills/delegate/dispatch.sh`, run only by the watcher. One call starts as many intakes as
+fit: while a Request is pending and fewer than `MAX_INTAKES` (default 3) terminals labelled
+`role=intake` are live in the leads session:
 
-1. No Request in `INTAKE_DIR`: exit 0.
-2. Coordinator not live (`hc get coordinator --json` in the leads session): start it,
-   exit 0 (it is sent to on a later call, once idle).
-3. Coordinator status not `idle` or `done` (working, blocked, or still starting): exit 0.
-4. Claim the oldest Request: `ln` it into `INTAKE_DIR/sent/`, then `rm` the original. A
-   failed `ln` (gone, claimed by another call, or the name already in `sent/`): exit 0.
-   Unlike `mv`, `ln` never replaces a file, so no Request is lost to a name clash.
-5. `hc send coordinator "/delegate <body>"` followed, when the Request has a `Repo:`, by
-   a blank line and `Repo: <path>`.
-6. Send failed: move the Request back to `INTAKE_DIR` the same way (`ln` then `rm`), under
-   the lowest free name of its timestamp (a new Request may have taken its name meanwhile),
-   print the error on stderr, exit 1.
+1. Claim the oldest Request (`ln` + `rm` into `INTAKE_DIR/sent/`; a lost race: next).
+2. Id: the Request's `Id:` when present; else, in code, `<r|b>-<MMDD>-<slug>`: `r` for
+   research, `b` for build, `MMDD` today, slug the first words of the body lowercased,
+   non-alphanumerics to `-`, at most 30 characters, trimmed of `-`; when
+   `DELEGATIONS_DIR/<id>` exists or an `intake-<id>` terminal is live, append `-2`, `-3`,
+   … to the first free.
+3. Start the intake in the leads session:
+   `hc run --bg --no-parent --name intake-<id> --label task=<id> --label role=intake
+   --cwd <Repo, else DELEGATIONS_DIR> env HARLO_PING=board <env overrides> claude -p
+   "<prompt>"`.
+4. `hc run` failed: move the Request back under a free name, print the error, stop.
 
-`sent/` keeps every dispatched Request as history; nothing prunes it.
-
-## Coordinator
-
-A plain interactive Claude session (no agent file, no skill of its own):
-
+Intake prompt, new task (and a retry after a stop: `Id:` without `Answer:`, the body
+read again from the task's `## Goal (the user's words)`):
 ```
-HC_SESSION=<leads session> hc run --bg --no-parent --name coordinator \
-  --label role=coordinator --cwd "$DELEGATIONS_DIR" \
-  env INTAKE_DIR=… HARLO_LEADS_SESSION=… DELEGATIONS_DIR=… claude
+/delegate Id: <id> | Type: <type> | Repo: <repo or ->
+
+<body>
+```
+Answer to an open question (`Answer: yes`):
+```
+/delegate resume Id: <id>
+
+<body>
 ```
 
-- It runs in the delegations folder (`DELEGATIONS_DIR`, default `~/.harlo/delegations`),
-  which `/delegate` already needs trusted: a trust dialog on the home folder lasts one
-  session only and would block every start.
-- `hc run` starts a terminal without the caller's env, so the start line passes `INTAKE_DIR`,
-  `HARLO_LEADS_SESSION` and `DELEGATIONS_DIR` through `env`. `HARLO_COORDINATOR_CMD` replaces
-  `claude` (tests and smoke runs).
+## /delegate as an intake
 
-- Started by `dispatch.sh` (step 2) or by the board's `c` key; a second start fails on
-  the name, which hc keeps unique among live terminals, so there is never a second one.
-- `/delegate` run inside it takes it as the ping target (`$HC_TERMINAL_ID`), so pings
-  land there, and its UserPromptSubmit hook (`close-done-leads.sh`) sweeps done leads on
-  every ping.
-- It asks the user what `/delegate` asks (its one intake question); while it waits, its
-  hc status is `blocked` and the queue waits too. The user answers by attaching (`c` on
-  the board, or `HC_SESSION=leads hc attach coordinator`).
-- Known limit: pings go to its terminal address; a killed and restarted Coordinator gets
-  a new address, so older tasks' pings are refused (and recorded in their task.md).
+Unchanged when the user runs it in his own session. When its prompt starts with
+`Id: <id>` or `resume Id: <id>` (it runs headless, with `HARLO_PING` set):
+
+- **Id and type**: uses the given ones; never invents them.
+- **Ping target**: `Ping: $HARLO_PING` (`board`), `Ping-session:` the leads session.
+- **Step 6 question** (two readings, a blocker only the user can fix, a lint fix that
+  changes what a row proves): asks nothing. Writes task.md as usual, puts the one
+  question (brief, question, recommended option) under `## Open questions (need you)`,
+  sets `Status: paused | Now: intake question | Next: answer it on the board`, does not
+  launch, exits.
+- **Stop** (delegations folder or repo not trusted, `git fetch origin main` fails): sets
+  `Status: paused | Now: can't launch: <reason> | Next: <the user's fix>, then retry`,
+  does not launch, exits.
+- **`resume Id: <id>`**: appends the answer verbatim under `## Goal (the user's words)`,
+  clears `## Open questions (need you)`, re-derives Done when and Done means, re-lints,
+  then launches the lead as usual.
+
+The contract (Done when, Done means) is always written by an intake, never by the lead.
+
+## ping.sh and the board inbox
+
+`ping.sh <id> "<text>"` when the task's `Ping:` is `board`: appends one line
+`<YYYY-MM-DD HH:MM:SS><TAB><id><TAB><text>` to `DELEGATIONS_DIR/.pings` instead of `hc
+send`; exit 0. Every other target: unchanged.
 
 ## Watcher
 
 `delegation-watch.sh` runs `dispatch.sh` every `DISPATCH_EVERY_SEC` (default 15); its
-other checks stay every `CHECK_EVERY_MIN` (default 5). It does not exit while a Request
-is pending or the Coordinator is working or blocked.
+other checks stay every `CHECK_EVERY_MIN` (default 5). Each cycle it removes finished
+`role=intake` terminals that exited 0 (by address); a non-zero exit is kept for the
+board. It does not exit while a Request is pending or an intake is live. The intake lock
+(`INTAKE_DIR/.lock`) closes the race between a new Request and the watcher exiting. It
+never treats a task in `paused` with `Now: intake question` or `Now: can't launch` as a
+dead or stalled lead (there is no lead yet).
 
-Started by `request.sh` (or `/delegate`), the watcher also gets the env it needs through
-`env` in its start line, since `hc run` drops the caller's: `INTAKE_DIR`,
-`HARLO_LEADS_SESSION`, `HARLO_COORDINATOR_CMD`, `DISPATCH_EVERY_SEC`, `DELEGATIONS_DIR` and
-`CHECK_EVERY_MIN`, each only when set.
+## Removed
 
-**The exit race.** A watcher that sees an empty queue could exit just as `request.sh`
-publishes a Request, and the Request would be stranded. The intake lock closes it: a
-directory `INTAKE_DIR/.lock` with an `owner` file (`<kind> <pid>`). `request.sh` holds it from
-publishing to the end of its watcher check. The watcher takes it for its last look at the
-queue and, when nothing is pending, keeps it and exits; a pending Request, or a held lock it
-waits for, keeps the watcher alive. A lock whose owner is dead is stale and is taken over. A
-`request.sh` that finds a dead watcher's lock knows the watcher left even if `hc` still lists
-it as live, and starts a new one (retrying until the name is free).
+The Coordinator (ADR 0002): one long-lived session ran every intake one after another,
+and one unanswered question held the whole queue.
