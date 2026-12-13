@@ -14,14 +14,13 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
 - This machine only, through `hc` only. No herdr app calls, so no workspace or tab
   placement.
 - Parked, not in v1: tasks on other machines (see
-  [ADR 0001](../adr/0001-task-state-lives-with-its-lead.md)), the Coordinator (`c`),
-  refresh on `hc events` instead of a tick.
+  [ADR 0001](../adr/0001-task-state-lives-with-its-lead.md)), refresh on `hc events` instead of a tick.
 
 ## Stack and layout
 
 - Go with Bubble Tea and Lip Gloss, code in `cli/` at the repo root, binary `harlo`.
-- The board always stays on screen. Every other view (Summary, task.md, intake
-  output, new task) is a popup drawn over the board, centred, with the board dimmed
+- The board always stays on screen. Every other view (Summary, task.md, Request
+  text, new task) is a popup drawn over the board, centred, with the board dimmed
   behind it; `esc` closes the popup. The board keeps refreshing under it.
 - The one exception is attach: `tea.ExecProcess` hands the whole terminal to
   `hc attach` (another program's screen) and resumes the board when it detaches.
@@ -58,7 +57,7 @@ in the Summary):
 
 ## Keys
 
-| Key | Board | Summary popup | Text popup (task.md, intake output) |
+| Key | Board | Summary popup | Text popup (task.md, Request) |
 |---|---|---|---|
 | `h` `l` `←` `→` | select column | | |
 | `j` `k` `↓` `↑` | select card in the column | scroll | scroll |
@@ -66,6 +65,8 @@ in the Summary):
 | `i` | open the Summary popup of any card | | |
 | `o` | | open task.md in a text popup | |
 | `n` | open the new task popup | | |
+| `c` | attach to the Coordinator (start it if not live) | | |
+| `x` | | | Request popup: delete the Request |
 | `esc` | | close the popup | back to the previous popup, or the board |
 | `q` | quit | close the popup | close the popup |
 
@@ -76,12 +77,11 @@ Attach is `HC_SESSION=<leads session> hc attach <current lead>`; `ctrl+\` detach
 and returns to the board. The current lead is the live terminal labelled
 `task=<id>` (`hc ls --json --label task=<id>`), so a handoff (`t-<id>-<n>`) needs no
 action from the user. A task with no live lead (launching, queued, dead, done,
-landed) opens its Summary popup instead. A starting card (intake, see New task) opens
-its intake output in a text popup instead.
+landed) opens its Summary popup instead. A Request card (see New task) opens its text in a text popup instead.
 
 ## State
 
-Every 10 s, and at once after an attach returns or a new task starts:
+Every 10 s, and at once after an attach returns or a Request is written:
 
 1. Rows: the existing awk `task_rows` from `skills/delegate/handoff-gate.sh`, run
    through bash over `DELEGATIONS_DIR` (default `~/.harlo/delegations`). It stays the
@@ -138,49 +138,39 @@ Sections are split on `## ` headings by Go. An empty or template-only section is
 hidden. Left out on purpose: Done means, Plan, Decisions, Handoffs, Restart (`o`
 shows them).
 
-## New task (`n`)
+## New task (`n`) and the Coordinator (`c`)
 
-1. Pick a cwd: the distinct `Repo:` values of the tasks on the board, or type a path.
+The board starts no task itself: it writes a Request into the intake queue, and the
+watcher hands it to the Coordinator, which runs `/delegate`. Queue, dispatch and the
+Coordinator are specified in [`intake-queue.md`](intake-queue.md).
+
+1. `n` opens the new task popup. Pick a cwd: the distinct `Repo:` values of the tasks
+   on the board, or type a path.
 2. Type the task in a multi-line input: `Enter` submits, `ctrl+enter` adds a line,
    `esc` cancels. `alt+enter` also adds a line, for terminals that cannot tell
    `ctrl+enter` from `Enter` (no kitty keyboard protocol).
-3. The popup closes and the board runs intake headless, in the leads session:
-   `hc run --bg --no-parent --name intake-<n> --label role=intake --label ask=<first 40
-   characters of the text> --cwd <path> claude -p "/delegate <text>"` (`<n>` the
-   lowest free number; `--no-parent` keeps intake alive when the board quits). You
-   stay on the board.
-4. While the intake terminal is live, Plan shows a starting card for it,
-   `◌ starting` (the ask, the user's first words, is on row 2), found through `hc ls --json --label role=intake` (so it
-   survives a board restart). Enter on it shows its output (`hc read`) in a text popup. The board reads and removes
-   an intake only by the terminal address `hc ls` gives, never by name.
-5. Intake exits 0. The board reads its output (`hc read`) for a task id
-   (`[rb]-<MMDD>-<slug>`) whose folder exists under `DELEGATIONS_DIR`, and that task's
-   Status phase (from the `task_rows` of the same refresh; an unknown task keeps the intake).
-   - Task exists and is no longer `launching`: the board removes the terminal
-     (`hc rm`); the task's own card has appeared by then.
-   - Task is still `launching`: `/delegate` writes task.md before its one intake
-     question, so the question may be unanswered. The card turns
-     `◌ launching → Enter`.
-   - No such id (for example it stopped to ask a question it cannot ask headless):
-     the card turns `◌ intake done, no task → Enter`.
+3. Submit runs `skills/delegate/request.sh "<text>" --repo <cwd> --source board`; the
+   popup closes and you stay on the board. A failure shows on the bottom line and the
+   popup keeps the text.
+4. Plan shows each pending Request (a file in `INTAKE_DIR`, default `~/.harlo/intake/`)
+   as a card: row 1 `· requested`, row 2 the user's first words, row 3 `request`, row 4
+   the repo folder name. Requests sort after tasks of the same urgency, oldest first.
+   Enter or `i` on it opens its text in a text popup; `x` in that popup deletes the
+   Request (`rm` of its file, only while it is still in `INTAKE_DIR`).
+5. Once dispatched the Request leaves `INTAKE_DIR` and its card goes; the task's own
+   card appears in Plan as `launching` when `/delegate` writes its task.md.
 
-   Enter on either card shows the output in a text popup, and the board removes the
-   terminal (by address) when that popup closes. Every intake card shows the ask (the
-   user's first words) on row 2.
-6. Intake exits non-zero: the card turns `✖ intake failed → Enter`; Enter opens its
-   output (`hc read`) in a text popup, and the board removes the terminal when the popup
-   closes.
-
-Headless means intake never asks: where `/delegate` would ask its one intake question
-(SKILL.md step 4), it goes with its recommendation, and the user corrects the task
-afterwards through its lead. Verify first while building: `/delegate` under
-`claude -p` must finish without hanging on that question; if it hangs, intake runs
-interactive instead and an idle intake card gets Enter to attach and `x` to close.
+`c` attaches to the Coordinator (`HC_SESSION=<leads session> hc attach coordinator`,
+`ctrl+\` back), starting it first when it is not live (the start line in
+`intake-queue.md`). The footer shows its state from `hc get coordinator --json` on each
+refresh: `coordinator: idle` (dim), `working` (green), `blocked → c` (magenta: an intake
+question or a permission prompt waits, and the queue waits with it), `not running`
+(dim).
 
 `/delegate` itself is unchanged and knows nothing about the board.
 
-A failed `hc` call (run, attach, ls) shows its error quoted on the bottom line; the
-board keeps running and never retries on its own.
+A failed `hc` or `request.sh` call shows its error quoted on the bottom line; the board
+keeps running and never retries on its own.
 
 ## Tests and cutover
 

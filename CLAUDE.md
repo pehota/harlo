@@ -72,7 +72,9 @@ All in [`docs/delegation/`](docs/delegation/):
 - [`problem-space.md`](docs/delegation/problem-space.md) — the mined problem
   space behind the design.
 - [`board.md`](docs/delegation/board.md) — `harlo board`, the interactive
-  board (spec, not built).
+  board.
+- [`intake-queue.md`](docs/delegation/intake-queue.md) — Requests, `request.sh`,
+  `dispatch.sh` and the Coordinator that starts every queued task.
 
 Decisions: [`docs/adr/`](docs/adr/). Terms: [`CONTEXT.md`](CONTEXT.md).
 

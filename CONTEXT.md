@@ -44,16 +44,25 @@ branch and lead terminal there.
 **Board**:
 The user's terminal view of every task, one column per phase. Selecting a task
 opens its current lead's chat, or its summary when it has no live lead. New tasks
-start from it.
+start from it as Requests.
 
 **Summary**:
 The Board's view of one task, computed from task.md: status, lead, the user's
 words, Done when, open questions, last verdict, checks. Never stored.
 
 **Coordinator**:
-The user's one chat session over all tasks. Reads every task's state, talks to
-their leads, starts and lands tasks. Every task's pings land here. Not a lead:
-it belongs to no task.
+The one long-lived chat session (terminal `coordinator`) that runs `/delegate` for
+every Request. The tasks it starts ping it, and their intake questions are answered
+in it. Not a lead: it belongs to no task.
+
+**Request**:
+An ask for a task that does not exist yet: the user's words and an optional repo, as
+one file in the intake queue. It becomes a task when the Coordinator runs
+`/delegate` on it. Not a queued task (a chained task waiting for the one before it).
+
+**Intake queue**:
+The folder of pending Requests, `~/.harlo/intake/`, oldest first. Anything adds to
+it through `request.sh`; only the watcher takes from it.
 
 **Lead**:
 The main thread of the task's background hc terminal (`t-<id>`, later
@@ -132,5 +141,5 @@ The ping sent when the lead cannot proceed without the user. The task goes to
 nudges a stopped lead once, then pings the user; closes lead terminals that are
 no longer the current lead of an unfinished task. Each cycle it also runs
 `close-done-leads.sh --sweep` (the same script as the hook, run without hook JSON): it closes the leads of done tasks and starts their
-scorecards, which matters for tasks the board started (headless `/delegate`, so
-the user's UserPromptSubmit hook never fires for them).
+scorecards, which matters when no session with that hook gets a prompt. Every
+15 s it dispatches the oldest Request to the Coordinator when the Coordinator is idle.
