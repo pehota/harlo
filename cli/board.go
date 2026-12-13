@@ -28,12 +28,13 @@ type LiveLead struct {
 
 // IntakeTerm is one intake terminal started by the board.
 type IntakeTerm struct {
-	Name     string
-	Address  string // hc address in the leads session; rm, read and get use it
-	Ask      string
-	Live     bool
-	ExitCode int  // meaningful when not Live; -1 when hc gave none
-	NoTask   bool // exited 0 but its output names no task of the board
+	Name          string
+	Address       string // hc address in the leads session; rm, read and get use it
+	Ask           string
+	Live          bool
+	ExitCode      int  // meaningful when not Live; -1 when hc gave none
+	NoTask        bool // exited 0 but its output names no task of the board
+	TaskLaunching bool // exited 0 and named a task still `launching`: it may hold an intake question
 }
 
 type cardKind int
@@ -196,24 +197,29 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 }
 
 // intakeCard is the starting card of an intake terminal: live while it runs, failed when it
-// exited non-zero, done without a task when it exited 0 but named no task. An intake that
-// exited 0 and named a task has no card.
+// exited non-zero, done without a task when it exited 0 but named no task, done with its task
+// launching when that task may still hold a question. An intake that exited 0 and named a task
+// that left launching has no card. Every card shows the user's first words (the ask) on row 2.
 func intakeCard(t IntakeTerm, host string) (Card, bool) {
-	view := CardView{Type: "intake", Path: host + "/" + t.Name}
+	view := CardView{Type: "intake", Path: host + "/" + t.Name, Title: t.Ask}
+	if view.Title == "" {
+		view.Title = t.Name // asks are not fetched for the one-shot print
+	}
 	switch {
 	case t.Live:
 		view.State = State{4, "◌", "starting"}
 		view.Row1 = "starting: " + t.Ask
+	case t.ExitCode == 0 && t.TaskLaunching:
+		view.State = State{2, "◌", "intake done, task launching → Enter"}
+		view.Row1 = "intake done, task launching → Enter"
 	case t.ExitCode == 0 && !t.NoTask:
-		return Card{}, false // settled: its task has its own card
+		return Card{}, false // settled: its task left launching and has its own card
 	case t.ExitCode == 0:
 		view.State = State{2, "◌", "intake done, no task → Enter"}
 		view.Row1 = "intake done, no task → Enter"
-		view.Title = t.Ask
 	default:
 		view.State = State{0, "✖", "intake failed → Enter"}
 		view.Row1 = "intake failed → Enter"
-		view.Title = t.Ask
 	}
 	return Card{Kind: cardIntake, ID: t.Name, Intake: t, Col: ColPlan, View: view}, true
 }

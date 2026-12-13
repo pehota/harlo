@@ -128,13 +128,14 @@ func TestIntakeCards(t *testing.T) {
 		{Name: "intake-1", Address: "t1", Ask: "settled", Live: false, ExitCode: 0},
 		{Name: "intake-3", Address: "t3", Ask: "broken one", Live: false, ExitCode: 1},
 		{Name: "intake-4", Address: "t4", Ask: "no task came out", Live: false, ExitCode: 0, NoTask: true},
+		{Name: "intake-5", Address: "t5", Ask: "asked a question", Live: false, ExitCode: 0, TaskLaunching: true},
 	}
 	cols := buildBoard(BuildInput{Intakes: intakes, Now: testNow, Host: "mbp"}, testCfg)
-	if got, want := ids(cols[ColPlan]), "intake-3 intake-4 intake-2"; got != want {
-		t.Fatalf("Plan = %q, want %q (failed first, then done-without-task; a settled one has no card)", got, want)
+	if got, want := ids(cols[ColPlan]), "intake-3 intake-4 intake-5 intake-2"; got != want {
+		t.Fatalf("Plan = %q, want %q (failed first, then the done ones that still need a look; a settled one has no card)", got, want)
 	}
 	rows := func(c Card) string { return cardLines(c.View, 40, true)[0].Text }
-	if r := rows(cols[ColPlan][2]); r != "◌ starting: fix the login" {
+	if r := rows(cols[ColPlan][3]); r != "◌ starting: fix the login" {
 		t.Errorf("starting row 1 = %q", r)
 	}
 	if r := rows(cols[ColPlan][0]); r != "✖ intake failed → Enter" {
@@ -143,7 +144,16 @@ func TestIntakeCards(t *testing.T) {
 	if r := rows(cols[ColPlan][1]); r != "◌ intake done, no task → Enter" {
 		t.Errorf("done-without-task row 1 = %q", r)
 	}
-	if c := cols[ColPlan][2]; c.Kind != cardIntake || c.Intake.Address != "t7" {
+	if r := rows(cols[ColPlan][2]); r != "◌ intake done, task launching → Enter" {
+		t.Errorf("done-task-launching row 1 = %q", r)
+	}
+	for _, i := range []int{0, 1, 2, 3} { // every intake card shows the user's first words on row 2
+		c := cols[ColPlan][i]
+		if row2 := cardLines(c.View, 40, false)[1].Text; strings.TrimSpace(row2) != c.Intake.Ask || c.Intake.Ask == "" {
+			t.Errorf("%s row 2 = %q, want the ask %q", c.ID, row2, c.Intake.Ask)
+		}
+	}
+	if c := cols[ColPlan][3]; c.Kind != cardIntake || c.Intake.Address != "t7" {
 		t.Errorf("intake card must carry its terminal: %+v", c)
 	}
 }
@@ -171,35 +181,44 @@ func TestTaskIDInOutput(t *testing.T) {
 	}
 }
 
-func TestSettleIntakesRemovesOnlyThoseThatNamedATask(t *testing.T) {
+func TestSettleIntakesRemovesOnlyThoseWhoseTaskHasLeftLaunching(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "calls")
 	fakeHC(t, `echo "$@" >> `+log+`
 case "$1 $2" in
   "read t1") echo "Delegated b-1212-fix-login" ;;
   "read t2") echo "I need to know which repo" ;;
+  "read t5") echo "Delegated b-1213-launching, one question first" ;;
 esac`)
-	cfg := testCfg // DelegationsDir testdata/delegations holds b-1212-fix-login
+	cfg := testCfg // testdata/delegations: b-1212-fix-login is in check, b-1213-launching is launching
 	intakes := []IntakeTerm{
 		{Name: "intake-1", Address: "t1", ExitCode: 0},
 		{Name: "intake-2", Address: "t2", ExitCode: 0},
 		{Name: "intake-3", Address: "t3", ExitCode: 1},
 		{Name: "intake-4", Address: "t4", Live: true, ExitCode: -1},
+		{Name: "intake-5", Address: "t5", ExitCode: 0},
 	}
-	kept, errs := settleIntakes(cfg, intakes)
+	phases := map[string]string{"b-1212-fix-login": "check", "b-1213-launching": "launching"}
+	kept, errs := settleIntakes(cfg, intakes, phases)
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}
 	var names []string
 	for _, k := range kept {
-		names = append(names, fmt.Sprintf("%s:%v", k.Name, k.NoTask))
+		names = append(names, fmt.Sprintf("%s:no-task=%v,launching=%v", k.Name, k.NoTask, k.TaskLaunching))
 	}
-	if got, want := strings.Join(names, " "), "intake-2:true intake-3:false intake-4:false"; got != want {
-		t.Errorf("kept = %q, want %q", got, want)
+	want := "intake-2:no-task=true,launching=false intake-3:no-task=false,launching=false intake-4:no-task=false,launching=false intake-5:no-task=false,launching=true"
+	if got := strings.Join(names, " "); got != want {
+		t.Errorf("kept = %q\nwant   %q", got, want)
 	}
 	b, _ := os.ReadFile(log)
 	calls := string(b)
-	if !strings.Contains(calls, "rm t1") || strings.Contains(calls, "rm t2") || strings.Contains(calls, "rm t3") || strings.Contains(calls, "rm t4") {
-		t.Errorf("only t1 (its output names an existing task) is removed:\n%s", calls)
+	if !strings.Contains(calls, "rm t1") {
+		t.Errorf("t1 (its task left launching) is removed:\n%s", calls)
+	}
+	for _, addr := range []string{"t2", "t3", "t4", "t5"} {
+		if strings.Contains(calls, "rm "+addr) {
+			t.Errorf("%s must not be removed:\n%s", addr, calls)
+		}
 	}
 	if strings.Contains(calls, "intake-") {
 		t.Errorf("address-based calls only:\n%s", calls)
@@ -369,5 +388,16 @@ func TestLoadTasksReadsTheFixtureDirThroughTheSharedParser(t *testing.T) {
 	}
 	if os.Getenv("DELEGATIONS_DIR") != "" {
 		t.Log("DELEGATIONS_DIR is set in the environment; the test passes the fixture dir explicitly")
+	}
+}
+
+func TestSettleKeepsTheIntakeWhenThePhaseIsUnknown(t *testing.T) {
+	fakeHC(t, `[ "$1" = read ] && echo "Delegated b-1212-fix-login"; exit 0`)
+	intakes := []IntakeTerm{{Name: "intake-1", Address: "t1", ExitCode: 0}}
+	for name, phases := range map[string]map[string]string{"task missing from the map": {"other": "check"}, "loadTasks failed (nil map)": nil} {
+		kept, _ := settleIntakes(testCfg, intakes, phases)
+		if len(kept) != 1 || !kept[0].TaskLaunching {
+			t.Errorf("%s: the intake must stay as task launching, got %+v", name, kept)
+		}
 	}
 }

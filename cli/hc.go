@@ -153,12 +153,24 @@ func listIntakes(cfg Config) ([]IntakeTerm, error) {
 		if t.ExitCode != nil {
 			it.ExitCode = *t.ExitCode
 		}
-		if it.Live || it.ExitCode != 0 {
-			it.Ask = intakeAsk(cfg, t.Address, t.Name)
-		}
 		intakes = append(intakes, it)
 	}
 	return intakes, nil
+}
+
+// fetchAsks returns the ask of each intake by address: from the cache, else one `hc get`
+// (an ask label never changes). Only these intakes are in the result, so the entry of a
+// vanished terminal drops out.
+func fetchAsks(cfg Config, intakes []IntakeTerm, cache map[string]string) map[string]string {
+	asks := map[string]string{}
+	for _, t := range intakes {
+		if ask, ok := cache[t.Address]; ok {
+			asks[t.Address] = ask
+			continue
+		}
+		asks[t.Address] = intakeAsk(cfg, t.Address, t.Name)
+	}
+	return asks
 }
 
 // intakeAsk reads the ask label of an intake terminal (ls --json carries no labels).
@@ -191,9 +203,13 @@ func taskIDInOutput(out string, exists func(string) bool) string {
 	return ""
 }
 
-// settleIntakes removes the finished intakes whose output names a task of the board (that task has
-// its own card) and marks the other ones that exited 0 as NoTask. Everything goes by address.
-func settleIntakes(cfg Config, intakes []IntakeTerm) (kept []IntakeTerm, errs []string) {
+// settleIntakes removes the finished intakes whose output names a task of the board that is no
+// longer `launching` (it has its own card and the question, if any, was asked). The other ones that
+// exited 0 stay: NoTask when no task is named, TaskLaunching when its task is still launching
+// (/delegate writes task.md before its one intake question). Everything goes by address.
+// phases maps a task id to its Status phase, from the task rows of the same refresh; an id
+// missing from it (or no map at all, when loading the tasks failed) keeps the intake.
+func settleIntakes(cfg Config, intakes []IntakeTerm, phases map[string]string) (kept []IntakeTerm, errs []string) {
 	exists := func(id string) bool {
 		st, err := os.Stat(filepath.Join(cfg.DelegationsDir, id))
 		return err == nil && st.IsDir()
@@ -210,8 +226,15 @@ func settleIntakes(cfg Config, intakes []IntakeTerm) (kept []IntakeTerm, errs []
 			kept = append(kept, t)
 			continue
 		}
-		if taskIDInOutput(out, exists) == "" {
+		id := taskIDInOutput(out, exists)
+		if id == "" {
 			t.NoTask = true
+			kept = append(kept, t)
+			continue
+		}
+		phase, known := phases[id]
+		if !known || phase == "launching" { // cannot tell: keep it, a lost question costs more than a card
+			t.TaskLaunching = true
 			kept = append(kept, t)
 			continue
 		}

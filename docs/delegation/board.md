@@ -153,12 +153,20 @@ shows them).
    `◌ starting: <ask>`, found through `hc ls --json --label role=intake` (so it
    survives a board restart). Enter on it shows its output (`hc read`) in a text popup. The board reads and removes
    an intake only by the terminal address `hc ls` gives, never by name.
-5. Intake exits 0 and its output names a task id (`[rb]-<MMDD>-<slug>`) whose folder
-   exists under `DELEGATIONS_DIR`: the board removes the terminal (`hc rm`); the
-   task's own card has appeared by then. Exits 0 without such an id (for example it
-   stopped to ask a question it cannot ask headless): the card turns
-   `◌ intake done, no task → Enter`; Enter shows its output in a text popup, and the
-   board removes the terminal when that popup closes.
+5. Intake exits 0. The board reads its output (`hc read`) for a task id
+   (`[rb]-<MMDD>-<slug>`) whose folder exists under `DELEGATIONS_DIR`, and that task's
+   Status phase (through `task_field`, the one header reader).
+   - Task exists and is no longer `launching`: the board removes the terminal
+     (`hc rm`); the task's own card has appeared by then.
+   - Task is still `launching`: `/delegate` writes task.md before its one intake
+     question, so the question may be unanswered. The card turns
+     `◌ intake done, task launching → Enter`.
+   - No such id (for example it stopped to ask a question it cannot ask headless):
+     the card turns `◌ intake done, no task → Enter`.
+
+   Enter on either card shows the output in a text popup, and the board removes the
+   terminal (by address) when that popup closes. Every intake card shows the ask (the
+   user's first words) on row 2.
 6. Intake exits non-zero: the card turns `✖ intake failed → Enter`; Enter opens its
    output (`hc read`) in a text popup, and the board removes the terminal when the popup
    closes.

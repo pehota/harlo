@@ -21,6 +21,7 @@ type loadedMsg struct {
 	cols    [5][]Card
 	tasks   []TaskInfo
 	intakes []IntakeTerm
+	asks    map[string]string // intake asks by address
 	errs    []string
 	at      time.Time
 }
@@ -84,6 +85,7 @@ type model struct {
 	cols    [5][]Card
 	tasks   []TaskInfo
 	intakes []IntakeTerm
+	asks    map[string]string // cache of intake asks by address
 	col     int
 	sel     [5]int
 	offs    [5]int
@@ -102,7 +104,7 @@ func newModel(cfg Config, host string) model {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(loadCmd(m.cfg, m.host), tickCmd(m.cfg))
+	return tea.Batch(loadCmd(m.cfg, m.host, nil), tickCmd(m.cfg))
 }
 
 // startLoad starts a load unless one is running. An action (queue) leaves one reload
@@ -113,35 +115,46 @@ func (m model) startLoad(queue bool) (model, tea.Cmd) {
 		return m, nil
 	}
 	m.loading = true
-	return m, loadCmd(m.cfg, m.host)
+	return m, loadCmd(m.cfg, m.host, m.asks)
 }
 
 func tickCmd(cfg Config) tea.Cmd {
 	return tea.Tick(time.Duration(cfg.RefreshSec)*time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
-// loadCmd reads the tasks and hc once. Intakes that exited 0 are removed from hc here.
-func loadCmd(cfg Config, host string) tea.Cmd {
-	return func() tea.Msg {
-		now := time.Now()
-		var errs []string
-		tasks, err := loadTasks(cfg, now)
-		if err != nil {
-			errs = append(errs, err.Error())
-		}
-		live, liveErrs := listAllLive(cfg)
-		for _, e := range liveErrs {
-			errs = append(errs, e.Error())
-		}
-		intakes, err := listIntakes(cfg)
-		if err != nil {
-			errs = append(errs, err.Error())
-		}
-		intakes, settleErrs := settleIntakes(cfg, intakes)
-		errs = append(errs, settleErrs...)
-		cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Intakes: intakes, Now: now, Host: host}, cfg)
-		return loadedMsg{cols: cols, tasks: tasks, intakes: intakes, errs: errs, at: now}
+// loadCmd runs loadBoard in the background. asks is the cache of intake asks by address.
+func loadCmd(cfg Config, host string, asks map[string]string) tea.Cmd {
+	return func() tea.Msg { return loadBoard(cfg, host, asks) }
+}
+
+// loadBoard reads the tasks and hc once. Intakes that are settled are removed from hc here.
+func loadBoard(cfg Config, host string, cache map[string]string) loadedMsg {
+	now := time.Now()
+	var errs []string
+	tasks, err := loadTasks(cfg, now)
+	if err != nil {
+		errs = append(errs, err.Error())
 	}
+	live, liveErrs := listAllLive(cfg)
+	for _, e := range liveErrs {
+		errs = append(errs, e.Error())
+	}
+	intakes, err := listIntakes(cfg)
+	if err != nil {
+		errs = append(errs, err.Error())
+	}
+	phases := map[string]string{}
+	for _, t := range tasks {
+		phases[t.Row.ID] = t.Row.Phase
+	}
+	intakes, settleErrs := settleIntakes(cfg, intakes, phases)
+	errs = append(errs, settleErrs...)
+	asks := fetchAsks(cfg, intakes, cache)
+	for i := range intakes {
+		intakes[i].Ask = asks[intakes[i].Address]
+	}
+	cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Intakes: intakes, Now: now, Host: host}, cfg)
+	return loadedMsg{cols: cols, tasks: tasks, intakes: intakes, asks: asks, errs: errs, at: now}
 }
 
 func summaryCmd(cfg Config, c Card) tea.Cmd {
@@ -354,7 +367,7 @@ func (m model) applyLoad(msg loadedMsg) model {
 	if c, ok := m.selected(); ok {
 		selID = c.ID
 	}
-	m.cols, m.tasks, m.intakes, m.updated = msg.cols, msg.tasks, msg.intakes, msg.at
+	m.cols, m.tasks, m.intakes, m.asks, m.updated = msg.cols, msg.tasks, msg.intakes, msg.asks, msg.at
 	m.loadErr = strings.Join(msg.errs, "; ")
 	m.clampSelection()
 	if selID != "" {

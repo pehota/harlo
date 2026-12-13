@@ -279,3 +279,19 @@ func TestOnlyOneLoadAtATime(t *testing.T) {
 		t.Error("with nothing queued the load ends")
 	}
 }
+
+func TestFrameDividersReachTheFooter(t *testing.T) {
+	m := boardModel()
+	rows := strings.Split(ansi.Strip(m.View().Content), "\n")
+	if len(rows) != m.height {
+		t.Fatalf("%d rows, want %d", len(rows), m.height)
+	}
+	for i := 2; i < len(rows)-1; i++ {
+		if n := strings.Count(rows[i], "│"); n != 4 {
+			t.Errorf("row %d has %d dividers, want 4 (columns run to the footer): %q", i, n, rows[i])
+		}
+	}
+	if !strings.Contains(rows[len(rows)-1], "q quit") {
+		t.Errorf("the footer is the last row: %q", rows[len(rows)-1])
+	}
+}
