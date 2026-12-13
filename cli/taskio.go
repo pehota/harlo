@@ -1,0 +1,188 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const fieldSep = "\x1f"
+
+// skillsDirOverride is a test seam: when set, skillsDir looks there first.
+var skillsDirOverride string
+
+// skillsDir finds skills/delegate: next to the binary's repo (cli/harlo -> ../skills/delegate),
+// else the installed symlink ~/.claude/skills/delegate.
+func skillsDir() (string, error) {
+	var candidates []string
+	if skillsDirOverride != "" {
+		candidates = append(candidates, skillsDirOverride)
+	}
+	if exe, err := os.Executable(); err == nil {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "..", "skills", "delegate"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, filepath.Join(home, ".claude", "skills", "delegate"))
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(filepath.Join(c, "delegation-watch.sh")); err == nil {
+			return filepath.Clean(c), nil
+		}
+	}
+	return "", errors.New("cannot find skills/delegate (delegation-watch.sh)")
+}
+
+// runBash runs a script with the delegation scripts sourced; args become $1...
+func runBash(cfg Config, script string, args ...string) (string, error) {
+	dir, err := skillsDir()
+	if err != nil {
+		return "", err
+	}
+	full := `. "$HARLO_SKILLS_DIR/delegation-watch.sh" || exit 1` + "\n" + script
+	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", append([]string{"-c", full, "board"}, args...)...)
+	cmd.Env = append(os.Environ(), "DELEGATIONS_DIR="+cfg.DelegationsDir, "HARLO_SKILLS_DIR="+dir)
+	cmd.WaitDelay = cmdWaitDelay
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", failure(ctx, failedCall{Err: err, Stderr: stderr.String(), Command: "bash"})
+	}
+	return stdout.String(), nil
+}
+
+// readTaskRows runs the shared task_rows awk (handoff-gate.sh) over every task.md under
+// DELEGATIONS_DIR. It drops done and landed tasks older than the cutoff.
+func readTaskRows(cfg Config, now time.Time) ([]TaskRow, error) {
+	cutoff := stampOf(now.Add(-time.Duration(cfg.DoneDays) * 24 * time.Hour))
+	out, err := runBash(cfg, `task_rows "$1" "$DELEGATIONS_DIR"/*/task.md`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	return parseTaskRows(out), nil
+}
+
+// parseTaskRows splits task_rows output: one row per line, fields joined by \x1f.
+func parseTaskRows(out string) []TaskRow {
+	var rows []TaskRow
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.SplitN(line, fieldSep, 9)
+		for len(f) < 9 {
+			f = append(f, "")
+		}
+		rows = append(rows, TaskRow{f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8]})
+	}
+	return rows
+}
+
+// readHeaderFields reads header fields of task.md files with task_field (hc-session.sh),
+// the one reader of the header. Result: task id -> field name -> value.
+func readHeaderFields(cfg Config, ids []string, fields []string) (map[string]map[string]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	script := `
+fields="$1"; shift
+IFS=',' read -r -a names <<< "$fields"
+for id in "$@"; do
+  line="$id"
+  for n in "${names[@]}"; do
+    line="$line"$'\x1f'"$(task_field "$DELEGATIONS_DIR/$id/task.md" "$n")"
+  done
+  printf '%s\n' "$line"
+done`
+	out, err := runBash(cfg, script, append([]string{strings.Join(fields, ",")}, ids...)...)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, fieldSep)
+		m := map[string]string{}
+		for i, n := range fields {
+			if i+1 < len(parts) {
+				m[n] = parts[i+1]
+			}
+		}
+		result[parts[0]] = m
+	}
+	return result, nil
+}
+
+var (
+	triageHeading = regexp.MustCompile(`^## Triage( |$)`)
+	anyHeading    = regexp.MustCompile(`^## `)
+	verdictLine   = regexp.MustCompile(`^Verdict:`)
+)
+
+// noTriage reports a task.md with a `## Triage` heading and no `Verdict:` line between
+// that heading and the next `## ` heading.
+func noTriage(taskMD string) bool {
+	has, got, in := false, false, false
+	for _, line := range strings.Split(taskMD, "\n") {
+		switch {
+		case anyHeading.MatchString(line):
+			in = triageHeading.MatchString(line)
+			has = has || in
+		case in && verdictLine.MatchString(line):
+			got = true
+		}
+	}
+	return has && !got
+}
+
+// loadTasks reads every visible task: the rows, then per visible task its header
+// fields, task.md body and goal.txt mtime.
+func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
+	rows, err := readTaskRows(cfg, now)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, r := range rows {
+		age := minutesSince(r.Updated, now)
+		if columnOf(ColumnInput{Phase: r.Phase, AgeMin: age, Type: r.Type, Now: r.Now}, cfg) != ColHidden {
+			ids = append(ids, r.ID)
+		}
+	}
+	fields, err := readHeaderFields(cfg, ids, []string{"After", "Created", "Repo"})
+	if err != nil {
+		return nil, err
+	}
+	visible := map[string]bool{}
+	for _, id := range ids {
+		visible[id] = true
+	}
+	var tasks []TaskInfo
+	for _, r := range rows {
+		if !visible[r.ID] {
+			continue
+		}
+		t := TaskInfo{Row: r, After: fields[r.ID]["After"], Created: fields[r.ID]["Created"], Repo: fields[r.ID]["Repo"]}
+		dir := filepath.Join(cfg.DelegationsDir, r.ID)
+		if body, err := os.ReadFile(filepath.Join(dir, "task.md")); err == nil {
+			t.NoTriage = noTriage(string(body))
+		}
+		if st, err := os.Stat(filepath.Join(dir, "goal.txt")); err == nil {
+			t.GoalMod = st.ModTime()
+		}
+		tasks = append(tasks, t)
+	}
+	return tasks, nil
+}

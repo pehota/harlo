@@ -1,0 +1,215 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func readFixture(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func loginCard() Card {
+	return Card{
+		ID:       "b-1212-fix-login",
+		Task:     TaskInfo{Row: TaskRow{ID: "b-1212-fix-login", Type: "build", Phase: "check", Now: "running full check"}},
+		LeadLive: true,
+		Lead:     LiveLead{Name: "t-b-1212-fix-login-2", Session: "leads"},
+		View: CardView{
+			Title: "Fix the login redirect loop", AgeText: "12m (2h05)",
+			State: State{1, "⊘", "prompt → attach, answer it"},
+		},
+	}
+}
+
+func loginInput(t *testing.T) SummaryInput {
+	return SummaryInput{
+		Card:     loginCard(),
+		TaskMD:   readFixture(t, "testdata/delegations/b-1212-fix-login/task.md"),
+		ChecksMD: readFixture(t, "testdata/delegations/b-1212-fix-login/checks.md"),
+		Next:     "review", Blocked: "-", Iter: "2/8", Lead: "t-b-1212-fix-login-1",
+		Repo: "/home/fixture/Work/mine/app", Home: "/home/fixture",
+	}
+}
+
+func item(s Summary, label string) (SummaryItem, bool) {
+	for _, it := range s.Items {
+		if it.Label == label {
+			return it, true
+		}
+	}
+	return SummaryItem{}, false
+}
+
+func TestProjectSummaryBuild(t *testing.T) {
+	s := projectSummary(loginInput(t))
+	if s.HeaderLeft != "b-1212-fix-login · build · ⊘ prompt → attach, answer it" || s.HeaderTime != "12m (2h05)" || s.Title != "Fix the login redirect loop" {
+		t.Errorf("header: %q | %q | %q", s.HeaderLeft, s.HeaderTime, s.Title)
+	}
+	fields := map[string]string{
+		"Status":  "check · Now: running full check · Next: review",
+		"Blocked": "-",
+		"Lead":    "t-b-1212-fix-login-2 · live · iteration 2/8",
+		"Repo":    "~/Work/mine/app · build/b-1212-fix-login",
+		"Verdict": "FAIL round 1 (verdict-1.md)",
+		"Checks":  "3/4 pass, 1 verifier @ diff 3f2a9c1d77ab",
+	}
+	for label, want := range fields {
+		it, ok := item(s, label)
+		if !ok || it.Value != want {
+			t.Errorf("%s = %q (present %v), want %q", label, it.Value, ok, want)
+		}
+	}
+	words, _ := item(s, "Your words")
+	want := []string{"login redirects back to /login after SSO on Safari, fix it", "and keep the legacy cookie working", "for the old clients too…"}
+	if strings.Join(words.Lines, "|") != strings.Join(want, "|") {
+		t.Errorf("Your words = %q, want the first 3 lines with … on the last", words.Lines)
+	}
+	done, _ := item(s, "Done when")
+	if strings.Join(done.Lines, "|") != "It's done when you can log in via SSO on Safari without a loop." {
+		t.Errorf("Done when = %q", done.Lines)
+	}
+	q, _ := item(s, "Open questions (need you)")
+	if strings.Join(q.Lines, "|") != "1. Keep the legacy cookie fallback? (rec: drop)" {
+		t.Errorf("Open questions = %q", q.Lines)
+	}
+	for _, left := range []string{"Done means", "Plan", "Decisions", "Handoffs", "Restart"} {
+		if _, ok := item(s, left); ok {
+			t.Errorf("%s is left out of the Summary on purpose", left)
+		}
+	}
+}
+
+func TestProjectSummaryLeadGoneAndResearch(t *testing.T) {
+	in := loginInput(t)
+	in.Card.LeadLive = false
+	in.Card.Task.Row.Type = "research"
+	in.Repo = "-"
+	s := projectSummary(in)
+	if it, _ := item(s, "Lead"); it.Value != "t-b-1212-fix-login-1 · gone · iteration 2/8" {
+		t.Errorf("Lead = %q", it.Value)
+	}
+	if _, ok := item(s, "Repo"); ok {
+		t.Error("a research task with Repo - has no Repo row")
+	}
+	if _, ok := item(s, "Checks"); ok {
+		t.Error("Checks are for builds only")
+	}
+	in.Repo = "/home/fixture/Work/mine/app"
+	if it, _ := item(projectSummary(in), "Repo"); it.Value != "~/Work/mine/app" {
+		t.Errorf("research Repo has no branch: %q", it.Value)
+	}
+}
+
+func TestProjectSummaryHidesEmptyAndTemplateOnlySections(t *testing.T) {
+	in := SummaryInput{
+		Card:   Card{ID: "b-1210-queued", Task: TaskInfo{Row: TaskRow{Type: "build", Phase: "queued"}}},
+		TaskMD: readFixture(t, "testdata/delegations/b-1210-queued/task.md"),
+	}
+	s := projectSummary(in)
+	if _, ok := item(s, "Done when"); ok {
+		t.Error("a Done when that still holds the template placeholder is hidden")
+	}
+	if _, ok := item(s, "Open questions (need you)"); ok {
+		t.Error("an empty Open questions section is hidden")
+	}
+	if _, ok := item(s, "Verdict"); ok {
+		t.Error("no ## Verdict section: no Verdict row")
+	}
+	if it, ok := item(s, "Your words"); !ok || it.Lines[0] != "do the other thing" {
+		t.Errorf("Your words = %+v", it)
+	}
+
+	tmpl := projectSummary(SummaryInput{Card: Card{ID: "r-x", Task: TaskInfo{Row: TaskRow{Type: "research"}}}, TaskMD: readFixture(t, "testdata/task-template.md")})
+	for _, label := range []string{"Done when", "Open questions (need you)", "Verdict"} {
+		if _, ok := item(tmpl, label); ok {
+			t.Errorf("template-only %q must be hidden", label)
+		}
+	}
+	if _, ok := item(tmpl, "Your words"); ok {
+		t.Error("a Goal that is still the template placeholder is hidden")
+	}
+}
+
+func TestLastVerdictIsTheLastRound(t *testing.T) {
+	lines := []string{"Round 1 (reviewer): Verdict: FAIL. blocked on x", "Round 2 (reviewer): Verdict: PASS. all good"}
+	if got := lastVerdict(lines); got != "PASS. all good" {
+		t.Errorf("got %q", got)
+	}
+	if got := lastVerdict([]string{"nothing here"}); got != "" {
+		t.Errorf("no verdict: got %q", got)
+	}
+}
+
+func TestChecksSummary(t *testing.T) {
+	if got := checksSummary(readFixture(t, "testdata/delegations/b-1212-fix-login/checks.md")); got != "3/4 pass, 1 verifier @ diff 3f2a9c1d77ab" {
+		t.Errorf("got %q", got)
+	}
+	onlyVerifiers := "# Checks 2026-12-07 19:57 @ diff c4d3\n\n| Done means | Check | Result | Exit |\n|---|---|---|---|\n| a | `verifier: x` | verifier |  |\n"
+	if got := checksSummary(onlyVerifiers); got != "0/0 pass, 1 verifier @ diff c4d3" {
+		t.Errorf("verifier rows are not in the denominator: got %q", got)
+	}
+	if got := checksSummary(""); got != "" {
+		t.Errorf("no checks.md: got %q", got)
+	}
+	if got := checksSummary("# Checks 2026-12-07 19:57 @ diff c4d3\n\n| Done means | Check | Result | Exit |\n|---|---|---|---|\n"); got != "" {
+		t.Errorf("a table with no rows: got %q", got)
+	}
+}
+
+func TestSplitSections(t *testing.T) {
+	s := splitSections("# h\nintro\n## A\na1\n## B (x)\nb1\nb2\n## A\nsecond\n")
+	if len(s) != 3 || s[0].Heading != "A" || strings.Join(s[0].Body, "|") != "a1" || s[1].Heading != "B (x)" || strings.Join(s[1].Body, "|") != "b1|b2" {
+		t.Errorf("sections = %+v", s)
+	}
+	// the first heading wins, whatever the map order of an implementation
+	for i := 0; i < 20; i++ {
+		body, ok := sectionByPrefix(s, "A")
+		if !ok || strings.Join(body, "|") != "a1" {
+			t.Fatalf("first heading must win, got %q", body)
+		}
+	}
+	if body, _ := sectionByPrefix(splitSections("## Done means\nx\n## Done when\ny\n"), "Done"); strings.Join(body, "") != "x" {
+		t.Errorf("a shared prefix takes the first section in document order, got %q", body)
+	}
+}
+
+func TestRenderSummaryBox(t *testing.T) {
+	s := projectSummary(loginInput(t))
+	lines := renderSummary(s, "Enter attach · o open task.md · esc back", 72)
+	for i, l := range lines {
+		if runeLen(l) != 72 {
+			t.Errorf("line %d is %d wide, want 72: %q", i, runeLen(l), l)
+		}
+	}
+	if !strings.HasPrefix(lines[0], "┌ b-1212-fix-login · build · ⊘ prompt → attach, answer it") || !strings.HasSuffix(lines[0], "12m (2h05) ┐") {
+		t.Errorf("top border = %q", lines[0])
+	}
+	if !strings.HasPrefix(lines[1], "│ Fix the login redirect loop") {
+		t.Errorf("title row = %q", lines[1])
+	}
+	if !strings.HasPrefix(lines[len(lines)-1], "└") || !strings.HasSuffix(lines[len(lines)-1], "┘") {
+		t.Errorf("bottom border = %q", lines[len(lines)-1])
+	}
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{
+		"│ Status    check · Now: running full check · Next: review",
+		"│ Lead      t-b-1212-fix-login-2 · live · iteration 2/8",
+		"│ Your words",
+		"│   login redirects back to /login after SSO on Safari, fix it",
+		"│ Open questions (need you)",
+		"│ Checks    3/4 pass, 1 verifier @ diff 3f2a9c1d77ab",
+		"│ Verdict   FAIL round 1 (verdict-1.md)",
+		"Enter attach · o open task.md · esc back",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("summary lacks %q:\n%s", want, joined)
+		}
+	}
+}

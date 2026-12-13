@@ -1,0 +1,389 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// SummaryItem is a field (Label and Value), a section (Label and Lines) or, with
+// everything empty, a blank row.
+type SummaryItem struct {
+	Label string
+	Value string
+	Lines []string
+}
+
+// Summary is the projection of one task.md (and checks.md) for display.
+type Summary struct {
+	HeaderLeft string // id, type, card sign and text
+	HeaderTime string // age (total)
+	Title      string
+	Items      []SummaryItem
+}
+
+// SummaryInput is what projectSummary reads.
+type SummaryInput struct {
+	Card     Card
+	TaskMD   string
+	ChecksMD string
+	Next     string // Next: of the Status line
+	Blocked  string // Blocked on:
+	Iter     string // Iteration:
+	Lead     string // Lead:
+	Repo     string // Repo:
+	Home     string // replaced by ~ in the Repo
+}
+
+// section is one `## ` section of a task.md: its heading (after "## ") and body lines.
+type section struct {
+	Heading string
+	Body    []string
+}
+
+// splitSections splits a task.md on `## ` headings, in document order. Lines before the
+// first heading are dropped.
+func splitSections(md string) []section {
+	var sections []section
+	for _, line := range strings.Split(md, "\n") {
+		if heading, ok := strings.CutPrefix(line, "## "); ok {
+			sections = append(sections, section{Heading: strings.TrimSpace(heading)})
+			continue
+		}
+		if n := len(sections); n > 0 {
+			sections[n-1].Body = append(sections[n-1].Body, line)
+		}
+	}
+	return sections
+}
+
+// sectionByPrefix returns the body of the first section whose heading starts with prefix.
+func sectionByPrefix(sections []section, prefix string) ([]string, bool) {
+	for _, s := range sections {
+		if strings.HasPrefix(s.Heading, prefix) {
+			return s.Body, true
+		}
+	}
+	return nil, false
+}
+
+var (
+	placeholder      = regexp.MustCompile(`<[^<>]+>`)
+	placeholderAlone = regexp.MustCompile(`^<[^<>]+>$`)
+)
+
+// contentLines drops blank lines, the template's parenthesised hint lines and lines
+// that are only a `<placeholder>`. With dropPlaceholders it also drops lines that
+// hold a `<placeholder>` among other words.
+func contentLines(body []string, dropPlaceholders bool) []string {
+	var out []string
+	for _, l := range body {
+		t := strings.TrimSpace(l)
+		switch {
+		case t == "":
+		case strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")"):
+		case placeholderAlone.MatchString(t):
+		case dropPlaceholders && placeholder.MatchString(t):
+		default:
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// goalLines is the user's words cut to 3 lines, with … when longer.
+func goalLines(lines []string) []string {
+	const keep = 3
+	if len(lines) <= keep {
+		return lines
+	}
+	cut := append([]string(nil), lines[:keep]...)
+	cut[keep-1] += "…"
+	return cut
+}
+
+// lastVerdict is the text after `Verdict:` on the last line holding it ("" when none).
+func lastVerdict(lines []string) string {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if _, rest, ok := strings.Cut(lines[i], "Verdict:"); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return ""
+}
+
+var checksHeader = regexp.MustCompile(`^# Checks .*@ diff (\S+)`)
+
+// checksSummary is "<passed>/<command rows> pass, <v> verifier @ diff <hash>" from checks.md,
+// as run-checks.sh words it: verifier rows are not in the denominator. The Result column is
+// the second from last (the last is Exit). "" when there are no rows.
+func checksSummary(md string) string {
+	diff, commands, pass, verifiers := "", 0, 0, 0
+	inTable := false
+	for _, line := range strings.Split(md, "\n") {
+		if m := checksHeader.FindStringSubmatch(line); m != nil {
+			diff = m[1]
+		}
+		t := strings.TrimSpace(line)
+		if !strings.HasPrefix(t, "|") {
+			continue
+		}
+		if strings.Contains(t, "---") {
+			inTable = true
+			continue
+		}
+		cells := strings.Split(strings.Trim(t, "|"), "|")
+		if !inTable || len(cells) < 2 {
+			continue
+		}
+		switch strings.TrimSpace(cells[len(cells)-2]) {
+		case "verifier":
+			verifiers++
+		case "pass":
+			commands++
+			pass++
+		default:
+			commands++
+		}
+	}
+	if commands+verifiers == 0 {
+		return ""
+	}
+	s := fmt.Sprintf("%d/%d pass, %d verifier", pass, commands, verifiers)
+	if diff != "" {
+		s += " @ diff " + diff
+	}
+	return s
+}
+
+func tildeHome(path, home string) string {
+	if home != "" && (path == home || strings.HasPrefix(path, home+"/")) {
+		return "~" + strings.TrimPrefix(path, home)
+	}
+	return path
+}
+
+// headerText is the card text of the Summary header: for a sign that says what the user
+// must do it is the whole state text (⊘ prompt → attach, answer it), else the card's row 1 text.
+func headerText(v CardView) string {
+	switch v.State.Sign {
+	case "?", "!", "⊘", "✖", "✓":
+		if v.Row1 == "" {
+			return v.State.Text
+		}
+	}
+	return rowOneText(v)
+}
+
+// projectSummary computes the Summary of one task. Empty or template-only sections are hidden.
+func projectSummary(in SummaryInput) Summary {
+	c := in.Card
+	isBuild := c.Task.Row.Type != "research"
+	sections := splitSections(in.TaskMD)
+	s := Summary{
+		HeaderLeft: fmt.Sprintf("%s · %s · %s %s", c.ID, c.Task.Row.Type, c.View.State.Sign, headerText(c.View)),
+		HeaderTime: c.View.AgeText,
+		Title:      c.View.Title,
+	}
+	field := func(label, value string) {
+		if value != "" {
+			s.Items = append(s.Items, SummaryItem{Label: label, Value: value})
+		}
+	}
+	section := func(label, prefix string, lines func([]string) []string) {
+		body, ok := sectionByPrefix(sections, prefix)
+		if !ok {
+			return
+		}
+		if l := lines(body); len(l) > 0 {
+			s.Items = append(s.Items, SummaryItem{Label: label, Lines: l})
+		}
+	}
+
+	status := c.Task.Row.Phase
+	if c.Task.Row.Now != "" {
+		status += " · Now: " + c.Task.Row.Now
+	}
+	if in.Next != "" {
+		status += " · Next: " + in.Next
+	}
+	field("Status", status)
+	field("Blocked", in.Blocked)
+
+	leadName, leadState := in.Lead, "gone"
+	if c.LeadLive {
+		leadName, leadState = c.Lead.Name, "live"
+	}
+	if leadName != "" {
+		lead := leadName + " · " + leadState
+		if in.Iter != "" {
+			lead += " · iteration " + in.Iter
+		}
+		field("Lead", lead)
+	}
+	if in.Repo != "" && in.Repo != "-" {
+		repo := tildeHome(in.Repo, in.Home)
+		if isBuild {
+			repo += " · build/" + c.ID
+		}
+		field("Repo", repo)
+	}
+
+	s.Items = append(s.Items, SummaryItem{})
+	section("Your words", "Goal (the user's words)", func(b []string) []string { return goalLines(contentLines(b, false)) })
+	section("Done when", "Done when", func(b []string) []string { return contentLines(b, true) })
+	section("Open questions (need you)", "Open questions", func(b []string) []string { return contentLines(b, false) })
+	if body, ok := sectionByPrefix(sections, "Verdict"); ok {
+		field("Verdict", lastVerdict(contentLines(body, false)))
+	}
+	if isBuild {
+		field("Checks", checksSummary(in.ChecksMD))
+	}
+	return s
+}
+
+// box is a bordered popup: a top border with a header, scrollable body rows, and a
+// tail (blank row, footer, bottom border) that stays in view.
+type box struct {
+	Top  string
+	Body []string
+	Tail []string
+}
+
+// all returns every row of the box.
+func (b box) all() []string {
+	return append(append([]string{b.Top}, b.Body...), b.Tail...)
+}
+
+// visibleBody is how many body rows fit in maxH rows.
+func (b box) visibleBody(maxH int) int {
+	return max(1, maxH-1-len(b.Tail))
+}
+
+// maxScroll is the largest scroll offset for maxH rows.
+func (b box) maxScroll(maxH int) int {
+	return max(0, len(b.Body)-b.visibleBody(maxH))
+}
+
+// fit returns the rows to draw in at most maxH rows, scrolled by scroll (clamped), and the clamped scroll.
+func (b box) fit(scroll, maxH int) ([]string, int) {
+	scroll = max(0, min(scroll, b.maxScroll(maxH)))
+	body := b.Body[scroll:min(len(b.Body), scroll+b.visibleBody(maxH))]
+	return append(append([]string{b.Top}, body...), b.Tail...), scroll
+}
+
+// boxSpec is the frame of a box: Left and Right fill the top border, Footer is the key
+// hint row, Width the width in characters.
+type boxSpec struct {
+	Left, Right, Footer string
+	Width               int
+}
+
+// newBox builds a box around the body rows.
+func newBox(body []string, spec boxSpec) box {
+	left, right, footer := spec.Left, spec.Right, spec.Footer
+	width := max(spec.Width, 30)
+	inner := width - 4
+	line := func(text string) string { return "│ " + padRunes(cutRunes(text, inner), inner) + " │" }
+	room := inner
+	if right != "" {
+		room = inner - runeLen(right) - 1
+	}
+	if runeLen(left) > room {
+		left = cutRunes(left, room-1) + "…"
+	}
+	head := padRunes(left, room)
+	if right != "" {
+		head += " " + right
+	}
+	b := box{Top: "┌ " + head + " ┐"}
+	for _, t := range body {
+		b.Body = append(b.Body, line(t))
+	}
+	b.Tail = []string{line(""), line(footer), "└" + strings.Repeat("─", width-2) + "┘"}
+	return b
+}
+
+// hardWrap breaks a line into pieces of at most width runes, keeping its spaces.
+func hardWrap(line string, width int) []string {
+	line = strings.ReplaceAll(line, "\t", "    ")
+	r := []rune(line)
+	if len(r) == 0 {
+		return []string{""}
+	}
+	var out []string
+	for len(r) > width {
+		out = append(out, string(r[:width]))
+		r = r[width:]
+	}
+	return append(out, string(r))
+}
+
+// textBox is a popup showing text as it is (task.md, hc read output).
+func textBox(text string, spec boxSpec) box {
+	inner := max(spec.Width, 30) - 4
+	var body []string
+	for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		body = append(body, hardWrap(l, inner)...)
+	}
+	return newBox(body, spec)
+}
+
+const summaryLabelWidth = 10
+
+// summaryBox draws a Summary as a popup box of width characters.
+func summaryBox(s Summary, footer string, width int) box {
+	inner := max(width, 30) - 4
+	body := []string{s.Title, ""}
+	for _, it := range s.Items {
+		switch {
+		case it.Label == "":
+			body = append(body, "")
+		case len(it.Lines) > 0:
+			body = append(body, it.Label)
+			for _, l := range it.Lines {
+				for _, w := range wrapText(l, inner-2) {
+					body = append(body, "  "+w)
+				}
+			}
+		default:
+			for i, w := range wrapText(it.Value, inner-summaryLabelWidth) {
+				label := ""
+				if i == 0 {
+					label = it.Label
+				}
+				body = append(body, padRunes(label, summaryLabelWidth)+w)
+			}
+		}
+	}
+	return newBox(body, boxSpec{Left: s.HeaderLeft, Right: s.HeaderTime, Footer: footer, Width: width})
+}
+
+// renderSummary draws a whole Summary box, unscrolled.
+func renderSummary(s Summary, footer string, width int) []string {
+	return summaryBox(s, footer, width).all()
+}
+
+// loadSummaryInput reads task.md and checks.md of a card, and its header fields.
+func loadSummaryInput(cfg Config, c Card) (SummaryInput, error) {
+	in := SummaryInput{Card: c}
+	dir := filepath.Join(cfg.DelegationsDir, c.ID)
+	body, err := os.ReadFile(filepath.Join(dir, "task.md"))
+	if err != nil {
+		return in, err
+	}
+	in.TaskMD = string(body)
+	if checks, err := os.ReadFile(filepath.Join(dir, "checks.md")); err == nil {
+		in.ChecksMD = string(checks)
+	}
+	fields, err := readHeaderFields(cfg, []string{c.ID}, []string{"Next", "Blocked on", "Iteration", "Lead", "Repo"})
+	if err != nil {
+		return in, err
+	}
+	f := fields[c.ID]
+	in.Next, in.Blocked, in.Iter, in.Lead, in.Repo = f["Next"], f["Blocked on"], f["Iteration"], f["Lead"], f["Repo"]
+	in.Home, _ = os.UserHomeDir()
+	return in, nil
+}

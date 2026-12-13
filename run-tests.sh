@@ -31,6 +31,19 @@ for t in skills/delegate/test-*.sh hooks/test-*.sh; do
   fi
 done
 
+# The Go suite of the harlo CLI (cli/). Skipped, visibly, where Go is not installed.
+if command -v go >/dev/null 2>&1; then
+  total=$((total + 1))
+  if (cd cli && go test ./... >/dev/null 2>&1); then
+    echo "PASS  cli (go test)"
+  else
+    echo "FAIL  cli (go test)"
+    fail=1
+  fi
+else
+  echo "SKIP  cli (go test): go is not installed"
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "run-tests: all $total suites passed"
 else

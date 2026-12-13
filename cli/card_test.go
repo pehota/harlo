@@ -1,0 +1,279 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func texts(lines []Line) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = l.Text
+	}
+	return out
+}
+
+func assertRows(t *testing.T, got []Line, want []string) {
+	t.Helper()
+	if g := strings.Join(texts(got), "|"); g != strings.Join(want, "|") {
+		t.Errorf("rows\n got  %q\n want %q", g, strings.Join(want, "|"))
+	}
+}
+
+var working = State{3, "▶", "working"}
+
+// aligned is a row of width runes: left, then the age at the right edge.
+func aligned(left, age string, width int) string {
+	return padRunes(left, width-runeLen(age)) + age
+}
+
+func TestWrapText(t *testing.T) {
+	tests := []struct {
+		name  string
+		text  string
+		width int
+		want  []string
+	}{
+		{"wraps at a word", "one two three", 7, []string{"one two", "three"}},
+		{"long word is split", "abcdefghij", 4, []string{"abcd", "efgh", "ij"}},
+		{"long word after text", "ab abcdefghij", 4, []string{"ab", "abcd", "efgh", "ij"}},
+		{"empty", "", 10, nil},
+		{"width below 1 is 1", "ab", 0, []string{"a", "b"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := wrapText(tt.text, tt.width)
+			if strings.Join(got, "|") != strings.Join(tt.want, "|") {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCardRows(t *testing.T) {
+	tests := []struct {
+		name  string
+		card  CardView
+		width int
+		plain bool
+		want  []string
+		rank  Kind
+	}{
+		{
+			name:  "working shows its Now, the age right-aligned, then title, type, path",
+			card:  CardView{Title: "Short title", Type: "build", AgeText: "12m", Now: "implement step 2", Path: "mbp/t-x", State: working},
+			width: 30,
+			want:  []string{aligned("▶ implement step 2", "12m", 30), "  Short title", "  build", "  mbp/t-x"},
+			rank:  3,
+		},
+		{
+			name:  "a long Now is cut and ends in …, the age stays",
+			card:  CardView{Title: "T", Type: "build", AgeText: "12m", Now: "a very long now text that cannot fit", Path: "p", State: working},
+			width: 20,
+			want:  []string{"▶ a very long n… 12m", "  T", "  build", "  p"},
+			rank:  3,
+		},
+		{
+			name:  "an empty Now falls back to the state text",
+			card:  CardView{Title: "T", Type: "build", AgeText: "1m", Path: "p", State: working},
+			width: 30,
+			want:  []string{aligned("▶ working", "1m", 30), "  T", "  build", "  p"},
+			rank:  3,
+		},
+		{
+			name:  "paused shows the next action, not the Now",
+			card:  CardView{Title: "T", Type: "build", AgeText: "1m", Now: "waiting on his call", Path: "p", State: State{1, "?", "needs you → answer the ping"}},
+			width: 40,
+			want:  []string{aligned("? → answer the ping", "1m", 40), "  T", "  build", "  p"},
+			rank:  1,
+		},
+		{
+			name:  "done build waits for landing shows the next action",
+			card:  CardView{Title: "T", Type: "build", AgeText: "2d", Now: "finished the work", Path: "p", State: State{1, "✓", "done → land: ask your session"}},
+			width: 40,
+			want:  []string{aligned("✓ → land: ask your session", "2d", 40), "  T", "  build", "  p"},
+			rank:  1,
+		},
+		{
+			name:  "stopped shows the Now",
+			card:  CardView{Title: "T", Type: "build", AgeText: "1m", Now: "x", Path: "p", State: State{2, "■", "stopped → read screen, nudge"}},
+			width: 40,
+			want:  []string{aligned("■ x", "1m", 40), "  T", "  build", "  p"},
+			rank:  2,
+		},
+		{
+			name:  "no progress shows the Now",
+			card:  CardView{Title: "T", Type: "build", AgeText: "1m", Now: "x", Path: "p", State: State{2, "⧗", "no progress 30m → read screen"}},
+			width: 40,
+			want:  []string{aligned("⧗ x", "1m", 40), "  T", "  build", "  p"},
+			rank:  2,
+		},
+		{
+			name:  "setup stuck keeps its state text, not the Now",
+			card:  CardView{Title: "T", Type: "build", AgeText: "20m", Now: "creating the worktree", Path: "p", State: State{2, "⧗", "setup stuck → check /delegate"}},
+			width: 40,
+			want:  []string{aligned("⧗ setup stuck → check /delegate", "20m", 40), "  T", "  build", "  p"},
+			rank:  2,
+		},
+		{
+			name:  "launching always shows the state text",
+			card:  CardView{Title: "T", Type: "build", AgeText: "5m", Now: "creating the worktree", Path: "p", State: State{4, "…", "setting up"}},
+			width: 40,
+			want:  []string{aligned("… setting up", "5m", 40), "  T", "  build", "  p"},
+			rank:  4,
+		},
+		{
+			name:  "queued shows its Now and no age",
+			card:  CardView{Title: "Queued one", Type: "build", Now: "waits", Path: "mbp/–", State: State{4, "·", "queued → starts after b-1"}},
+			width: 40,
+			want:  []string{"· waits", "  Queued one", "  build", "  mbp/–"},
+			rank:  4,
+		},
+		{
+			name:  "queued with no Now shows starts after the predecessor, no arrow",
+			card:  CardView{Title: "Queued one", Type: "build", Path: "mbp/–", State: State{4, "·", "queued → starts after b-1"}},
+			width: 40,
+			want:  []string{"· starts after b-1", "  Queued one", "  build", "  mbp/–"},
+			rank:  4,
+		},
+		{
+			name:  "a done build with nothing to land shows the short status whatever Now says",
+			card:  CardView{Title: "T", Type: "build", Now: "stopped by him", Path: "p", State: State{4, "✗", "stopped"}},
+			width: 40,
+			want:  []string{"✗ stopped", "  T", "  build", "  p"},
+			rank:  4,
+		},
+		{
+			name:  "landed has no next action",
+			card:  CardView{Title: "T", Type: "build", AgeText: "2h05", Path: "p", State: State{4, "✓", "landed"}},
+			width: 30,
+			want:  []string{"✓ landed                  2h05", "  T", "  build", "  p"},
+			rank:  4,
+		},
+		{
+			name:  "dead shows the next action",
+			card:  CardView{Title: "T", Type: "build", AgeText: "1m", Path: "p", State: State{0, "✖", "dead → restart from task.md"}},
+			width: 40,
+			want:  []string{aligned("✖ → restart from task.md", "1m", 40), "  T", "  build", "  p"},
+			rank:  0,
+		},
+		{
+			name:  "a long status is cut to the column",
+			card:  CardView{Title: "T", Type: "build", AgeText: "1m", Path: "p", State: State{0, "✖", "dead → restart from task.md"}},
+			width: 9,
+			want:  []string{"✖ → r… 1m", "  T", "  build", "  p"},
+			rank:  0,
+		},
+		{
+			name:  "no triage replaces a working step, yellow",
+			card:  CardView{Title: "T", Type: "build", AgeText: "5m", Now: "x", Path: "p", State: working, NoTriage: true},
+			width: 30,
+			want:  []string{aligned("⚠ no triage", "5m", 30), "  T", "  build", "  p"},
+			rank:  2,
+		},
+		{
+			name:  "no triage beats done",
+			card:  CardView{Title: "T", Type: "build", Now: "x", Path: "p", State: State{4, "✗", "stopped"}, NoTriage: true},
+			width: 30,
+			want:  []string{"⚠ no triage", "  T", "  build", "  p"},
+			rank:  2,
+		},
+		{
+			name:  "a dead task with a skipped triage still shows dead",
+			card:  CardView{Title: "T", Type: "build", Path: "p", State: State{0, "✖", "dead → restart from task.md"}, NoTriage: true},
+			width: 40,
+			want:  []string{"✖ → restart from task.md", "  T", "  build", "  p"},
+			rank:  0,
+		},
+		{
+			name:  "paused wins over the triage flag",
+			card:  CardView{Title: "T", Type: "build", Path: "p", State: State{1, "?", "needs you → answer the ping"}, NoTriage: true},
+			width: 40,
+			want:  []string{"? → answer the ping", "  T", "  build", "  p"},
+			rank:  1,
+		},
+		{
+			name:  "a long title is cut with … on its one row",
+			card:  CardView{Title: "Kanban board for delegated tasks", Type: "build", AgeText: "12m", Now: "x", Path: "p", State: working},
+			width: 16,
+			want:  []string{aligned("▶ x", "12m", 16), "  Kanban board …", "  build", "  p"},
+			rank:  3,
+		},
+		{
+			name:  "plain: nothing is cut, row 1 wraps, age follows the text",
+			card:  CardView{Title: "T", Type: "build", AgeText: "12m", Now: "a very long now text that is never cut", Path: "p", State: working},
+			width: 20,
+			plain: true,
+			want:  []string{"▶ a very long now", "text that is never", "cut 12m", "  T", "  build", "  p"},
+			rank:  3,
+		},
+		{
+			name:  "intake starting card says its own row 1",
+			card:  CardView{Type: "intake", Path: "mbp/intake-1", State: State{4, "◌", "starting"}, Row1: "starting: fix the login"},
+			width: 40,
+			want:  []string{"◌ starting: fix the login", "", "  intake", "  mbp/intake-1"},
+			rank:  4,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lines := cardLines(tt.card, tt.width, tt.plain)
+			assertRows(t, lines, tt.want)
+			if lines[0].Kind != tt.rank {
+				t.Errorf("row 1 kind = %d, want %d", lines[0].Kind, tt.rank)
+			}
+			for _, l := range lines {
+				if !tt.plain && runeLen(l.Text) > tt.width {
+					t.Errorf("row %q is wider than %d", l.Text, tt.width)
+				}
+			}
+		})
+	}
+}
+
+func TestCardRowKinds(t *testing.T) {
+	lines := cardLines(CardView{Title: "T", Type: "build", Path: "p", State: working}, 30, false)
+	want := []Kind{3, kindTitle, kindType, kindDim}
+	for i, w := range want {
+		if lines[i].Kind != w {
+			t.Errorf("row %d kind = %d, want %d", i+1, lines[i].Kind, w)
+		}
+	}
+}
+
+func TestACardIsExactlyFourRowsWhateverItHolds(t *testing.T) {
+	long := strings.Repeat("longword ", 30)
+	cards := []CardView{
+		{Title: long, Type: "build", AgeText: "12m", Now: long, Path: "m/" + long, State: working},
+		{Title: "", Type: "", Path: "", State: State{4, "·", "queued → starts after x"}},
+		{Title: long, Type: long, Path: long, State: State{0, "✖", "dead → restart from task.md"}, NoTriage: true},
+	}
+	for _, width := range []int{6, 14, 30} {
+		for i, c := range cards {
+			lines := cardLines(c, width, false)
+			if len(lines) != 4 {
+				t.Errorf("card %d width %d: %d rows, want 4: %q", i, width, len(lines), texts(lines))
+			}
+			for _, l := range lines {
+				if runeLen(l.Text) > width {
+					t.Errorf("card %d width %d: row %q is wider", i, width, l.Text)
+				}
+			}
+		}
+	}
+	long4 := cardLines(cards[0], 20, false)
+	for _, i := range []int{1, 3} { // the title and the path are long here (row 1 ends in the age)
+		if !strings.HasSuffix(long4[i].Text, "…") {
+			t.Errorf("a cut row ends in …: %q", long4[i].Text)
+		}
+	}
+}
+
+func TestPlainCardsAreNeverCut(t *testing.T) {
+	c := CardView{Title: "Kanban board for delegated tasks", Type: "build", Path: "m/b-9999-some-long-identifier", State: working}
+	lines := texts(cardLines(c, 16, true))
+	joined := strings.Join(lines, "|")
+	if strings.Contains(joined, "…") || !strings.Contains(joined, "tasks") || len(lines) <= 4 {
+		t.Errorf("plain cards wrap uncut: %q", lines)
+	}
+}

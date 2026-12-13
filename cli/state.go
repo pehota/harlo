@@ -1,0 +1,159 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Column is where a card sits on the board.
+type Column int
+
+const (
+	ColPlan Column = iota
+	ColDoing
+	ColChecking
+	ColNeeds
+	ColDone
+	ColHidden
+)
+
+var columnNames = [5]string{"Plan", "Doing", "Checking", "Needs you", "Done"}
+
+// ageUnknown is the age or total that could not be computed. Like board.sh, any negative
+// value (a future Updated) counts as unknown too: ageKnown tells.
+const ageUnknown = -1
+
+func ageKnown(min int) bool { return min >= 0 }
+
+// ColumnInput is what columnOf reads. AgeMin is minutes since Status Updated.
+type ColumnInput struct {
+	Phase  string
+	AgeMin int
+	Type   string
+	Now    string
+}
+
+// waitsForLanding: a done build that is not stopped and was launched.
+func waitsForLanding(phase, taskType, now string) bool {
+	if phase != "done" || taskType == "research" {
+		return false
+	}
+	return !strings.HasPrefix(now, "stopped") && !strings.Contains(now, "never launched")
+}
+
+func columnOf(in ColumnInput, cfg Config) Column {
+	if waitsForLanding(in.Phase, in.Type, in.Now) {
+		return ColNeeds
+	}
+	switch in.Phase {
+	case "landing", "paused":
+		return ColNeeds
+	case "plan", "queued", "launching":
+		return ColPlan
+	case "verify", "check", "review":
+		return ColChecking
+	case "done", "landed":
+		if ageKnown(in.AgeMin) && in.AgeMin < cfg.DoneDays*1440 {
+			return ColDone
+		}
+		return ColHidden
+	}
+	return ColDoing
+}
+
+// State is the urgency, sign and text of a card. Rank: 0 red (broken),
+// 1 magenta (my turn), 2 yellow (check), 3 green (fine), 4 dim (waiting or finished).
+type State struct {
+	Rank int
+	Sign string
+	Text string
+}
+
+// StateInput is what stateOf reads. HCStatus is the hc status of the live lead.
+type StateInput struct {
+	Phase    string
+	LeadLive bool
+	HCStatus string
+	AgeMin   int
+	Type     string
+	Pred     string // After: of a queued task
+	Now      string
+}
+
+func stateOf(in StateInput, cfg Config) State {
+	switch {
+	case waitsForLanding(in.Phase, in.Type, in.Now):
+		return State{1, "✓", "done → land: ask your session"}
+	case in.Phase == "landing":
+		return State{1, "✓", "landing → land: rerun to finish"}
+	case in.Phase == "done":
+		if in.Type == "research" {
+			return State{4, "✓", "done → read the report"}
+		}
+		short, _, _ := strings.Cut(in.Now, ",")
+		return State{4, "✗", short}
+	case in.Phase == "landed":
+		return State{4, "✓", "landed"}
+	case in.Phase == "launching":
+		if ageKnown(in.AgeMin) && in.AgeMin > cfg.LaunchStaleMin {
+			return State{2, "⧗", "setup stuck → check /delegate"}
+		}
+		return State{4, "…", "setting up"}
+	case in.Phase == "paused":
+		return State{1, "?", "needs you → answer the ping"}
+	case in.Phase == "queued":
+		pred := in.Pred
+		if pred == "" {
+			pred = "its predecessor"
+		}
+		return State{4, "·", "queued → starts after " + pred}
+	case !in.LeadLive:
+		return State{0, "✖", "dead → restart from task.md"}
+	}
+	switch in.HCStatus {
+	case "error":
+		return State{0, "!", "crashed → read screen, restart"}
+	case "blocked":
+		return State{1, "⊘", "prompt → attach, answer it"}
+	case "idle", "done":
+		return State{2, "■", "stopped → read screen, nudge"}
+	}
+	if ageKnown(in.AgeMin) && in.AgeMin > cfg.StaleMin {
+		return State{2, "⧗", fmt.Sprintf("no progress %dm → read screen", cfg.StaleMin)}
+	}
+	return State{3, "▶", "working"}
+}
+
+// fmtAge prints minutes as 12m, 3h or 2d ("?" when unknown).
+func fmtAge(min int) string {
+	switch {
+	case !ageKnown(min):
+		return "?"
+	case min < 60:
+		return fmt.Sprintf("%dm", min)
+	case min < 1440:
+		return fmt.Sprintf("%dh", min/60)
+	}
+	return fmt.Sprintf("%dd", min/1440)
+}
+
+// fmtTotal prints minutes in two units: 45m, 2h05 or 1d3h ("?" when unknown).
+func fmtTotal(min int) string {
+	switch {
+	case !ageKnown(min):
+		return "?"
+	case min < 60:
+		return fmt.Sprintf("%dm", min)
+	case min < 1440:
+		return fmt.Sprintf("%dh%02d", min/60, min%60)
+	}
+	return fmt.Sprintf("%dd%dh", min/1440, min%1440/60)
+}
+
+// fmtTime prints "<age> (<total>)", or the age alone when the total is unknown.
+func fmtTime(age, total int) string {
+	if !ageKnown(total) {
+		return fmtAge(age)
+	}
+	return fmt.Sprintf("%s (%s)", fmtAge(age), fmtTotal(total))
+}
