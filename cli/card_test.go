@@ -209,9 +209,9 @@ func TestCardRows(t *testing.T) {
 		},
 		{
 			name:  "intake starting card says its own row 1",
-			card:  CardView{Type: "intake", Path: "mbp/intake-1", State: State{4, "◌", "starting"}, Row1: "starting: fix the login"},
+			card:  CardView{Type: "intake", Path: "mbp/intake-1", State: State{4, "◌", "starting"}, Row1: "starting"},
 			width: 40,
-			want:  []string{"◌ starting: fix the login", "", "  intake", "  mbp/intake-1"},
+			want:  []string{"◌ starting", "", "  intake", "  mbp/intake-1"},
 			rank:  4,
 		},
 	}

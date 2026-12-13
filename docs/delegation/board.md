@@ -150,17 +150,17 @@ shows them).
    lowest free number; `--no-parent` keeps intake alive when the board quits). You
    stay on the board.
 4. While the intake terminal is live, Plan shows a starting card for it,
-   `◌ starting: <ask>`, found through `hc ls --json --label role=intake` (so it
+   `◌ starting` (the ask, the user's first words, is on row 2), found through `hc ls --json --label role=intake` (so it
    survives a board restart). Enter on it shows its output (`hc read`) in a text popup. The board reads and removes
    an intake only by the terminal address `hc ls` gives, never by name.
 5. Intake exits 0. The board reads its output (`hc read`) for a task id
    (`[rb]-<MMDD>-<slug>`) whose folder exists under `DELEGATIONS_DIR`, and that task's
-   Status phase (through `task_field`, the one header reader).
+   Status phase (from the `task_rows` of the same refresh; an unknown task keeps the intake).
    - Task exists and is no longer `launching`: the board removes the terminal
      (`hc rm`); the task's own card has appeared by then.
    - Task is still `launching`: `/delegate` writes task.md before its one intake
      question, so the question may be unanswered. The card turns
-     `◌ intake done, task launching → Enter`.
+     `◌ launching → Enter`.
    - No such id (for example it stopped to ask a question it cannot ask headless):
      the card turns `◌ intake done, no task → Enter`.
 

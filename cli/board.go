@@ -208,10 +208,10 @@ func intakeCard(t IntakeTerm, host string) (Card, bool) {
 	switch {
 	case t.Live:
 		view.State = State{4, "◌", "starting"}
-		view.Row1 = "starting: " + t.Ask
+		view.Row1 = "starting"
 	case t.ExitCode == 0 && t.TaskLaunching:
-		view.State = State{2, "◌", "intake done, task launching → Enter"}
-		view.Row1 = "intake done, task launching → Enter"
+		view.State = State{2, "◌", "launching → Enter"}
+		view.Row1 = "launching → Enter"
 	case t.ExitCode == 0 && !t.NoTask:
 		return Card{}, false // settled: its task left launching and has its own card
 	case t.ExitCode == 0:

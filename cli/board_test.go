@@ -135,7 +135,7 @@ func TestIntakeCards(t *testing.T) {
 		t.Fatalf("Plan = %q, want %q (failed first, then the done ones that still need a look; a settled one has no card)", got, want)
 	}
 	rows := func(c Card) string { return cardLines(c.View, 40, true)[0].Text }
-	if r := rows(cols[ColPlan][3]); r != "◌ starting: fix the login" {
+	if r := rows(cols[ColPlan][3]); r != "◌ starting" {
 		t.Errorf("starting row 1 = %q", r)
 	}
 	if r := rows(cols[ColPlan][0]); r != "✖ intake failed → Enter" {
@@ -144,7 +144,7 @@ func TestIntakeCards(t *testing.T) {
 	if r := rows(cols[ColPlan][1]); r != "◌ intake done, no task → Enter" {
 		t.Errorf("done-without-task row 1 = %q", r)
 	}
-	if r := rows(cols[ColPlan][2]); r != "◌ intake done, task launching → Enter" {
+	if r := rows(cols[ColPlan][2]); r != "◌ launching → Enter" {
 		t.Errorf("done-task-launching row 1 = %q", r)
 	}
 	for _, i := range []int{0, 1, 2, 3} { // every intake card shows the user's first words on row 2
