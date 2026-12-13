@@ -18,6 +18,7 @@ const (
 type Line struct {
 	Text     string
 	Kind     Kind
+	Rank     Kind // the urgency of the card the line belongs to (its row 1 colour)
 	Selected bool
 }
 

@@ -46,9 +46,12 @@ in the Summary):
 ```
 
 - Solid `│` between columns, a `─┼─` rule under the header, one blank row between
-  cards.
+  cards. The columns and their `│` run down to the footer, however few cards they
+  hold.
 - The selected column's header carries `▶`; the selected card carries a `▌` bar on
-  its left and a tinted background.
+  its left and a tinted background, both in the card's urgency colour (red broken,
+  magenta needs you, yellow check, green working, dim queued or done): the bar in
+  that colour, the background a dark shade of it.
 - A column taller than the screen scrolls to keep the selected card visible and
   shows `↑ N more` / `↓ N more`, as today.
 - With no tty it prints every card uncut, without colour, as today.

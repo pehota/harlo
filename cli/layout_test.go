@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
 )
@@ -182,7 +183,7 @@ func TestLayoutBoardNeedsYouMarkerFits(t *testing.T) {
 
 func TestLayoutBoardSelectionInColour(t *testing.T) {
 	in := BoardInput{Width: 80, Pick: 0}
-	in.Columns[0] = []Line{{Text: "▶ one", Kind: 3, Selected: true}, {Text: "  two", Kind: kindTitle}}
+	in.Columns[0] = []Line{{Text: "▶ one", Kind: 3, Rank: 3, Selected: true}, {Text: "  two", Kind: kindTitle}}
 	lines := layoutBoard(in).Lines
 	if !strings.Contains(lines[2], "▌") {
 		t.Errorf("selected row has no bar: %q", lines[2])
@@ -190,10 +191,10 @@ func TestLayoutBoardSelectionInColour(t *testing.T) {
 	if strings.Contains(lines[3], "▌") {
 		t.Errorf("unselected row has a bar: %q", lines[3])
 	}
-	if !strings.Contains(lines[2], "48;5;237") {
-		t.Errorf("selected row has no tinted background (SGR 48;5;237): %q", lines[2])
+	if !strings.Contains(lines[2], "48;5;22") {
+		t.Errorf("selected row has no tinted background (SGR 48;5;22, dark green): %q", lines[2])
 	}
-	if strings.Contains(lines[3], "48;5;237") {
+	if strings.Contains(lines[3], "48;5;22") {
 		t.Errorf("unselected row is tinted: %q", lines[3])
 	}
 	if !strings.Contains(lines[0], "▶ Plan") || !strings.Contains(lines[0], "│") {
@@ -221,5 +222,67 @@ func TestColumnLinesMarksOnlyTheSelectedCard(t *testing.T) {
 	}
 	if lines[ends[0]].Text != "" {
 		t.Errorf("the row after a card is blank, got %q", lines[ends[0]].Text)
+	}
+}
+
+func TestColumnsRunDownToTheFooter(t *testing.T) {
+	in := BoardInput{Width: 80, Pick: 0, MinRows: 12}
+	in.Columns[0] = []Line{{Text: "▶ one", Kind: 3, Selected: true}}
+	lines := layoutBoard(in).Lines
+	if len(lines) != 2+12 {
+		t.Fatalf("header, rule and 12 body rows, got %d lines", len(lines))
+	}
+	for i, l := range lines[2:] {
+		if n := strings.Count(ansi.Strip(l), "│"); n != 4 {
+			t.Errorf("body row %d has %d dividers, want 4: %q", i, n, ansi.Strip(l))
+		}
+	}
+	plain := plainInput(80)
+	if got := len(layoutBoard(plain).Lines); got != 2 {
+		t.Errorf("without MinRows an empty board is header and rule, got %d", got)
+	}
+}
+
+func TestSelectionColoursFollowTheUrgencyRank(t *testing.T) {
+	tests := []struct {
+		rank   Kind
+		bar    string // SGR of the bar
+		bg     string
+		textFG string
+	}{
+		{0, "\x1b[31m▌", "48;5;52", "91"},
+		{1, "\x1b[35m▌", "48;5;53", "95"},
+		{2, "\x1b[33m▌", "48;5;58", "93"},
+		{3, "\x1b[32m▌", "48;5;22", "92"},
+		{4, "\x1b[2m▌", "48;5;237", ""},
+	}
+	for _, tt := range tests {
+		in := BoardInput{Width: 80, Pick: 0}
+		in.Columns[0] = []Line{
+			{Text: "▶ one", Kind: tt.rank, Rank: tt.rank, Selected: true},
+			{Text: "  title", Kind: kindTitle, Rank: tt.rank, Selected: true},
+		}
+		lines := layoutBoard(in).Lines
+		for _, row := range lines[2:4] {
+			if !strings.Contains(row, tt.bar) {
+				t.Errorf("rank %d: bar lacks %q in %q", tt.rank, tt.bar, row)
+			}
+			if !strings.Contains(row, tt.bg) {
+				t.Errorf("rank %d: tint lacks %q in %q", tt.rank, tt.bg, row)
+			}
+		}
+		if tt.textFG != "" && !strings.Contains(lines[2], tt.textFG) {
+			t.Errorf("rank %d: row 1 on the tint uses the bright colour %s: %q", tt.rank, tt.textFG, lines[2])
+		}
+	}
+}
+
+func TestColumnLinesGiveTheSelectedCardItsRank(t *testing.T) {
+	views := []CardView{{Title: "a", State: State{0, "✖", "dead → x"}}, {Title: "b", State: working}}
+	lines, starts, _ := columnLines(views, columnOpts{Width: 30, Selected: 1})
+	for _, l := range lines[starts[1]:] {
+		if l.Selected && l.Rank != 3 {
+			t.Errorf("selected row %q has rank %d, want 3 (the card's row 1 colour)", l.Text, l.Rank)
+		}
 	}
 }

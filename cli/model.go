@@ -499,7 +499,7 @@ func dim(content string) string {
 
 func (m model) boardView() string {
 	colw := cellWidth(m.width)
-	in := BoardInput{Width: m.width, MaxRows: m.bodyRows(), Offsets: m.offs, Pick: m.col}
+	in := BoardInput{Width: m.width, MaxRows: m.bodyRows(), MinRows: m.bodyRows(), Offsets: m.offs, Pick: m.col}
 	for i := range m.cols {
 		sel := -1
 		if i == m.col {

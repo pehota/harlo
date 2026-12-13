@@ -19,8 +19,10 @@ type columnOpts struct {
 func columnLines(cards []CardView, o columnOpts) (lines []Line, starts, ends []int) {
 	for i, c := range cards {
 		starts = append(starts, len(lines))
-		for _, l := range cardLines(c, o.Width, o.Plain) {
+		card := cardLines(c, o.Width, o.Plain)
+		for _, l := range card {
 			l.Selected = i == o.Selected
+			l.Rank = card[0].Kind
 			lines = append(lines, l)
 		}
 		ends = append(ends, len(lines))
@@ -94,6 +96,7 @@ func ensureVisible(c cardSpan) int {
 type BoardInput struct {
 	Width   int
 	MaxRows int // body rows under the header and rule; 0 shows every line
+	MinRows int // body rows drawn at least, so the columns and dividers reach the footer
 	Columns [5][]Line
 	Offsets [5]int // first visible line per column
 	Pick    int    // column whose header gets "▶ ", -1 for none
@@ -118,16 +121,35 @@ func cellWidth(width int) int {
 	return max(1, (width-dividers)/5-gutter)
 }
 
+// selectionShade is how a selected card of one urgency is drawn (ANSI-256 / ANSI colour numbers):
+// the bar in the card's colour, the text on the tint in a bright variant so it stays legible,
+// and a dark shade of the colour behind the card. Empty Bar and Text mean faint.
+type selectionShade struct {
+	Bar, Text, BG string
+}
+
+// selectionShades by urgency rank: red broken, magenta needs you, yellow check, green working, dim.
+var selectionShades = [5]selectionShade{
+	{Bar: "1", Text: "9", BG: "52"},
+	{Bar: "5", Text: "13", BG: "53"},
+	{Bar: "3", Text: "11", BG: "58"},
+	{Bar: "2", Text: "10", BG: "22"},
+	{BG: "237"},
+}
+
 var (
-	styleBar     = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
+	rankColors   = [4]string{"1", "5", "3", "2"}
 	styleDivider = lipgloss.NewStyle().Faint(true)
 	styleHeader  = lipgloss.NewStyle().Bold(true)
-	selectedBG   = lipgloss.Color("237")
-	rankColors   = [4]string{"1", "5", "3", "2"}
 )
 
-func lineStyle(k Kind, selected bool) lipgloss.Style {
+func shadeOf(rank Kind) selectionShade {
+	return selectionShades[max(0, min(int(rank), len(selectionShades)-1))]
+}
+
+func lineStyle(l Line) lipgloss.Style {
 	s := lipgloss.NewStyle()
+	k := l.Kind
 	switch {
 	case k >= 0 && k <= 3:
 		s = s.Foreground(lipgloss.Color(rankColors[k]))
@@ -136,26 +158,36 @@ func lineStyle(k Kind, selected bool) lipgloss.Style {
 	case k == kindType:
 		s = s.Foreground(lipgloss.Color("244"))
 	}
-	if selected {
-		s = s.Background(selectedBG)
+	if l.Selected {
+		shade := shadeOf(l.Rank)
+		if k >= 0 && k <= 3 && shade.Text != "" {
+			s = s.Foreground(lipgloss.Color(shade.Text))
+		}
+		s = s.Background(lipgloss.Color(shade.BG))
 	}
 	return s
 }
 
-// styleLine draws one cell: the gutter (a bar on a selected card) and the padded text.
+// styleLine draws one cell: the gutter (a bar on a selected card, in its urgency colour) and the padded text.
 func styleLine(l Line, width int) string {
 	bar := " "
 	if l.Selected {
-		bar = styleBar.Render(selBar)
+		style := lipgloss.NewStyle()
+		if shade := shadeOf(l.Rank); shade.Bar != "" {
+			style = style.Foreground(lipgloss.Color(shade.Bar))
+		} else {
+			style = style.Faint(true)
+		}
+		bar = style.Render(selBar)
 	}
-	return bar + lineStyle(l.Kind, l.Selected).Render(padRunes(l.Text, width))
+	return bar + lineStyle(l).Render(padRunes(l.Text, width))
 }
 
 func layoutBoard(in BoardInput) BoardOutput {
 	colw := cellWidth(in.Width)
 	var out BoardOutput
 	var cols [5][]Line
-	rows := 0
+	rows := in.MinRows
 	for i := range cols {
 		cols[i], out.Offsets[i] = windowColumn(in.Columns[i], windowSpec{MaxRows: in.MaxRows, Offset: in.Offsets[i], Width: colw})
 		rows = max(rows, len(cols[i]))
