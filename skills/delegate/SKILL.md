@@ -174,11 +174,12 @@ access. Anything else you decide yourself, so the lead starts without waiting on
 ## 5. Write the /goal and the task file
 
 Write `~/.harlo/delegations/<id>/goal.txt` (create the folder first) with the Write tool, as this
-fixed text with `<id>` and `<target>` filled in. `<target>` is the value of `$HC_TERMINAL_ID` from
-step 1.
+fixed text with `<id>`, `<target>` and `<delegations folder>` filled in. `<target>` is the value of
+`$HC_TERMINAL_ID` from step 1. `<delegations folder>` is the resolved `${DELEGATIONS_DIR:-$HOME/.harlo/delegations}`
+path: absolute, no `~`, so the lead reads the same folder you write to.
 
 ```
-/goal Deliver the research task in ~/.harlo/delegations/<id>/task.md.
+/goal Deliver the research task in <delegations folder>/<id>/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
 Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
@@ -192,7 +193,7 @@ For a build, goal.txt is this fixed text instead (same fill, same rules below). 
 spelled out, because the evaluator sees only this text:
 
 ```
-/goal Deliver the build task in ~/.harlo/delegations/<id>/task.md.
+/goal Deliver the build task in <delegations folder>/<id>/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
 Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed), a "full: <p>/<p> pass @ diff <h>" line (or "full: none (...)") from run-checks.sh --full at the same <h>, and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or more commits on build/<id>, rebased onto local main, and git status there is clean; task.md says Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
