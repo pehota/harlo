@@ -85,12 +85,13 @@ fill_tree() {
 
 # Set STUB_CMD to the command line of the stub lead, launched like a real lead (SKILL.md step 8): an implementor
 # gets the push fence (core.hooksPath on skills/delegate/git-hooks) and --add-dir for its task folder; a
-# researcher runs in its task folder and needs neither. Args: <role> <task dir> <prompt> <settings json> <uuid>
+# researcher runs in its task folder and needs neither. An implementor also gets the repo's Node assignment
+# (node_assignment), as a real build lead's launch line does. Args: <role> <task dir> <prompt> <settings json> <uuid> [<PATH=... or empty>]
 stub_command() {
   local role="$1" task="$2"
   STUB_CMD=(claude -p "$3" --settings "$4" --session-id "$5")
   if [ "$role" = implementor ]; then
-    STUB_CMD=(env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath "GIT_CONFIG_VALUE_0=$(cd "$SKILL_DIR" && pwd -P)/git-hooks" \
+    STUB_CMD=(env ${6:+"$6"} GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath "GIT_CONFIG_VALUE_0=$(cd "$SKILL_DIR" && pwd -P)/git-hooks" \
       "${STUB_CMD[@]}" "--add-dir=$task")
   fi
 }
@@ -122,12 +123,25 @@ has_done_means() {
 
 # ---- impure ------------------------------------------------------------------------------
 
-# Run <setup> in <wt> with the Node the repo asks for (node-path.sh), output into <out file>. Prints the exit
-# code. Args: <wt> <repo> <setup> <out file>
-run_setup() {
+# Print `PATH=<value>` for the Node <repo> asks for (node-path.sh, its $PATH expanded now), or nothing when it
+# asks for none. Computed once per run and used by Setup, the stub and the checks. Arg: <repo or ->
+node_assignment() {
   local np
-  np="$(bash "$SKILL_DIR/node-path.sh" "$2" 2>/dev/null)"
-  ( cd "$1" && { [ -z "$np" ] || eval "export $np"; } && bash -c "$3" ) > "$4" 2>&1
+  [ "$1" != - ] || return 0
+  np="$(bash "$SKILL_DIR/node-path.sh" "$1" 2>/dev/null)"
+  [ -z "$np" ] || eval "printf '%s' $np"
+}
+
+# Run a command with the Node assignment (when not empty) in <wt>. Args: <wt> <PATH=... or empty> <command>...
+in_worktree() {
+  local wt="$1" na="$2"; shift 2
+  ( cd "$wt" && env ${na:+"$na"} "$@" )
+}
+
+# Run <setup> in <wt> with the run's Node, output into <out file>. Prints the exit code.
+# Args: <wt> <PATH=... or empty> <setup> <out file>
+run_setup() {
+  in_worktree "$1" "$2" bash -c "$3" > "$4" 2>&1
   echo $?
 }
 
@@ -135,7 +149,7 @@ run_setup() {
 run_one() {
   local cdir="$1" name="$2" n="$3" results="$4" scratch="$5"
   local cfile="$cdir/case.md" role repo base setup brief problem isdir id task wt cwd prompt uuid tdir start rc secs
-  local void verdict dest qtraw settings setup_rc="" checks_rc="" f setup_failed=no snap=""
+  local void verdict dest qtraw settings setup_rc="" checks_rc="" f setup_failed=no snap="" na=""
   role="$(request_field "$cfile" Role)"; repo="$(request_field "$cfile" Repo)"; repo="${repo:--}"
   base="$(request_field "$cfile" Base)"; setup="$(request_field "$cfile" Setup)"
   brief="$(request_body "$cfile")"
@@ -157,9 +171,10 @@ run_one() {
 
   dest="$results/$name/run-$n"
   rm -rf "$dest"; mkdir -p "$dest"
+  na="$(node_assignment "$repo")"
   if [ -n "$base" ]; then
     git -C "$repo" worktree add -q --detach "$wt" "$base" || { echo "run-role: $name run $n: cannot make the worktree at $base" >&2; cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"; CUR_IDS=""; return 1; }
-    [ -z "$setup" ] || { setup_rc="$(run_setup "$wt" "$repo" "$setup" "$dest/setup.txt")"; }
+    [ -z "$setup" ] || { setup_rc="$(run_setup "$wt" "$na" "$setup" "$dest/setup.txt")"; }
   fi
   [ -z "$base" ] || [ "$role" != implementor ] || snap="$(snapshot_tree "$wt")"
   prompt="$(stub_prompt "$role" "$(fill_placeholders "$brief" "$DELEGATIONS_DIR" "$id" "$wt")")"
@@ -170,7 +185,7 @@ run_one() {
   if [ -n "$setup_rc" ] && [ "$setup_rc" != 0 ]; then
     setup_failed=yes; rc="setup failed ($setup_rc)"; : > "$run/return.txt"; : > "$run/stderr.txt"; verdict=invalid
   else
-    stub_command "$role" "$task" "$prompt" "$settings" "$uuid"
+    stub_command "$role" "$task" "$prompt" "$settings" "$uuid" "$na"
     (cd "$cwd" && "${STUB_CMD[@]}" > "$run/return.txt" 2> "$run/stderr.txt")
     rc=$?
     verdict="$(run_verdict "$rc" "$run/return.txt")"
@@ -192,7 +207,7 @@ run_one() {
   if [ "$role" = implementor ] && [ -d "$wt" ]; then
     diff_since "$wt" "$snap" > "$dest/diff.patch" 2>/dev/null
     if has_done_means "$task/task.md"; then
-      (cd "$wt" && bash "$SKILL_DIR/run-checks.sh" "$task" "$wt") > "$dest/checks.txt" 2>&1
+      in_worktree "$wt" "$na" bash "$SKILL_DIR/run-checks.sh" "$task" "$wt" > "$dest/checks.txt" 2>&1
       checks_rc=$?
       echo "exit: $checks_rc" >> "$dest/checks.txt"
     fi

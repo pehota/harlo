@@ -60,6 +60,22 @@ case "$CMD" in *core.hooksPath*|*--add-dir*) bad "a researcher got a fence or ad
 assert_eq claude "${STUB_CMD[0]}" "stub command: a researcher runs claude directly"
 assert_eq "-p" "${STUB_CMD[1]}" "stub command: -p follows"
 
+# ---- the repo's Node: one assignment for Setup, the stub and the checks -------------------------------------------
+mkdir -p "$T/nodes/v26.13.1/bin" "$T/nrepo"; printf 'v26.13.1\n' > "$T/nrepo/.nvmrc"; printf '#!/bin/sh\n' > "$T/nodes/v26.13.1/bin/node"; chmod +x "$T/nodes/v26.13.1/bin/node"
+NA="$(NODE_VERSION_ROOTS="$T/nodes" node_assignment "$T/nrepo")"
+assert_eq "PATH=$T/nodes/v26.13.1/bin:$PATH" "$NA" "node: the assignment holds the repo's Node bin first, the old PATH after it"
+assert_eq "" "$(NODE_VERSION_ROOTS="$T/nodes" node_assignment "$T/repo")" "node: a repo without .nvmrc gives no assignment"
+assert_eq "" "$(node_assignment -)" "node: no repo gives no assignment"
+stub_command implementor /t/task PROMPT '{}' U1 "$NA"
+CMD=" ${STUB_CMD[*]} "
+case "$CMD" in *" PATH=$T/nodes/v26.13.1/bin:"*" claude -p PROMPT "*) ok "node: the implementor stub carries the PATH assignment" ;; *) bad "stub has no node PATH: $CMD" ;; esac
+assert_eq env "${STUB_CMD[0]}" "node: env is still first"
+stub_command implementor /t/task PROMPT '{}' U1 ""
+case " ${STUB_CMD[*]} " in *" PATH="*) bad "empty assignment leaked a PATH" ;; *) ok "node: an empty assignment adds no PATH" ;; esac
+mkdir -p "$T/nwt"
+assert_eq "$T/nodes/v26.13.1/bin" "$(in_worktree "$T/nwt" "$NA" bash -c 'echo "${PATH%%:*}"')" "node: in_worktree (checks, setup) runs with the repo's Node first on PATH"
+assert_eq "$(cd -P "$T/nwt" && pwd -P)" "$(in_worktree "$T/nwt" "" bash -c 'pwd -P')" "node: in_worktree runs in the worktree, also with no assignment"
+
 # ---- case checks -------------------------------------------------------------------------------------
 assert_eq "" "$(case_problem researcher - '' no)" "case check: a researcher without Repo or Base is fine"
 assert_eq "" "$(case_problem researcher /r abc yes)" "case check: a researcher with Base and a repo is fine"
@@ -116,9 +132,9 @@ assert_eq "$SNAPBASE" "$(git -C "$W" rev-parse HEAD)" "diff: HEAD is not moved"
 
 # ---- setup: runs in the worktree, reports its exit code ----------------------------------------------------------
 mkdir -p "$T/wt"
-assert_eq 0 "$(run_setup "$T/wt" "$REPO" 'pwd -P > here.txt' "$T/setup.txt")" "setup: exit 0"
+assert_eq 0 "$(run_setup "$T/wt" "" 'pwd -P > here.txt' "$T/setup.txt")" "setup: exit 0"
 assert_eq "$(cd -P "$T/wt" && pwd -P)" "$(cat "$T/wt/here.txt")" "setup: runs in the worktree"
-assert_eq 3 "$(run_setup "$T/wt" "$REPO" 'echo boom; exit 3' "$T/setup.txt")" "setup: a failing command reports its exit code"
+assert_eq 3 "$(run_setup "$T/wt" "" 'echo boom; exit 3' "$T/setup.txt")" "setup: a failing command reports its exit code"
 assert_eq boom "$(cat "$T/setup.txt")" "setup: the output is kept"
 
 echo
