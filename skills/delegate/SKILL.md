@@ -121,6 +121,13 @@ Never ask the user what a lookup answers. Check, in order:
   (`git rev-parse --show-toplevel`); take its absolute path. Read its CLAUDE.md, README,
   package.json scripts, Makefile and test config to find the real test, build, typecheck and lint
   commands for the Check column (step 4). No repo found: a blocker to ask about (step 6).
+- A document, standard or method the user names: find the one the system itself implements. In the code you
+  found, look for links or citations to it and read those lines first. Choose it, or recommend it in a
+  question, only for a reason you checked: the code cites it, its scope is the user's subject, its status is
+  current. A page whose own text says it covers something else, or excludes this subject, is not it. If nothing
+  checks out, ask, and recommend the best-checked candidate. Why: the cited doc is what the code implements; a
+  mismatched or merely recent page makes the whole comparison wrong, and an intake decision is taken as given
+  by the lead and the refuter.
 
 Note what you found; it goes into findings.md (step 5) as known context.
 
@@ -252,7 +259,7 @@ stops the lead if they are wrong. Ask one AskUserQuestion only when step 4 found
 - a blocker only the user can fix (login, access grant, paid source).
 
 Shape: a 1-2 line brief with the context the user needs, the question, and exactly one recommended
-option, safe to accept. Batch both kinds into that one question.
+option, safe to accept. Batch both kinds into that one question. A recommendation about a document follows step 3's checked-reason rule.
 
 Append the user's answer verbatim under `## Goal (the user's words)` (the refuter reads that section, not
 Decisions) and re-derive Done when and Done means in task.md; goal.txt stays as it is. If the user
