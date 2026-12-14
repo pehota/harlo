@@ -5,7 +5,7 @@ own: anything writes a Request into the intake queue; the watcher dispatches eve
 Request, up to `MAX_INTAKES` at once, to its own headless intake (`claude -p
 "/delegate …"`), which writes the task's contract and launches its lead. An intake never
 waits on a person: a question becomes task state the board shows, so a loop is never
-blocked. Status: built. Use: `bash skills/delegate/request.sh "<text>" --type research|build [--repo <path>]`
+blocked. Status: built. Use: `bash skills/delegate/request.sh "<text>" [--repo <path>]`
 (or `n` on `harlo board`) queues a Request; the watcher starts its intake within `DISPATCH_EVERY_SEC` (up to
 `MAX_INTAKES` at once); a question or a stop shows on the board, where the answer or `r` writes a follow-up
 Request; pings of these tasks land in the board's inbox. Env: `INTAKE_DIR`, `HARLO_LEADS_SESSION`,
@@ -30,7 +30,6 @@ Terms: Request, Intake queue, Intake, Watcher in [`CONTEXT.md`](../../CONTEXT.md
 A file `~/.harlo/intake/<YYYYMMDD-HHMMSS>-<n>.md` (`INTAKE_DIR` overrides the folder):
 
 ```
-Type: build
 Repo: /Users/localadmin/Work/mine/app
 Source: board
 Created: 2026-12-13 17:15
@@ -38,9 +37,10 @@ Created: 2026-12-13 17:15
 Fix the login redirect loop on Safari after SSO.
 ```
 
-- `Type:` `research` or `build`, required on a new Request: it fixes the id's prefix
-  before any model runs.
-- `Repo:` absolute path; required for `build`, optional for `research`.
+- There is no type: the intake decides research or build from the words. A `Type:` header in
+  an older file or a loop's Request is accepted and ignored.
+- `Repo:` absolute path, optional. Without one the intake looks in the words; a build it
+  cannot find a repo for becomes a question.
 - `Id:` only on a follow-up Request (an answer or a retry, below): the existing task's id.
 - `Answer:` `yes` only on an answer Request: the body is the user's answer to the task's
   open question.
@@ -50,13 +50,12 @@ Fix the login redirect loop on Safari after SSO.
 
 ## request.sh
 
-`skills/delegate/request.sh "<text>" --type research|build [--repo <path>] [--source <name>]
+`skills/delegate/request.sh "<text>" [--repo <path>] [--source <name>]
 [--id <id> [--answer]]`, the only way in:
 
-1. Refuses empty text, a missing or unknown `--type` on a new Request, a `build` without
-   `--repo`, a `--repo` that is not a directory, or an `--id` whose task folder does not
-   exist (exit 2, message on stderr). With `--id`, the type comes from the task, and the
-   follow-up must fit it: the task is `paused` with `Now: intake question` for an answer or
+1. Refuses empty text, a `--repo` that is not a directory, `--answer` without `--id`, or an
+   `--id` whose task folder does not exist (exit 2, message on stderr). With `--id`, the repo
+   comes from the task unless given, and the follow-up must fit the task: the task is `paused` with `Now: intake question` for an answer or
    `Now: can't launch …` for a retry (read with `task_field`), no `intake-<id>` terminal is
    live, and no Request with that `Id:` is pending. Otherwise exit 2 with the reason, which
    the board shows on its bottom line.
@@ -74,11 +73,14 @@ fit: while a Request is pending and fewer than `MAX_INTAKES` (default 3) termina
 `role=intake` are live in the leads session:
 
 1. Claim the oldest Request (`ln` + `rm` into `INTAKE_DIR/sent/`; a lost race: next).
-2. Id: the Request's `Id:` when present; else, in code, `<r|b>-<MMDD>-<slug>`: `r` for
-   research, `b` for build, `MMDD` today, slug the first words of the body lowercased,
-   non-alphanumerics to `-` (runs collapse), at most 16 characters (hc names are at most 32
-   and the terminal is `intake-<id>`: 32 − 7 − 7 − 2 = 16; a first run with 30 was rejected by hc),
-   trimmed of `-`; when
+2. Id: the Request's `Id:` when present; else, in code, `<MMDD>-<slug>`: `MMDD` today (no
+   `r-`/`b-` prefix: the intake decides the type; a hand-run `/delegate` keeps `r-`/`b-`),
+   slug the words of the body lowercased with the filler words dropped (`research only no
+   not the a an how do does what why please can could you i we our my to of in on for and
+   or is are it this that change changes code`; when every word is filler the first words
+   are used), non-alphanumerics to `-` (runs collapse), at most 18 characters (hc names are
+   at most 32 and the terminal is `intake-<id>`: 32 − 7 − 5 − 2 = 18, the 5 being `<MMDD>-`,
+   the 2 a `-<n>` suffix; a first run with 30 was rejected by hc), trimmed of `-`; when
    `DELEGATIONS_DIR/<id>` exists or an `intake-<id>` terminal is live, append `-2`, `-3`,
    … to the first free.
 3. Start the intake in the leads session:
@@ -87,8 +89,7 @@ fit: while a Request is pending and fewer than `MAX_INTAKES` (default 3) termina
    "<prompt>" --disallowedTools AskUserQuestion` (an intake never asks, so the tool is
    off; the env overrides include `PATH` and the watcher's tuning, since `hc` starts the
    terminal with its own environment and a watcher an intake starts must keep them).
-4. The Request cannot start: no or unknown `Type:` (and no `Id:`; never defaulted), a given
-   `Id:` or a free id whose terminal name `intake-<id>` would exceed 32 characters, or
+4. The Request cannot start: a given `Id:` or a free id whose terminal name `intake-<id>` would exceed 32 characters, or
    `hc run` failing. It moves to `INTAKE_DIR/failed/` with an `Error: <message>` header
    line, the message is printed on stderr, and dispatch goes on with the next Request: one
    bad Request never blocks the queue. Nothing prunes `failed/`; the board re-queues or
@@ -97,7 +98,7 @@ fit: while a Request is pending and fewer than `MAX_INTAKES` (default 3) termina
 Intake prompt, new task (and a retry after a stop: `Id:` without `Answer:`, the body
 read again from the task's `## Goal (the user's words)`):
 ```
-/delegate Id: <id> | Type: <type> | Repo: <repo or ->
+/delegate Id: <id> | Repo: <repo or ->
 
 <body>
 ```
@@ -113,7 +114,10 @@ Answer to an open question (`Answer: yes`):
 Unchanged when the user runs it in his own session. When its prompt starts with
 `Id: <id>` or `resume Id: <id>` (it runs headless, with `HARLO_PING` set):
 
-- **Id and type**: uses the given ones; never invents them.
+- **Id**: uses the given one as it is (no `r-`/`b-` prefix); never invents or changes it.
+- **Type**: decides research or build itself from the user's words, as a hand-run
+  `/delegate` does; nobody picked it. A build with no repo it can identify (none given,
+  none in the words) is a step-6 question ("which repo?").
 - **Ping target**: `Ping: $HARLO_PING` (`board`), `Ping-session:` the leads session.
 - **Step 6 question** (two readings, a blocker only the user can fix, a lint fix that
   changes what a row proves): asks nothing. Writes task.md as usual, puts the one
@@ -125,7 +129,10 @@ Unchanged when the user runs it in his own session. When its prompt starts with
   does not launch, exits.
 - **`resume Id: <id>`**: appends the answer verbatim under `## Goal (the user's words)`,
   clears `## Open questions (need you)`, re-derives Done when and Done means, re-lints,
-  then launches the lead as usual.
+  then launches the lead as usual. The answer may name the repo: it becomes the task's
+  repo (`Repo:`, `Worktree:`) and is recorded as a decision.
+- **Decisions**: records every interpretation it made as a `- Intake: …` line under
+  `## Decisions I made`; the board's Summary shows them as "Intake read".
 
 The contract (Done when, Done means) is always written by an intake, never by the lead.
 

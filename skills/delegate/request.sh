@@ -2,23 +2,22 @@
 #
 # request.sh — the only way into the intake queue (docs/delegation/intake-queue.md).
 #
-#   request.sh "<text>" --type research|build [--repo <path>] [--source <name>]
-#                       [--id <id> [--answer]]
+#   request.sh "<text>" [--repo <path>] [--source <name>] [--id <id> [--answer]]
 #
-# Writes one Request file into INTAKE_DIR (default ~/.harlo/intake): `Type:`, `Id:`, `Repo:`,
-# `Answer:`, `Source:` and `Created:` lines (those that apply), a blank line, then the text verbatim.
-# A new Request needs --type (it fixes the task id's prefix before any model runs); `build` needs
-# --repo. --id makes a follow-up to an existing task: an answer to its open question (--answer) or a
-# retry after a stop (text "-"); the type, and the repo unless given, come from the task.
+# Writes one Request file into INTAKE_DIR (default ~/.harlo/intake): `Id:`, `Repo:`, `Answer:`, `Source:`
+# and `Created:` lines (those that apply), a blank line, then the text verbatim. There is no type: the
+# intake decides research or build from the words, and --repo is optional. --id makes a follow-up to an
+# existing task: an answer to its open question (--answer) or a retry after a stop (text "-"); the repo
+# comes from the task unless given. A Request file that still has a `Type:` header (an old file, a loop's)
+# is accepted, the header is ignored.
 # The file is written under a temp name and published under its final name
 # `<YYYYMMDD-HHMMSS>-<n>.md`, so a reader never sees half a file. Then it makes sure the watcher is
 # live in the leads session (the start line of SKILL.md step 8, with the env the watcher needs), since
 # only the watcher dispatches Requests. --repo is stored as an absolute path. The intake lock
 # (hc-session.sh) covers publish and watcher check, so a watcher about to exit cannot strand the
 # Request. Prints the Request's path.
-# Exit 2: empty text, a missing or unknown --type on a new Request, a build without --repo, a --repo
-# that is not a directory, --answer without --id, an --id whose task folder does not exist
-# (message on stderr).
+# Exit 2: empty text, a --repo that is not a directory, --answer without --id, an --id whose task folder
+# does not exist, or a follow-up the task cannot take (below) (message on stderr).
 # A follow-up is refused (exit 2) unless the task is paused on what it answers (`Now: intake question` for
 # --answer, `Now: can't launch ...` for a retry), no intake-<id> terminal is live and no Request for the id
 # is pending. Env: INTAKE_DIR, HARLO_LEADS_SESSION (hc-session.sh), DELEGATIONS_DIR.
@@ -57,13 +56,12 @@ check_follow_up() {
 }
 
 # Print the Request file content: header lines for each non-empty value, a blank line, the text.
-# Args: <type> <id> <repo> <answer yes|""> <source> <created> <text>
+# Args: <id> <repo> <answer yes|""> <source> <created> <text>
 request_content() {
-  printf 'Type: %s\n' "$1"
-  [ -z "$2" ] || printf 'Id: %s\n' "$2"
-  [ -z "$3" ] || printf 'Repo: %s\n' "$3"
-  [ -z "$4" ] || printf 'Answer: %s\n' "$4"
-  printf 'Source: %s\nCreated: %s\n\n%s\n' "$5" "$6" "$7"
+  [ -z "$1" ] || printf 'Id: %s\n' "$1"
+  [ -z "$2" ] || printf 'Repo: %s\n' "$2"
+  [ -z "$3" ] || printf 'Answer: %s\n' "$3"
+  printf 'Source: %s\nCreated: %s\n\n%s\n' "$4" "$5" "$6"
 }
 
 # Publish the temp file under the lowest free name of this second, never replacing a Request
@@ -115,10 +113,9 @@ ensure_watcher() {
 }
 
 main() {
-  local text="" have_text=no type="" repo="" source="cli" id="" answer="" tmp path locked=no restarted task_md
+  local text="" have_text=no repo="" source="cli" id="" answer="" tmp path locked=no restarted task_md
   while [ $# -gt 0 ]; do
     case "$1" in
-      --type)   [ $# -ge 2 ] || { echo "request: --type needs research or build" >&2; exit 2; }; type="$2"; shift 2 ;;
       --repo)   [ $# -ge 2 ] || { echo "request: --repo needs a path" >&2; exit 2; }; repo="$2"; shift 2 ;;
       --source) [ $# -ge 2 ] || { echo "request: --source needs a name" >&2; exit 2; }; source="$2"; shift 2 ;;
       --id)     [ $# -ge 2 ] || { echo "request: --id needs a task id" >&2; exit 2; }; id="$2"; shift 2 ;;
@@ -135,18 +132,10 @@ main() {
     [ -f "$task_md" ] || { echo "request: no task $id (no $task_md)" >&2; exit 2; }
     command -v hc >/dev/null && command -v jq >/dev/null || { echo "request: needs hc and jq on PATH" >&2; exit 1; }
     check_follow_up "$id" "$task_md" "$answer" || exit 2
-    type="$(task_field "$task_md" Type)"
     if [ -z "$repo" ]; then
       repo="$(task_field "$task_md" Repo)"
       [ "$repo" != "-" ] || repo=""
     fi
-  else
-    case "$type" in
-      research|build) ;;
-      '') echo "request: --type research or build is required" >&2; exit 2 ;;
-      *)  echo "request: unknown --type: $type (research or build)" >&2; exit 2 ;;
-    esac
-    [ "$type" != build ] || [ -n "$repo" ] || { echo "request: a build needs --repo" >&2; exit 2; }
   fi
   [ -z "$repo" ] || [ -d "$repo" ] || { echo "request: --repo is not a directory: $repo" >&2; exit 2; }
   [ -z "$repo" ] || repo="$(cd "$repo" && pwd -P)"   # absolute: the intake runs from another folder
@@ -154,7 +143,7 @@ main() {
   mkdir -p "$INTAKE_DIR" || exit 1
   tmp="$(mktemp "$INTAKE_DIR/.request.XXXXXX")" || exit 1   # not *.md: readers never see it
   chmod 644 "$tmp"
-  request_content "$type" "$id" "$repo" "$answer" "$source" "$(date '+%Y-%m-%d %H:%M')" "$text" > "$tmp" || { rm -f "$tmp"; exit 1; }
+  request_content "$id" "$repo" "$answer" "$source" "$(date '+%Y-%m-%d %H:%M')" "$text" > "$tmp" || { rm -f "$tmp"; exit 1; }
   # The lock covers publishing and the watcher check: the watcher takes it for its last look at the
   # queue before it exits, so it cannot leave between the two (the Request would be stranded).
   if intake_lock_acquire request 30; then

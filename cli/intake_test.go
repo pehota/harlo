@@ -13,6 +13,9 @@ func TestIdWords(t *testing.T) {
 		{"r-0101-who-owns-the-doc", "who owns the doc"},
 		{"b-1213-fix-login-2", "fix login 2"},
 		{"custom-id", "custom id"},
+		{"1213-invites-work-cp-hub", "invites work cp hub"},
+		{"1213-fix-login-2", "fix login 2"},
+		{"0101-x", "x"},
 	}
 	for _, tt := range tests {
 		if got := idWords(tt.id); got != tt.want {

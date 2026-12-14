@@ -25,6 +25,12 @@ It's done when you can log in via SSO on Safari without a loop.
 Complexity: low
 Verdict: proceed
 
+## Decisions I made
+(if a meeting was held, meeting.md records the positions)
+- Intake: build, because the words ask to fix a redirect loop in a repo
+- Intake: repo taken from the words, /home/fixture/Work/mine/app
+- Meeting: no, one expertise
+
 ## Verdict
 (one `Verdict: PASS|FAIL round <n> (verdict-<round>.md)` line per round)
 Verdict: FAIL round 1 (verdict-1.md)

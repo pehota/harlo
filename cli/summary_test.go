@@ -213,3 +213,37 @@ func TestRenderSummaryBox(t *testing.T) {
 		}
 	}
 }
+
+func TestSummaryShowsWhatTheIntakeRead(t *testing.T) {
+	s := projectSummary(loginInput(t))
+	it, ok := item(s, "Intake read")
+	if !ok {
+		t.Fatal("the Summary has an Intake read row")
+	}
+	want := []string{"build, because the words ask to fix a redirect loop in a repo", "repo taken from the words, /home/fixture/Work/mine/app"}
+	if strings.Join(it.Lines, "|") != strings.Join(want, "|") {
+		t.Errorf("Intake read = %q, want the - Intake: lines only, without the prefix: %q", it.Lines, want)
+	}
+	// placed after the questions and before the verdict
+	pos := map[string]int{}
+	for i, x := range s.Items {
+		pos[x.Label] = i
+	}
+	if !(pos["Open questions (need you)"] < pos["Intake read"] && pos["Intake read"] < pos["Verdict"]) {
+		t.Errorf("order: %v", pos)
+	}
+	box := strings.Join(renderSummary(s, "f", 90), "\n")
+	if !strings.Contains(box, "│ Intake read") || !strings.Contains(box, "│   build, because the words ask") {
+		t.Errorf("rendered:\n%s", box)
+	}
+	// hidden when there are none
+	in := loginInput(t)
+	in.TaskMD = strings.ReplaceAll(in.TaskMD, "- Intake:", "- Other:")
+	if _, ok := item(projectSummary(in), "Intake read"); ok {
+		t.Error("no - Intake: lines: the row is hidden")
+	}
+	in.TaskMD = strings.Split(in.TaskMD, "## Decisions I made")[0]
+	if _, ok := item(projectSummary(in), "Intake read"); ok {
+		t.Error("no Decisions section: the row is hidden")
+	}
+}

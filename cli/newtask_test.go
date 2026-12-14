@@ -106,58 +106,45 @@ func typeKeys(n newTask, keys ...tea.KeyPressMsg) (newTask, newTaskResult) {
 	return n, res
 }
 
-func TestNewTaskTypeToggleThenCwdThenText(t *testing.T) {
+func TestNewTaskHasNoTypeToggleAndAnEmptyPathMeansNoRepo(t *testing.T) {
 	n := newNewTask([]string{"/work/a"}, 100, 30)
-	if n.stage != stageType || n.typ != "research" {
-		t.Fatalf("the popup opens on the type toggle, research by default: stage %d typ %q", n.stage, n.typ)
-	}
-	if v := plainView(n); !strings.Contains(v, "[research]") || strings.Contains(v, "[build]") {
-		t.Errorf("research is marked:\n%s", v)
-	}
-	n, _ = typeKeys(n, tea.KeyPressMsg{Code: tea.KeyTab})
-	if n.typ != "build" || !strings.Contains(plainView(n), "[build]") {
-		t.Errorf("tab switches to build: %q", n.typ)
-	}
-	n, _ = typeKeys(n, tea.KeyPressMsg{Code: tea.KeyTab})
-	if n.typ != "research" {
-		t.Errorf("tab switches back: %q", n.typ)
-	}
-	n, _ = typeKeys(n, tea.KeyPressMsg{Code: tea.KeyTab}, tea.KeyPressMsg{Code: tea.KeyEnter})
 	if n.stage != stageCwd {
-		t.Fatalf("Enter on the toggle goes to the cwd: stage %d", n.stage)
+		t.Fatalf("the popup opens on the cwd: stage %d", n.stage)
 	}
-	if !strings.Contains(plainView(n), "New build task") {
-		t.Errorf("the cwd stage names the type:\n%s", plainView(n))
+	v := plainView(n)
+	if strings.Contains(v, "research") || strings.Contains(v, "build") {
+		t.Errorf("no research/build toggle (the intake decides):\n%s", v)
 	}
-	// build: the picked repo is the cwd
+	if !strings.Contains(v, "empty path: no repo") {
+		t.Errorf("the hint says an empty path means no repo:\n%s", v)
+	}
+	// no repos on the board: the typed row has focus, Enter on it empty goes on without a repo
+	empty := newNewTask(nil, 100, 30)
+	empty, _ = typeKeys(empty, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if empty.stage != stageText || empty.cwd != "" || empty.err != "" {
+		t.Errorf("no path goes on without a repo: stage %d cwd %q err %q", empty.stage, empty.cwd, empty.err)
+	}
+	if !strings.Contains(plainView(empty), "New task in no repo") {
+		t.Errorf("the text stage says no repo:\n%s", plainView(empty))
+	}
+	// a picked repo is the cwd
 	dir := t.TempDir()
-	n.repos = []string{dir}
-	n, _ = typeKeys(n, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if n.stage != stageText || n.cwd == "" {
-		t.Errorf("a picked repo goes on to the text: stage %d cwd %q", n.stage, n.cwd)
+	picked := newNewTask([]string{dir}, 100, 30)
+	picked, _ = typeKeys(picked, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if picked.stage != stageText || picked.cwd == "" {
+		t.Errorf("a picked repo goes on to the text: stage %d cwd %q", picked.stage, picked.cwd)
 	}
-}
-
-func TestBuildNeedsARepoResearchDoesNot(t *testing.T) {
-	build := newNewTask(nil, 100, 30)
-	build.typ, build.stage = "build", stageCwd
-	build, _ = typeKeys(build, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if build.stage != stageCwd || !strings.Contains(build.err, "build needs a repo") {
-		t.Errorf("a build with no path stays on the cwd with an error: stage %d err %q", build.stage, build.err)
-	}
-	research := newNewTask(nil, 100, 30)
-	research.stage = stageCwd
-	research, _ = typeKeys(research, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if research.stage != stageText || research.cwd != "" || research.err != "" {
-		t.Errorf("research with no path goes on without a repo: stage %d cwd %q err %q", research.stage, research.cwd, research.err)
-	}
-	if !strings.Contains(plainView(research), "no repo") {
-		t.Errorf("the text stage says no repo:\n%s", plainView(research))
+	// a typed bad path is still an error
+	bad := newNewTask(nil, 100, 30)
+	bad.path.SetValue("/does/not/exist")
+	bad, _ = typeKeys(bad, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if bad.stage != stageCwd || !strings.Contains(bad.err, "not a directory") {
+		t.Errorf("a path that is not a directory stays on the cwd: stage %d err %q", bad.stage, bad.err)
 	}
 }
 
 func TestNewTaskEscCancelsEveryStage(t *testing.T) {
-	for _, st := range []newTaskStage{stageType, stageCwd, stageText} {
+	for _, st := range []newTaskStage{stageCwd, stageText} {
 		n := newNewTask(nil, 100, 30)
 		n.stage = st
 		if _, res := typeKeys(n, tea.KeyPressMsg{Code: tea.KeyEscape}); res != resultCancel {

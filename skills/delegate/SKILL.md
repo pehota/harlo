@@ -31,31 +31,41 @@ Applies to every delegation, not only chains.
 
 ## Intake mode
 
-Only when the user's words start with `Id: <id> | Type: <type> | Repo: <repo or ->` (a new task or a
-retry) or with `resume Id: <id>`: then you are a headless intake, started by the watcher as `claude -p`
-with `HARLO_PING` set ([docs/delegation/intake-queue.md](../../docs/delegation/intake-queue.md)). The
-user's words are the text after the blank line. You never wait on a person: a question becomes task
-state the board shows. Run by hand without `Id:`, this skill is exactly as written in the steps below.
-In intake mode:
+Only when the user's words start with `Id: <id> | Repo: <repo or ->` (a new task or a retry) or with
+`resume Id: <id>`: then you are a headless intake, started by the watcher as `claude -p` with `HARLO_PING`
+set ([docs/delegation/intake-queue.md](../../docs/delegation/intake-queue.md)). The user's words are the text
+after the blank line. You never wait on a person: a question becomes task state the board shows. Run by hand
+without `Id:`, this skill is exactly as written in the steps below. In intake mode:
 
-- **Id, type, repo**: use the given ones; never invent them (step 2 is skipped, step 3's repo is the given
-  `Repo:`, `-` meaning none). A task folder that already exists under this id is this task's own (a retry):
-  reuse it and rewrite its task.md and goal.txt, never add `-2`.
+- **Id**: use the given one as it is; never invent or change it (step 2 is skipped). It has no `r-`/`b-`
+  prefix, so the type is not in it. A task folder that already exists under this id is this task's own (a
+  retry): reuse it and rewrite its task.md and goal.txt, never add `-2`.
+- **Type**: you decide research or build from the user's words, exactly as step 1 reads them; nobody picked
+  it. Write it in task.md (`Type:`). A kind step 1 does not support is a stop (below).
+- **Repo**: the given `Repo:` (`-` meaning none), else step 3's lookup. A build with no repo you can identify
+  (none given, none named in the words) is a question: "which repo?" (below). Research needs none.
 - **Ping target** (step 1): `<target>` is `$HARLO_PING` (`board`), not `$HC_TERMINAL_ID`, which may be empty:
   do not stop for that. The ping session is the leads session: `bash ${CLAUDE_SKILL_DIR}/hc-session.sh`.
-- **A question** (step 6's two readings or blocker, or step 5's lint fix that changes what a row proves):
-  ask nothing. Write task.md as usual, put the one question under `## Open questions (need you)` as one line
-  `Q: <brief and question> rec: <recommended option>`, set
+- **A question** (step 6's two readings or blocker, a build without a repo, or step 5's lint fix that changes
+  what a row proves): ask nothing. Write task.md as usual, put the one question under
+  `## Open questions (need you)` as one line `Q: <brief and question> rec: <recommended option>`, set
   `Status: paused | Now: intake question | Next: answer it on the board | Blocked on: - | Updated: <now>`,
   do not launch, and end.
-- **A stop** (step 7: delegations folder or repo not trusted, `launch-checks.sh main` fails): instead of
-  `Status: done | Now: ..., never launched` and a request to the user, set
-  `Status: paused | Now: can't launch: <reason> | Next: <the user's fix>, then retry | Blocked on: - | Updated: <now>`,
+- **A stop** (step 1's unsupported kind, step 7: delegations folder or repo not trusted,
+  `launch-checks.sh main` fails): instead of `Status: done | Now: ..., never launched` and a request to the
+  user, set `Status: paused | Now: can't launch: <reason> | Next: <the user's fix>, then retry | Blocked on: - | Updated: <now>`,
   do not launch, and end. The reason is short (`delegations folder not trusted`, `repo not trusted`,
   `origin not fetched: <git's error>`); the fix is what step 7 would ask the user to do.
-- **`resume Id: <id>`**: the task folder exists, paused on a question. Read its task.md, append the answer
-  verbatim under `## Goal (the user's words)`, clear `## Open questions (need you)`, re-derive Done when
-  and Done means (step 4), run the lint (step 5), then continue at step 7 and launch as usual.
+- **Decisions**: record every interpretation you made as a line `- Intake: <what you decided and why>` under
+  `## Decisions I made` (the type you chose, the repo, a reading of ambiguous words, a default you took). The
+  board's Summary shows these lines as "Intake read".
+- **`resume Id: <id>`**: the task folder exists, paused on a question. Read its task.md and append the answer
+  verbatim under `## Goal (the user's words)`. The answer may name the repo (an absolute path or a repo name
+  you can find): take it as the build's repo, set `Repo:` and `Worktree:` in task.md, and record it as an
+  `- Intake:` decision. Clear `## Open questions (need you)`. For a build with a repo now, run step 3's repo
+  lookup on it (CLAUDE.md, README, package.json, Makefile: the real commands for the Check column) and redo
+  step 5's build fill (the `## Restart` line and its `node-path.sh` PATH) before step 4. Then re-derive Done
+  when and Done means (step 4), run the lint (step 5), continue at step 7 and launch as usual.
 
 The contract (Done when, Done means) is always written here, never by the lead.
 

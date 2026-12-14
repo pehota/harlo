@@ -82,11 +82,11 @@ func runSkillScript(cfg Config, script string, args ...string) (string, error) {
 	return strings.TrimSpace(stdout.String()), nil
 }
 
-// newRequest is what the board asks request.sh for: a new task (Type, maybe Cwd, Text), an answer to a
+// newRequest is what the board asks request.sh for: a new task (Text, maybe a repo in Cwd), an answer to a
 // task's intake question (ID, Answer, Text) or a retry of a task that could not launch (ID, Text "-").
 type newRequest struct {
-	Type, Cwd, Text, ID string
-	Answer              bool
+	Cwd, Text, ID string
+	Answer        bool
 }
 
 // requestArgs is the request.sh argument list of a newRequest; the source is always the board.
@@ -97,8 +97,6 @@ func requestArgs(r newRequest) []string {
 		if r.Answer {
 			args = append(args, "--answer")
 		}
-	} else {
-		args = append(args, "--type", r.Type)
 	}
 	if r.Cwd != "" {
 		args = append(args, "--repo", r.Cwd)

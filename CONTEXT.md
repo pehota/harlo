@@ -8,9 +8,12 @@ Sources: `skills/delegate/`, `agents/`, `docs/delegation/`.
 
 **Task**:
 One delegated piece of work with an id and a folder
-`~/.harlo/delegations/<id>/`. Research (`r-<MMDD>-<slug>`): answer a question
-with a sourced report. Build (`b-<MMDD>-<slug>`): change code in his repo in a
-worktree, committed on `build/<id>`, never pushed.
+`~/.harlo/delegations/<id>/`. Research: answer a question
+with a sourced report. Build: change code in his repo in a
+worktree, committed on `build/<id>`, never pushed. The id has two shapes: a
+task run by hand through `/delegate` is `r-<MMDD>-<slug>` (research) or
+`b-<MMDD>-<slug>` (build); a task an Intake starts is `<MMDD>-<slug>`, with no prefix,
+because the Intake decides research or build from the user's words.
 
 **/goal**:
 The lead's contract, one fixed text for every task: deliver the task in
@@ -51,14 +54,15 @@ The Board's view of one task, computed from task.md: status, lead, the user's
 words, Done when, open questions, last verdict, checks. Never stored.
 
 **Intake**:
-The headless `/delegate` run that turns one Request into a task: it writes the
-contract (Done when, Done means) and launches the lead. One per Request, started by the
+The headless `/delegate` run that turns one Request into a task: it decides research or
+build from the user's words, writes the contract (Done when, Done means), records what it read
+as `- Intake:` decisions and launches the lead. One per Request, started by the
 watcher; it never waits on a person: a question or a launch blocker pauses the task
 instead.
 
 **Request**:
-An ask for a task that does not exist yet: the user's words and an optional repo, as
-one file in the intake queue. It becomes a task when its Intake runs. Not a queued task (a chained task waiting for the one before it).
+An ask for a task that does not exist yet: the user's words and an optional repo (no type:
+the Intake decides), as one file in the intake queue. It becomes a task when its Intake runs. Not a queued task (a chained task waiting for the one before it).
 
 **Intake queue**:
 The folder of pending Requests, `~/.harlo/intake/`, oldest first. Anything adds to

@@ -23,19 +23,29 @@ assert_eq() {
 }
 
 # ---- slug rule -----------------------------------------------------------------------
-assert_eq "fix-the-login" "$(slug_of "Fix the login")" "slug: lowercased, spaces to -"
-assert_eq "fix-the-login-re" "$(slug_of "Fix the login redirect loop on Safari after SSO.")" "slug: at most 16 characters (hc names are at most 32), trimmed of -"
+assert_eq "fix-login" "$(slug_of "Fix the login")" "slug: lowercased, filler words dropped, spaces to -"
+assert_eq "fix-login-redirect" "$(slug_of "Fix the login redirect loop on Safari after SSO.")" "slug: at most 18 characters (hc names are at most 32), trimmed of -"
 assert_eq "hello-world" "$(slug_of "  Hello,   World!! ")" "slug: runs of non-alphanumerics are one -, ends trimmed"
-assert_eq "a-b-c" "$(slug_of "a/b\\c")" "slug: every non-alphanumeric is a -"
+assert_eq "x-y-z" "$(slug_of 'x/y\z')" "slug: every non-alphanumeric is a -"
 assert_eq "task" "$(slug_of "!!! ???")" "slug: nothing left is task"
 assert_eq "caf" "$(slug_of "café")" "slug: non-ASCII letters are non-alphanumerics"
-assert_eq "line-one-line-tw" "$(slug_of $'line one\nline two')" "slug: newlines are non-alphanumerics too (and the 16-character cut)"
-assert_eq 16 "$(slug_of "$(printf 'abcdefghij%.0s' 1 2 3 4 5)" | wc -c | tr -d ' ' | awk '{print $1-1}')" "slug: 16 characters at most"
-assert_eq "yes" "$([ $(( 7 + $(id_base build "$(printf 'x%.0s' $(seq 1 99))" 1213 | wc -c) - 1 + 2 )) -le 32 ] && echo yes)" "the longest intake name, with a -2 suffix, fits hc's 32 characters"
+assert_eq "line-one-line-two" "$(slug_of $'line one\nline two')" "slug: newlines are non-alphanumerics too"
+assert_eq 18 "$(slug_of "$(printf 'abcdefghij%.0s' 1 2 3 4 5)" | wc -c | tr -d ' ' | awk '{print $1-1}')" "slug: 18 characters at most"
+assert_eq "the-and-of" "$(slug_of "the and of")" "slug: when every word is filler the first words are used"
+assert_eq "do-it" "$(slug_of "Do it")" "slug: filler-only fallback keeps the words"
+body="Research only, no code changes. How do invites work in cp-hub? List every place that sends one."
+assert_eq "invites-work-cp-hu" "$(slug_of "$body")" "slug: filler dropped, then cut to the cap"
+assert_eq "invites-work-cp-hub-list-every-place-sends-one" "$(SLUG_MAX=99 slug_of "$body")" "slug: uncut, the kept words are the real ones (research only no code changes how do in that are dropped)"
+assert_eq "invites-work-cp-hub" "$(SLUG_MAX=19 slug_of "${body%%\?*}")" "slug: the example reads invites-work-cp-hub"
+for w in research only no not the a an how do does what why please can could you i we our my to of in on for and or is are it this that change changes code; do
+  [ "$(slug_of "$w zebra")" = "zebra" ] || bad "slug: $w is a filler word"
+done
+ok "slug: every filler word is dropped (the list in one place)"
+assert_eq "yes" "$([ $(( 7 + $(id_base "$(printf 'x%.0s' $(seq 1 99))" 1213 | wc -c) - 1 + 2 )) -le 32 ] && echo yes)" "the longest intake name, with a -2 suffix, fits hc's 32 characters"
 
 # ---- id base and free id ---------------------------------------------------------------
-assert_eq "r-1213-who-owns-the-pcf" "$(id_base research "Who owns the PCF doc" 1213)" "id base: research is r-<MMDD>-<slug>"
-assert_eq "b-1213-fix-login" "$(id_base build "Fix login" 1213)" "id base: build is b-<MMDD>-<slug>"
+assert_eq "1213-who-owns-pcf-doc" "$(id_base "Who owns the PCF doc" 1213)" "id base: <MMDD>-<slug>, no r-/b- prefix (the intake decides the type)"
+assert_eq "1213-fix-login" "$(id_base "Fix login" 1213)" "id base: the same for any words"
 LIVE_NAMES=""
 assert_eq "b-1213-x" "$(free_id b-1213-x)" "free id: nothing in the way"
 mkdir -p "$DELEGATIONS_DIR/b-1213-x"
@@ -57,12 +67,12 @@ assert_eq "/w/app" "$(request_field "$TMP/r-new.md" Repo)" "request_field reads 
 assert_eq "" "$(request_field "$TMP/r-norepo.md" Repo)" "request_field of an absent header is empty"
 assert_eq "" "$(request_field "$TMP/r-new.md" Fix)" "request_field never reads the body"
 assert_eq $'Fix the login.\n\nSecond paragraph.' "$(request_body "$TMP/r-new.md")" "request_body is everything after the blank line, verbatim"
-assert_eq $'/delegate Id: b-1213-x | Type: build | Repo: /w/app\n\nFix the login.\n\nSecond paragraph.' "$(intake_prompt "$TMP/r-new.md" b-1213-x)" "prompt, new build task"
-assert_eq $'/delegate Id: r-1213-y | Type: research | Repo: -\n\nwho owns it' "$(intake_prompt "$TMP/r-norepo.md" r-1213-y)" "prompt, new research task without a repo: Repo: -"
+assert_eq $'/delegate Id: 1213-x | Repo: /w/app\n\nFix the login.\n\nSecond paragraph.' "$(intake_prompt "$TMP/r-new.md" 1213-x)" "prompt, new task: Id and Repo, no Type (a Type: header in the file is ignored)"
+assert_eq $'/delegate Id: 1213-y | Repo: -\n\nwho owns it' "$(intake_prompt "$TMP/r-norepo.md" 1213-y)" "prompt, new task without a repo: Repo: -"
 assert_eq $'/delegate resume Id: b-1213-fix-login\n\nkeep the cookie' "$(intake_prompt "$TMP/r-answer.md" b-1213-fix-login)" "prompt, answer: resume Id and the answer verbatim"
 mkdir -p "$DELEGATIONS_DIR/b-1213-fix-login"
 printf '# b-1213-fix-login t\n\nStatus: paused | Now: can'"'"'t launch: x\n\n## Goal (the user'"'"'s words)\nFix the login redirect loop\non Safari.\n\n## Done when\nsoon\n' > "$DELEGATIONS_DIR/b-1213-fix-login/task.md"
-assert_eq $'/delegate Id: b-1213-fix-login | Type: build | Repo: /w/app\n\nFix the login redirect loop\non Safari.' "$(intake_prompt "$TMP/r-retry.md" b-1213-fix-login)" "prompt, retry: the words are read again from the task's Goal section"
+assert_eq $'/delegate Id: b-1213-fix-login | Repo: /w/app\n\nFix the login redirect loop\non Safari.' "$(intake_prompt "$TMP/r-retry.md" b-1213-fix-login)" "prompt, retry: the words are read again from the task's Goal section"
 rm -rf "$DELEGATIONS_DIR/b-1213-fix-login" "$DELEGATIONS_DIR/b-1213-x" "$DELEGATIONS_DIR/b-1213-x-2"
 
 # ---- the script, with a stub hc ------------------------------------------------------------------
@@ -107,26 +117,26 @@ reset; add 20261213-100000-1.md $'Type: build\nRepo: '"$TMP"$'\nSource: board\nC
 run; assert_eq 0 "$?" "one Request: exit 0"
 assert_eq 1 "$(runs)" "one Request starts one intake"
 args="$(last_run | paste -sd' ' -)"
-case "$args" in "run --bg --no-parent --name intake-b-$today-fix-the-login --label task=b-$today-fix-the-login --label role=intake --cwd $TMP env HARLO_PING=board "*" claude -p /delegate Id: b-$today-fix-the-login | Type: build | Repo: $TMP "*) ok "the intake line: name, labels, cwd = the Repo, env HARLO_PING=board, claude -p" ;; *) bad "the intake line: $args" ;; esac
+case "$args" in "run --bg --no-parent --name intake-$today-fix-login --label task=$today-fix-login --label role=intake --cwd $TMP env HARLO_PING=board "*" claude -p /delegate Id: $today-fix-login | Repo: $TMP "*) ok "the intake line: name, labels, cwd = the Repo, env HARLO_PING=board, claude -p" ;; *) bad "the intake line: $args" ;; esac
 case "$args" in *"INTAKE_DIR=$INTAKE_DIR"*"HARLO_LEADS_SESSION=scratch-leads"*"DELEGATIONS_DIR=$DELEGATIONS_DIR"*) ok "the env overrides are passed (hc run drops ours)" ;; *) bad "the env overrides are passed: $args" ;; esac
 assert_eq "scratch-leads run" "$(grep ' run ' "$STUB/calls" | cut -d' ' -f1,2)" "the intake starts in the leads session"
 assert_eq "scratch-leads ls --json --label role=intake" "$(grep ' ls ' "$STUB/calls" | head -1)" "the live intakes are counted by their role label"
 assert_eq "" "$(queued)" "the claimed Request leaves the queue"
 assert_eq "20261213-100000-1.md" "$(in_sent)" "and is kept in sent/ as history"
-assert_eq "Type: build" "$(head -1 "$INTAKE_DIR/sent/20261213-100000-1.md")" "the history copy is intact"
+assert_eq "Type: build" "$(head -1 "$INTAKE_DIR/sent/20261213-100000-1.md")" "the history copy is intact (a Type: header from an old file stays, ignored)"
 
-reset; add 20261213-100000-1.md $'Type: research\nSource: cli\n\nwho owns the doc'
+reset; add 20261213-100000-1.md $'Source: cli\n\nwho owns the doc'
 run
 assert_eq "$DELEGATIONS_DIR" "$(last_run | sed -n '/^--cwd$/{n;p;}')" "a research Request without a repo runs in DELEGATIONS_DIR"
-case "$(last_run | sed -n '/^-p$/,/^--disallowedTools$/p' | sed -n 2p)" in "/delegate Id: r-$today-who-owns-the-doc | Type: research | Repo: -") ok "its prompt has Repo: -" ;; *) bad "its prompt: $(last_run | sed -n '/^-p$/,/^--disallowedTools$/p' | sed -n 2p)" ;; esac
+case "$(last_run | sed -n '/^-p$/,/^--disallowedTools$/p' | sed -n 2p)" in "/delegate Id: $today-who-owns-doc | Repo: -") ok "its prompt has Repo: -" ;; *) bad "its prompt: $(last_run | sed -n '/^-p$/,/^--disallowedTools$/p' | sed -n 2p)" ;; esac
 
 # ids against existing folders and live terminals; two Requests with one slug
-reset; mkdir -p "$DELEGATIONS_DIR/r-$today-same-words"
+reset; mkdir -p "$DELEGATIONS_DIR/$today-same-words"
 add 20261213-100000-1.md $'Type: research\nSource: cli\n\nsame words'
 add 20261213-100001-1.md $'Type: research\nSource: cli\n\nsame words'
 run
 names="$(for f in "$STUB"/run.*.txt; do sed -n '/^--name$/{n;p;}' "$f"; done | sort | paste -sd, -)"
-assert_eq "intake-r-$today-same-words-2,intake-r-$today-same-words-3" "$names" "the id gets -2/-3 against an existing folder and the intake started a moment ago"
+assert_eq "intake-$today-same-words-2,intake-$today-same-words-3" "$names" "the id gets -2/-3 against an existing folder and the intake started a moment ago"
 
 # an answer and a retry run under the id of the task
 reset; mkdir -p "$DELEGATIONS_DIR/b-1213-fix-login"
@@ -140,7 +150,7 @@ reset; mkdir -p "$DELEGATIONS_DIR/b-1213-fix-login"
 printf '# b-1213-fix-login t\n\nStatus: paused | Now: x\n\n## Goal (the user'"'"'s words)\noriginal words\n' > "$DELEGATIONS_DIR/b-1213-fix-login/task.md"
 add 20261213-100000-1.md $'Type: build\nId: b-1213-fix-login\nRepo: '"$TMP"$'\nSource: board\n\n-'
 run
-assert_eq $'/delegate Id: b-1213-fix-login | Type: build | Repo: '"$TMP"$'\n\noriginal words' "$(last_run | sed -n '/^-p$/,/^--disallowedTools$/p' | sed '1d;$d')" "a retry re-reads the words from the task"
+assert_eq $'/delegate Id: b-1213-fix-login | Repo: '"$TMP"$'\n\noriginal words' "$(last_run | sed -n '/^-p$/,/^--disallowedTools$/p' | sed '1d;$d')" "a retry re-reads the words from the task"
 assert_eq "intake-b-1213-fix-login" "$(last_run | sed -n '/^--name$/{n;p;}')" "a retry runs as intake-<the task's id>"
 
 # the cap
@@ -196,15 +206,15 @@ run 2>/dev/null
 assert_eq "OLD failure" "$(cat "$INTAKE_DIR/failed/20261213-100000-1.md")" "failed/ keeps an existing file"
 assert_eq "20261213-100000-2.md" "$(ls "$INTAKE_DIR/failed" | grep -v -- '-1.md' | paste -sd, -)" "the new failure takes the next free name"
 
-# a Request with no or an unknown Type (and no Id) is never defaulted: it goes to failed/
-reset; add 20261213-100000-1.md $'Source: cli\nCreated: x\n\nlegacy request without a type'
+# the Type: header is ignored: with, without or unknown, a Request starts the same way
+reset; add 20261213-100000-1.md $'Source: cli\nCreated: x\n\nno type at all'
 add 20261213-100001-1.md $'Type: chore\nSource: cli\n\nunknown type'
-run 2>/dev/null; assert_eq 1 "$?" "bad Types: exit 1"
-assert_eq 0 "$(runs)" "bad Types: no intake starts"
-assert_eq "" "$(queued)" "bad Types: they leave the queue"
-case "$(cat "$INTAKE_DIR/failed/20261213-100000-1.md")" in *$'\nError: missing Type\n'*) ok "no Type: Error: missing Type" ;; *) bad "no Type: $(cat "$INTAKE_DIR/failed/20261213-100000-1.md")" ;; esac
-case "$(cat "$INTAKE_DIR/failed/20261213-100001-1.md")" in *$'\nError: unknown Type: chore\n'*) ok "unknown Type: Error: unknown Type: chore" ;; *) bad "unknown Type: $(cat "$INTAKE_DIR/failed/20261213-100001-1.md")" ;; esac
-# a follow-up needs no Type of its own
+add 20261213-100002-1.md $'Type: build\nRepo: '"$TMP"$'\nSource: cli\n\nold build request'
+run; assert_eq 0 "$?" "no, unknown and old Type headers: exit 0"
+assert_eq 3 "$(runs)" "no, unknown and old Type headers: every Request starts an intake"
+assert_eq "no failed/ folder" "$([ -d "$INTAKE_DIR/failed" ] && echo "failed/ exists" || echo "no failed/ folder")" "a missing Type is no error"
+case "$(for f in "$STUB"/run.*.txt; do tail -n +1 "$f"; done | grep -c 'Type:')" in 0) ok "no Type reaches any prompt" ;; *) bad "a Type reached a prompt" ;; esac
+# a follow-up needs no Type either
 reset; mkdir -p "$DELEGATIONS_DIR/b-1213-ok"; printf '# b-1213-ok t\n\nStatus: paused | Now: x\n\n## Goal (the user'"'"'s words)\nw\n' > "$DELEGATIONS_DIR/b-1213-ok/task.md"
 add 20261213-100000-1.md $'Id: b-1213-ok\nAnswer: yes\nSource: board\n\nan answer'
 run; assert_eq 1 "$(runs)" "a follow-up with an Id and no Type still starts"

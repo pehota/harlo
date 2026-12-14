@@ -507,7 +507,7 @@ func TestQuestionCardOpensTheAnswerPopupAndSubmitsAnAnswerRequest(t *testing.T) 
 		t.Fatalf("one Request file, got %d", len(files))
 	}
 	body, _ := os.ReadFile(filepath.Join(m.cfg.IntakeDir, files[0].Name()))
-	for _, want := range []string{"Type: build", "Id: b-1213-q", "Answer: yes", "Source: board", "\n\nthe legacy cookie\n"} {
+	for _, want := range []string{"Id: b-1213-q", "Answer: yes", "Source: board", "\n\nthe legacy cookie\n"} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("the answer Request lacks %q:\n%s", want, body)
 		}

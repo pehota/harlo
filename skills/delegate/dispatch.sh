@@ -8,12 +8,13 @@
 # One call starts as many intakes as fit: while a Request is pending and fewer than MAX_INTAKES
 # (default 3) terminals labelled role=intake are live in the leads session it
 #   1. claims the oldest Request by moving it into INTAKE_DIR/sent/ (a lost race: next),
-#   2. computes the task id in code: the Request's `Id:` (a follow-up), else <r|b>-<MMDD>-<slug>
-#      (r research, b build, slug the first words of the body), with -2, -3, ... when a task folder or a
+#   2. computes the task id in code: the Request's `Id:` (a follow-up), else <MMDD>-<slug> (slug: the
+#      words of the body without filler words; no r-/b- prefix, the intake decides research or build;
+#      a hand-run /delegate keeps r-/b-), with -2, -3, ... when a task folder or a
 #      live intake-<id> terminal already has the id,
 #   3. starts `claude -p "/delegate ..."` as the terminal intake-<id> (labels task=<id>, role=intake) in
 #      the Repo (else DELEGATIONS_DIR), with HARLO_PING=board and the env overrides `hc run` would drop,
-#   4. when it cannot start (no or unknown Type, an Id too long for a terminal name, hc run failing) moves the
+#   4. when it cannot start (an Id too long for a terminal name, hc run failing) moves the
 #      Request into INTAKE_DIR/failed/ with an `Error: <message>` header line and goes on with the next one
 #      (exit 1 at the end), so one bad Request never blocks the queue.
 # Every move is `ln` then `rm`: unlike mv it never replaces a file, so no Request is lost to a name clash.
@@ -49,25 +50,34 @@ task_goal() {
 # ---- pure: the task id ---------------------------------------------------------------
 
 # The most characters of a slug. hc terminal names are at most 32 characters and the intake is named
-# intake-<id>: 32 - len("intake-") - len("<r|b>-<MMDD>-") - len("-<n>" collision suffix) = 16. (The first
-# spec said 30; hc rejected the name, found by a real run.)
-SLUG_MAX=16
+# intake-<id>, with <id> = <MMDD>-<slug> and room for a `-<n>` collision suffix:
+# 32 - len("intake-") - len("<MMDD>-") - len("-<n>") = 32 - 7 - 5 - 2 = 18.
+SLUG_MAX=18
 
-# Print the slug of a body: the first words lowercased, every run of non-alphanumerics one `-`, at most
-# SLUG_MAX characters, trimmed of `-` ("task" when nothing is left). Arg: <body>
+# Words that say how to work or fill a sentence, not what the task is about; slugs skip them. One list.
+FILLER_WORDS=" research only no not the a an how do does what why please can could you i we our my to of in on for and or is are it this that change changes code "
+
+# Print the slug of a body: its words lowercased, the filler words dropped (all of them kept when every
+# word is filler), joined by `-`, at most SLUG_MAX characters, trimmed of `-` ("task" when nothing is
+# left). Arg: <body>
 slug_of() {
-  local s
-  s="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c 'a-z0-9' '-' | LC_ALL=C tr -s '-')"
+  local all kept="" w s
+  all="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c 'a-z0-9' ' ')"
+  for w in $all; do
+    case "$FILLER_WORDS" in *" $w "*) ;; *) kept="$kept $w" ;; esac
+  done
+  [ -n "$kept" ] || kept="$all"
+  # shellcheck disable=SC2086   # word splitting collapses the spaces
+  s="$(echo $kept | tr ' ' '-')"
   s="${s:0:$SLUG_MAX}"
   s="${s#-}"; s="${s%-}"
   printf '%s\n' "${s:-task}"
 }
 
-# Print the id base <r|b>-<MMDD>-<slug>. Args: <type> <body> <MMDD>
+# Print the id base <MMDD>-<slug>. Tasks an intake starts have no r-/b- prefix: the intake decides
+# research or build from the words. Args: <body> <MMDD>
 id_base() {
-  local prefix=r
-  [ "$1" != build ] || prefix=b
-  printf '%s-%s-%s\n' "$prefix" "$3" "$(slug_of "$2")"
+  printf '%s-%s\n' "$2" "$(slug_of "$1")"
 }
 
 # Print the first free id from a base: the base, else base-2, base-3, ... A name is taken by a task folder
@@ -98,8 +108,7 @@ name_fits() {
 # follow-up without it is a retry, whose words are read again from the task's task.md.
 # Args: <file> <id>
 intake_prompt() {
-  local file="$1" id="$2" type repo body
-  type="$(request_field "$file" Type)"
+  local file="$1" id="$2" repo body
   repo="$(request_field "$file" Repo)"
   if [ -n "$(request_field "$file" Id)" ]; then
     if [ "$(request_field "$file" Answer)" = yes ]; then
@@ -110,7 +119,7 @@ intake_prompt() {
   else
     body="$(request_body "$file")"
   fi
-  printf '/delegate Id: %s | Type: %s | Repo: %s\n\n%s' "$id" "$type" "${repo:--}" "$body"
+  printf '/delegate Id: %s | Repo: %s\n\n%s' "$id" "${repo:--}" "$body"
 }
 
 # Print the oldest Request file (by name) or nothing.
@@ -181,13 +190,7 @@ dispatch_all() {
     fi
     id="$(request_field "$claimed" Id)"
     if [ -z "$id" ]; then
-      type="$(request_field "$claimed" Type)"
-      case "$type" in
-        research|build) ;;
-        '') fail_request "$claimed" "$name" "missing Type"; rc=1; continue ;;
-        *)  fail_request "$claimed" "$name" "unknown Type: $type"; rc=1; continue ;;
-      esac
-      id="$(free_id "$(id_base "$type" "$(request_body "$claimed")" "$(date +%m%d)")")" || {
+      id="$(free_id "$(id_base "$(request_body "$claimed")" "$(date +%m%d)")")" || {
         fail_request "$claimed" "$name" "no free task id that fits an hc terminal name of $NAME_MAX characters"; rc=1; continue; }
     elif ! name_fits "$id"; then
       fail_request "$claimed" "$name" "the Id $id is too long: the terminal intake-$id has $(( 7 + ${#id} )) characters, hc allows $NAME_MAX"

@@ -208,12 +208,16 @@ func requestCard(r Request) Card {
 	return Card{Kind: cardRequest, ID: r.Name, Request: r, Col: ColPlan, View: view}
 }
 
-// idWords is a task id read as words, for the card of an intake whose Request is not a task yet:
-// the id without its `<r|b>-<MMDD>-` prefix, dashes as spaces.
+// idWords is a task id read as words, for the card of an intake whose Request is not a task yet: the id
+// without its date prefix, dashes as spaces. Both id shapes: `<MMDD>-<slug>` (an intake's) and
+// `<r|b>-<MMDD>-<slug>` (a hand-run /delegate's).
 func idWords(id string) string {
 	rest := id
-	if len(id) > 7 && (id[0] == 'r' || id[0] == 'b') && id[1] == '-' && id[6] == '-' {
-		rest = id[7:]
+	if i := strings.Index(rest, "-"); i == 1 && (rest[0] == 'r' || rest[0] == 'b') {
+		rest = rest[2:]
+	}
+	if len(rest) > 5 && rest[4] == '-' && strings.Trim(rest[:4], "0123456789") == "" {
+		rest = rest[5:]
 	}
 	return strings.ReplaceAll(rest, "-", " ")
 }

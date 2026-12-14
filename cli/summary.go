@@ -93,6 +93,18 @@ func contentLines(body []string, dropPlaceholders bool) []string {
 	return out
 }
 
+// intakeDecisions are the lines of a Decisions section that the intake wrote, `- Intake: <text>`, without
+// the prefix: what it read from the user's words (the type, the repo, a default it took).
+func intakeDecisions(body []string) []string {
+	var out []string
+	for _, l := range body {
+		if text, ok := strings.CutPrefix(strings.TrimSpace(l), "- Intake:"); ok && strings.TrimSpace(text) != "" {
+			out = append(out, strings.TrimSpace(text))
+		}
+	}
+	return out
+}
+
 // goalLines is the user's words cut to 3 lines, with … when longer.
 func goalLines(lines []string) []string {
 	const keep = 3
@@ -233,6 +245,7 @@ func projectSummary(in SummaryInput) Summary {
 	section("Your words", "Goal (the user's words)", func(b []string) []string { return goalLines(contentLines(b, false)) })
 	section("Done when", "Done when", func(b []string) []string { return contentLines(b, true) })
 	section("Open questions (need you)", "Open questions", func(b []string) []string { return contentLines(b, false) })
+	section("Intake read", "Decisions I made", intakeDecisions)
 	if body, ok := sectionByPrefix(sections, "Verdict"); ok {
 		field("Verdict", lastVerdict(contentLines(body, false)))
 	}

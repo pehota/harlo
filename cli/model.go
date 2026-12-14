@@ -495,7 +495,7 @@ func (m model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.sending, m.actErr = true, ""
-		return m, writeRequestCmd(m.cfg, newRequest{Type: form.typ, Cwd: form.cwd, Text: form.text.Value()})
+		return m, writeRequestCmd(m.cfg, newRequest{Cwd: form.cwd, Text: form.text.Value()})
 	default:
 		m.popup = &popup{kind: popupNewTask, form: form}
 	}

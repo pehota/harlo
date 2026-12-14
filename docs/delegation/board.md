@@ -114,6 +114,9 @@ never stored:
 │   It's done when you can log in via SSO on Safari without a loop.       │
 │ Open questions (need you)                                               │
 │   1. Keep the legacy cookie fallback? (rec: drop)                       │
+│ Intake read                                                             │
+│   build: the words ask to fix a redirect loop in a repo                 │
+│   repo taken from the words, ~/Work/mine/app                            │
 │ Verdict   FAIL round 1 (verdict-1.md)                                   │
 │ Checks    4/5 pass @ diff 3f2a…                                         │
 │                                                                         │
@@ -131,12 +134,13 @@ never stored:
 | Your words | `## Goal (the user's words)`, first 3 lines, `…` when longer |
 | Done when | `## Done when` |
 | Open questions | `## Open questions (need you)`, in full |
+| Intake read | the lines of `## Decisions I made` starting `- Intake:`, without the prefix (what the intake read from the user's words: the type, the repo, defaults it took); hidden when there are none |
 | Verdict | the last `Verdict:` line of `## Verdict` |
 | Checks (build only) | the summary line of `checks.md` |
 
 Sections are split on `## ` headings by Go. An empty or template-only section is
-hidden. Left out on purpose: Done means, Plan, Decisions, Handoffs, Restart (`o`
-shows them).
+hidden. Left out on purpose: Done means, Plan, the other Decisions, Handoffs, Restart
+(`o` shows them).
 
 ## New task (`n`), intake cards and pings
 
@@ -144,11 +148,12 @@ The board starts no task itself: it writes a Request into the intake queue
 (`request.sh`), and the watcher starts one headless intake per Request. Queue, ids,
 intake and the ping inbox are specified in [`intake-queue.md`](intake-queue.md).
 
-1. `n` opens the new task popup: a research/build toggle (`tab` switches, research by
-   default), then the cwd (the distinct `Repo:` values of the tasks on the board, or a
-   typed path; required for build), then the task text: `Enter` submits, `ctrl+enter`
-   or `alt+enter` adds a line, `esc` cancels.
-2. Submit runs `request.sh "<text>" --type <t> --repo <abs cwd> --source board`; the popup
+1. `n` opens the new task popup: the cwd (the distinct `Repo:` values of the tasks on the
+   board, or a typed path; an empty path means no repo), then the task text: `Enter`
+   submits, `ctrl+enter` or `alt+enter` adds a line, `esc` cancels. There is no type to pick:
+   the intake decides research or build from the words, and asks "which repo?" for a
+   build it cannot place.
+2. Submit runs `request.sh "<text>" [--repo <abs cwd>] --source board`; the popup
    closes. A failure shows on the bottom line and the popup keeps the text.
 3. A pending Request (a file in `INTAKE_DIR`) is a Plan card: `· requested`, the first
    words, `request`, the repo folder name; Enter or `i` shows its text, `x` there deletes

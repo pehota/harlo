@@ -22,7 +22,11 @@ of these tasks go to the board's inbox (`Ping: board`).
 
 ## Consequences
 
-- `/delegate` gains an intake mode (given id and type, no questions, pause instead of
+- `/delegate` gains an intake mode (given id, no questions, pause instead of
   ask, `resume`), keyed on `Id:` in its prompt; run by hand it is unchanged.
 - The headless problems of the first board attempt are covered outside the intake: the
   id is known up front, pings have the board as target, the watcher sweeps done leads.
+- Nobody picks a type: the Intake decides research or build from the words, so a task it starts
+  has the id `<MMDD>-<slug>` with no `r-`/`b-` prefix (a hand-run `/delegate` keeps them). A build
+  without an identifiable repo is a question ("which repo?"), and what the Intake read is
+  recorded as `- Intake:` decisions the board's Summary shows.
