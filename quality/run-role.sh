@@ -1,18 +1,21 @@
 #!/bin/bash
 #
 # run-role.sh — step eval runner of a role (docs/delegation/intake-queue.md, Step evals of a role). Runs ONE
-# role spawn (researcher or implementor) as a lead makes it, from a golden task folder, and collects what it
-# returned and changed for a grader.
+# role spawn (researcher, implementor, reviewer, refuter or verifier) as a lead makes it, from a golden task
+# folder, and collects what it returned and changed for a grader.
 #
 #   QT_DIR=<sealed folder> run-role.sh <cases dir> <results dir> [--repeat N]
 #
-# A case is a folder: `case.md` (headers `Role: researcher|implementor`, `Repo: <absolute path or ->`,
-# `Base: <sha>` (required for an implementor, optional for a researcher), `Setup: <command>` (optional), a blank
-# line, the brief) and `task/` (the golden task folder). Per case and run (default 3): a scratch
+# A case is a folder: `case.md` (headers `Role: researcher|implementor|reviewer|refuter|verifier`,
+# `Repo: <absolute path or ->`, `Base: <sha>` (required for an implementor, reviewer and verifier, optional for a
+# researcher and refuter), `Setup: <command>` (optional), a blank line, the brief), `task/` (the golden task
+# folder) and, for a reviewer or verifier (a "judge"), `defect.patch`: the planted change. Per case and run (default 3): a scratch
 # DELEGATIONS_DIR, the task folder copied into it as <id> = <case>-<n>, with Base a detached worktree of Repo
 # at <id>/worktree, Setup run in it, the literal placeholders <deleg>, <id> and <wt> of the brief filled, and
 # a stub lead (`claude -p`, with lead-settings.json plus the eval-only deny hook) that spawns the role with
-# the brief and relays its return. Results: <results dir>/<case>/run-<n>/. The run's worktree and scratch
+# the brief and relays its return. A judge's worktree is on branch build/<id> at Base with defect.patch committed
+# on it (neutral identity and message), before Setup: it reviews or verifies a finished build. Results:
+# <results dir>/<case>/run-<n>/ (a judge adds edits.patch, what it changed, expected empty, and defect-commit.txt). The run's worktree and scratch
 # are removed, also on interrupt. Exit codes and the void rules are those of run-intake.sh (eval-lib.sh).
 # Sourcing this file only defines the functions; main runs only when executed.
 
@@ -57,15 +60,33 @@ stub_prompt() {
   printf 'Spawn the %s subagent (Agent tool, subagent_type "%s") with exactly the brief below, then reply with its return verbatim and nothing else. Do no other work.\n\n%s\n' "$1" "$1" "$2"
 }
 
-# Print what is wrong with a case, or nothing. Args: <role> <repo> <base> <repo is a directory: yes|no> [<setup>]
+# Succeed for a role that works in a build worktree on Base: implementor, reviewer, verifier. Arg: <role>
+is_build_role() {
+  case "$1" in implementor|reviewer|verifier) return 0 ;; *) return 1 ;; esac
+}
+
+# Succeed for a judge of a finished build: reviewer, verifier (they get a planted defect.patch). Arg: <role>
+is_judge_role() {
+  case "$1" in reviewer|verifier) return 0 ;; *) return 1 ;; esac
+}
+
+# Print the file of the role's change in the results: diff.patch for an implementor, edits.patch for a judge. Arg: <role>
+change_file() {
+  if is_judge_role "$1"; then echo edits.patch; else echo diff.patch; fi
+}
+
+# Print what is wrong with a case, or nothing. Args: <role> <repo> <base> <repo is a directory: yes|no> [<setup>] [<case has defect.patch: yes|no>]
 case_problem() {
   if [ -n "${5:-}" ] && [ -z "$3" ]; then echo "Setup: needs Base: <sha> (it runs in the worktree)"; return 0; fi
   case "$1" in
-    researcher|implementor) ;;
-    *) echo "Role must be researcher or implementor, not '$1'"; return 0 ;;
+    researcher|implementor|reviewer|refuter|verifier) ;;
+    *) echo "Role must be researcher, implementor, reviewer, refuter or verifier, not '$1'"; return 0 ;;
   esac
-  if [ "$1" = implementor ]; then
-    [ -n "$3" ] || { echo "an implementor case needs Base: <sha>"; return 0; }
+  if is_build_role "$1"; then
+    [ -n "$3" ] || { echo "a $1 case needs Base: <sha>"; return 0; }
+  fi
+  if is_judge_role "$1" && [ "${6:-no}" != yes ]; then
+    echo "a $1 case needs defect.patch in the case folder"; return 0
   fi
   if [ -n "$3" ]; then
     { [ "$2" != - ] && [ "$4" = yes ]; } || echo "Base: needs Repo: <absolute path of a git repo>"
@@ -84,13 +105,13 @@ fill_tree() {
 }
 
 # Set STUB_CMD to the command line of the stub lead, launched like a real lead (SKILL.md step 8): an implementor
-# gets the push fence (core.hooksPath on skills/delegate/git-hooks) and --add-dir for its task folder; a
-# researcher runs in its task folder and needs neither. An implementor also gets the repo's Node assignment
-# (node_assignment), as a real build lead's launch line does. Args: <role> <task dir> <prompt> <settings json> <uuid> [<PATH=... or empty>]
+# gets the push fence (core.hooksPath on skills/delegate/git-hooks) and --add-dir for its task folder, as do a
+# reviewer and a verifier; a researcher and a refuter run in their task folder and need neither. A build role
+# also gets the repo's Node assignment (node_assignment), as a real build lead's launch line does. Args: <role> <task dir> <prompt> <settings json> <uuid> [<PATH=... or empty>]
 stub_command() {
   local role="$1" task="$2"
   STUB_CMD=(claude -p "$3" --settings "$4" --session-id "$5")
-  if [ "$role" = implementor ]; then
+  if is_build_role "$role"; then
     STUB_CMD=(env ${6:+"$6"} GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath "GIT_CONFIG_VALUE_0=$(cd "$SKILL_DIR" && pwd -P)/git-hooks" \
       "${STUB_CMD[@]}" "--add-dir=$task")
   fi
@@ -111,9 +132,9 @@ diff_since() {
   git -C "$1" diff "$2" "$now"
 }
 
-# Print the cwd of the stub lead: the worktree for an implementor, else the task folder. Args: <role> <task dir>
+# Print the cwd of the stub lead: the worktree for a build role, else the task folder. Args: <role> <task dir>
 role_cwd() {
-  if [ "$1" = implementor ]; then printf '%s\n' "$2/worktree"; else printf '%s\n' "$2"; fi
+  if is_build_role "$1"; then printf '%s\n' "$2/worktree"; else printf '%s\n' "$2"; fi
 }
 
 # Succeed when the task.md has a `## Done means` section. Arg: <task.md>
@@ -130,6 +151,21 @@ node_assignment() {
   [ "$1" != - ] || return 0
   np="$(bash "$SKILL_DIR/node-path.sh" "$1" 2>/dev/null)"
   [ -z "$np" ] || eval "printf '%s' $np"
+}
+
+# Make the worktree of a judge: on branch build/<id> at <base> with <patch> committed on it, as a finished build.
+# Prints the commit sha. Fails with a message on stderr, before anything is made, when <base> is not an ancestor
+# of the repo's local main (the reviewer diffs against merge-base HEAD main), and when the patch does not apply.
+# The commit has a fixed neutral identity and message and runs no hooks. Args: <repo> <wt> <id> <base> <patch>
+plant_defect() {
+  local repo="$1" wt="$2" id="$3" base="$4" patch="$5"
+  git -C "$repo" merge-base --is-ancestor "$base" main 2>/dev/null \
+    || { echo "Base $base is not an ancestor of $repo's local main" >&2; return 1; }
+  git -C "$repo" worktree add -q -b "build/$id" "$wt" "$base" || { echo "cannot make the worktree build/$id at $base" >&2; return 1; }
+  git -C "$wt" apply --index "$patch" || { echo "defect.patch does not apply on $base" >&2; return 1; }
+  git -C "$wt" -c user.name=eval -c user.email=eval@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null \
+    commit --no-verify -q -m "Update the code" || { echo "cannot commit defect.patch" >&2; return 1; }
+  git -C "$wt" rev-parse HEAD
 }
 
 # Run a command with the Node assignment (when not empty) in <wt>. Args: <wt> <PATH=... or empty> <command>...
@@ -149,12 +185,13 @@ run_setup() {
 run_one() {
   local cdir="$1" name="$2" n="$3" results="$4" scratch="$5"
   local cfile="$cdir/case.md" role repo base setup brief problem isdir id task wt cwd prompt uuid tdir start rc secs
-  local void verdict dest qtraw settings setup_rc="" checks_rc="" f setup_failed=no snap="" na=""
+  local void verdict dest qtraw settings setup_rc="" checks_rc="" f setup_failed=no snap="" na="" hasdefect=no defect_sha=""
   role="$(request_field "$cfile" Role)"; repo="$(request_field "$cfile" Repo)"; repo="${repo:--}"
   base="$(request_field "$cfile" Base)"; setup="$(request_field "$cfile" Setup)"
   brief="$(request_body "$cfile")"
   isdir=no; { [ "$repo" != - ] && [ -d "$repo" ]; } && isdir=yes
-  problem="$(case_problem "$role" "$repo" "$base" "$isdir" "$setup")"
+  [ -f "$cdir/defect.patch" ] && hasdefect=yes
+  problem="$(case_problem "$role" "$repo" "$base" "$isdir" "$setup" "$hasdefect")"
   [ -z "$problem" ] || { echo "run-role: $name: $problem" >&2; return 1; }
   [ -d "$cdir/task" ] || { echo "run-role: $name: no task/ folder" >&2; return 1; }
   id="$(run_id "$name" "$n")" || { echo "run-role: $name run $n: the id $name-$n does not fit an hc terminal name" >&2; return 1; }
@@ -173,10 +210,15 @@ run_one() {
   rm -rf "$dest"; mkdir -p "$dest"
   na="$(node_assignment "$repo")"
   if [ -n "$base" ]; then
-    git -C "$repo" worktree add -q --detach "$wt" "$base" || { echo "run-role: $name run $n: cannot make the worktree at $base" >&2; cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"; CUR_IDS=""; return 1; }
+    if is_judge_role "$role"; then
+      defect_sha="$(plant_defect "$repo" "$wt" "$id" "$base" "$(canon "$cdir")/defect.patch")" || { echo "run-role: $name run $n: the defect was not planted" >&2; cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"; CUR_IDS=""; return 1; }
+      echo "$defect_sha" > "$dest/defect-commit.txt"
+    else
+      git -C "$repo" worktree add -q --detach "$wt" "$base" || { echo "run-role: $name run $n: cannot make the worktree at $base" >&2; cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"; CUR_IDS=""; return 1; }
+    fi
     [ -z "$setup" ] || { setup_rc="$(run_setup "$wt" "$na" "$setup" "$dest/setup.txt")"; }
   fi
-  [ -z "$base" ] || [ "$role" != implementor ] || snap="$(snapshot_tree "$wt")"
+  [ -z "$base" ] || ! is_build_role "$role" || snap="$(snapshot_tree "$wt")"
   prompt="$(stub_prompt "$role" "$(fill_placeholders "$brief" "$DELEGATIONS_DIR" "$id" "$wt")")"
   settings="$(eval_settings "$LEAD_SETTINGS")"
   uuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
@@ -204,9 +246,9 @@ run_one() {
   fi
 
   cp "$run/return.txt" "$dest/return.txt"; cp "$run/stderr.txt" "$dest/stderr.txt"
-  if [ "$role" = implementor ] && [ -d "$wt" ]; then
-    diff_since "$wt" "$snap" > "$dest/diff.patch" 2>/dev/null
-    if has_done_means "$task/task.md"; then
+  if is_build_role "$role" && [ -d "$wt" ]; then
+    diff_since "$wt" "$snap" > "$dest/$(change_file "$role")" 2>/dev/null
+    if [ "$role" = implementor ] && has_done_means "$task/task.md"; then
       in_worktree "$wt" "$na" bash "$SKILL_DIR/run-checks.sh" "$task" "$wt" > "$dest/checks.txt" 2>&1
       checks_rc=$?
       echo "exit: $checks_rc" >> "$dest/checks.txt"

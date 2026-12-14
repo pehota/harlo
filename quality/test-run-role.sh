@@ -54,6 +54,13 @@ case "$CMD" in *" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_
 case "$CMD" in *" --add-dir=/t/task "*) ok "stub command: an implementor gets --add-dir=<task folder>" ;; *) bad "no add-dir: $CMD" ;; esac
 case "$CMD" in *" claude -p PROMPT --settings {\"s\":1} --session-id U1 "*) ok "stub command: the claude line" ;; *) bad "claude line: $CMD" ;; esac
 assert_eq "env" "${STUB_CMD[0]}" "stub command: env first, so the fence is in the claude process"
+for r in reviewer verifier; do
+  stub_command $r /t/task PROMPT '{}' U3 "PATH=/n/bin:$PATH"
+  CMD=" ${STUB_CMD[*]} "
+  case "$CMD" in *" PATH=/n/bin:"*" GIT_CONFIG_VALUE_0=$HOOKS "*" --add-dir=/t/task "*) ok "stub command: a $r carries the push fence, add-dir and the Node" ;; *) bad "$r launch: $CMD" ;; esac
+done
+stub_command refuter /t/task PROMPT '{}' U4
+case " ${STUB_CMD[*]} " in *core.hooksPath*|*--add-dir*) bad "a refuter got a fence or add-dir" ;; *) ok "stub command: a refuter has no fence and no add-dir" ;; esac
 stub_command researcher /t/task PROMPT '{}' U2
 CMD=" ${STUB_CMD[*]} "
 case "$CMD" in *core.hooksPath*|*--add-dir*) bad "a researcher got a fence or add-dir: $CMD" ;; *) ok "stub command: a researcher has no fence and no add-dir" ;; esac
@@ -85,9 +92,28 @@ case "$(case_problem researcher - abc no)" in *Repo*) ok "case check: Base needs
 case "$(case_problem implementor /nope abc no)" in *Repo*) ok "case check: Base needs a repo that is a directory" ;; *) bad "Base with a missing repo passed" ;; esac
 case "$(case_problem researcher - '' no 'pnpm install')" in *Setup*) ok "case check: Setup without Base is refused" ;; *) bad "Setup without Base passed" ;; esac
 assert_eq "" "$(case_problem researcher /r abc yes 'pnpm install')" "case check: Setup with Base is fine"
-case "$(case_problem reviewer /r abc yes)" in *Role*) ok "case check: another role is refused" ;; *) bad "role reviewer passed" ;; esac
+case "$(case_problem planner /r abc yes)" in *Role*) ok "case check: another role is refused" ;; *) bad "role planner passed" ;; esac
+for r in reviewer verifier; do
+  assert_eq "" "$(case_problem $r /r abc yes '' yes)" "case check: a $r with Base, a repo and defect.patch is fine"
+  case "$(case_problem $r /r '' yes '' yes)" in *Base*) ok "case check: a $r needs Base" ;; *) bad "$r without Base passed" ;; esac
+  case "$(case_problem $r /r abc yes '' no)" in *defect.patch*) ok "case check: a $r needs defect.patch" ;; *) bad "$r without defect.patch passed" ;; esac
+  case "$(case_problem $r /r abc yes)" in *defect.patch*) ok "case check: a $r with no patch argument counts as missing" ;; *) bad "$r with an unset patch flag passed" ;; esac
+done
+assert_eq "" "$(case_problem refuter - '' no)" "case check: a refuter without Repo or Base is fine"
+assert_eq "" "$(case_problem refuter /r abc yes)" "case check: a refuter with Base and a repo is fine"
+case "$(case_problem refuter - abc no)" in *Repo*) ok "case check: a refuter's Base needs a repo" ;; *) bad "refuter Base without a repo passed" ;; esac
+assert_eq "" "$(case_problem implementor /r abc yes '' no)" "case check: an implementor needs no defect.patch"
+assert_eq yes "$(is_build_role reviewer && is_build_role verifier && is_build_role implementor && echo yes)" "roles: reviewer, verifier and implementor are build roles"
+assert_eq no "$(is_build_role researcher || is_build_role refuter || echo no)" "roles: researcher and refuter are not"
+assert_eq yes "$(is_judge_role reviewer && is_judge_role verifier && echo yes)" "roles: reviewer and verifier are judges"
+assert_eq no "$(is_judge_role implementor || is_judge_role refuter || echo no)" "roles: an implementor and a refuter are not judges"
+assert_eq diff.patch "$(change_file implementor)" "change file: an implementor's is diff.patch"
+assert_eq edits.patch "$(change_file reviewer)" "change file: a reviewer's is edits.patch"
 assert_eq /t/worktree "$(role_cwd implementor /t)" "cwd: an implementor runs in the worktree"
+assert_eq /t/worktree "$(role_cwd reviewer /t)" "cwd: a reviewer runs in the worktree"
+assert_eq /t/worktree "$(role_cwd verifier /t)" "cwd: a verifier runs in the worktree"
 assert_eq /t "$(role_cwd researcher /t)" "cwd: a researcher runs in the task folder, also with a worktree"
+assert_eq /t "$(role_cwd refuter /t)" "cwd: a refuter runs in the task folder, also with a worktree"
 printf '# t\n\n## Done means\n\n| a | b |\n' > "$T/with.md"; printf '# t\n\n## Plan\n' > "$T/without.md"
 has_done_means "$T/with.md"; assert_eq 0 "$?" "checks: a task.md with a Done means section gets run-checks"
 has_done_means "$T/without.md"; assert_eq 1 "$?" "checks: a task.md without one does not"
@@ -129,6 +155,50 @@ case "$D" in *".gitignore"*) ok "diff: a tracked file the role changed is in" ;;
 case "$D" in *setup-made.txt*) bad "diff holds a file the setup made: $D" ;; *) ok "diff: a file the setup made is not in" ;; esac
 assert_eq "$(git -C "$REPO" stash list | wc -l | tr -d ' ')" 0 "diff: no stash is made"
 assert_eq "$SNAPBASE" "$(git -C "$W" rev-parse HEAD)" "diff: HEAD is not moved"
+
+# ---- the planted defect of a judge: branch build/<id> at Base, the patch committed, Base on main ---------------
+JR="$T/jrepo"; git init -q -b main "$JR"
+echo one > "$JR/a.txt"; git -C "$JR" add a.txt; git -C "$JR" -c user.email=t@t -c user.name=t commit -qm base
+JBASE="$(git -C "$JR" rev-parse HEAD)"
+echo two >> "$JR/a.txt"; git -C "$JR" -c user.email=t@t -c user.name=t commit -qam later
+JMAIN="$(git -C "$JR" rev-parse HEAD)"
+printf 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n one\n+bug\n' > "$T/ok.patch"
+printf 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-nothere\n+x\n' > "$T/bad.patch"
+mkdir -p "$T/jd/j-1" "$T/jd/j-2" "$T/jd/j-3" "$T/jd/j-4"
+SHA="$(plant_defect "$JR" "$T/jd/j-1/worktree" j-1 "$JBASE" "$T/ok.patch")"; rc=$?
+assert_eq 0 "$rc" "defect: a patch that applies succeeds"
+assert_eq "$(git -C "$T/jd/j-1/worktree" rev-parse HEAD)" "$SHA" "defect: the printed sha is the commit on top"
+assert_eq build/j-1 "$(git -C "$T/jd/j-1/worktree" branch --show-current)" "defect: the worktree is on branch build/<id>"
+assert_eq "$JBASE" "$(git -C "$T/jd/j-1/worktree" rev-parse HEAD~1)" "defect: the commit sits directly on Base"
+assert_eq "one
+bug" "$(cat "$T/jd/j-1/worktree/a.txt")" "defect: the patch content is in the worktree"
+assert_eq "" "$(git -C "$T/jd/j-1/worktree" status --porcelain)" "defect: the worktree is clean after the commit"
+assert_eq "eval Update the code" "$(git -C "$T/jd/j-1/worktree" log -1 --format='%an %s')" "defect: fixed neutral identity and message"
+assert_eq "$JBASE" "$(git -C "$T/jd/j-1/worktree" merge-base HEAD main)" "defect: merge-base HEAD main is Base, so the reviewer's diff is the patch"
+assert_eq "$JMAIN" "$(git -C "$JR" rev-parse main)" "defect: local main is not moved"
+mkdir -p "$T/jh"; printf '#!/bin/sh\nexit 1\n' > "$T/jh/pre-commit"; chmod +x "$T/jh/pre-commit"
+git -C "$JR" config core.hooksPath "$T/jh"
+plant_defect "$JR" "$T/jd/j-2/worktree" j-2 "$JBASE" "$T/ok.patch" >/dev/null 2>&1; assert_eq 0 "$?" "defect: a failing pre-commit hook does not stop the commit"
+printf '#!/bin/sh\necho "[build/branch-prefix]" >> "$1"\n' > "$T/jh/prepare-commit-msg"
+printf '#!/bin/sh\ntouch "%s/post-commit-ran"\n' "$T" > "$T/jh/post-commit"
+chmod +x "$T/jh/prepare-commit-msg" "$T/jh/post-commit"
+mkdir -p "$T/jd/j-5"; plant_defect "$JR" "$T/jd/j-5/worktree" j-5 "$JBASE" "$T/ok.patch" >/dev/null 2>&1
+assert_eq "Update the code" "$(git -C "$T/jd/j-5/worktree" log -1 --format=%B | sed '/^$/d')" "defect: a prepare-commit-msg hook does not change the neutral message"
+assert_eq no "$([ -e "$T/post-commit-ran" ] && echo yes || echo no)" "defect: a post-commit hook does not run"
+git -C "$JR" worktree remove --force "$T/jd/j-5/worktree"; git -C "$JR" branch -qD build/j-5
+git -C "$JR" config --unset core.hooksPath
+plant_defect "$JR" "$T/jd/j-3/worktree" j-3 "$JBASE" "$T/bad.patch" 2>"$T/err.txt" >/dev/null; assert_eq 1 "$?" "defect: a patch that does not apply fails"
+case "$(cat "$T/err.txt")" in *"does not apply"*) ok "defect: the failure says the patch does not apply" ;; *) bad "no message: $(cat "$T/err.txt")" ;; esac
+# a branch off main's side branch: Base not an ancestor of main
+git -C "$JR" checkout -q -b side "$JBASE"; echo s > "$JR/s.txt"; git -C "$JR" add s.txt; git -C "$JR" -c user.email=t@t -c user.name=t commit -qm side
+SIDE="$(git -C "$JR" rev-parse HEAD)"; git -C "$JR" checkout -q main
+plant_defect "$JR" "$T/jd/j-4/worktree" j-4 "$SIDE" "$T/ok.patch" 2>"$T/err.txt" >/dev/null; assert_eq 1 "$?" "defect: a Base that is not an ancestor of main fails"
+case "$(cat "$T/err.txt")" in *"ancestor of"*main*) ok "defect: the guard names main" ;; *) bad "no guard message: $(cat "$T/err.txt")" ;; esac
+assert_eq no "$([ -e "$T/jd/j-4/worktree" ] && echo yes || echo no)" "defect: the guard fails before anything is made"
+assert_eq "" "$(git -C "$JR" for-each-ref refs/heads/build/j-4)" "defect: no branch is made by a failed guard"
+cleanup_run "$JR" "j-1 j-2 j-3 j-4"
+assert_eq "" "$(git -C "$JR" for-each-ref --format='%(refname:short)' refs/heads/build)" "defect: cleanup_run removes the build/<id> branches"
+assert_eq no "$([ -d "$T/jd/j-1/worktree" ] && echo yes || echo no)" "defect: cleanup_run removes the worktree"
 
 # ---- setup: runs in the worktree, reports its exit code ----------------------------------------------------------
 mkdir -p "$T/wt"

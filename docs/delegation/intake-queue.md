@@ -212,29 +212,40 @@ command line, from `intake_command`), and stops before any lead starts: a stub `
 ## Step evals of a role
 
 `quality/run-role.sh <cases dir> <results dir> [--repeat N]` (default 3 runs) runs one role spawn,
-a researcher or an implementor, as a lead makes it, from a golden task folder, for a grader. It
+a researcher, implementor, reviewer, refuter or verifier, as a lead makes it, from a golden task folder, for a grader. It
 shares the reach check (`QT_DIR`), the scratch `DELEGATIONS_DIR`, the eval deny hook, the void
 rules, the invalid and usage-limit handling and the interrupt-safe cleanup with `run-intake.sh`.
 
-- Case folder: `case.md` and `task/`. `case.md` has the headers `Role: researcher|implementor`,
-  `Repo: <absolute path or ->`, `Base: <sha>` (required for an implementor, optional for a
-  researcher), `Setup: <command>` (optional), a blank line, the brief. `task/` is the golden task
-  folder; the case name is the folder name.
+- Case folder: `case.md`, `task/` and, for a reviewer or verifier (the build judges), `defect.patch`.
+  `case.md` has the headers `Role: researcher|implementor|reviewer|refuter|verifier`,
+  `Repo: <absolute path or ->`, `Base: <sha>` (required for an implementor, reviewer and verifier,
+  optional for a researcher and refuter), `Setup: <command>` (optional), a blank line, the brief.
+  `task/` is the golden task folder; the case name is the folder name. A judge case without `Base`
+  or `defect.patch` is refused.
 - Per run: `task/` is copied to `<scratch>/<case>-<n>`. With `Base`, `git worktree add --detach`
-  makes `<task>/worktree` at that sha, and `Setup` runs in it (with the Node of the repo's
+  makes `<task>/worktree` at that sha (a judge: on branch `build/<id>`, see below), and `Setup` runs in it (with the Node of the repo's
   `.nvmrc`), as step 7 of the skill does in prod. `Setup` needs `Base`. A failing `Setup` marks the run invalid (`void: n/a (setup failed)`) and the
   stub is not started. The brief's literal `<deleg>`, `<id>` and `<wt>` are filled with the scratch
   folder, the task id and the worktree path.
+- Judge worktree: `git worktree add -b build/<id>` at `Base`, `defect.patch` applied (`git apply
+  --index`) and committed with a fixed neutral identity and message, no hooks, then `Setup`. The
+  reviewer thus finds a finished build: its diff is `merge-base HEAD main..HEAD` = the patch. `Base`
+  must be an ancestor of the repo's local `main`, else the case fails before anything is made; a
+  patch that does not apply fails the case (stderr, status 1, cleanup), no model run.
 - Stub lead: `claude -p` with a fixed prompt (spawn the role with exactly the brief, reply with its
   return verbatim), the settings of `skills/delegate/lead-settings.json` read at run time plus the
   eval deny hook and the default output style, and a fresh `--session-id`. Its cwd is the worktree
-  for an implementor, else the task folder.
+  for an implementor, reviewer and verifier (all with the push fence, `--add-dir` for the task
+  folder and the repo's Node), else the task folder (researcher, refuter; a `Base` worktree is
+  detached there).
 - Results in `<results dir>/<case>/run-<n>/`: `return.txt` (the stub's stdout), `stderr.txt`, the
   task folder after the run (without `worktree/`), `meta.txt` (role, stub and subagent transcript
   paths, exit, seconds, harlo sha, `void`, `setup-exit` and `setup-output-tail`, `checks-exit`,
   `invalid` and `leaked-to-real` when they apply) and `setup.txt`. An implementor adds `diff.patch`
   (the change since the state after `Setup`, untracked files included, so files `Setup` made are not in it) and, when the task.md has a `## Done means` table,
-  `checks.txt` (`run-checks.sh`, run in the worktree, with its exit code).
+  `checks.txt` (`run-checks.sh`, run in the worktree, with its exit code). A judge adds
+  `edits.patch` (what it changed since the state after `Setup`; judges must not edit, so empty is
+  the expected result) and `defect-commit.txt` (the sha of the planted commit); no `checks.txt`.
 - Cleanup: the run's worktree and the scratch folders are removed, also on interrupt; only what
   the run made.
 - Tests: `quality/test-run-role.sh` (no real `claude`).
