@@ -246,6 +246,7 @@ case "$args" in *"CHECK_EVERY_MIN=7"*) ok "CHECK_EVERY_MIN is passed too" ;; *) 
 intake_command "the prompt" --session-id abc
 assert_eq "claude -p the prompt --session-id abc --settings {\"outputStyle\":\"default\"} --disallowedTools AskUserQuestion" "$(printf '%s\n' "${INTAKE_CMD[@]}" | sed -n '/^claude$/,$p' | paste -sd' ' -)" "intake_command: the claude call, with the extra args before --settings"
 assert_eq "env HARLO_PING=board" "$(printf '%s\n' "${INTAKE_CMD[@]}" | sed -n '1,2p' | paste -sd' ' -)" "intake_command: starts with env HARLO_PING=board"
+(INTAKE_SETTINGS='{"outputStyle":"default","x":1}'; intake_command "p"; assert_eq '{"outputStyle":"default","x":1}' "${INTAKE_CMD[$(( ${#INTAKE_CMD[@]} - 3 ))]}" "intake_command: INTAKE_SETTINGS overrides the settings JSON")
 
 # a name that already exists in sent/ is never overwritten by a claim
 reset; mkdir -p "$INTAKE_DIR/sent"

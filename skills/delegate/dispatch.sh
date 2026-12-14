@@ -142,8 +142,8 @@ list_live_intakes() {
 }
 
 # The intake's output style: the default one, as a lead gets it from lead-settings.json, whatever the user's
-# global style is.
-INTAKE_SETTINGS='{"outputStyle":"default"}'
+# global style is. quality/run-intake.sh sets INTAKE_SETTINGS to add its eval-only hook; prod leaves it unset.
+[ -n "${INTAKE_SETTINGS:-}" ] || INTAKE_SETTINGS='{"outputStyle":"default"}'
 
 # Set INTAKE_CMD to the intake's command line: env, the overrides `hc run` would drop, then claude. The one home of
 # these flags: start_intake and quality/run-intake.sh both run it. Args: <prompt> [extra claude args]

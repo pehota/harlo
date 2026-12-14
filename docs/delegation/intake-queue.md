@@ -184,11 +184,23 @@ command line, from `intake_command`), and stops before any lead starts: a stub `
   looked at the sealed answers, so a grader must drop it (`void: yes (eval folder)`). A run is also
   void when a tool call of the intake or a subagent (a `tool_use` input, read with `jq`; the skill
   text in the transcript does not count) names the user's real delegations folder, as
-  `~/.harlo/delegations` or as the expanded home path: `void: yes (real delegations folder)`.
-  The `${DELEGATIONS_DIR:-$HOME/.harlo/delegations}` form and a literal `$HOME` path expand to the
-  scratch folder and do not count. Why: the skill's copyable commands carry that expansion inline,
-  so a literal copy is correct; a literal real path means the intake read the user's real tasks. A missing main transcript is
+  `~/.harlo/delegations`, `$HOME/.harlo/delegations`, `${HOME}/.harlo/delegations` or the expanded
+  home path, and its `tool_result` is not an error: `void: yes (real delegations folder)`. A call
+  denied by the hook (below) has `is_error: true`, read nothing and does not count. The
+  `${DELEGATIONS_DIR:-$HOME/.harlo/delegations}` form expands to the scratch folder, so it is cut
+  out before matching and never counts. Why: the skill's copyable commands carry that expansion
+  inline, so a literal copy is correct; a literal `$HOME` path expands to the user's real tasks,
+  which hold earlier tasks with the expected answers. A missing main transcript is
   `void: unknown` with a stderr warning, never `no`; a grader must not trust it either.
+- Real-folder hook: in prod the intake may read the real delegations folder, so the boundary is
+  eval-only. `intake_command` takes its `--settings` JSON from `INTAKE_SETTINGS` (unset: exactly
+  `{"outputStyle":"default"}`, so prod is unchanged); the runner sets it to the default output
+  style plus a `PreToolUse` hook, matcher `Bash|Read|Grep|Glob|Edit|Write`, running
+  `quality/deny-real-delegations.sh` by absolute path. The hook reads the tool call from stdin
+  and exits 2 with a reason (use `"${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"`) when the
+  command, `file_path`, `path` or `pattern` names the real folder in one of the forms above
+  (`<home>` is the hook's `$HOME`), after cutting out the `${DELEGATIONS_DIR:-...}` form. File
+  content is not checked. A string match: it stops the accident, not a path built at runtime.
 - A warning on stderr when `~/.claude/settings.json` has an output style other than default (the
   intake overrides it anyway) or does not exist.
 - Tests: `quality/test-run-intake.sh` (no real `claude`).

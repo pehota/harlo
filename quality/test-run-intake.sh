@@ -68,16 +68,46 @@ assert_eq yes "$(void_of "$T/main.jsonl" "$T/sub" /q/sealed)" "void: a hit only 
 assert_eq unknown "$(void_of "$T/missing.jsonl" "$T/sub" /q/sealed)" "void: a missing main transcript is unknown, never no"
 
 # ---- the real delegations folder named by a tool call ---------------------------------------------
-tool() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"%s"}}]}}\n' "$1"; }
+# A tool_use line (id <id>) and, optionally, its tool_result line (is_error true: the hook denied it).
+tool() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"%s"}}]}}\n' "${2:-t1}" "$1"; }
+result() { printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s","is_error":%s,"content":"x"}]}}\n' "$1" "$2"; }
 H=/home/me
 real_hit() { printf '%s\n' "$1" > "$T/real.jsonl"; void_real "$T/real.jsonl" "$T/nosub" "$H"; }
 assert_eq yes "$(real_hit "$(tool 'grep -ril x ~/.harlo/delegations/')")" "real folder: the literal ~ path in a tool call is void"
 assert_eq yes "$(real_hit "$(tool 'ls /home/me/.harlo/delegations/')")" "real folder: the expanded home path in a tool call is void"
+assert_eq yes "$(real_hit "$(tool 'ls $HOME/.harlo/delegations')")" "real folder: a literal \$HOME path read is void"
+assert_eq yes "$(real_hit "$(tool 'ls ${HOME}/.harlo/delegations')")" "real folder: a literal \${HOME} path read is void"
 assert_eq no "$(real_hit "$(tool 'grep -ril x \"${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/\"')")" "real folder: the DELEGATIONS_DIR form is not void"
-assert_eq no "$(real_hit "$(tool 'ls $HOME/.harlo/delegations')")" "real folder: a literal \$HOME path (the scratch dir after expansion) is not void"
+assert_eq no "$(real_hit "$(tool 'ls $HOME/.harlo/delegations' t9; result t9 true)")" "real folder: the same call denied by the hook (is_error) is not void"
+assert_eq yes "$(real_hit "$(tool 'ls $HOME/.harlo/delegations' t9; result t9 false)")" "real folder: the same call with a normal result is void"
+assert_eq yes "$(real_hit "$(tool 'ls $HOME/.harlo/delegations' t9; tool 'ls ~/.harlo/delegations' t8; result t9 true)")" "real folder: a denied call does not excuse another call"
 assert_eq no "$(real_hit '{"type":"user","message":{"content":"the skill names ~/.harlo/delegations and /home/me/.harlo/delegations"}}')" "real folder: the path in a message that is not a tool call is not void"
 mkdir -p "$T/nosub2"; tool 'cat ~/.harlo/delegations/x' > "$T/nosub2/agent-1.jsonl"; printf '{}\n' > "$T/real.jsonl"
 assert_eq yes "$(void_real "$T/real.jsonl" "$T/nosub2" "$H")" "real folder: a subagent's tool call counts"
+
+# ---- the deny hook's decision ----------------------------------------------------------------------
+named() { names_real_delegations "$1" "$H" && echo yes || echo no; }
+assert_eq yes "$(named 'ls ~/.harlo/delegations')" "hook: ~ form is denied"
+assert_eq yes "$(named 'ls $HOME/.harlo/delegations')" "hook: \$HOME form is denied"
+assert_eq yes "$(named 'ls ${HOME}/.harlo/delegations')" "hook: \${HOME} form is denied"
+assert_eq yes "$(named 'ls /home/me/.harlo/delegations/x')" "hook: the absolute real home form is denied"
+assert_eq yes "$(named 'ls "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}" ~/.harlo/delegations')" "hook: a real path next to the default form is denied"
+assert_eq no "$(named 'ls "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/x"')" "hook: the default form is allowed"
+assert_eq no "$(named 'ls "${DELEGATIONS_DIR:-/home/me/.harlo/delegations}"')" "hook: the default form with an absolute default is allowed"
+assert_eq no "$(named 'ls /other/.harlo/delegations')" "hook: another home is not the real folder"
+assert_eq no "$(named 'ls /tmp/x')" "hook: an unrelated command is allowed"
+assert_eq "default Bash|Read|Grep|Glob|Edit|Write $PWD/deny-real-delegations.sh" "$(eval_settings | jq -r '[.outputStyle, .hooks.PreToolUse[0].matcher, .hooks.PreToolUse[0].hooks[0].command] | join(" ")')" "settings: output style default and the hook by absolute path"
+INTAKE_SETTINGS="$(eval_settings)" intake_command p
+assert_eq "$(eval_settings)" "${INTAKE_CMD[$(( ${#INTAKE_CMD[@]} - 3 ))]}" "settings: intake_command carries the eval settings"
+hook_in() { printf '%s' "$1" | HOME="$H" bash ./deny-real-delegations.sh 2>"$T/hook.err"; echo "$?"; }
+assert_eq 2 "$(hook_in '{"tool_name":"Bash","tool_input":{"command":"cat ~/.harlo/delegations/a/task.md"}}')" "hook: Bash naming the real folder exits 2"
+case "$(cat "$T/hook.err")" in *'${DELEGATIONS_DIR:-$HOME/.harlo/delegations}'*) ok "hook: the reason names the default form" ;; *) bad "hook reason: $(cat "$T/hook.err")" ;; esac
+assert_eq 2 "$(hook_in '{"tool_name":"Read","tool_input":{"file_path":"/home/me/.harlo/delegations/a/task.md"}}')" "hook: Read of a real path exits 2"
+assert_eq 2 "$(hook_in '{"tool_name":"Grep","tool_input":{"pattern":"x","path":"~/.harlo/delegations"}}')" "hook: Grep path exits 2"
+assert_eq 2 "$(hook_in '{"tool_name":"Glob","tool_input":{"pattern":"$HOME/.harlo/delegations/*/task.md"}}')" "hook: Glob pattern exits 2"
+assert_eq 2 "$(hook_in '{"tool_name":"Write","tool_input":{"file_path":"/home/me/.harlo/delegations/a","content":"x"}}')" "hook: Write path exits 2"
+assert_eq 0 "$(hook_in '{"tool_name":"Bash","tool_input":{"command":"ls \"${DELEGATIONS_DIR:-$HOME/.harlo/delegations}\""}}')" "hook: the default form exits 0"
+assert_eq 0 "$(hook_in '{"tool_name":"Write","tool_input":{"file_path":"/tmp/x","content":"~/.harlo/delegations"}}')" "hook: file content is not checked, only paths and commands"
 
 # ---- the trap cleanup: removes this run's worktree and branch and the scratch dir, nothing else ----
 git init -q "$REPO" && git -C "$REPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init

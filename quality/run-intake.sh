@@ -9,16 +9,25 @@
 # A Request file is `Repo: <absolute path or ->`, a blank line, the body. Per file and run (default 3):
 # a scratch DELEGATIONS_DIR, INTAKE_DIR and leads session, a stub `hc` first on PATH (logs its calls,
 # says every launch succeeded), the intake in the foreground with the command of dispatch.sh
-# (intake_command), then the results copied to <results dir>/<case>/run-<n>/ and the run's worktree,
+# (intake_command, plus the eval-only hook that denies the real delegations folder), then the results
+# copied to <results dir>/<case>/run-<n>/ and the run's worktree,
 # branch and task folder removed. Exit 2 unless QT_DIR is set and no cwd is inside or above it.
 # Sourcing this file only defines the functions; main runs only when executed.
 
 set -u
 RUNNER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$RUNNER_DIR/../skills/delegate/dispatch.sh" || { echo "run-intake: cannot source dispatch.sh" >&2; exit 1; }
+. "$RUNNER_DIR/deny-real-delegations.sh" || { echo "run-intake: cannot source deny-real-delegations.sh" >&2; exit 1; }
 
 # The user's real delegations folder: the intake must never write there (SKILL.md, The delegations folder).
 REAL_TASKS_DIR="$HOME/.harlo/delegations"
+
+# Print the intake's settings JSON: the default output style plus the PreToolUse hook that denies the real
+# delegations folder (deny-real-delegations.sh, by absolute path). Passed to intake_command as INTAKE_SETTINGS.
+eval_settings() {
+  jq -cn --arg cmd "$RUNNER_DIR/deny-real-delegations.sh" \
+    '{outputStyle: "default", hooks: {PreToolUse: [{matcher: "Bash|Read|Grep|Glob|Edit|Write", hooks: [{type: "command", command: $cmd}]}]}}'
+}
 
 # ---- pure --------------------------------------------------------------------------------
 
@@ -90,16 +99,18 @@ void_of() {
 }
 
 # Print yes or no: whether a tool call (a tool_use input) of the main transcript or a subagent's names the
-# user's real delegations folder, as ~/.harlo/delegations or as <home>/.harlo/delegations. Only tool inputs
-# count: the skill text in the transcript names the folder too. The ${DELEGATIONS_DIR:-...} form and a literal
-# $HOME path expand to the scratch dir, so they never count. Args: <main transcript> <subagents dir> <home>
+# user's real delegations folder (names_real_delegations of the deny hook: ~, $HOME, ${HOME} or <home>), and
+# was not denied. A tool_result with is_error true is the deny hook stopping the call: nothing was read, so
+# it does not count. Only tool inputs count: the skill text in the transcript names the folder too. The
+# ${DELEGATIONS_DIR:-...} form expands to the scratch dir, so it never counts. Args: <main transcript> <subagents dir> <home>
 void_real() {
-  local main="$1" subdir="$2" home="$3" f
+  local main="$1" subdir="$2" home="$3" f input
   for f in "$main" "$subdir"/*.jsonl; do
     [ -f "$f" ] || continue
-    jq -r '.message.content? | arrays | .[] | select(.type == "tool_use") | .input | tostring' "$f" 2>/dev/null \
-      | sed 's/\${DELEGATIONS_DIR:-[^}]*}//g' \
-      | grep -qF -e '~/.harlo/delegations' -e "$home/.harlo/delegations" && { echo yes; return 0; }
+    while IFS= read -r input; do
+      names_real_delegations "$input" "$home" && { echo yes; return 0; }
+    done < <(jq -rs '[.[].message.content? | arrays | .[] | select(.type == "tool_result" and .is_error == true) | .tool_use_id] as $denied
+        | .[] | .message.content? | arrays | .[] | select(.type == "tool_use" and ([.id] | inside($denied) | not)) | .input | tostring' "$f" 2>/dev/null)
   done
   echo no
 }
@@ -262,7 +273,7 @@ run_one() {
   printf 'Repo: %s\n\n%s\n' "$repo" "$body" > "$run/request.md"
   prompt="$(intake_prompt "$run/request.md" "$id")"
   uuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
-  PATH="$run/bin:$PATH" intake_command "$prompt" --session-id "$uuid"
+  INTAKE_SETTINGS="$(eval_settings)" PATH="$run/bin:$PATH" intake_command "$prompt" --session-id "$uuid"
   tdir="$HOME/.claude/projects/$(transcript_dir_name "$(canon "$cwd")")"
   start="$(date +%s)"
   (cd "$cwd" && PATH="$run/bin:$PATH" "${INTAKE_CMD[@]}" > "$run/intake-output.txt" 2>&1)
