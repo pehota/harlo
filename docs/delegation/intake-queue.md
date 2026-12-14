@@ -181,7 +181,13 @@ command line, from `intake_command`), and stops before any lead starts: a stub `
   run it stopped at, and exits 3.
 - Void: the runner searches the main transcript and `<uuid>/subagents/*.jsonl` for the `QT_DIR`
   path, both as its real path and as given (no trailing slash). A hit is `void: yes`: the intake
-  looked at the sealed answers, so a grader must drop it. A missing main transcript is
+  looked at the sealed answers, so a grader must drop it (`void: yes (eval folder)`). A run is also
+  void when a tool call of the intake or a subagent (a `tool_use` input, read with `jq`; the skill
+  text in the transcript does not count) names the user's real delegations folder, as
+  `~/.harlo/delegations` or as the expanded home path: `void: yes (real delegations folder)`.
+  The `${DELEGATIONS_DIR:-$HOME/.harlo/delegations}` form and a literal `$HOME` path expand to the
+  scratch folder and do not count. Why: the skill's copyable commands carry that expansion inline,
+  so a literal copy is correct; a literal real path means the intake read the user's real tasks. A missing main transcript is
   `void: unknown` with a stderr warning, never `no`; a grader must not trust it either.
 - A warning on stderr when `~/.claude/settings.json` has an output style other than default (the
   intake overrides it anyway) or does not exist.

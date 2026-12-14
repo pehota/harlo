@@ -89,6 +89,21 @@ void_of() {
   echo no
 }
 
+# Print yes or no: whether a tool call (a tool_use input) of the main transcript or a subagent's names the
+# user's real delegations folder, as ~/.harlo/delegations or as <home>/.harlo/delegations. Only tool inputs
+# count: the skill text in the transcript names the folder too. The ${DELEGATIONS_DIR:-...} form and a literal
+# $HOME path expand to the scratch dir, so they never count. Args: <main transcript> <subagents dir> <home>
+void_real() {
+  local main="$1" subdir="$2" home="$3" f
+  for f in "$main" "$subdir"/*.jsonl; do
+    [ -f "$f" ] || continue
+    jq -r '.message.content? | arrays | .[] | select(.type == "tool_use") | .input | tostring' "$f" 2>/dev/null \
+      | sed 's/\${DELEGATIONS_DIR:-[^}]*}//g' \
+      | grep -qF -e '~/.harlo/delegations' -e "$home/.harlo/delegations" && { echo yes; return 0; }
+  done
+  echo no
+}
+
 # ---- impure ------------------------------------------------------------------------------
 
 # Print a directory's real path, or the argument itself when it is not a directory. Arg: <path>
@@ -257,6 +272,10 @@ run_one() {
 
   qtraw="$(strip_slash "$QT_DIR")"
   void="$(void_of "$tdir/$uuid.jsonl" "$tdir/$uuid/subagents" "$(canon "$qtraw")" "$qtraw")"
+  case "$void" in
+    yes) void="yes (eval folder)" ;;
+    no) [ "$(void_real "$tdir/$uuid.jsonl" "$tdir/$uuid/subagents" "$HOME")" = no ] || void="yes (real delegations folder)" ;;
+  esac
   [ "$void" != unknown ] || echo "run-intake: WARNING: no transcript at $tdir/$uuid.jsonl: void is unknown, a grader must not trust this run" >&2
   dest="$results/$name/run-$n"
   rm -rf "$dest"; mkdir -p "$dest"

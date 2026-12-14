@@ -110,7 +110,7 @@ exists, add `-2`, `-3` (up to `-9`).
 
 Never ask the user what a lookup answers. Check, in order:
 
-- Earlier task files: `grep -ril --include=task.md --include=report.md --exclude-dir=worktree '<keyword>' ~/.harlo/delegations/`
+- Earlier task files: `grep -ril --include=task.md --include=report.md --exclude-dir=worktree '<keyword>' "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/"`
   for related goals, findings and decisions. Reuse what is there. The includes keep it to `task.md` and
   `report.md`, and the exclude keeps each task's worktree out; a glob that matches nothing aborts in zsh, so no globs.
 - Research whose facts live in a database: name the read-only database tool as a source (e.g. the prod-db
@@ -236,7 +236,7 @@ repo-scan warnings in step 9.
 written and before any launch; for each task when the work is split into several tasks (Several units):
 
 ```
-bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --lint ~/.harlo/delegations/<id>
+bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --lint "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>"
 ```
 
 Exit 2: `fail:` lines name the row and the problem. Fix the table in the same turn and run `--lint`
@@ -290,7 +290,7 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
   not launch. Set the task's Status line to `Status: done | Now: origin not fetched, never launched` (same
   pattern as the trust checks above), show the user the script output (git's fetch error), ask them to fix it
   and /delegate again. Then stop. Then
-  `git -C <repo> worktree add --no-track -b build/<id> ~/.harlo/delegations/<id>/worktree <base>` (<base> is the
+  `git -C <repo> worktree add --no-track -b build/<id> "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" <base>` (<base> is the
   ref the script printed after `base: `; a chained task with `After: <pred-id>` keeps branching from
   `build/<pred-id>`, made by the watcher),
   unless the repo's CLAUDE.md or docs, or the user's words, name another base. Run the setup the repo docs name
@@ -331,7 +331,7 @@ Then run exactly this line (the /goal is read from goal.txt, so the launch line 
 every task):
 
 ```
-HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd ~/.harlo/delegations/<id> env HARLO_LEAD=t-<id> claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" env HARLO_LEAD=t-<id> claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")"
 ```
 
 - `env HARLO_LEAD=t-<id>`: the lead's own name, set for its process only (never exported), so
@@ -351,7 +351,7 @@ For a build, run this line instead (same as above but `type=build`, `--cwd` the 
 `--add-dir` the task folder and a git push fence in `env`):
 
 ```
-HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")"
 ```
 
 - `PATH="..."` after `env`: only when `bash ${CLAUDE_SKILL_DIR}/node-path.sh <repo>` prints a line (the repo has `.nvmrc` or
@@ -359,7 +359,7 @@ HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-par
   launch line stays as above.
 - `--cwd <worktree>`: the repo's `.claude/` settings and hooks load only from the cwd; subagents
   start in it too.
-- `--add-dir=$HOME/.harlo/delegations/<id>`: task.md and the reports stay writable. Keep the `=`
+- `--add-dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>"`: task.md and the reports stay writable. Keep the `=`
   form and an absolute path: `--add-dir <dir> "<goal>"` reads the goal as a second dir.
 
 - `GIT_CONFIG_*=... core.hooksPath ... git-hooks`: push is the user's. The env points git's hooks at
@@ -385,7 +385,7 @@ answer a dialog on the lead's screen and never kill its terminal: both are the u
 ## 9. Tell the user
 
 **Launch succeeded** (hc returned without error and `launch-checks.sh started` exited 0): print the output of
-`bash ${CLAUDE_SKILL_DIR}/info-block.sh ~/.harlo/delegations/<id>` verbatim. For a build, add the repo-scan
+`bash ${CLAUDE_SKILL_DIR}/info-block.sh "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>"` verbatim. For a build, add the repo-scan
 warnings from step 7 (incl. `node-path.sh`'s warning) as a short list under it. It is for the user to judge,
 not to approve.
 
@@ -483,7 +483,7 @@ lead. Decide how they run; never ask:
   build task's launch.sh cds into the worktree first and the repo setup step 7 named runs there:
 
   ```
-  cd ~/.harlo/delegations/<id>/worktree || exit 1   # build only: a research task has no worktree and no setup
+  cd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" || exit 1   # build only: a research task has no worktree and no setup
   <the repo setup step 7 named, if any>
   <the step 8 launch line for this task>
   ```

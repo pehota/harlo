@@ -67,6 +67,18 @@ printf 'nothing here\n' > "$T/main.jsonl"; printf 'cat /q/sealed/x\n' > "$T/sub/
 assert_eq yes "$(void_of "$T/main.jsonl" "$T/sub" /q/sealed)" "void: a hit only in a subagent transcript is yes"
 assert_eq unknown "$(void_of "$T/missing.jsonl" "$T/sub" /q/sealed)" "void: a missing main transcript is unknown, never no"
 
+# ---- the real delegations folder named by a tool call ---------------------------------------------
+tool() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"%s"}}]}}\n' "$1"; }
+H=/home/me
+real_hit() { printf '%s\n' "$1" > "$T/real.jsonl"; void_real "$T/real.jsonl" "$T/nosub" "$H"; }
+assert_eq yes "$(real_hit "$(tool 'grep -ril x ~/.harlo/delegations/')")" "real folder: the literal ~ path in a tool call is void"
+assert_eq yes "$(real_hit "$(tool 'ls /home/me/.harlo/delegations/')")" "real folder: the expanded home path in a tool call is void"
+assert_eq no "$(real_hit "$(tool 'grep -ril x \"${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/\"')")" "real folder: the DELEGATIONS_DIR form is not void"
+assert_eq no "$(real_hit "$(tool 'ls $HOME/.harlo/delegations')")" "real folder: a literal \$HOME path (the scratch dir after expansion) is not void"
+assert_eq no "$(real_hit '{"type":"user","message":{"content":"the skill names ~/.harlo/delegations and /home/me/.harlo/delegations"}}')" "real folder: the path in a message that is not a tool call is not void"
+mkdir -p "$T/nosub2"; tool 'cat ~/.harlo/delegations/x' > "$T/nosub2/agent-1.jsonl"; printf '{}\n' > "$T/real.jsonl"
+assert_eq yes "$(void_real "$T/real.jsonl" "$T/nosub2" "$H")" "real folder: a subagent's tool call counts"
+
 # ---- the trap cleanup: removes this run's worktree and branch and the scratch dir, nothing else ----
 git init -q "$REPO" && git -C "$REPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 mkdir -p "$T/d/1214-x-1" "$T/d/1214-x-9"
