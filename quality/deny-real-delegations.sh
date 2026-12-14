@@ -9,6 +9,10 @@
 # A string match: it stops the accident, not a script that builds the path at runtime.
 # Sourcing this file only defines the function; the hook runs only when executed.
 
+# The one jq filter that picks what is checked from a tool input object: the command, the paths and the
+# pattern, never prose (a description, file content, a prompt). The hook and run-intake.sh's void_real both use it.
+CHECKED_FIELDS_JQ='[.command, .file_path, .path, .pattern, .notebook_path] | map(select(type == "string")) | join("\n")'
+
 # Succeed when <text> names the real delegations folder as ~/, $HOME/, ${HOME}/ or <home>/.harlo/delegations.
 # Args: <text> <home>
 names_real_delegations() {
@@ -18,7 +22,7 @@ names_real_delegations() {
 
 deny_real_delegations_main() {
   local text
-  text="$(jq -r '.tool_input | [.command, .file_path, .path, .pattern, .notebook_path] | map(select(type == "string")) | join("\n")' 2>/dev/null)" || exit 0
+  text="$(jq -r ".tool_input | $CHECKED_FIELDS_JQ" 2>/dev/null)" || exit 0
   names_real_delegations "$text" "$HOME" || exit 0
   echo 'Blocked: this eval run must not read the real delegations folder. Use "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}" instead.' >&2
   exit 2

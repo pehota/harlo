@@ -110,7 +110,7 @@ void_real() {
     while IFS= read -r input; do
       names_real_delegations "$input" "$home" && { echo yes; return 0; }
     done < <(jq -rs '[.[].message.content? | arrays | .[] | select(.type == "tool_result" and .is_error == true) | .tool_use_id] as $denied
-        | .[] | .message.content? | arrays | .[] | select(.type == "tool_use" and ([.id] | inside($denied) | not)) | .input | tostring' "$f" 2>/dev/null)
+        | .[] | .message.content? | arrays | .[] | select(.type == "tool_use" and ([.id] | inside($denied) | not)) | .input | '"$CHECKED_FIELDS_JQ" "$f" 2>/dev/null)
   done
   echo no
 }
