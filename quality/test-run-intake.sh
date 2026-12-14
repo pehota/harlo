@@ -17,28 +17,28 @@ assert_eq() {
 reaches() { path_reaches "$@" && echo yes || echo no; }
 
 # ---- the reach check ---------------------------------------------------------------------
-assert_eq yes "$(reaches /x/quality-tests /x/quality-tests)" "reach: equal"
-assert_eq yes "$(reaches /x/quality-tests /x/quality-tests/)" "reach: equal, trailing slash on the path"
-assert_eq yes "$(reaches /x/quality-tests/ /x/quality-tests)" "reach: equal, trailing slash on QT_DIR"
-assert_eq yes "$(reaches /x/quality-tests /x/quality-tests/a/b)" "reach: inside"
-assert_eq yes "$(reaches /x/quality-tests /x)" "reach: above"
-assert_eq yes "$(reaches /x/quality-tests /)" "reach: the root is above"
-assert_eq yes "$(reaches /x/quality-tests/ /x/)" "reach: above, trailing slashes"
+assert_eq yes "$(reaches /x/sealed /x/sealed)" "reach: equal"
+assert_eq yes "$(reaches /x/sealed /x/sealed/)" "reach: equal, trailing slash on the path"
+assert_eq yes "$(reaches /x/sealed/ /x/sealed)" "reach: equal, trailing slash on QT_DIR"
+assert_eq yes "$(reaches /x/sealed /x/sealed/a/b)" "reach: inside"
+assert_eq yes "$(reaches /x/sealed /x)" "reach: above"
+assert_eq yes "$(reaches /x/sealed /)" "reach: the root is above"
+assert_eq yes "$(reaches /x/sealed/ /x/)" "reach: above, trailing slashes"
 assert_eq yes "$(reaches / /x/y)" "reach: everything is inside the root"
-assert_eq no "$(reaches /x/quality-tests /x/quality-tests-2)" "reach: a sibling with the same prefix is not inside"
-assert_eq no "$(reaches /x/quality-tests-2 /x/quality-tests)" "reach: the sibling the other way round"
-assert_eq no "$(reaches /x/quality-tests /y/z)" "reach: unrelated"
-assert_eq no "$(reaches /x/quality-tests /xy)" "reach: a prefix of the name is not above"
+assert_eq no "$(reaches /x/sealed /x/sealed-2)" "reach: a sibling with the same prefix is not inside"
+assert_eq no "$(reaches /x/sealed-2 /x/sealed)" "reach: the sibling the other way round"
+assert_eq no "$(reaches /x/sealed /y/z)" "reach: unrelated"
+assert_eq no "$(reaches /x/sealed /xy)" "reach: a prefix of the name is not above"
 
 # the check as a whole: QT_DIR unset refuses, a clean set of cwds passes
 out="$(QT_DIR='' check_reach /w/harlo /w/repo 2>&1)"; rc=$?
 assert_eq 2 "$rc" "check_reach: QT_DIR unset exits 2"
 case "$out" in *QT_DIR*) ok "check_reach: the message names QT_DIR" ;; *) bad "check_reach message: $out" ;; esac
-QT_DIR=/x/quality-tests check_reach /w/harlo /w/repo >/dev/null 2>&1; assert_eq 0 "$?" "check_reach: clean cwds pass"
-out="$(QT_DIR=/x/quality-tests check_reach /w/harlo /x/quality-tests/case 2>&1)"; rc=$?
+QT_DIR=/x/sealed check_reach /w/harlo /w/repo >/dev/null 2>&1; assert_eq 0 "$?" "check_reach: clean cwds pass"
+out="$(QT_DIR=/x/sealed check_reach /w/harlo /x/sealed/case 2>&1)"; rc=$?
 assert_eq 2 "$rc" "check_reach: an intake cwd inside refuses"
-case "$out" in *"/x/quality-tests/case"*) ok "check_reach: the message names the cwd" ;; *) bad "check_reach message: $out" ;; esac
-QT_DIR=/x/quality-tests check_reach /x /w/repo >/dev/null 2>&1; assert_eq 2 "$?" "check_reach: the runner's cwd above refuses"
+case "$out" in *"/x/sealed/case"*) ok "check_reach: the message names the cwd" ;; *) bad "check_reach message: $out" ;; esac
+QT_DIR=/x/sealed check_reach /x /w/repo >/dev/null 2>&1; assert_eq 2 "$?" "check_reach: the runner's cwd above refuses"
 
 # ---- the cleanup decision ----------------------------------------------------------------
 ids="1214-fix-login-1 1214-fix-login-2"

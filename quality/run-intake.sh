@@ -30,7 +30,7 @@ strip_slash() {
 }
 
 # Succeed when <path> is the sealed folder, inside it or above it. Compared by whole path parts, so a
-# sibling such as /x/quality-tests-2 is not inside /x/quality-tests. Args: <qt dir> <path>
+# sibling such as /x/sealed-2 is not inside /x/sealed. Args: <qt dir> <path>
 path_reaches() {
   local qt p
   qt="$(strip_slash "$1")"; p="$(strip_slash "$2")"
@@ -152,7 +152,10 @@ SCRATCH=""
 # Trap handler (INT, TERM, EXIT): clean up the run in flight, then remove the scratch dirs. Only what this
 # runner made: CUR_IDS holds ids checked free before the run.
 abort_cleanup() {
-  [ -z "$CUR_IDS" ] || cleanup_run "$CUR_REPO" "$CUR_IDS"
+  if [ -n "$CUR_IDS" ]; then
+    cleanup_run "$CUR_REPO" "$CUR_IDS"
+    rescue_leak "$CUR_IDS" "" || true
+  fi
   CUR_REPO=""; CUR_IDS=""
   [ -z "$SCRATCH" ] || rm -rf "$SCRATCH"
   SCRATCH=""
@@ -165,12 +168,12 @@ id_is_free() {
 }
 
 # Guard: this run's id exists in the real delegations folder, so the intake ignored DELEGATIONS_DIR. Warn
-# loudly, copy it into <dest>, remove it and its watcher files. Succeeds when it leaked. Args: <id> <dest>
+# loudly, copy it into <dest> (none: no copy, an interrupted run), remove it and its watcher files. Succeeds when it leaked. Args: <id> <dest>
 rescue_leak() {
   local id="$1" dest="$2"
   [ -e "$REAL_TASKS_DIR/$id" ] || return 1
-  echo "run-intake: WARNING: the intake wrote $REAL_TASKS_DIR/$id: it ignored DELEGATIONS_DIR; copied to results and removed" >&2
-  mkdir -p "$dest/leaked/$id" && cp -R "$REAL_TASKS_DIR/$id/." "$dest/leaked/$id/"
+  echo "run-intake: WARNING: the intake wrote $REAL_TASKS_DIR/$id: it ignored DELEGATIONS_DIR; removed (copied to results when the run finished)" >&2
+  [ -z "$dest" ] || { mkdir -p "$dest/leaked/$id" && cp -R "$REAL_TASKS_DIR/$id/." "$dest/leaked/$id/"; }
   rm -rf "${REAL_TASKS_DIR:?}/$id" "${REAL_TASKS_DIR:?}/.watch/$id".*
   return 0
 }
@@ -231,7 +234,7 @@ run_one() {
     echo "transcript: $tdir/$uuid.jsonl"
     echo "exit: $rc"
     echo "seconds: $secs"
-    echo "harlo: $(git -C "$RUNNER_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    echo "harlo: $(git -C "$RUNNER_DIR" describe --always --dirty 2>/dev/null || echo unknown)"
     echo "void: $void"
   } > "$dest/meta.txt"
   cleanup_run "$repo" "$id"
