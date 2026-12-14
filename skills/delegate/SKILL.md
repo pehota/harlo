@@ -219,7 +219,7 @@ Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-templa
 `Ping:`, `... | Ping: <target> | Ping-session: <session>`; only the `hc send` destination for done / need-you / blocked / dead / no-progress pings, which `ping.sh` reads), Goal (the user's words, verbatim: do not
 polish them into your own), Done when, the Done means table, Stop point
 `report ready (nothing published; send only the pings to me)`, the `## Restart` line with `<id>`
-filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line).
+and `<delegations folder>` (as in the /goal above) filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line).
 
 Also create `~/.harlo/delegations/<id>/findings.md` with the heading `# <id> findings`, an empty `## Findings not used (why)` section whose first line is the comment `(each [cN] finding that report.md does not cite, one line, starting with its [cN], then the reason; a research finding is one line `- [cN] <claim> source: <url> quote: "<verbatim text>"`)`, and any lookup findings above that section.
 
@@ -229,7 +229,7 @@ creates it); the Done means table with
 its Check column (step 4); Stop point
 `all changes committed on build/<id>, rebased onto local main (nothing pushed)`; and the
 `## Restart` line: delete the research Restart line and the `(build: ...)` note line, keep the build one (its `--cwd` and
-`--add-dir`), so task.md has exactly one, with `<id>` filled in. If `bash ${CLAUDE_SKILL_DIR}/node-path.sh <repo>`
+`--add-dir`), so task.md has exactly one, with `<id>` and `<delegations folder>` filled in. If `bash ${CLAUDE_SKILL_DIR}/node-path.sh <repo>`
 prints a line, put it right after `env` in that Restart line (it is the same as in step 8). Its warning (stderr) goes with the
 repo-scan warnings in step 9.
 
