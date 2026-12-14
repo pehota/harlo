@@ -184,8 +184,8 @@ command line, from `intake_command`), and stops before any lead starts: a stub `
   looked at the sealed answers, so a grader must drop it (`void: yes (eval folder)`). A run is also
   void when a tool call of the intake or a subagent (a `tool_use` input, read with `jq`; the skill
   text in the transcript does not count) names the user's real delegations folder, as
-  `~/.harlo/delegations`, `$HOME/.harlo/delegations`, `${HOME}/.harlo/delegations` or the expanded
-  home path, and its `tool_result` is not an error: `void: yes (real delegations folder)`. A call
+  `~/.harlo/delegations`, `$HOME/.harlo/delegations`, `${HOME}/.harlo/delegations` (also quote-closed:
+  `"$HOME"/.harlo/delegations`) or the expanded home path, and its `tool_result` is not an error: `void: yes (real delegations folder)`. A call
   denied by the hook (below) has `is_error: true`, read nothing and does not count. The
   `${DELEGATIONS_DIR:-$HOME/.harlo/delegations}` form expands to the scratch folder, so it is cut
   out before matching and never counts. Why: the skill's copyable commands carry that expansion
@@ -200,10 +200,44 @@ command line, from `intake_command`), and stops before any lead starts: a stub `
   and exits 2 with a reason (use `"${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"`) when the
   command, `file_path`, `path` or `pattern` names the real folder in one of the forms above
   (`<home>` is the hook's `$HOME`), after cutting out the `${DELEGATIONS_DIR:-...}` form. File
-  content is not checked. A string match: it stops the accident, not a path built at runtime.
+  content is not checked. A string match: it stops the accident, not a path built at runtime. When
+  `jq` is missing or fails the hook still exits 0 (fail open) and prints one stderr warning that the
+  eval guard is off.
 - A warning on stderr when `~/.claude/settings.json` has an output style other than default (the
   intake overrides it anyway) or does not exist.
-- Tests: `quality/test-run-intake.sh` (no real `claude`).
+- Tests: `quality/test-run-intake.sh` (no real `claude`). What `run-intake.sh` and `run-role.sh`
+  share (reach check, settings with the deny hook, void rules, verdict, cleanup, leak guard,
+  argument parsing) lives in `quality/eval-lib.sh`.
+
+## Step evals of a role
+
+`quality/run-role.sh <cases dir> <results dir> [--repeat N]` (default 3 runs) runs one role spawn,
+a researcher or an implementor, as a lead makes it, from a golden task folder, for a grader. It
+shares the reach check (`QT_DIR`), the scratch `DELEGATIONS_DIR`, the eval deny hook, the void
+rules, the invalid and usage-limit handling and the interrupt-safe cleanup with `run-intake.sh`.
+
+- Case folder: `case.md` and `task/`. `case.md` has the headers `Role: researcher|implementor`,
+  `Repo: <absolute path or ->`, `Base: <sha>` (required for an implementor, optional for a
+  researcher), `Setup: <command>` (optional), a blank line, the brief. `task/` is the golden task
+  folder; the case name is the folder name.
+- Per run: `task/` is copied to `<scratch>/<case>-<n>`. With `Base`, `git worktree add --detach`
+  makes `<task>/worktree` at that sha, and `Setup` runs in it (with the Node of the repo's
+  `.nvmrc`), as step 7 of the skill does in prod. A failing `Setup` marks the run invalid and the
+  stub is not started. The brief's literal `<deleg>`, `<id>` and `<wt>` are filled with the scratch
+  folder, the task id and the worktree path.
+- Stub lead: `claude -p` with a fixed prompt (spawn the role with exactly the brief, reply with its
+  return verbatim), the settings of `skills/delegate/lead-settings.json` read at run time plus the
+  eval deny hook and the default output style, and a fresh `--session-id`. Its cwd is the worktree
+  for an implementor, else the task folder.
+- Results in `<results dir>/<case>/run-<n>/`: `return.txt` (the stub's stdout), `stderr.txt`, the
+  task folder after the run (without `worktree/`), `meta.txt` (role, stub and subagent transcript
+  paths, exit, seconds, harlo sha, `void`, `setup-exit` and `setup-output-tail`, `checks-exit`,
+  `invalid` and `leaked-to-real` when they apply) and `setup.txt`. An implementor adds `diff.patch`
+  (`git diff <Base>` with untracked files) and, when the task.md has a `## Done means` table,
+  `checks.txt` (`run-checks.sh`, run in the worktree, with its exit code).
+- Cleanup: the run's worktree and the scratch folders are removed, also on interrupt; only what
+  the run made.
+- Tests: `quality/test-run-role.sh` (no real `claude`).
 
 ## ping.sh and the board inbox
 

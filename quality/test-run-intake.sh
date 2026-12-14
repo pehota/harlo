@@ -94,6 +94,8 @@ assert_eq yes "$(named 'ls ~/.harlo/delegations')" "hook: ~ form is denied"
 assert_eq yes "$(named 'ls $HOME/.harlo/delegations')" "hook: \$HOME form is denied"
 assert_eq yes "$(named 'ls ${HOME}/.harlo/delegations')" "hook: \${HOME} form is denied"
 assert_eq yes "$(named 'ls /home/me/.harlo/delegations/x')" "hook: the absolute real home form is denied"
+assert_eq yes "$(named 'ls "$HOME"/.harlo/delegations')" "hook: the quote-closed \$HOME form is denied"
+assert_eq yes "$(named 'ls "${HOME}"/.harlo/delegations')" "hook: the quote-closed \${HOME} form is denied"
 assert_eq yes "$(named 'ls "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}" ~/.harlo/delegations')" "hook: a real path next to the default form is denied"
 assert_eq no "$(named 'ls "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/x"')" "hook: the default form is allowed"
 assert_eq no "$(named 'ls "${DELEGATIONS_DIR:-/home/me/.harlo/delegations}"')" "hook: the default form with an absolute default is allowed"
@@ -109,6 +111,11 @@ assert_eq 2 "$(hook_in '{"tool_name":"Read","tool_input":{"file_path":"/home/me/
 assert_eq 2 "$(hook_in '{"tool_name":"Grep","tool_input":{"pattern":"x","path":"~/.harlo/delegations"}}')" "hook: Grep path exits 2"
 assert_eq 2 "$(hook_in '{"tool_name":"Glob","tool_input":{"pattern":"$HOME/.harlo/delegations/*/task.md"}}')" "hook: Glob pattern exits 2"
 assert_eq 2 "$(hook_in '{"tool_name":"Write","tool_input":{"file_path":"/home/me/.harlo/delegations/a","content":"x"}}')" "hook: Write path exits 2"
+assert_eq 2 "$(hook_in '{"tool_name":"Bash","tool_input":{"command":"ls \"$HOME\"/.harlo/delegations"}}')" "hook: the quote-closed form in a Bash command exits 2"
+assert_eq 0 "$(printf 'not json' | HOME="$H" bash ./deny-real-delegations.sh 2>"$T/hook.err"; echo "$?")" "hook: a jq failure fails open (exit 0)"
+case "$(cat "$T/hook.err")" in *"eval guard is off"*) ok "hook: a jq failure warns that the eval guard is off" ;; *) bad "hook jq warning: $(cat "$T/hook.err")" ;; esac
+assert_eq 0 "$(printf '{}' | PATH=/nonexistent HOME="$H" /bin/bash ./deny-real-delegations.sh 2>"$T/hook.err"; echo "$?")" "hook: jq missing fails open (exit 0)"
+case "$(cat "$T/hook.err")" in *"eval guard is off"*) ok "hook: jq missing warns that the eval guard is off" ;; *) bad "hook missing-jq warning: $(cat "$T/hook.err")" ;; esac
 assert_eq 0 "$(hook_in '{"tool_name":"Bash","tool_input":{"command":"ls \"${DELEGATIONS_DIR:-$HOME/.harlo/delegations}\""}}')" "hook: the default form exits 0"
 assert_eq 0 "$(hook_in '{"tool_name":"Write","tool_input":{"file_path":"/tmp/x","content":"~/.harlo/delegations"}}')" "hook: file content is not checked, only paths and commands"
 

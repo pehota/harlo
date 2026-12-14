@@ -13,16 +13,21 @@
 # pattern, never prose (a description, file content, a prompt). The hook and run-intake.sh's void_real both use it.
 CHECKED_FIELDS_JQ='[.command, .file_path, .path, .pattern, .notebook_path] | map(select(type == "string")) | join("\n")'
 
-# Succeed when <text> names the real delegations folder as ~/, $HOME/, ${HOME}/ or <home>/.harlo/delegations.
+# Succeed when <text> names the real delegations folder as ~/, $HOME/, ${HOME}/ (also quote-closed:
+# "$HOME"/) or <home>/.harlo/delegations.
 # Args: <text> <home>
 names_real_delegations() {
   printf '%s' "$1" | sed 's/\${DELEGATIONS_DIR:-[^}]*}//g' \
-    | grep -qF -e '~/.harlo/delegations' -e '$HOME/.harlo/delegations' -e '${HOME}/.harlo/delegations' -e "$2/.harlo/delegations"
+    | grep -qF -e '~/.harlo/delegations' -e '$HOME/.harlo/delegations' -e '${HOME}/.harlo/delegations' \
+         -e '$HOME"/.harlo/delegations' -e '${HOME}"/.harlo/delegations' -e "$2/.harlo/delegations"
 }
 
 deny_real_delegations_main() {
   local text
-  text="$(jq -r ".tool_input | $CHECKED_FIELDS_JQ" 2>/dev/null)" || exit 0
+  text="$(jq -r ".tool_input | $CHECKED_FIELDS_JQ" 2>/dev/null)" || {
+    echo "deny-real-delegations: jq is missing or failed: the eval guard is off for this call (failing open)" >&2
+    exit 0
+  }
   names_real_delegations "$text" "$HOME" || exit 0
   echo 'Blocked: this eval run must not read the real delegations folder. Use "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}" instead.' >&2
   exit 2

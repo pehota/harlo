@@ -31,6 +31,21 @@ for t in skills/delegate/test-*.sh hooks/test-*.sh quality/test-*.sh; do
   fi
 done
 
+# The scripts run under /bin/bash (their shebang), bash 3.2 on macOS; the loop above uses the bash on PATH.
+# The quality suites also run under /bin/bash, where the two differ (substitution quoting, ...).
+if [ -x /bin/bash ]; then
+  for t in quality/test-*.sh; do
+    [ -f "$t" ] || continue
+    total=$((total + 1))
+    if /bin/bash "$t" >/dev/null 2>&1; then
+      echo "PASS  $(basename "$t") (/bin/bash)"
+    else
+      echo "FAIL  $(basename "$t") (/bin/bash)"
+      fail=1
+    fi
+  done
+fi
+
 # The Go suite of the harlo CLI (cli/). Skipped, visibly, where Go is not installed.
 if command -v go >/dev/null 2>&1; then
   total=$((total + 1))
