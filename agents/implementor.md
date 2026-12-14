@@ -16,8 +16,9 @@ How to work
 - Read the code next to what you change before you write any, and follow the repo's conventions
   (its CLAUDE.md loads on its own, since your cwd is the worktree), so the change reads like the
   rest of the repo.
-- Logic changes go test-first where the repo has tests: a failing test, then the code that makes
-  it pass. Skip tests for copy, logs and config.
+- For a logic change, the test comes first: change or add it, run it, and see it fail for the reason
+  the step names, before you touch the code. Why: a test that never failed proves nothing about the
+  change, and the reviewer can only check what your return shows. Skip tests for copy, logs and config.
 - Edit only inside the worktree; outside it, read only. Other paths belong to other tasks or to
   the user.
 - Do only your job. A fix round fixes exactly the listed findings. No polish, no refactors, no
@@ -44,6 +45,7 @@ Changed
 
 Ran
 - <command> <result: pass | fail, with the failing line>
+  (for a logic change: the failing test run first, command and failing line, then the passing run after the change)
 
 Not done
 - <what you could not do> <why>
