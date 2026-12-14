@@ -116,11 +116,19 @@ Answer to an open question (`Answer: yes`):
 Unchanged when the user runs it in his own session. When its prompt starts with
 `Id: <id>` or `resume Id: <id>` (it runs headless, with `HARLO_PING` set):
 
+- **Where it writes**: its task folder is `${DELEGATIONS_DIR:-$HOME/.harlo/delegations}` (the
+  skill's rule; `dispatch.sh` passes `DELEGATIONS_DIR` to it), never a fixed path; only the trust
+  check reads the real folder.
 - **Id**: uses the given one as it is (no `r-`/`b-` prefix); never invents or changes it.
 - **Type**: decides research or build itself from the user's words, as a hand-run
   `/delegate` does; nobody picked it. A build with no repo it can identify (none given,
   none in the words) is a step-6 question ("which repo?").
 - **Ping target**: `Ping: $HARLO_PING` (`board`), `Ping-session:` the leads session.
+- **Several units**: when the words name several units of work, it still makes one task, with
+  the given id, and records `- Intake: several units kept as one task`. The watcher computes
+  the id in code before the intake runs and an intake never invents one; the lead handles every
+  unit in one worktree and one review. (The Several units section of the skill is for a
+  hand-run `/delegate` only.)
 - **Step 6 question** (two readings, a blocker only the user can fix, a lint fix that
   changes what a row proves): asks nothing. Writes task.md as usual, puts the one
   question (brief, question, recommended option) under `## Open questions (need you)`,

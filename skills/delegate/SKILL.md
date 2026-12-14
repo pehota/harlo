@@ -29,6 +29,13 @@ remains. Boundaries, each with its reason:
 
 Applies to every delegation, not only chains.
 
+**The delegations folder.** Every `~/.harlo/delegations` in this skill means
+`${DELEGATIONS_DIR:-$HOME/.harlo/delegations}`: resolve it once with Bash
+(`echo "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"`) and use that path everywhere below. Why: a test run or
+an eval sets `DELEGATIONS_DIR` so its tasks stay out of the user's real folder, where the watcher and the board
+would see them. Unset, it is `~/.harlo/delegations`, as always. The one exception is `launch-checks.sh trust`,
+which keeps checking the real folder.
+
 ## Intake mode
 
 Only when the user's words start with `Id: <id> | Repo: <repo or ->` (a new task or a retry) or with
@@ -59,6 +66,11 @@ without `Id:`, this skill is exactly as written in the steps below. In intake mo
 - **Decisions**: record every interpretation you made as a line `- Intake: <what you decided and why>` under
   `## Decisions I made` (the type you chose, the repo, a reading of ambiguous words, a default you took). The
   board's Summary shows these lines as "Intake read".
+- **Several units**: when the user's words name several units of work, still make ONE task, with the given id.
+  The lead handles every unit in one worktree and one review; Several units (below) does not apply. Record it as
+  `- Intake: several units kept as one task (headless intake makes one task per Request)`. Why: the watcher
+  computes the id in code before the intake runs, and an intake never invents one, so a second task would have
+  no id to take.
 - **`resume Id: <id>`**: the task folder exists, paused on a question. Read its task.md and append the answer
   verbatim under `## Goal (the user's words)`. The answer may name the repo (an absolute path or a repo name
   you can find): take it as the build's repo, set `Repo:` and `Worktree:` in task.md, and record it as an
@@ -448,7 +460,8 @@ test, a bug, a security hole, a spec violation, scope creep: a change the user's
 ## Several units
 
 Applies only when the user's words name several units of work (several tickets, or tasks listed
-separately). One unit stays one task: steps 1-10 as written.
+separately). One unit stays one task: steps 1-10 as written. Not in intake mode: a headless intake makes
+one task per Request (Intake mode, above).
 
 Make one task per unit, each with its own id (step 2), task.md, goal.txt, Done when, Done means and
 lead. Decide how they run; never ask:
