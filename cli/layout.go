@@ -121,31 +121,19 @@ func cellWidth(width int) int {
 	return max(1, (width-dividers)/5-gutter)
 }
 
-// selectionShade is how a selected card of one urgency is drawn (ANSI-256 / ANSI colour numbers):
-// the bar in the card's colour, the text on the tint in a bright variant so it stays legible,
-// and a dark shade of the colour behind the card. Empty Bar and Text mean faint.
-type selectionShade struct {
-	Bar, Text, BG string
-}
+// selectionBG is the background of a selected card: one barely visible grey (ANSI-256), the same for
+// every urgency. Only the bar takes the card's urgency colour.
+const selectionBG = "235"
 
-// selectionShades by urgency rank: red broken, magenta needs you, yellow check, green working, dim.
-var selectionShades = [5]selectionShade{
-	{Bar: "1", Text: "9", BG: "52"},
-	{Bar: "5", Text: "13", BG: "53"},
-	{Bar: "3", Text: "11", BG: "58"},
-	{Bar: "2", Text: "10", BG: "22"},
-	{BG: "237"},
-}
+// selectionBars are the bar colours by urgency rank: red broken, magenta needs you, yellow check, green
+// working; "" for dim (a faint bar).
+var selectionBars = [5]string{"1", "5", "3", "2", ""}
 
 var (
 	rankColors   = [4]string{"1", "5", "3", "2"}
 	styleDivider = lipgloss.NewStyle().Faint(true)
 	styleHeader  = lipgloss.NewStyle().Bold(true)
 )
-
-func shadeOf(rank Kind) selectionShade {
-	return selectionShades[max(0, min(int(rank), len(selectionShades)-1))]
-}
 
 func lineStyle(l Line) lipgloss.Style {
 	s := lipgloss.NewStyle()
@@ -159,11 +147,7 @@ func lineStyle(l Line) lipgloss.Style {
 		s = s.Foreground(lipgloss.Color("244"))
 	}
 	if l.Selected {
-		shade := shadeOf(l.Rank)
-		if k >= 0 && k <= 3 && shade.Text != "" {
-			s = s.Foreground(lipgloss.Color(shade.Text))
-		}
-		s = s.Background(lipgloss.Color(shade.BG))
+		s = s.Background(lipgloss.Color(selectionBG))
 	}
 	return s
 }
@@ -173,8 +157,8 @@ func styleLine(l Line, width int) string {
 	bar := " "
 	if l.Selected {
 		style := lipgloss.NewStyle()
-		if shade := shadeOf(l.Rank); shade.Bar != "" {
-			style = style.Foreground(lipgloss.Color(shade.Bar))
+		if bar := selectionBars[max(0, min(int(l.Rank), len(selectionBars)-1))]; bar != "" {
+			style = style.Foreground(lipgloss.Color(bar))
 		} else {
 			style = style.Faint(true)
 		}

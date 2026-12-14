@@ -48,9 +48,9 @@ in the Summary):
   cards. The columns and their `│` run down to the footer, however few cards they
   hold.
 - The selected column's header carries `▶`; the selected card carries a `▌` bar on
-  its left and a tinted background, both in the card's urgency colour (red broken,
-  magenta needs you, yellow check, green working, dim queued or done): the bar in
-  that colour, the background a dark shade of it.
+  its left and a background: the bar in the card's urgency colour (red broken,
+  magenta needs you, yellow check, green working, dim queued or done); the background a
+  barely visible grey, the same for every urgency. Row 1 keeps its normal urgency colour.
 - A column taller than the screen scrolls to keep the selected card visible and
   shows `↑ N more` / `↓ N more`, as today.
 - With no tty it prints every card uncut, without colour, as today.

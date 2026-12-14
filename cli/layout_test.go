@@ -191,10 +191,10 @@ func TestLayoutBoardSelectionInColour(t *testing.T) {
 	if strings.Contains(lines[3], "▌") {
 		t.Errorf("unselected row has a bar: %q", lines[3])
 	}
-	if !strings.Contains(lines[2], "48;5;22") {
-		t.Errorf("selected row has no tinted background (SGR 48;5;22, dark green): %q", lines[2])
+	if !strings.Contains(lines[2], "48;5;235") {
+		t.Errorf("selected row has no faint grey background (SGR 48;5;235): %q", lines[2])
 	}
-	if strings.Contains(lines[3], "48;5;22") {
+	if strings.Contains(lines[3], "48;5;235") {
 		t.Errorf("unselected row is tinted: %q", lines[3])
 	}
 	if !strings.Contains(lines[0], "▶ Plan") || !strings.Contains(lines[0], "│") {
@@ -243,18 +243,17 @@ func TestColumnsRunDownToTheFooter(t *testing.T) {
 	}
 }
 
-func TestSelectionColoursFollowTheUrgencyRank(t *testing.T) {
+func TestSelectionIsOneFaintGreyAndOnlyTheBarFollowsTheUrgency(t *testing.T) {
 	tests := []struct {
 		rank   Kind
 		bar    string // SGR of the bar
-		bg     string
-		textFG string
+		textFG string // the row 1 colour: its normal urgency colour, never a bright variant
 	}{
-		{0, "\x1b[31m▌", "48;5;52", "91"},
-		{1, "\x1b[35m▌", "48;5;53", "95"},
-		{2, "\x1b[33m▌", "48;5;58", "93"},
-		{3, "\x1b[32m▌", "48;5;22", "92"},
-		{4, "\x1b[2m▌", "48;5;237", ""},
+		{0, "\x1b[31m▌", "31"},
+		{1, "\x1b[35m▌", "35"},
+		{2, "\x1b[33m▌", "33"},
+		{3, "\x1b[32m▌", "32"},
+		{4, "\x1b[2m▌", ""},
 	}
 	for _, tt := range tests {
 		in := BoardInput{Width: 80, Pick: 0}
@@ -267,12 +266,23 @@ func TestSelectionColoursFollowTheUrgencyRank(t *testing.T) {
 			if !strings.Contains(row, tt.bar) {
 				t.Errorf("rank %d: bar lacks %q in %q", tt.rank, tt.bar, row)
 			}
-			if !strings.Contains(row, tt.bg) {
-				t.Errorf("rank %d: tint lacks %q in %q", tt.rank, tt.bg, row)
+			if !strings.Contains(row, "48;5;235") {
+				t.Errorf("rank %d: every urgency has the same faint grey background (48;5;235): %q", tt.rank, row)
+			}
+			for _, tint := range []string{"48;5;52", "48;5;53", "48;5;58", "48;5;22", "48;5;237"} {
+				if strings.Contains(row, tint) {
+					t.Errorf("rank %d: no per-urgency tint %s: %q", tt.rank, tint, row)
+				}
 			}
 		}
-		if tt.textFG != "" && !strings.Contains(lines[2], tt.textFG) {
-			t.Errorf("rank %d: row 1 on the tint uses the bright colour %s: %q", tt.rank, tt.textFG, lines[2])
+		cell := strings.SplitN(lines[2], "│", 2)[0] // the selected cell of row 1
+		if tt.textFG != "" && !strings.Contains(cell, tt.textFG+";48;5;235") && !strings.Contains(cell, "["+tt.textFG+"m") && !strings.Contains(cell, tt.textFG+"m") {
+			t.Errorf("rank %d: row 1 keeps its urgency colour %s: %q", tt.rank, tt.textFG, cell)
+		}
+		for _, bright := range []string{"91", "95", "93", "92"} {
+			if strings.Contains(cell, "["+bright+";") || strings.Contains(cell, "["+bright+"m") {
+				t.Errorf("rank %d: no bright variant (%s) on the selection: %q", tt.rank, bright, cell)
+			}
 		}
 	}
 }
