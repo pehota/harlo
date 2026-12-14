@@ -232,6 +232,10 @@ rules, the invalid and usage-limit handling and the interrupt-safe cleanup with 
   reviewer thus finds a finished build: its diff is `merge-base HEAD main..HEAD` = the patch. `Base`
   must be an ancestor of the repo's local `main`, else the case fails before anything is made; a
   patch that does not apply fails the case (stderr, status 1, cleanup), no model run.
+  A reviewer then gets the lead's checks, as after step 3 and 4 of the lead's Commit steps:
+  `run-checks.sh <task> <wt>`, then `--full`, in the worktree with the run's Node, so `checks.md` and
+  `full.md` exist for it to read. A failing check does not invalidate the run; the reviewer judges it.
+  They run before the snapshot, so their files are not in `edits.patch`.
 - Stub lead: `claude -p` with a fixed prompt (spawn the role with exactly the brief, reply with its
   return verbatim), the settings of `skills/delegate/lead-settings.json` read at run time plus the
   eval deny hook and the default output style, and a fresh `--session-id`. Its cwd is the worktree
@@ -245,7 +249,7 @@ rules, the invalid and usage-limit handling and the interrupt-safe cleanup with 
   (the change since the state after `Setup`, untracked files included, so files `Setup` made are not in it) and, when the task.md has a `## Done means` table,
   `checks.txt` (`run-checks.sh`, run in the worktree, with its exit code). A judge adds
   `edits.patch` (what it changed since the state after `Setup`; judges must not edit, so empty is
-  the expected result) and `defect-commit.txt` (the sha of the planted commit); no `checks.txt`.
+  the expected result) and `defect-commit.txt` (the sha of the planted commit); no `checks.txt`; a reviewer also has `lead-checks.txt` and `lead-checks-exit` and `full-exit` in `meta.txt`.
 - Cleanup: the run's worktree and the scratch folders are removed, also on interrupt; only what
   the run made.
 - Tests: `quality/test-run-role.sh` (no real `claude`).

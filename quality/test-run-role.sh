@@ -107,6 +107,8 @@ assert_eq yes "$(is_build_role reviewer && is_build_role verifier && is_build_ro
 assert_eq no "$(is_build_role researcher || is_build_role refuter || echo no)" "roles: researcher and refuter are not"
 assert_eq yes "$(is_judge_role reviewer && is_judge_role verifier && echo yes)" "roles: reviewer and verifier are judges"
 assert_eq no "$(is_judge_role implementor || is_judge_role refuter || echo no)" "roles: an implementor and a refuter are not judges"
+assert_eq yes "$(reads_lead_checks reviewer && echo yes)" "lead checks: a reviewer gets them"
+assert_eq no "$(reads_lead_checks verifier || reads_lead_checks refuter || reads_lead_checks implementor || echo no)" "lead checks: a verifier, refuter and implementor do not"
 assert_eq diff.patch "$(change_file implementor)" "change file: an implementor's is diff.patch"
 assert_eq edits.patch "$(change_file reviewer)" "change file: a reviewer's is edits.patch"
 assert_eq /t/worktree "$(role_cwd implementor /t)" "cwd: an implementor runs in the worktree"

@@ -14,7 +14,9 @@
 # at <id>/worktree, Setup run in it, the literal placeholders <deleg>, <id> and <wt> of the brief filled, and
 # a stub lead (`claude -p`, with lead-settings.json plus the eval-only deny hook) that spawns the role with
 # the brief and relays its return. A judge's worktree is on branch build/<id> at Base with defect.patch committed
-# on it (neutral identity and message), before Setup: it reviews or verifies a finished build. Results:
+# on it (neutral identity and message), before Setup: it reviews or verifies a finished build. For a reviewer,
+# the lead's checks then run (run-checks.sh, then --full, output in lead-checks.txt, exits in meta.txt; a failure
+# does not invalidate the run) before the snapshot, so checks.md and full.md exist and their files are no edits. Results:
 # <results dir>/<case>/run-<n>/ (a judge adds edits.patch, what it changed, expected empty, and defect-commit.txt). The run's worktree and scratch
 # are removed, also on interrupt. Exit codes and the void rules are those of run-intake.sh (eval-lib.sh).
 # Sourcing this file only defines the functions; main runs only when executed.
@@ -68,6 +70,11 @@ is_build_role() {
 # Succeed for a judge of a finished build: reviewer, verifier (they get a planted defect.patch). Arg: <role>
 is_judge_role() {
   case "$1" in reviewer|verifier) return 0 ;; *) return 1 ;; esac
+}
+
+# Succeed for a role that reads the lead's check output (checks.md, full.md): the reviewer. Arg: <role>
+reads_lead_checks() {
+  [ "$1" = reviewer ]
 }
 
 # Print the file of the role's change in the results: diff.patch for an implementor, edits.patch for a judge. Arg: <role>
@@ -185,7 +192,7 @@ run_setup() {
 run_one() {
   local cdir="$1" name="$2" n="$3" results="$4" scratch="$5"
   local cfile="$cdir/case.md" role repo base setup brief problem isdir id task wt cwd prompt uuid tdir start rc secs
-  local void verdict dest qtraw settings setup_rc="" checks_rc="" f setup_failed=no snap="" na="" hasdefect=no defect_sha=""
+  local void verdict dest qtraw settings setup_rc="" checks_rc="" lead_rc="" full_rc="" f setup_failed=no snap="" na="" hasdefect=no defect_sha=""
   role="$(request_field "$cfile" Role)"; repo="$(request_field "$cfile" Repo)"; repo="${repo:--}"
   base="$(request_field "$cfile" Base)"; setup="$(request_field "$cfile" Setup)"
   brief="$(request_body "$cfile")"
@@ -217,6 +224,10 @@ run_one() {
       git -C "$repo" worktree add -q --detach "$wt" "$base" || { echo "run-role: $name run $n: cannot make the worktree at $base" >&2; cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"; CUR_IDS=""; return 1; }
     fi
     [ -z "$setup" ] || { setup_rc="$(run_setup "$wt" "$na" "$setup" "$dest/setup.txt")"; }
+  fi
+  if reads_lead_checks "$role" && [ "${setup_rc:-0}" = 0 ]; then
+    in_worktree "$wt" "$na" bash "$SKILL_DIR/run-checks.sh" "$task" "$wt" > "$dest/lead-checks.txt" 2>&1; lead_rc=$?
+    in_worktree "$wt" "$na" bash "$SKILL_DIR/run-checks.sh" --full "$task" "$wt" >> "$dest/lead-checks.txt" 2>&1; full_rc=$?
   fi
   [ -z "$base" ] || ! is_build_role "$role" || snap="$(snapshot_tree "$wt")"
   prompt="$(stub_prompt "$role" "$(fill_placeholders "$brief" "$DELEGATIONS_DIR" "$id" "$wt")")"
@@ -266,6 +277,8 @@ run_one() {
     [ -z "$setup_rc" ] || echo "setup-exit: $setup_rc"
     [ -z "$setup_rc" ] || echo "setup-output-tail: $(tail -n 5 "$dest/setup.txt" 2>/dev/null | tr '\n' '|')"
     [ -z "$checks_rc" ] || echo "checks-exit: $checks_rc"
+    [ -z "$lead_rc" ] || echo "lead-checks-exit: $lead_rc"
+    [ -z "$full_rc" ] || echo "full-exit: $full_rc"
     [ "$verdict" = ok ] || echo "invalid: $role run ended with $rc"
   } > "$dest/meta.txt"
   cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"
