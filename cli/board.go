@@ -44,6 +44,7 @@ type Card struct {
 	Request  Request
 	Intake   IntakeTerm
 	Pause    string // why an intake paused the task: question, cantlaunch, or ""
+	Answered string // "answer" or "retry": the follow-up was sent and is pending or being processed
 	Col      Column
 	View     CardView
 	AgeMin   int
@@ -182,7 +183,7 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 	if title == "" {
 		title = row.ID
 	}
-	return Card{
+	c := Card{
 		Kind: cardTask, ID: row.ID, Task: t, Pause: pauseOf(row.Phase, row.Now), AgeMin: age, TotalMin: total, Lead: lead, LeadLive: live,
 		Col: columnOf(ColumnInput{Phase: row.Phase, AgeMin: age, Type: row.Type, Now: row.Now}, cfg),
 		View: CardView{
@@ -190,6 +191,48 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 			Path: machine + "/" + leadName, State: st, NoTriage: noTriage,
 		},
 	}
+	return markFollowUp(c, in)
+}
+
+// markFollowUp moves a task paused by its intake to Plan while the follow-up is on its way: a pending
+// Request with its Id (the answer, or the retry) or a live intake-<id> terminal. The card reads
+// `◌ answered → resuming` (question) or `◌ retrying` (can't launch), dim, with the first words of the answer
+// on row 2 when a pending Request holds it. Once the intake has changed the Status the task is not paused
+// any more and its own card takes over.
+func markFollowUp(c Card, in BuildInput) Card {
+	if c.Pause == "" {
+		return c
+	}
+	var pending Request
+	found := false
+	for _, r := range in.Requests {
+		if r.ID == c.ID {
+			pending, found = r, true
+			break
+		}
+	}
+	live := false
+	for _, t := range in.Intakes {
+		if t.Live && t.ID == c.ID {
+			live = true
+		}
+	}
+	if !found && !live {
+		return c
+	}
+	c.Col, c.Request = ColPlan, pending
+	c.View.Now = ""
+	if c.Pause == "question" {
+		c.Answered = "answer"
+		c.View.State = State{4, "◌", "answered → resuming"}
+		if found && pending.Answer == "yes" && firstWords(pending.Body) != "" {
+			c.View.Title = firstWords(pending.Body)
+		}
+	} else {
+		c.Answered = "retry"
+		c.View.State = State{4, "◌", "retrying"}
+	}
+	return c
 }
 
 // firstWords is the user's words on one line, for row 2 of a Request card.
@@ -273,6 +316,13 @@ func buildBoard(in BuildInput, cfg Config) [5][]Card {
 		buckets[ColPlan][0] = append(buckets[ColPlan][0], c)
 	}
 	requests := append([]Request(nil), in.Requests...)
+	for i := 0; i < len(requests); {
+		if requests[i].ID != "" && hasTask[requests[i].ID] { // a follow-up shows on its task card
+			requests = append(requests[:i], requests[i+1:]...)
+			continue
+		}
+		i++
+	}
 	sort.Slice(requests, func(i, j int) bool { return requests[i].Name < requests[j].Name })
 	for _, r := range requests {
 		c := requestCard(r)

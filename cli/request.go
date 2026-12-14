@@ -13,7 +13,7 @@ import (
 // INTAKE_DIR with `Key: value` header lines, a blank line, then the user's words. It is a plain
 // file written by request.sh, not a task.md, so Go reads it itself.
 type Request struct {
-	Path, Name, Repo, Source, Created, Error, Body string
+	Path, Name, Repo, Source, Created, Error, ID, Answer, Body string
 }
 
 // parseRequest reads a Request file's content. Only lines before the first blank line are headers.
@@ -34,6 +34,10 @@ func parseRequest(name, content string) Request {
 			r.Created = value
 		case "Error":
 			r.Error = value
+		case "Id":
+			r.ID = value
+		case "Answer":
+			r.Answer = value
 		}
 	}
 	r.Body = strings.TrimRight(body, "\n")
@@ -134,4 +138,26 @@ func requeueRequest(dir, path string) error {
 		}
 		return os.Remove(path)
 	}
+}
+
+// lastSentAnswer is the text of the newest answer Request for a task in dir/sent (history of the ones
+// already dispatched), "" when there is none. Only the 50 newest files are looked at.
+func lastSentAnswer(dir, id string) string {
+	entries, err := os.ReadDir(filepath.Join(dir, "sent"))
+	if err != nil {
+		return ""
+	}
+	for i, n := len(entries)-1, 0; i >= 0 && n < 50; i, n = i-1, n+1 {
+		if entries[i].IsDir() || !strings.HasSuffix(entries[i].Name(), ".md") {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(dir, "sent", entries[i].Name()))
+		if err != nil {
+			continue
+		}
+		if r := parseRequest(entries[i].Name(), string(content)); r.ID == id && r.Answer == "yes" {
+			return r.Body
+		}
+	}
+	return ""
 }

@@ -404,6 +404,30 @@ func (m model) formOpen() bool {
 	return m.popup != nil && (m.popup.kind == popupNewTask || m.popup.kind == popupAnswer)
 }
 
+// answeredText is the read-only text of a task whose follow-up is on its way: the question (or the stop)
+// and the answer sent, and the reminder that a second one is refused until this one is processed.
+func (m model) answeredText(in SummaryInput) string {
+	c := in.Card
+	if c.Answered == "retry" {
+		reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(c.Task.Row.Now, cantLaunch), ":"))
+		return "Can't launch: " + reason + "\n\nFix: " + in.Next + "\n\nretry sent: the task is being tried again.\n\n" +
+			"A second retry is refused until this one is processed."
+	}
+	body, _ := sectionByPrefix(splitSections(in.TaskMD), "Open questions")
+	question := strings.Join(contentLines(body, false), "\n")
+	if question == "" {
+		question = "(no question found in task.md)"
+	}
+	sent := c.Request.Body
+	if sent == "" {
+		sent = lastSentAnswer(m.cfg.IntakeDir, c.ID)
+	}
+	if sent == "" {
+		sent = "(being processed)"
+	}
+	return question + "\n\nanswer sent: " + sent + "\n\nA second answer is refused until this one is processed."
+}
+
 // openFromSummary opens the popup a task's task.md was loaded for.
 func (m model) openFromSummary(msg summaryMsg) model {
 	c := msg.input.Card
@@ -417,6 +441,8 @@ func (m model) openFromSummary(msg summaryMsg) model {
 			question = []string{"(no question found in task.md)"}
 		}
 		m.popup = &popup{kind: popupAnswer, answer: newAnswerForm(c.ID, question, w, h)}
+	case "answered":
+		m.popup = &popup{kind: popupText, title: c.ID + " · follow-up sent", text: m.answeredText(msg.input)}
 	case "cantlaunch":
 		reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(c.Task.Row.Now, cantLaunch), ":"))
 		text := "Can't launch: " + reason + "\n\nFix: " + msg.input.Next + "\n\nThen press r to retry the task."
@@ -621,6 +647,8 @@ func (m model) openSelected(attach bool) (tea.Model, tea.Cmd) {
 			return m, nil // running: nothing to read yet
 		}
 		return m, readIntakeCmd(m.cfg, c.Intake)
+	case attach && c.Answered != "":
+		return m, summaryCmd(m.cfg, c, "answered")
 	case attach && c.Pause != "":
 		return m, summaryCmd(m.cfg, c, c.Pause)
 	case attach && c.LeadLive:

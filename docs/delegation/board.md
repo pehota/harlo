@@ -175,6 +175,16 @@ intake and the ping inbox are specified in [`intake-queue.md`](intake-queue.md).
    - `Now: can't launch: <reason>`: `✖ can't launch → <reason>`. Enter opens a popup with
      the reason and the fix (the Status line's `Next:`); `r` there runs
      `request.sh "-" --id <id> --source board` to retry once fixed.
+   - After the follow-up (the answer, or the retry) the task stays paused until its intake
+     changes the Status, so it would still look unanswered. While a pending Request with its
+     `Id:` is in `INTAKE_DIR` or an `intake-<id>` terminal is live, the card moves to **Plan**,
+     dim: `◌ answered → resuming` (with the first words of the answer on row 2 when a pending
+     Request holds it) or `◌ retrying`. The follow-up Request and intake get no cards of
+     their own. Enter opens a read-only popup (no answer field, no `r`): the question (or the
+     stop and its fix), `answer sent: <text>` (or `retry sent`; the text comes from the pending
+     Request, else from `sent/`), and the note that a second answer (or retry) is refused until
+     this one is processed, as `request.sh` refuses it. Once the intake has changed the Status,
+     the task's own card takes over as usual.
 
 Pings: every refresh the board reads `DELEGATIONS_DIR/.pings`. Lines past the last one
 seen (`DELEGATIONS_DIR/.pings.seen` holds that line count) ring the terminal bell once and

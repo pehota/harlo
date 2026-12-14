@@ -130,3 +130,103 @@ func TestNoTaskIntakeCard(t *testing.T) {
 		t.Errorf("row 1 = %q rank %d", r, c.View.State.Rank)
 	}
 }
+
+func pausedTask(id, now string) TaskInfo {
+	t := task(id, "paused", "2026-12-12 14:00")
+	t.Row.Now = now
+	return t
+}
+
+func TestAnsweredQuestionMovesToPlanWhileTheAnswerIsPendingOrResuming(t *testing.T) {
+	pending := Request{Name: "20261214-100000-1.md", ID: "1214-q", Answer: "yes", Body: "the legacy cookie, please\nand more"}
+	tests := []struct {
+		name      string
+		requests  []Request
+		intakes   []IntakeTerm
+		wantCol   Column
+		wantRow1  string
+		wantTitle string
+	}{
+		{"no answer yet", nil, nil, ColNeeds, "? → answer the intake question", ""},
+		{"a pending answer", []Request{pending}, nil, ColPlan, "◌ answered → resuming", "the legacy cookie, please and more"},
+		{"a live intake of the task", nil, []IntakeTerm{{ID: "1214-q", Address: "t1", Live: true, ExitCode: -1}}, ColPlan, "◌ answered → resuming", ""},
+		{"a request for another task", []Request{{Name: "x.md", ID: "other", Answer: "yes", Body: "x"}}, nil, ColNeeds, "? → answer the intake question", ""},
+		{"a finished intake is not live", nil, []IntakeTerm{{ID: "1214-q", Address: "t1", ExitCode: 3}}, ColNeeds, "? → answer the intake question", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tk := pausedTask("1214-q", "intake question")
+			cols := buildBoard(BuildInput{Tasks: []TaskInfo{tk}, Requests: tt.requests, Intakes: tt.intakes, Now: testNow, Host: "mbp"}, testCfg)
+			var card Card
+			for _, col := range cols {
+				for _, c := range col {
+					if c.ID == "1214-q" {
+						card = c
+					}
+				}
+			}
+			if card.ID == "" || card.Col != tt.wantCol {
+				t.Fatalf("task card in column %d, want %d (cols: %v)", card.Col, tt.wantCol, cols)
+			}
+			if row1 := texts(cardLines(card.View, 60, false))[0]; !strings.HasPrefix(row1, tt.wantRow1) {
+				t.Errorf("row 1 = %q, want it to start with %q", row1, tt.wantRow1)
+			}
+			if tt.wantTitle != "" && !strings.Contains(strings.Join(texts(cardLines(card.View, 60, false)), "|"), tt.wantTitle) {
+				t.Errorf("row 2 = %q, want the answer's words %q", texts(cardLines(card.View, 60, false))[1], tt.wantTitle)
+			}
+			if tt.wantCol == ColPlan && (card.View.State.Rank != 4 || card.Answered != "answer") {
+				t.Errorf("answered cards are dim: rank %d answered %q", card.View.State.Rank, card.Answered)
+			}
+		})
+	}
+}
+
+func TestRetryingCantLaunchTaskMovesToPlan(t *testing.T) {
+	tk := pausedTask("1214-l", "can't launch: repo not trusted")
+	retry := Request{Name: "20261214-100000-1.md", ID: "1214-l", Body: "-"}
+	cols := buildBoard(BuildInput{Tasks: []TaskInfo{tk}, Requests: []Request{retry}, Now: testNow, Host: "mbp"}, testCfg)
+	var card Card
+	for _, c := range cols[ColPlan] {
+		if c.ID == "1214-l" {
+			card = c
+		}
+	}
+	if card.ID == "" {
+		t.Fatalf("a pending retry puts the task in Plan: %v", cols)
+	}
+	rows := texts(cardLines(card.View, 60, false))
+	if !strings.HasPrefix(rows[0], "◌ retrying") || card.Answered != "retry" {
+		t.Errorf("row 1 = %q answered %q", rows[0], card.Answered)
+	}
+	if !strings.Contains(rows[1], "1214-l title") {
+		t.Errorf("a retry's body is -: row 2 keeps the task title, got %q", rows[1])
+	}
+	cols = buildBoard(BuildInput{Tasks: []TaskInfo{tk}, Intakes: []IntakeTerm{{ID: "1214-l", Live: true, ExitCode: -1}}, Now: testNow, Host: "mbp"}, testCfg)
+	if len(cols[ColNeeds]) != 0 || len(cols[ColPlan]) != 1 || !strings.HasPrefix(texts(cardLines(cols[ColPlan][0].View, 60, false))[0], "◌ retrying") {
+		t.Errorf("a live intake of the task: retrying in Plan, not Needs you: %v", cols)
+	}
+}
+
+func TestFollowUpRequestsAndIntakesOfATaskAreNotCardsOfTheirOwn(t *testing.T) {
+	tk := pausedTask("1214-q", "intake question")
+	cols := buildBoard(BuildInput{
+		Tasks:    []TaskInfo{tk},
+		Requests: []Request{{Name: "a.md", ID: "1214-q", Answer: "yes", Body: "x"}, {Name: "b.md", Body: "a new task"}},
+		Now:      testNow, Host: "mbp",
+	}, testCfg)
+	var kinds []string
+	for _, c := range cols[ColPlan] {
+		kinds = append(kinds, map[cardKind]string{cardTask: "task", cardRequest: "request"}[c.Kind]+":"+c.ID)
+	}
+	if got := strings.Join(kinds, " "); got != "task:1214-q request:b.md" {
+		t.Errorf("Plan = %q: the follow-up Request of a task with a card is hidden, a new one stays", got)
+	}
+}
+
+func TestAfterTheResumeTheTasksOwnStatusTakesOver(t *testing.T) {
+	tk := task("1214-q", "implement", "2026-12-12 14:00") // the intake relaunched it
+	cols := buildBoard(BuildInput{Tasks: []TaskInfo{tk}, Intakes: []IntakeTerm{{ID: "1214-q", Live: true, ExitCode: -1}}, Live: []LiveLead{{Name: "t-1214-q", HCStatus: "working"}}, Now: testNow, Host: "mbp"}, testCfg)
+	if len(cols[ColDoing]) != 1 || cols[ColDoing][0].Answered != "" {
+		t.Errorf("not paused any more: the normal card in Doing: %v", cols)
+	}
+}

@@ -769,3 +769,64 @@ func TestFailedRequestCardOpensTextAndRRequeuesXDeletes(t *testing.T) {
 		t.Errorf("x deletes the failed Request: err=%v cmd=%v", err, cmd != nil)
 	}
 }
+
+func TestEnterOnAnAnsweredCardShowsTheQuestionAndTheAnswerSentReadOnly(t *testing.T) {
+	m, _ := pausedTasksEnv(t)
+	pending := Request{Name: "20261214-100000-1.md", ID: "b-1213-q", Answer: "yes", Body: "the legacy cookie"}
+	m.cols = buildBoard(BuildInput{Tasks: m.tasks, Requests: []Request{pending}, Now: testNow, Host: "mbp"}, m.cfg)
+	m.col = int(ColPlan)
+	m = selectCard(t, m, "b-1213-q")
+	c, _ := m.selected()
+	if c.Answered != "answer" {
+		t.Fatalf("answered = %q", c.Answered)
+	}
+	next, cmd := m.Update(keyMsg("enter"))
+	m = next.(model)
+	msg := cmd()
+	if sm, ok := msg.(summaryMsg); !ok || sm.intent != "answered" {
+		t.Fatalf("Enter on an answered card loads the task for the read-only popup: %#v", msg)
+	}
+	next, _ = m.Update(msg)
+	m = next.(model)
+	if m.popup == nil || m.popup.kind != popupText || m.popup.retry != "" || m.popup.failed != "" {
+		t.Fatalf("a read-only text popup: %+v", m.popup)
+	}
+	v := ansi.Strip(m.popupView(m.popup))
+	for _, want := range []string{"Which cookie do you mean?", "answer sent: the legacy cookie", "second answer is refused until this one is processed"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("the popup lacks %q:\n%s", want, v)
+		}
+	}
+	if m.popup.kind == popupAnswer {
+		t.Error("no answer field")
+	}
+	// the answer was dispatched: a live intake, the text comes from sent/
+	os.MkdirAll(filepath.Join(m.cfg.IntakeDir, "sent"), 0o755)
+	os.WriteFile(filepath.Join(m.cfg.IntakeDir, "sent", "20261214-100000-1.md"), []byte("Id: b-1213-q\nAnswer: yes\n\nthe legacy cookie"), 0o644)
+	m.popup = nil
+	m.cols = buildBoard(BuildInput{Tasks: m.tasks, Intakes: []IntakeTerm{{ID: "b-1213-q", Live: true, ExitCode: -1}}, Now: testNow, Host: "mbp"}, m.cfg)
+	m = selectCard(t, m, "b-1213-q")
+	next, cmd = m.Update(keyMsg("enter"))
+	next, _ = next.(model).Update(cmd())
+	m = next.(model)
+	if v := ansi.Strip(m.popupView(m.popup)); !strings.Contains(v, "answer sent: the legacy cookie") {
+		t.Errorf("a resuming task shows the answer from sent/:\n%s", v)
+	}
+}
+
+func TestEnterOnARetryingCardShowsTheRetryReadOnly(t *testing.T) {
+	m, _ := pausedTasksEnv(t)
+	m.cols = buildBoard(BuildInput{Tasks: m.tasks, Requests: []Request{{Name: "r.md", ID: "b-1213-l", Body: "-"}}, Now: testNow, Host: "mbp"}, m.cfg)
+	m.col = int(ColPlan)
+	m = selectCard(t, m, "b-1213-l")
+	next, cmd := m.Update(keyMsg("enter"))
+	next, _ = next.(model).Update(cmd())
+	m = next.(model)
+	v := ansi.Strip(m.popupView(m.popup))
+	if m.popup == nil || m.popup.retry != "" || !strings.Contains(v, "retry sent") || !strings.Contains(v, "second retry is refused until this one is processed") {
+		t.Errorf("read-only retry popup (no r key):\n%s", v)
+	}
+	if _, cmd := m.Update(keyMsg("r")); cmd != nil {
+		t.Error("r does nothing in the read-only popup")
+	}
+}

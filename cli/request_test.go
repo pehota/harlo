@@ -123,3 +123,29 @@ func TestRequestArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRequestReadsIdAndAnswer(t *testing.T) {
+	r := parseRequest("x.md", "Id: 1214-q\nRepo: /w\nAnswer: yes\nSource: board\n\nthe answer")
+	if r.ID != "1214-q" || r.Answer != "yes" || r.Body != "the answer" {
+		t.Errorf("%+v", r)
+	}
+	if r := parseRequest("x.md", "Source: cli\n\nnew"); r.ID != "" || r.Answer != "" {
+		t.Errorf("a new Request has no Id: %+v", r)
+	}
+}
+
+func TestLastSentAnswer(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "sent"), 0o755)
+	w := func(name, content string) { os.WriteFile(filepath.Join(dir, "sent", name), []byte(content), 0o644) }
+	w("20261214-090000-1.md", "Id: 1214-q\nAnswer: yes\n\nfirst answer")
+	w("20261214-100000-1.md", "Id: 1214-q\nAnswer: yes\n\nsecond answer")
+	w("20261214-110000-1.md", "Id: other\nAnswer: yes\n\nnot mine")
+	w("20261214-120000-1.md", "Id: 1214-q\n\n-")
+	if got := lastSentAnswer(dir, "1214-q"); got != "second answer" {
+		t.Errorf("the newest answer for the task, not a retry or another task's: %q", got)
+	}
+	if got := lastSentAnswer(dir, "nope"); got != "" {
+		t.Errorf("none: %q", got)
+	}
+}
