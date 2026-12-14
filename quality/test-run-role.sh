@@ -188,6 +188,9 @@ mkdir -p "$T/jd/j-5"; plant_defect "$JR" "$T/jd/j-5/worktree" j-5 "$JBASE" "$T/o
 assert_eq "Update the code" "$(git -C "$T/jd/j-5/worktree" log -1 --format=%B | sed '/^$/d')" "defect: a prepare-commit-msg hook does not change the neutral message"
 assert_eq no "$([ -e "$T/post-commit-ran" ] && echo yes || echo no)" "defect: a post-commit hook does not run"
 git -C "$JR" worktree remove --force "$T/jd/j-5/worktree"; git -C "$JR" branch -qD build/j-5
+mkdir -p "$T/jd/j-6"; plant_defect "$JR" "$T/jd/j-6/worktree" j-6 "$JBASE" "$T/ok.patch" "feat(a): add the thing" >/dev/null 2>&1
+assert_eq "feat(a): add the thing" "$(git -C "$T/jd/j-6/worktree" log -1 --format=%B | sed '/^$/d')" "defect: a given Commit message is the commit's message"
+git -C "$JR" worktree remove --force "$T/jd/j-6/worktree"; git -C "$JR" branch -qD build/j-6
 git -C "$JR" config --unset core.hooksPath
 plant_defect "$JR" "$T/jd/j-3/worktree" j-3 "$JBASE" "$T/bad.patch" 2>"$T/err.txt" >/dev/null; assert_eq 1 "$?" "defect: a patch that does not apply fails"
 case "$(cat "$T/err.txt")" in *"does not apply"*) ok "defect: the failure says the patch does not apply" ;; *) bad "no message: $(cat "$T/err.txt")" ;; esac

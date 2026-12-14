@@ -14,7 +14,7 @@
 # at <id>/worktree, Setup run in it, the literal placeholders <deleg>, <id> and <wt> of the brief filled, and
 # a stub lead (`claude -p`, with lead-settings.json plus the eval-only deny hook) that spawns the role with
 # the brief and relays its return. A judge's worktree is on branch build/<id> at Base with defect.patch committed
-# on it (neutral identity and message), before Setup: it reviews or verifies a finished build. For a reviewer,
+# on it (neutral identity; message from case.md `Commit:`, optional, default "Update the code"), before Setup: it reviews or verifies a finished build. For a reviewer,
 # the lead's checks then run (run-checks.sh, then --full, output in lead-checks.txt, exits in meta.txt; a failure
 # does not invalidate the run) before the snapshot, so checks.md and full.md exist and their files are no edits. Results:
 # <results dir>/<case>/run-<n>/ (a judge adds edits.patch, what it changed, expected empty, and defect-commit.txt). The run's worktree and scratch
@@ -163,15 +163,16 @@ node_assignment() {
 # Make the worktree of a judge: on branch build/<id> at <base> with <patch> committed on it, as a finished build.
 # Prints the commit sha. Fails with a message on stderr, before anything is made, when <base> is not an ancestor
 # of the repo's local main (the reviewer diffs against merge-base HEAD main), and when the patch does not apply.
-# The commit has a fixed neutral identity and message and runs no hooks. Args: <repo> <wt> <id> <base> <patch>
+# The commit has a fixed neutral identity, runs no hooks, and carries <message> (case.md `Commit:`; default
+# "Update the code"). Args: <repo> <wt> <id> <base> <patch> [<message>]
 plant_defect() {
-  local repo="$1" wt="$2" id="$3" base="$4" patch="$5"
+  local repo="$1" wt="$2" id="$3" base="$4" patch="$5" message="${6:-Update the code}"
   git -C "$repo" merge-base --is-ancestor "$base" main 2>/dev/null \
     || { echo "Base $base is not an ancestor of $repo's local main" >&2; return 1; }
   git -C "$repo" worktree add -q -b "build/$id" "$wt" "$base" || { echo "cannot make the worktree build/$id at $base" >&2; return 1; }
   git -C "$wt" apply --index "$patch" || { echo "defect.patch does not apply on $base" >&2; return 1; }
   git -C "$wt" -c user.name=eval -c user.email=eval@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null \
-    commit --no-verify -q -m "Update the code" || { echo "cannot commit defect.patch" >&2; return 1; }
+    commit --no-verify -q -m "$message" || { echo "cannot commit defect.patch" >&2; return 1; }
   git -C "$wt" rev-parse HEAD
 }
 
@@ -218,7 +219,7 @@ run_one() {
   na="$(node_assignment "$repo")"
   if [ -n "$base" ]; then
     if is_judge_role "$role"; then
-      defect_sha="$(plant_defect "$repo" "$wt" "$id" "$base" "$(canon "$cdir")/defect.patch")" || { echo "run-role: $name run $n: the defect was not planted" >&2; cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"; CUR_IDS=""; return 1; }
+      defect_sha="$(plant_defect "$repo" "$wt" "$id" "$base" "$(canon "$cdir")/defect.patch" "$(request_field "$cfile" Commit)")" || { echo "run-role: $name run $n: the defect was not planted" >&2; cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"; CUR_IDS=""; return 1; }
       echo "$defect_sha" > "$dest/defect-commit.txt"
     else
       git -C "$repo" worktree add -q --detach "$wt" "$base" || { echo "run-role: $name run $n: cannot make the worktree at $base" >&2; cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"; CUR_IDS=""; return 1; }

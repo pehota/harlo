@@ -219,7 +219,8 @@ rules, the invalid and usage-limit handling and the interrupt-safe cleanup with 
 - Case folder: `case.md`, `task/` and, for a reviewer or verifier (the build judges), `defect.patch`.
   `case.md` has the headers `Role: researcher|implementor|reviewer|refuter|verifier`,
   `Repo: <absolute path or ->`, `Base: <sha>` (required for an implementor, reviewer and verifier,
-  optional for a researcher and refuter), `Setup: <command>` (optional), a blank line, the brief.
+  optional for a researcher and refuter), `Setup: <command>` (optional), `Commit: <message>` (optional, a
+  judge's planted commit message, default `Update the code`; use the repo's convention), a blank line, the brief.
   `task/` is the golden task folder; the case name is the folder name. A judge case without `Base`
   or `defect.patch` is refused.
 - Per run: `task/` is copied to `<scratch>/<case>-<n>`. With `Base`, `git worktree add --detach`
