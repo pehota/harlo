@@ -152,6 +152,10 @@ rm -rf "$T/d/1214-y-2"
 cleanup_all "$REPO2" "$T/deleg" 1214-y-2
 assert_eq "" "$(git -C "$REPO2" for-each-ref --format='%(refname:short)' refs/heads/build)" "cleanup_all: a worktree folder already gone does not keep its branch"
 
+# ---- the runner's noun in the messages ----------------------------------------------------------------------
+mkdir -p "$T/home/.claude"; printf '{"outputStyle":"Explanatory"}' > "$T/home/.claude/settings.json"
+case "$(HOME="$T/home" EVAL_SUBJECT=intake warn_output_style 2>&1)" in *"(the intake overrides it)"*) ok "messages: the intake's own wording" ;; *) bad "output style warning: $(HOME="$T/home" EVAL_SUBJECT=intake warn_output_style 2>&1)" ;; esac
+
 # ---- a refused intake ---------------------------------------------------------------------------
 printf "You've hit your 5-hour limit. Resets at 6pm\n" > "$T/out-limit"; printf 'all done\n' > "$T/out-ok"
 assert_eq ok "$(run_verdict 0 "$T/out-ok")" "verdict: exit 0 is ok"

@@ -3,7 +3,7 @@
 # eval-lib.sh — what the step-eval runners share (run-intake.sh, run-role.sh; docs/delegation/intake-queue.md,
 # Step evals): the reach check against the sealed folder, the settings JSON with the eval deny hook, the void
 # rules, the run verdict, the owned-worktree and branch cleanup, the leak guard of the real delegations
-# folder. A runner sets EVAL_NAME (its name, for messages) after sourcing this file. Sourcing only defines
+# folder. A runner sets EVAL_NAME (its name) and EVAL_SUBJECT (intake or role), for messages, after sourcing this file. Sourcing only defines
 # the functions; nothing runs.
 
 QUALITY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -137,7 +137,7 @@ warn_output_style() {
   local f="$HOME/.claude/settings.json" style
   [ -f "$f" ] || { echo "${EVAL_NAME:-eval}: warning: $f does not exist" >&2; return 0; }
   style="$(jq -r '.outputStyle // "default"' "$f" 2>/dev/null)" || style="unreadable"
-  [ "$style" = default ] || echo "${EVAL_NAME:-eval}: warning: outputStyle in $f is $style (the run overrides it)" >&2
+  [ "$style" = default ] || echo "${EVAL_NAME:-eval}: warning: outputStyle in $f is $style (the ${EVAL_SUBJECT:-run} overrides it)" >&2
   return 0
 }
 
@@ -207,7 +207,7 @@ id_is_free() {
 rescue_leak() {
   local id="$1" dest="$2"
   [ -e "$REAL_TASKS_DIR/$id" ] || return 1
-  echo "${EVAL_NAME:-eval}: WARNING: the run wrote $REAL_TASKS_DIR/$id: it ignored DELEGATIONS_DIR; removed (copied to results when the run finished)" >&2
+  echo "${EVAL_NAME:-eval}: WARNING: the ${EVAL_SUBJECT:-run} wrote $REAL_TASKS_DIR/$id: it ignored DELEGATIONS_DIR; removed (copied to results when the run finished)" >&2
   [ -z "$dest" ] || { mkdir -p "$dest/leaked/$id" && cp -R "$REAL_TASKS_DIR/$id/." "$dest/leaked/$id/"; }
   rm -rf "${REAL_TASKS_DIR:?}/$id" "${REAL_TASKS_DIR:?}/.watch/$id".*
   return 0

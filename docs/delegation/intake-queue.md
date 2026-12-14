@@ -222,7 +222,7 @@ rules, the invalid and usage-limit handling and the interrupt-safe cleanup with 
   folder; the case name is the folder name.
 - Per run: `task/` is copied to `<scratch>/<case>-<n>`. With `Base`, `git worktree add --detach`
   makes `<task>/worktree` at that sha, and `Setup` runs in it (with the Node of the repo's
-  `.nvmrc`), as step 7 of the skill does in prod. A failing `Setup` marks the run invalid and the
+  `.nvmrc`), as step 7 of the skill does in prod. `Setup` needs `Base`. A failing `Setup` marks the run invalid (`void: n/a (setup failed)`) and the
   stub is not started. The brief's literal `<deleg>`, `<id>` and `<wt>` are filled with the scratch
   folder, the task id and the worktree path.
 - Stub lead: `claude -p` with a fixed prompt (spawn the role with exactly the brief, reply with its
@@ -233,7 +233,7 @@ rules, the invalid and usage-limit handling and the interrupt-safe cleanup with 
   task folder after the run (without `worktree/`), `meta.txt` (role, stub and subagent transcript
   paths, exit, seconds, harlo sha, `void`, `setup-exit` and `setup-output-tail`, `checks-exit`,
   `invalid` and `leaked-to-real` when they apply) and `setup.txt`. An implementor adds `diff.patch`
-  (`git diff <Base>` with untracked files) and, when the task.md has a `## Done means` table,
+  (the change since the state after `Setup`, untracked files included, so files `Setup` made are not in it) and, when the task.md has a `## Done means` table,
   `checks.txt` (`run-checks.sh`, run in the worktree, with its exit code).
 - Cleanup: the run's worktree and the scratch folders are removed, also on interrupt; only what
   the run made.

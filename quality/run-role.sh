@@ -20,6 +20,7 @@ set -u
 RUNNER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$RUNNER_DIR/eval-lib.sh" || { echo "run-role: cannot source eval-lib.sh" >&2; exit 1; }
 EVAL_NAME=run-role
+EVAL_SUBJECT=role
 
 # The lead's settings, read at run time and never copied.
 LEAD_SETTINGS="$RUNNER_DIR/../skills/delegate/lead-settings.json"
@@ -56,8 +57,9 @@ stub_prompt() {
   printf 'Spawn the %s subagent (Agent tool, subagent_type "%s") with exactly the brief below, then reply with its return verbatim and nothing else. Do no other work.\n\n%s\n' "$1" "$1" "$2"
 }
 
-# Print what is wrong with a case, or nothing. Args: <role> <repo> <base> <repo is a directory: yes|no>
+# Print what is wrong with a case, or nothing. Args: <role> <repo> <base> <repo is a directory: yes|no> [<setup>]
 case_problem() {
+  if [ -n "${5:-}" ] && [ -z "$3" ]; then echo "Setup: needs Base: <sha> (it runs in the worktree)"; return 0; fi
   case "$1" in
     researcher|implementor) ;;
     *) echo "Role must be researcher or implementor, not '$1'"; return 0 ;;
@@ -93,6 +95,21 @@ stub_command() {
   fi
 }
 
+# Print the tree id of the worktree as it is now (every file git does not ignore), made without touching HEAD,
+# the stash or any ref. Arg: <wt>
+snapshot_tree() {
+  git -C "$1" add -A >/dev/null 2>&1
+  git -C "$1" write-tree
+  git -C "$1" reset -q >/dev/null 2>&1
+}
+
+# Print the diff of the worktree against a snapshot: what changed since, new files included. Args: <wt> <snapshot tree>
+diff_since() {
+  local now
+  now="$(snapshot_tree "$1")"
+  git -C "$1" diff "$2" "$now"
+}
+
 # Print the cwd of the stub lead: the worktree for an implementor, else the task folder. Args: <role> <task dir>
 role_cwd() {
   if [ "$1" = implementor ]; then printf '%s\n' "$2/worktree"; else printf '%s\n' "$2"; fi
@@ -118,12 +135,12 @@ run_setup() {
 run_one() {
   local cdir="$1" name="$2" n="$3" results="$4" scratch="$5"
   local cfile="$cdir/case.md" role repo base setup brief problem isdir id task wt cwd prompt uuid tdir start rc secs
-  local void verdict dest qtraw settings setup_rc="" checks_rc="" f setup_failed=no
+  local void verdict dest qtraw settings setup_rc="" checks_rc="" f setup_failed=no snap=""
   role="$(request_field "$cfile" Role)"; repo="$(request_field "$cfile" Repo)"; repo="${repo:--}"
   base="$(request_field "$cfile" Base)"; setup="$(request_field "$cfile" Setup)"
   brief="$(request_body "$cfile")"
   isdir=no; { [ "$repo" != - ] && [ -d "$repo" ]; } && isdir=yes
-  problem="$(case_problem "$role" "$repo" "$base" "$isdir")"
+  problem="$(case_problem "$role" "$repo" "$base" "$isdir" "$setup")"
   [ -z "$problem" ] || { echo "run-role: $name: $problem" >&2; return 1; }
   [ -d "$cdir/task" ] || { echo "run-role: $name: no task/ folder" >&2; return 1; }
   id="$(run_id "$name" "$n")" || { echo "run-role: $name run $n: the id $name-$n does not fit an hc terminal name" >&2; return 1; }
@@ -144,6 +161,7 @@ run_one() {
     git -C "$repo" worktree add -q --detach "$wt" "$base" || { echo "run-role: $name run $n: cannot make the worktree at $base" >&2; cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"; CUR_IDS=""; return 1; }
     [ -z "$setup" ] || { setup_rc="$(run_setup "$wt" "$repo" "$setup" "$dest/setup.txt")"; }
   fi
+  [ -z "$base" ] || [ "$role" != implementor ] || snap="$(snapshot_tree "$wt")"
   prompt="$(stub_prompt "$role" "$(fill_placeholders "$brief" "$DELEGATIONS_DIR" "$id" "$wt")")"
   settings="$(eval_settings "$LEAD_SETTINGS")"
   uuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
@@ -161,7 +179,7 @@ run_one() {
   secs=$(( $(date +%s) - start ))
 
   qtraw="$(strip_slash "$QT_DIR")"
-  if [ "$setup_failed" = yes ]; then void=unknown; else
+  if [ "$setup_failed" = yes ]; then void="n/a (setup failed)"; else
     void="$(void_of "$tdir/$uuid.jsonl" "$tdir/$uuid/subagents" "$(canon "$qtraw")" "$qtraw")"
     case "$void" in
       yes) void="yes (eval folder)" ;;
@@ -172,8 +190,7 @@ run_one() {
 
   cp "$run/return.txt" "$dest/return.txt"; cp "$run/stderr.txt" "$dest/stderr.txt"
   if [ "$role" = implementor ] && [ -d "$wt" ]; then
-    git -C "$wt" add -N . >/dev/null 2>&1
-    git -C "$wt" diff "$base" > "$dest/diff.patch" 2>/dev/null
+    diff_since "$wt" "$snap" > "$dest/diff.patch" 2>/dev/null
     if has_done_means "$task/task.md"; then
       (cd "$wt" && bash "$SKILL_DIR/run-checks.sh" "$task" "$wt") > "$dest/checks.txt" 2>&1
       checks_rc=$?

@@ -18,6 +18,7 @@ set -u
 RUNNER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$RUNNER_DIR/eval-lib.sh" || { echo "run-intake: cannot source eval-lib.sh" >&2; exit 1; }
 EVAL_NAME=run-intake
+EVAL_SUBJECT=intake
 
 # ---- impure ------------------------------------------------------------------------------
 

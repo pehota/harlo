@@ -67,6 +67,8 @@ assert_eq "" "$(case_problem implementor /r abc yes)" "case check: an implemento
 case "$(case_problem implementor /r '' yes)" in *Base*) ok "case check: an implementor needs Base" ;; *) bad "implementor without Base passed" ;; esac
 case "$(case_problem researcher - abc no)" in *Repo*) ok "case check: Base needs a repo" ;; *) bad "Base without a repo passed" ;; esac
 case "$(case_problem implementor /nope abc no)" in *Repo*) ok "case check: Base needs a repo that is a directory" ;; *) bad "Base with a missing repo passed" ;; esac
+case "$(case_problem researcher - '' no 'pnpm install')" in *Setup*) ok "case check: Setup without Base is refused" ;; *) bad "Setup without Base passed" ;; esac
+assert_eq "" "$(case_problem researcher /r abc yes 'pnpm install')" "case check: Setup with Base is fine"
 case "$(case_problem reviewer /r abc yes)" in *Role*) ok "case check: another role is refused" ;; *) bad "role reviewer passed" ;; esac
 assert_eq /t/worktree "$(role_cwd implementor /t)" "cwd: an implementor runs in the worktree"
 assert_eq /t "$(role_cwd researcher /t)" "cwd: a researcher runs in the task folder, also with a worktree"
@@ -97,6 +99,20 @@ abort_cleanup
 assert_eq yes "$([ ! -d "$T/d/x-1/worktree" ] && echo yes)" "abort cleanup: this run's worktree is gone"
 assert_eq yes "$([ -d "$T/d/x-2/worktree" ] && echo yes)" "abort cleanup: another id's worktree stays"
 assert_eq yes "$([ ! -e "$T/scratch" ] && echo yes)" "abort cleanup: the scratch dir is removed"
+
+# ---- the diff of the role's change: only what changed after the setup -----------------------------------------
+W="$T/dw"; git -C "$REPO" worktree add -q --detach "$W" "$BASE"
+printf 'ignored\n' > "$W/.gitignore"; git -C "$W" add .gitignore; git -C "$W" -c user.email=t@t -c user.name=t commit -qm ig
+SNAPBASE="$(git -C "$W" rev-parse HEAD)"
+echo lock > "$W/setup-made.txt"; echo junk > "$W/ignored"
+SNAP="$(snapshot_tree "$W")"
+echo change > "$W/role-made.txt"; echo more >> "$W/.gitignore"
+D="$(diff_since "$W" "$SNAP")"
+case "$D" in *role-made.txt*) ok "diff: a file the role made (untracked) is in" ;; *) bad "role file missing: $D" ;; esac
+case "$D" in *".gitignore"*) ok "diff: a tracked file the role changed is in" ;; *) bad "tracked change missing: $D" ;; esac
+case "$D" in *setup-made.txt*) bad "diff holds a file the setup made: $D" ;; *) ok "diff: a file the setup made is not in" ;; esac
+assert_eq "$(git -C "$REPO" stash list | wc -l | tr -d ' ')" 0 "diff: no stash is made"
+assert_eq "$SNAPBASE" "$(git -C "$W" rev-parse HEAD)" "diff: HEAD is not moved"
 
 # ---- setup: runs in the worktree, reports its exit code ----------------------------------------------------------
 mkdir -p "$T/wt"
