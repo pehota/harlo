@@ -162,7 +162,10 @@ command line, from `intake_command`), and stops before any lead starts: a stub `
   folder), one at a time. Its task folder lands only in the scratch `DELEGATIONS_DIR`, because the
   skill's rule (The delegations folder, in `SKILL.md`) reads that variable. A build intake really
   fetches and makes a worktree and the branch `build/<id>` in the Repo; after the run the runner
-  removes exactly those of this run's id.
+  removes exactly those of this run's id, in the Request's Repo and in every repo named by the
+  `Repo:` of a task.md in the run's scratch folder (a `Repo: -` Request whose intake finds the
+  repo from the words), then runs `git worktree prune` there so a worktree whose folder is gone
+  does not keep its branch checked out.
 - Leak guard: the id is checked free in the real `~/.harlo/delegations` and in the Repo before the
   run. If the folder exists there afterwards, the intake ignored the rule: the runner warns on
   stderr, copies it to `<run>/leaked/<id>/`, writes `leaked-to-real: yes` in `meta.txt`, and removes
@@ -172,6 +175,10 @@ command line, from `intake_command`), and stops before any lead starts: a stub `
 - Results: `<results dir>/<case>/run-<n>/` holds the task folder (task.md, goal.txt, ...,
   without `worktree/`), `hc-calls.log`, `intake-output.txt` and `meta.txt` (transcript path,
   exit code, seconds, harlo git sha, `void`, and `leaked-to-real: yes` when it applies).
+- Invalid run: an intake that exits non-zero gets `invalid: intake exited <n>` in `meta.txt` and
+  `INVALID` in its summary line. When its output is a usage-limit message (`hit your ... limit`)
+  the runner stops at once: it cleans up that run, starts no further run, prints the case and
+  run it stopped at, and exits 3.
 - Void: the runner searches the main transcript and `<uuid>/subagents/*.jsonl` for the `QT_DIR`
   path, both as its real path and as given (no trailing slash). A hit is `void: yes`: the intake
   looked at the sealed answers, so a grader must drop it. A missing main transcript is

@@ -132,10 +132,41 @@ STUB
   chmod +x "$1/hc"
 }
 
-# Remove the worktrees and build/<id> branches of this run's ids, nothing else. Args: <repo or -> <ids>
+# Print ok, invalid or limit for a finished intake: limit when its output is a usage-limit message (the
+# runner stops), invalid when it exited non-zero, else ok. Args: <exit code> <output file>
+run_verdict() {
+  grep -qiE "hit your .* limit" "$2" 2>/dev/null && { echo limit; return 0; }
+  [ "$1" = 0 ] && echo ok || echo invalid
+}
+
+# Print the repos to clean, once each: the Request's Repo (unless -) and the `Repo:` of every task.md in the
+# run's delegations dir (an intake finds the repo from the words). Args: <request repo> <delegations dir>
+run_repos() {
+  local f r
+  {
+    [ "$1" = - ] || printf '%s\n' "$1"
+    for f in "$2"/*/task.md; do
+      [ -f "$f" ] || continue
+      r="$(task_field "$f" Repo)"
+      { [ -n "$r" ] && [ "$r" != - ] && [ -d "$r" ]; } && printf '%s\n' "$r"
+    done
+  } | awk '!seen[$0]++'
+}
+
+# cleanup_run in every repo of the run. Args: <request repo or -> <delegations dir> <ids>
+cleanup_all() {
+  local r
+  while IFS= read -r r; do
+    [ -z "$r" ] || cleanup_run "$r" "$3"
+  done <<< "$(run_repos "$1" "$2")"
+}
+
+# Remove the worktrees and build/<id> branches of this run's ids, nothing else. Pruned before (a worktree
+# whose folder is gone would keep its branch checked out) and after. Args: <repo or -> <ids>
 cleanup_run() {
   local repo="$1" ids="$2" p b
   [ "$repo" != - ] && [ -d "$repo" ] || return 0
+  git -C "$repo" worktree prune
   while IFS= read -r p; do
     [ -z "$p" ] || git -C "$repo" worktree remove --force "$p" >/dev/null 2>&1
   done <<< "$(owned_worktrees "$ids" "$(git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p')")"
@@ -147,16 +178,17 @@ cleanup_run() {
 # The run in flight, for the trap: the repo and id its cleanup must cover. Empty between runs.
 CUR_REPO=""
 CUR_IDS=""
+CUR_DELEG=""
 SCRATCH=""
 
 # Trap handler (INT, TERM, EXIT): clean up the run in flight, then remove the scratch dirs. Only what this
 # runner made: CUR_IDS holds ids checked free before the run.
 abort_cleanup() {
   if [ -n "$CUR_IDS" ]; then
-    cleanup_run "$CUR_REPO" "$CUR_IDS"
+    cleanup_all "$CUR_REPO" "$CUR_DELEG" "$CUR_IDS"
     rescue_leak "$CUR_IDS" "" || true
   fi
-  CUR_REPO=""; CUR_IDS=""
+  CUR_REPO=""; CUR_IDS=""; CUR_DELEG=""
   [ -z "$SCRATCH" ] || rm -rf "$SCRATCH"
   SCRATCH=""
 }
@@ -195,7 +227,7 @@ copy_tasks() {
 # One run. Args: <case name> <request file> <n> <results dir> <scratch root>
 run_one() {
   local name="$1" req="$2" n="$3" results="$4" scratch="$5"
-  local repo body base id cwd prompt uuid tdir start rc secs void dest qtraw
+  local repo body base id cwd prompt uuid tdir start rc secs void dest qtraw verdict
   repo="$(request_field "$req" Repo)"; repo="${repo:--}"
   body="$(request_body "$req")"
   base="$(id_base "$body" "$(date +%m%d)")"
@@ -210,7 +242,7 @@ run_one() {
 
   cwd="$repo"; { [ "$repo" != - ] && [ -d "$repo" ]; } || cwd="$DELEGATIONS_DIR"
   check_reach "$PWD" "$cwd" || return 2
-  CUR_REPO="$repo"; CUR_IDS="$id"
+  CUR_REPO="$repo"; CUR_IDS="$id"; CUR_DELEG="$DELEGATIONS_DIR"
 
   printf 'Repo: %s\n\n%s\n' "$repo" "$body" > "$run/request.md"
   prompt="$(intake_prompt "$run/request.md" "$id")"
@@ -221,6 +253,7 @@ run_one() {
   (cd "$cwd" && PATH="$run/bin:$PATH" "${INTAKE_CMD[@]}" > "$run/intake-output.txt" 2>&1)
   rc=$?
   secs=$(( $(date +%s) - start ))
+  verdict="$(run_verdict "$rc" "$run/intake-output.txt")"
 
   qtraw="$(strip_slash "$QT_DIR")"
   void="$(void_of "$tdir/$uuid.jsonl" "$tdir/$uuid/subagents" "$(canon "$qtraw")" "$qtraw")"
@@ -236,11 +269,17 @@ run_one() {
     echo "seconds: $secs"
     echo "harlo: $(git -C "$RUNNER_DIR" describe --always --dirty 2>/dev/null || echo unknown)"
     echo "void: $void"
+    [ "$verdict" = ok ] || echo "invalid: intake exited $rc"
   } > "$dest/meta.txt"
-  cleanup_run "$repo" "$id"
-  CUR_REPO=""; CUR_IDS=""
+  cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"
+  CUR_REPO=""; CUR_IDS=""; CUR_DELEG=""
   if rescue_leak "$id" "$dest"; then echo "leaked-to-real: yes" >> "$dest/meta.txt"; fi
-  echo "$name run-$n: id=$id exit=$rc seconds=$secs void=$void -> $dest"
+  if [ "$verdict" = ok ]; then
+    echo "$name run-$n: id=$id exit=$rc seconds=$secs void=$void -> $dest"
+  else
+    echo "$name run-$n: INVALID (intake exited $rc) id=$id seconds=$secs void=$void -> $dest"
+  fi
+  [ "$verdict" != limit ] || return 3
 }
 
 main() {
@@ -273,7 +312,12 @@ main() {
     name="$(basename "$req")"; name="${name%.*}"
     for n in $(seq 1 "$repeat"); do
       run_one "$name" "$req" "$n" "$results" "$SCRATCH"
-      case $? in 0) ;; 2) exit 2 ;; *) rc=1 ;; esac
+      case $? in
+        0) ;;
+        2) exit 2 ;;
+        3) echo "run-intake: usage limit hit at $name run-$n: no further runs started" >&2; exit 3 ;;
+        *) rc=1 ;;
+      esac
     done
   done
   exit $rc

@@ -82,6 +82,31 @@ assert_eq yes "$([ -d "$T/d/1214-x-9/worktree" ] && echo yes)" "abort cleanup: a
 assert_eq yes "$([ ! -e "$T/scratch" ] && echo yes)" "abort cleanup: the scratch dir is removed"
 abort_cleanup; assert_eq 0 "$?" "abort cleanup: nothing in flight is a no-op"
 
+# ---- cleanup by the repo the intake found: Repo: - in the Request, the repo in the task.md ------------
+REPO2="$T/repo2"
+git init -q "$REPO2" && git -C "$REPO2" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$REPO2" worktree add -q -b build/1214-y-1 "$T/d/1214-y-1/worktree"
+git -C "$REPO2" worktree add -q -b build/1214-y-2 "$T/d/1214-y-2/worktree"
+mkdir -p "$T/deleg/1214-y-1"
+printf '# 1214-y-1 t\n\nRepo: %s | Worktree: %s/d/1214-y-1/worktree\n' "$REPO2" "$T" > "$T/deleg/1214-y-1/task.md"
+assert_eq "$REPO2" "$(run_repos - "$T/deleg")" "run repos: Repo - plus the task.md's repo"
+assert_eq "$REPO2" "$(run_repos "$REPO2" "$T/deleg")" "run repos: a repo named twice is listed once"
+assert_eq "$REPO"$'\n'"$REPO2" "$(run_repos "$REPO" "$T/deleg")" "run repos: the Request's repo, then the task.md's"
+cleanup_all - "$T/deleg" 1214-y-1
+assert_eq build/1214-y-2 "$(git -C "$REPO2" for-each-ref --format='%(refname:short)' refs/heads/build)" "cleanup_all: Repo - run: this id's branch in the task.md repo is gone, another id's stays"
+assert_eq yes "$([ -d "$T/d/1214-y-2/worktree" ] && echo yes)" "cleanup_all: another id's worktree stays"
+# a worktree whose folder is already gone keeps its branch checked out until pruned
+rm -rf "$T/d/1214-y-2"
+cleanup_all "$REPO2" "$T/deleg" 1214-y-2
+assert_eq "" "$(git -C "$REPO2" for-each-ref --format='%(refname:short)' refs/heads/build)" "cleanup_all: a worktree folder already gone does not keep its branch"
+
+# ---- a refused intake ---------------------------------------------------------------------------
+printf "You've hit your 5-hour limit. Resets at 6pm\n" > "$T/out-limit"; printf 'all done\n' > "$T/out-ok"
+assert_eq ok "$(run_verdict 0 "$T/out-ok")" "verdict: exit 0 is ok"
+assert_eq invalid "$(run_verdict 1 "$T/out-ok")" "verdict: a non-zero exit is invalid"
+assert_eq limit "$(run_verdict 1 "$T/out-limit")" "verdict: a usage-limit message stops the runner"
+assert_eq limit "$(run_verdict 0 "$T/out-limit")" "verdict: the limit message counts at any exit code"
+
 echo
 echo "test-run-intake: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
