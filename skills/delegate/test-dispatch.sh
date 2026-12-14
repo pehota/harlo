@@ -144,13 +144,13 @@ printf '# b-1213-fix-login t\n\nStatus: paused | Now: x\n\n## Goal (the user'"'"
 add 20261213-100000-1.md $'Type: build\nId: b-1213-fix-login\nRepo: /w/app\nAnswer: yes\nSource: board\n\nthe answer'
 run
 assert_eq "intake-b-1213-fix-login" "$(last_run | sed -n '/^--name$/{n;p;}')" "an answer runs as intake-<the task's id>"
-assert_eq $'/delegate resume Id: b-1213-fix-login\n\nthe answer' "$(last_run | sed -n '/^-p$/,/^--disallowedTools$/p' | sed '1d;$d')" "the answer prompt: resume Id and the answer"
+assert_eq $'/delegate resume Id: b-1213-fix-login\n\nthe answer' "$(last_run | sed -n '/^-p$/,/^--settings$/p' | sed '1d;$d')" "the answer prompt: resume Id and the answer"
 assert_eq "b-1213-fix-login" "$(last_run | sed -n '/^--label$/{n;p;}' | head -1 | sed 's/task=//')" "labelled task=<id>"
 reset; mkdir -p "$DELEGATIONS_DIR/b-1213-fix-login"
 printf '# b-1213-fix-login t\n\nStatus: paused | Now: x\n\n## Goal (the user'"'"'s words)\noriginal words\n' > "$DELEGATIONS_DIR/b-1213-fix-login/task.md"
 add 20261213-100000-1.md $'Type: build\nId: b-1213-fix-login\nRepo: '"$TMP"$'\nSource: board\n\n-'
 run
-assert_eq $'/delegate Id: b-1213-fix-login | Repo: '"$TMP"$'\n\noriginal words' "$(last_run | sed -n '/^-p$/,/^--disallowedTools$/p' | sed '1d;$d')" "a retry re-reads the words from the task"
+assert_eq $'/delegate Id: b-1213-fix-login | Repo: '"$TMP"$'\n\noriginal words' "$(last_run | sed -n '/^-p$/,/^--settings$/p' | sed '1d;$d')" "a retry re-reads the words from the task"
 assert_eq "intake-b-1213-fix-login" "$(last_run | sed -n '/^--name$/{n;p;}')" "a retry runs as intake-<the task's id>"
 
 # the cap
@@ -237,10 +237,15 @@ case "$(cat "$INTAKE_DIR/failed/20261213-100000-1.md")" in *"Error: "*"intake-$l
 reset; add 20261213-100000-1.md $'Type: research\nSource: cli\n\nenv check'
 MAX_INTAKES=2 DISPATCH_EVERY_SEC=4 CHECK_EVERY_MIN=7 run
 args="$(last_run | paste -sd' ' -)"
-case "$args" in *" claude -p /delegate Id: "*" --disallowedTools AskUserQuestion") ok "the intake runs with --disallowedTools AskUserQuestion after the prompt" ;; *) bad "disallowedTools: $args" ;; esac
+case "$args" in *" claude -p /delegate Id: "*" --settings {\"outputStyle\":\"default\"} --disallowedTools AskUserQuestion") ok "the intake runs with outputStyle default and --disallowedTools AskUserQuestion after the prompt" ;; *) bad "disallowedTools: $args" ;; esac
 case "$args" in *" PATH=$TMP/bin:$PATH "*) ok "the intake gets the caller's PATH" ;; *) bad "PATH: $args" ;; esac
 case "$args" in *"MAX_INTAKES=2"*"DISPATCH_EVERY_SEC=4"*|*"DISPATCH_EVERY_SEC=4"*"MAX_INTAKES=2"*) ok "the watcher's tuning is passed to the intake" ;; *) bad "tuning: $args" ;; esac
 case "$args" in *"CHECK_EVERY_MIN=7"*) ok "CHECK_EVERY_MIN is passed too" ;; *) bad "CHECK_EVERY_MIN: $args" ;; esac
+
+# the one shared command line (the step-eval runner uses it too): extra claude args go before --settings
+intake_command "the prompt" --session-id abc
+assert_eq "claude -p the prompt --session-id abc --settings {\"outputStyle\":\"default\"} --disallowedTools AskUserQuestion" "$(printf '%s\n' "${INTAKE_CMD[@]}" | sed -n '/^claude$/,$p' | paste -sd' ' -)" "intake_command: the claude call, with the extra args before --settings"
+assert_eq "env HARLO_PING=board" "$(printf '%s\n' "${INTAKE_CMD[@]}" | sed -n '1,2p' | paste -sd' ' -)" "intake_command: starts with env HARLO_PING=board"
 
 # a name that already exists in sent/ is never overwritten by a claim
 reset; mkdir -p "$INTAKE_DIR/sent"

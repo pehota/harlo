@@ -86,7 +86,9 @@ fit: while a Request is pending and fewer than `MAX_INTAKES` (default 3) termina
 3. Start the intake in the leads session:
    `hc run --bg --no-parent --name intake-<id> --label task=<id> --label role=intake
    --cwd <Repo, else DELEGATIONS_DIR> env HARLO_PING=board <env overrides> claude -p
-   "<prompt>" --disallowedTools AskUserQuestion` (an intake never asks, so the tool is
+   "<prompt>" --settings '{"outputStyle":"default"}' --disallowedTools AskUserQuestion`
+   (built once by `intake_command` in `dispatch.sh`; the output style is the default one, as for
+   a lead, whatever the user's global style is; an intake never asks, so the tool is
    off; the env overrides include `PATH` and the watcher's tuning, since `hc` starts the
    terminal with its own environment and a watcher an intake starts must keep them).
 4. The Request cannot start: a given `Id:` or a free id whose terminal name `intake-<id>` would exceed 32 characters, or

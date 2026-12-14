@@ -141,6 +141,20 @@ list_live_intakes() {
   LIVE_NAMES="$(printf '%s' "$out" | jq -r '.terminals[] | select(.state == "live") | .name // empty' 2>/dev/null)" || return 1
 }
 
+# The intake's output style: the default one, as a lead gets it from lead-settings.json, whatever the user's
+# global style is.
+INTAKE_SETTINGS='{"outputStyle":"default"}'
+
+# Set INTAKE_CMD to the intake's command line: env, the overrides `hc run` would drop, then claude. The one home of
+# these flags: start_intake and quality/run-intake.sh both run it. Args: <prompt> [extra claude args]
+# The prompt and the extra args come before --disallowedTools (a variadic option): an intake never asks, so the tool is off.
+intake_command() {
+  local prompt="$1"; shift
+  set_env_args INTAKE_DIR HARLO_LEADS_SESSION DELEGATIONS_DIR PATH DISPATCH_EVERY_SEC MAX_INTAKES CHECK_EVERY_MIN
+  INTAKE_CMD=(env HARLO_PING=board ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} claude -p "$prompt" "$@" \
+    --settings "$INTAKE_SETTINGS" --disallowedTools AskUserQuestion)
+}
+
 # Start the intake of one claimed Request. Args: <claimed file> <id>
 start_intake() {
   local file="$1" id="$2" repo cwd
@@ -148,11 +162,10 @@ start_intake() {
   cwd="${repo:-$DELEGATIONS_DIR}"
   [ -d "$cwd" ] || cwd="$DELEGATIONS_DIR"
   mkdir -p "$DELEGATIONS_DIR" || return 1
-  # hc starts the terminal with the core's env, not ours: pass what the intake and a watcher it starts need.
-  # The prompt comes before --disallowedTools (a variadic option): an intake never asks, so the tool is off.
-  set_env_args INTAKE_DIR HARLO_LEADS_SESSION DELEGATIONS_DIR PATH DISPATCH_EVERY_SEC MAX_INTAKES CHECK_EVERY_MIN
+  # hc starts the terminal with the core's env, not ours: intake_command passes what the intake and a watcher it starts need.
+  intake_command "$(intake_prompt "$file" "$id")"
   hc_leads run --bg --no-parent --name "intake-$id" --label "task=$id" --label role=intake --cwd "$cwd" \
-    env HARLO_PING=board ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} claude -p "$(intake_prompt "$file" "$id")" --disallowedTools AskUserQuestion >/dev/null
+    "${INTAKE_CMD[@]}" >/dev/null
 }
 
 # Move a claimed Request that cannot start into INTAKE_DIR/failed/ with an `Error: <message>` header line,
