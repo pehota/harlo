@@ -366,8 +366,8 @@ summary can parse it. `n/a (<reason>)` when a source is missing (research: no di
 | `lead_sessions`, `spawns` | Lead `*.jsonl` files; role meta files by `agentType` |
 | `tokens_input`, `tokens_output`, `tokens_cache_read`, `tokens_cache_create` | Sums of assistant `message.usage`, deduplicated by `message.id` (Claude Code writes one line per content block, each repeating the usage), by role; `intake` covers the intake window from the `/delegate` turn to his next typed turn after the launch |
 
-**Baseline.** Runs 1-3 of QT-01, backfilled with the archived diffs:
-`quality-tests/scorecard-baseline.md`.
+**Baseline.** Runs 1-3 of QT-01, backfilled with the archived diffs. The QT baseline lives outside this
+repo on purpose, so no delegation can read the expected answers.
 
 ---
 

@@ -286,7 +286,7 @@ another task's or the user's containers), never stop the engine. An id from a pa
 recorded; when unsure, match name, label or project to this worktree.
 
 History: this replaced a gate discovered from the repo's files on 2026-12-10; the decision and its
-evidence are in `~/Work/mine/quality-tests/harness-approach.md`, section "Gate design".
+evidence are in the QT notes, which live outside this repo on purpose, so no delegation can read the expected answers.
 
 ---
 
