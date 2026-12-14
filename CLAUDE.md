@@ -46,6 +46,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   popup, `.pings.seen` holds the seen line count.
 - `agents/{lead,researcher,refuter,implementor,verifier,reviewer}.md` — the
   roles. Each symlinked into `~/.claude/agents/`.
+- `quality/` — step evals of the intake: `run-intake.sh <requests dir> <results dir> [--repeat N]` runs the real headless intake per Request file (same command as `dispatch.sh`, a stub `hc`, no lead) and collects what it wrote for a grader; refuses to run unless `QT_DIR` is set and no cwd is inside or above it. See `docs/delegation/intake-queue.md` (Step evals of the intake); tests `quality/test-*.sh`.
 - `hooks/` — global hooks, not part of the delegation harness: they guard every Claude Code session. `env-guard.sh` (PreToolUse, Bash) denies reading `.env` content (`cat`, `grep`, `source`, dotenv, `--env-file`); the one allowed form is a bare `cp -n <src>/.env <dst>/.env`. Why: the `Read(*.env)` deny does not cover Bash, and in QT-01 runs 1-4 a verifier loaded `.env` with dotenv every time. A string match: it stops accidents, not a deliberate bypass. Install: symlink `~/.claude/hooks/env-guard.sh` to it and add a PreToolUse `Bash` entry running it to `~/.claude/settings.json`. Test: `hooks/test-env-guard.sh`.
 - View the leads: `HC_SESSION=leads hc` (picker), `HC_SESSION=leads hc ls`, `HC_SESSION=leads hc attach t-<id>`;
   a fish alias such as `alias hcl 'HC_SESSION=leads hc'` shortens it.

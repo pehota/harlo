@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Run the delegation test suites: skills/delegate/test-*.sh.
+# Run the delegation test suites: skills/delegate/test-*.sh, hooks/ and quality/.
 #
 # Each suite sources the real script it tests, so no install step is needed.
 # Each test-*.sh ends with `[ "$FAIL" -eq 0 ]`, so its exit code is meaningful;
@@ -17,7 +17,7 @@ unset $(git rev-parse --local-env-vars)
 fail=0
 total=0
 
-for t in skills/delegate/test-*.sh hooks/test-*.sh; do
+for t in skills/delegate/test-*.sh hooks/test-*.sh quality/test-*.sh; do
   [ -f "$t" ] || continue
   # test-helpers.sh is a sourced library, not a suite — it matches the glob
   # above by name but has no PASS/FAIL of its own to report.

@@ -146,6 +146,40 @@ Unchanged when the user runs it in his own session. When its prompt starts with
 
 The contract (Done when, Done means) is always written by an intake, never by the lead.
 
+## Step evals of the intake
+
+`quality/run-intake.sh <requests dir> <results dir> [--repeat N]` (default 3 runs) runs the real
+headless intake on each Request file exactly as `dispatch.sh` does (same prompt and the same
+command line, from `intake_command`), and stops before any lead starts: a stub `hc` first on
+`PATH` logs its calls and answers that every launch succeeded.
+
+- Request file: the format above, with a `Repo:` header (absolute path or `-`), a blank line, the
+  body. The case name is the file name.
+- `QT_DIR` must be set to the folder of the sealed answers. The runner refuses (exit 2) when its
+  cwd or an intake's cwd is that folder, inside it or above it. It never reads it.
+- Each run gets a scratch `DELEGATIONS_DIR`, `INTAKE_DIR` and `HARLO_LEADS_SESSION`, and a task id
+  `<MMDD>-<slug>-<run>`. The intake runs in the foreground, in the Repo (else the scratch
+  folder), one at a time. Its task folder lands only in the scratch `DELEGATIONS_DIR`, because the
+  skill's rule (The delegations folder, in `SKILL.md`) reads that variable. A build intake really
+  fetches and makes a worktree and the branch `build/<id>` in the Repo; after the run the runner
+  removes exactly those of this run's id.
+- Leak guard: the id is checked free in the real `~/.harlo/delegations` and in the Repo before the
+  run. If the folder exists there afterwards, the intake ignored the rule: the runner warns on
+  stderr, copies it to `<run>/leaked/<id>/`, writes `leaked-to-real: yes` in `meta.txt`, and removes
+  it and its `.watch/<id>.*` files, so the live watcher and the board never see it.
+- Interrupt: on INT, TERM and exit the runner cleans up the run in flight (its worktree and
+  `build/<id>` branch only) and removes the scratch dirs.
+- Results: `<results dir>/<case>/run-<n>/` holds the task folder (task.md, goal.txt, ...,
+  without `worktree/`), `hc-calls.log`, `intake-output.txt` and `meta.txt` (transcript path,
+  exit code, seconds, harlo git sha, `void`, and `leaked-to-real: yes` when it applies).
+- Void: the runner searches the main transcript and `<uuid>/subagents/*.jsonl` for the `QT_DIR`
+  path, both as its real path and as given (no trailing slash). A hit is `void: yes`: the intake
+  looked at the sealed answers, so a grader must drop it. A missing main transcript is
+  `void: unknown` with a stderr warning, never `no`; a grader must not trust it either.
+- A warning on stderr when `~/.claude/settings.json` has an output style other than default (the
+  intake overrides it anyway) or does not exist.
+- Tests: `quality/test-run-intake.sh` (no real `claude`).
+
 ## ping.sh and the board inbox
 
 `ping.sh <id> "<text>"` when the task's `Ping:` is `board`: appends one line
