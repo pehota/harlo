@@ -59,9 +59,10 @@ header_field() {
 # Print one row per task.md given, fields separated by \x1f (not tab: `read`
 # collapses empty tab fields): id (the task folder's name), title, Type, Lead,
 # phase word, Updated, Now, first open question, its rec. One awk for any number
-# of tasks. Each field follows the single-task parser of the same name
-# (title_of, status_value and open_field in board.sh; status_line, status_word
-# and header_field above); a missing value is an empty field.
+# of tasks. The header fields follow the single-task parsers above (status_line,
+# status_word and header_field); the title is the H1 without its id, the question
+# and its rec the first `Q:` and `rec:` of the `## Open questions` section; a
+# missing value is an empty field.
 # A done or landed task whose Updated is a strict `YYYY-MM-DD HH:MM` stamp at or
 # before <cutoff> (same format, compared as text) prints no row, except a done
 # build still waiting to land (type not research, Now not `stopped*` and not
@@ -79,7 +80,7 @@ task_rows() {
   done
   [ "${#files[@]}" -gt 0 ] || return 0
   awk -v cutoff="$cutoff" '
-    function value(line, k,   n, part, i) {         # status_value / header_field
+    function value(line, k,   n, part, i) {         # header_field
       n = split(line, part, / *\| */)
       for (i = 1; i <= n; i++)
         if (index(part[i], k ": ") == 1) return substr(part[i], length(k) + 3)

@@ -172,7 +172,7 @@ func TestRefreshSecBelowOneIsRejected(t *testing.T) {
 }
 
 func TestFutureUpdatedIsAnUnknownAge(t *testing.T) {
-	// board.sh: any age that is not whole digits (so any negative one) is unknown.
+	// A future Updated gives a negative age, and any negative age is unknown.
 	for _, phase := range []string{"done", "landed"} {
 		if got := columnOf(ColumnInput{Phase: phase, Type: "research", AgeMin: -5}, testCfg); got != ColHidden {
 			t.Errorf("%s with a future Updated: got %d, want hidden", phase, got)

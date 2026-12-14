@@ -9,7 +9,7 @@ import (
 )
 
 // Config holds the board's thresholds and locations. Every field can be
-// overridden by an env var of the same name as in board.sh.
+// overridden by an env var of the same name.
 type Config struct {
 	DelegationsDir string // DELEGATIONS_DIR
 	LeadsSession   string // HARLO_LEADS_SESSION

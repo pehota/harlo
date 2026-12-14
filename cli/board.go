@@ -87,7 +87,7 @@ func minutesSince(stamp string, now time.Time) int {
 	if !ok {
 		return ageUnknown
 	}
-	min := int(now.Sub(t) / time.Minute) // truncates toward zero, as board.sh does
+	min := int(now.Sub(t) / time.Minute) // truncates toward zero
 	if !ageKnown(min) {                  // a future Updated: unknown
 		return ageUnknown
 	}

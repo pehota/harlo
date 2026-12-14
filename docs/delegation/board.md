@@ -1,9 +1,8 @@
 # harlo board
 
 An interactive kanban board of the delegated tasks on this machine, in the
-terminal. It replaces `skills/delegate/board.sh` (read-only) with a board where
-you select a task and act on it: open its lead's chat, read its summary, or start
-a new task. Status: built, next to `board.sh` until the cutover below. Build and run:
+terminal, where you select a task and act on it: open its lead's chat, read its
+summary, or start a new task. Build and run:
 `cd cli && go build -o harlo . && ./harlo board` (needs Go, `bash`, `hc`; `q` quits).
 
 Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.md).
@@ -27,11 +26,84 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
 
 ## Screen
 
-The columns, card rows, signs, colours, sort order, ages and the 10 s refresh are
-ported 1:1 from `board.sh` (described in its header comments and the `board.sh` row
-of [`tool-mapping.md`](tool-mapping.md)). Two things change: the frame, and every
-card is exactly 4 rows, each cut with `…` where `board.sh` wraps (the full title is
-in the Summary):
+One card per task folder under `DELEGATIONS_DIR` that holds a task.md, in the column of its
+`Status:` phase word. This section is the whole rule set of the board's look; the code is
+`cli/state.go` (columns, states), `cli/card.go` (card rows), `cli/board.go` (sort, times) and
+`cli/layout.go` (frame, scroll, colours).
+
+### Columns
+
+| Phase word of `Status:` | Column |
+|---|---|
+| `plan`, `queued`, `launching` | Plan |
+| `verify`, `check`, `review` | Checking |
+| `paused`, `landing` | Needs you |
+| `done` of a build that waits for landing (type not research, Now not `stopped…` and not `…never launched…`) | Needs you, whatever its age |
+| `done` (research, or a build that was stopped or never launched), `landed` | Done while `Updated:` is within `DONE_DAYS` (3 days); older, or no usable `Updated:`, is not shown |
+| anything else (`implement`, an unknown word, no Status) | Doing |
+
+A task paused by its intake whose follow-up is on its way (see New task) is shown in Plan.
+
+### Card state: sign, text, colour
+
+A card is exactly 4 rows (see Card rows). The first rule that matches gives its sign and urgency;
+colour is the urgency: red broken, magenta your turn, yellow check, green fine, dim waiting or
+finished.
+
+| When | Row 1 | Urgency |
+|---|---|---|
+| done build that waits for landing | `✓ → land: ask your session` | magenta |
+| `landing` (land.sh was interrupted) | `✓ → land: rerun to finish` | magenta |
+| `done` research | `✓ → read the report` | dim |
+| `done` build that was stopped or never launched | `✗ <Now up to its first comma>` (`✗ stopped`, `✗ declined`) | dim |
+| `landed` | `✓ landed` | dim |
+| `launching`, `Updated:` over `LAUNCH_STALE_MIN` (15 min) ago | `⧗ setup stuck → check /delegate` | yellow |
+| `launching` | `… setting up` | dim |
+| `paused`, Now `intake question` | `? → answer the intake question` | magenta |
+| `paused`, Now `can't launch: <reason>` | `✖ can't launch → <reason>` | magenta |
+| `paused` | `? → answer the ping` | magenta |
+| `queued` | `· <Now>`, or `· starts after <After:>` when Now is empty | dim |
+| any other phase, no live lead | `✖ → restart from task.md` | red |
+| live lead, hc status `error` | `! → read screen, restart` | red |
+| live lead, hc status `blocked` | `⊘ → attach, answer it` | magenta |
+| live lead, hc status `idle` or `done` | `■ <Now>` (`■ stopped → read screen, nudge` when Now is empty) | yellow |
+| live lead working, `Updated:` over `STALE_MIN` (30 min) ago | `⧗ <Now>` (no progress) | yellow |
+| live lead working | `▶ <Now>` (`▶ working` when Now is empty) | green |
+
+A done, landed or landing task and a launching task are never judged by their lead. A lead is live
+when an hc terminal of that name is live in the leads session (or `default`, for legacy leads).
+`⚠ no triage` (yellow) replaces row 1 when the card's urgency is yellow, green or dim, for a task past
+plan (not `plan`, `queued`, `launching`, no Status) whose `## Triage` block has no `Verdict:` line;
+a task without the block is exempt, and a dead, crashed, paused or prompt card keeps its own row 1.
+
+### Card rows
+
+| Row | Content |
+|---|---|
+| 1 | `<sign> <text>` in the urgency colour, the time right-aligned; the text is cut with `…` where the time needs the room |
+| 2 | the title (the H1 after the id; the id when empty), indented 2 |
+| 3 | the type, `build` or `research`, grey 244, indented 2 |
+| 4 | `<machine>/<lead>` dim, indented 2: the live lead's machine (this host when no live lead), the `Lead:` name, `–` when none |
+
+Every row is cut with `…` at the column width; nothing wraps. Time on row 1: age since `Updated:` as
+one unit (`12m`, `3h`, `2d`), then the total in two units (`45m`, `2h05`, `1d3h`): `12m (2h05)`. The
+total runs from the task start (`Created:`, else `goal.txt`'s mtime) to now, or to `Updated:` for a
+done, landed or landing task; those show only the total, and no time when the start is unknown. A
+queued card shows no time. An age that is missing, unparsable or in the future (a negative age) is
+unknown: it reads `?`, never marks a card stale, and hides a done or landed task.
+
+### Sort
+
+Within a column cards group by urgency (red, magenta, yellow, green, dim), each group newest
+`Updated:` first, ties by id A to Z, a missing or bad `Updated:` last. In Plan, intake cards, then
+Request cards (oldest first), follow the tasks of their urgency.
+
+### Thresholds
+
+`STALE_MIN` 30, `LAUNCH_STALE_MIN` 15, `DONE_DAYS` 3, `REFRESH_SEC` 10 (at least 1), each overridable by
+an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAKE_DIR` too.
+
+### Frame
 
 ```
  Plan          │ ▶ Doing                │ Checking        │ Needs you            │ Done
@@ -51,9 +123,10 @@ in the Summary):
   its left and a background: the bar in the card's urgency colour (red broken,
   magenta needs you, yellow check, green working, dim queued or done); the background a
   barely visible grey, the same for every urgency. Row 1 keeps its normal urgency colour.
-- A column taller than the screen scrolls to keep the selected card visible and
-  shows `↑ N more` / `↓ N more`, as today.
-- With no tty it prints every card uncut, without colour, as today.
+- A column taller than the screen scrolls on its own to keep the selected card visible: a column
+  that does not fit shows `↑ N more` and `↓ N more` rows (blank when nothing is hidden).
+- With no tty it prints the board once, every card uncut (rows wrap to the column width instead of
+  being cut), without colour, selection or bar; `hc` errors go to stderr.
 
 ## Keys
 
@@ -87,10 +160,8 @@ Every 10 s, and at once after an attach returns or a Request is written:
    through bash over `DELEGATIONS_DIR` (default `~/.harlo/delegations`). It stays the
    only parser of the task.md header, shared with the hooks and the watcher.
 2. Liveness: one `hc ls --json` per hc session (the leads session from
-   `hc-session.sh`, plus `default` for legacy leads), as `board.sh` does.
-3. Column and card state: `column_of` and `state_of` move from `board.sh` to Go,
-   with the same rules and thresholds (`STALE_MIN`, `LAUNCH_STALE_MIN`, `DONE_DAYS`,
-   `REFRESH_SEC`, same env overrides).
+   `hc-session.sh`, plus `default` for legacy leads).
+3. Column and card state: the rules of the Screen section, in Go.
 
 Nothing is cached on disk; every frame reads the files again.
 
@@ -196,12 +267,9 @@ start, unseen pings open the popup the same way.
 A failed `hc` or `request.sh` call shows its error quoted on the bottom line; the board
 keeps running and never retries on its own.
 
-## Tests and cutover
+## Tests
 
-- Go table tests for `column_of`, `state_of`, the card layout and the Summary
-  projection, with the fixture cases of `skills/delegate/test-board.sh` and task.md
-  fixtures next to the tests.
-- `run-tests.sh` also runs `go test ./cli/...`.
-- Once the board works for the user: delete `board.sh` and `test-board.sh`, move the
-  `board.sh` row of `tool-mapping.md` and the `CLAUDE.md` layout line to `harlo board`,
-  and point the column and card rules here.
+- Go table tests for the column and state rules, the card rows, the board layout (dividers,
+  selection, scroll) and the Summary projection, with task.md fixtures in `cli/testdata/` next
+  to the tests.
+- `run-tests.sh` also runs `go test ./...` in `cli/`.

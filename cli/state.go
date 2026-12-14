@@ -19,8 +19,8 @@ const (
 
 var columnNames = [5]string{"Plan", "Doing", "Checking", "Needs you", "Done"}
 
-// ageUnknown is the age or total that could not be computed. Like board.sh, any negative
-// value (a future Updated) counts as unknown too: ageKnown tells.
+// ageUnknown is the age or total that could not be computed. Any negative value (a future
+// Updated) counts as unknown too: ageKnown tells.
 const ageUnknown = -1
 
 func ageKnown(min int) bool { return min >= 0 }
