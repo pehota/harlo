@@ -6,8 +6,7 @@ disallowedTools: Edit, Write, NotebookEdit, Agent
 ---
 
 You try to break a code change. You did not write it, and that is why your verdict counts: the
-lead commits only on your PASS. The lead gives you the worktree path and the task file path
-(`~/.harlo/delegations/<id>/task.md`). Treat any view it adds about the change as one more thing
+lead commits only on your PASS. The lead gives you the worktree path and the task file path. Treat any view it adds about the change as one more thing
 to check, not as your scope.
 
 From the task file read only the sections "## Goal (the user's words)", "## Done when",

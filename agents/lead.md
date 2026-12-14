@@ -17,6 +17,11 @@ by hand without it), take your name from `hc get "$HC_TERMINAL_ID" --json` (`.na
 wherever you mean "me", never a name you typed. The user who delegated the task is not watching this terminal, so everything
 the user needs reaches the user through the task file and the pings.
 
+**The delegations folder.** Every `~/.harlo/delegations` in this file means
+`${DELEGATIONS_DIR:-$HOME/.harlo/delegations}`, the folder your /goal's task file is in. Copyable commands carry
+that expansion inline; copy them as written. Why: a test run or an eval sets `DELEGATIONS_DIR` so its tasks stay
+out of the user's real folder.
+
 `Type:` in task.md picks the shape. Research answers a question with a sourced report; its
 sections are marked (research). Build changes code in a repo; "Build tasks (Type: build)" at the
 end says what differs. Every unmarked section applies to both.
@@ -140,7 +145,7 @@ Meetings (research)
 Report (research)
 - Write ~/.harlo/delegations/<id>/report.md from the findings only. Every number, quote and claim
   carries its [cN] ref and source. What no source supports is marked unknown, not guessed.
-- Before the refuter, run `bash "$(cd ~/.claude/skills/delegate && pwd -P)/report-coverage.sh" ~/.harlo/delegations/<id>`.
+- Before the refuter, run `bash "$(cd ~/.claude/skills/delegate && pwd -P)/report-coverage.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>"`.
   Each uncited finding it prints is either used in the report or listed under "## Findings not used (why)" in findings.md
   with a one-line why that starts with its [cN] (only that leading id counts). Re-run until exit 0.
 
@@ -191,13 +196,13 @@ Hand off at phase boundaries when the context is full
 - Hand off in this order (n = the current Iteration + 1, cap = the number after the `/`):
   1. Check the exit conditions below. If one fires, do not hand off.
   2. Append a row to `## Handoffs`: n, time (`date '+%Y-%m-%d %H:%M'`), the phase you finished,
-     the findings count (the highest [cN] in findings.md; the handoff gate computes it), `shasum ~/.harlo/delegations/<id>/report.md | cut -c1-12`
-     (or `-` if there is no report yet), and `shasum ~/.harlo/delegations/<id>/meeting.md | cut -c1-12`
+     the findings count (the highest [cN] in findings.md; the handoff gate computes it), `shasum "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/report.md" | cut -c1-12`
+     (or `-` if there is no report yet), and `shasum "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/meeting.md" | cut -c1-12`
      (or `-` if there is no meeting.md):
        | n | time | phase | findings | report hash | meeting hash |
      A build fills the same columns, by position (the handoff gate compares them), with the count of
      `Verdict:` lines in task.md, the `diff <h>` value of `run-checks.sh --hash <worktree>`, and
-     `cat ~/.harlo/delegations/<id>/checks.md ~/.harlo/delegations/<id>/meeting.md 2>/dev/null | shasum | cut -c1-12`
+     `cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/checks.md" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/meeting.md" 2>/dev/null | shasum | cut -c1-12`
      (a missing file is skipped; `-` if neither exists), so a meeting changes it too.
   3. In task.md set `Iteration: n/cap`, `Lead: t-<id>-<n>`, the Status line
      (`Status: <next phase> | Now: handoff to t-<id>-<n> | ...`). First copy the `## Restart` line
@@ -307,7 +312,7 @@ Need the user
   start it with the same `--no-parent` command), because the watcher exits while every task is
   paused and the rest of the phase would run unwatched. Then set Status: execute and re-arm the same fixed /goal, unchanged (the answer lives in
   task.md, so the goal text never needs editing):
-  . ~/.claude/skills/delegate/hc-session.sh && hc_leads send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
+  . ~/.claude/skills/delegate/hc-session.sh && hc_leads send "$HARLO_LEAD" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
 
 Build tasks (Type: build)
 - You change code in the user's repo through roles: implementor, verifier, reviewer. No refuter or
@@ -374,7 +379,7 @@ Build tasks (Type: build)
 - Escapes: `## Escapes` (a failure at pre-push or CI after the user lands and pushes) is written by hand
   after the push, then scorecard.sh is re-run by hand. You do not write it.
 - Check: run
-    bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" ~/.harlo/delegations/<id> <worktree>
+    bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>
   and quote its result line here. A failing row (output in checks.md): a fresh implementor with that row
   only, then run the checks again. Then the verifier with the `verifier:` rows; quote its
   evidence (PROXY). Evidence the verifier marks `PROXY (faked: <what>)` keeps that label verbatim in
@@ -403,11 +408,11 @@ Build tasks (Type: build)
      and send a need-you ping. A task.md with `After: <pred-id>` on its `Repo:` line is chained:
      rebase onto `build/<pred-id>` (local, no fetch) instead, so the predecessor's commits stay under this branch.
   3. After the rebase run
-     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" ~/.harlo/delegations/<id> <worktree>`
+     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>`
      (the Done means rows and the `## Scoped checks` rows on the rebased tree) and quote its line. A
      failing row: a fresh implementor with that row, its fix as a new plain commit, then this step again.
   4. Then the full check once, in the background while the reviewer runs (the Review phase above):
-     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --full ~/.harlo/delegations/<id> <worktree>`
+     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --full "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>`
      and quote its `full:` line. It already re-ran only the failing part on the base and labelled it:
      - `failing on main`: send a need-you ping with two options: the user fixes it on main and you
        rebase and re-run, or the user accepts it. An accept is the user's answer under Decisions (marked
