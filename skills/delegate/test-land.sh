@@ -73,7 +73,8 @@ git -C "$REPO" rev-parse -q --verify refs/heads/build/ok-1 >/dev/null && ok "suc
 assert_eq "Status: landed | Now: landed on main, not pushed | Next: git -C $REPO push | Blocked on: - | Updated: $(date '+%Y-%m-%d %H:%M')" "$(sed -n 2p "$TASK")" "success: Status line"
 assert_eq "Status: second line stays" "$(sed -n 5p "$TASK")" "success: only the first Status line rewritten"
 case "$OUT" in *"git -C $REPO push"*) ok "success: push command printed" ;; *) bad "success: push command printed, got '$OUT'" ;; esac
-assert_eq "Landed build/ok-1 on main in $REPO.
+assert_eq "Full check: none recorded.
+Landed build/ok-1 on main in $REPO.
 Removed the worktree $WT.
 Kept the branch build/ok-1.
 Not pushed.
@@ -264,6 +265,67 @@ echo junk > "$WT/untracked"
 run_land unmerged
 assert_eq 1 "$RC" "unmerged: exit 1"
 [ -d "$WT" ] && ok "unmerged: worktree not forced away" || bad "unmerged: worktree not forced away"
+
+# ---- the last full check in the output ---------------------------------------------------------
+# land.sh only prints the `Result:` header that `run-checks.sh --full` writes into full.md.
+full_line() { bash -c '. "$1" && full_check_line "$2"' _ "$LAND" "$1"; }
+write_full() { printf '# Full check 2026-12-15 16:39 @ diff 75042bb77000\nSource: ## Full check in task.md\n%s\n\n| Part | Check | Result | Exit |\n' "$1" > "$TMP/full.md"; full_line "$TMP/full.md"; }
+
+assert_eq "Full check: none recorded." "$(full_line "$TMP/no-such-full.md")" "full check: no full.md"
+assert_eq "Full check: passed." "$(write_full "Result: passed")" "full check: passed"
+assert_eq "Full check: FAILED: B, a|b." "$(write_full "Result: FAILED: B, a|b")" "full check: FAILED, the names as written"
+assert_eq "Full check: FAILED, also on main without this build: B." "$(write_full "Result: FAILED, also on main without this build: B")" "full check: also on main"
+assert_eq "Full check: nothing ran." "$(write_full "Result: nothing ran")" "full check: nothing ran"
+assert_eq "Full check: result not recorded, see $TMP/full.md." "$(write_full "base: B failing on main (also fails on base abc)")" "full check: a full.md from before the Result header"
+
+# the REAL writer into land.sh's reader: run-checks.sh --full on a task, then a land.
+# Args: <id> <part name> <command>; main has f=base, the branch has f=branch.
+real_full() {
+  printf '\n## Full check\n\n- `%s` — %s\n' "$3" "$2" >> "$DELEGATIONS_DIR/$1/task.md"
+  bash "$(dirname "$LAND")/run-checks.sh" --full "$DELEGATIONS_DIR/$1" "$WT" >/dev/null 2>&1
+}
+landed_ok() {   # exit 0, Status landed, worktree gone
+  assert_eq 0 "$RC" "$1: land still exits 0"
+  assert_eq landed "$(phase_of)" "$1: Status landed"
+  [ ! -d "$WT" ] && ok "$1: worktree removed" || bad "$1: worktree removed"
+}
+
+setup red build done
+real_full red B false
+run_land red
+landed_ok "red (also on main)"
+assert_eq "Full check: FAILED, also on main without this build: B.
+Landed build/red on main in $REPO.
+Removed the worktree $WT.
+Kept the branch build/red.
+Not pushed.
+Push with: git -C $REPO push" "$OUT" "red (also on main): the warning is the first line"
+
+setup broke build done
+real_full broke B 'test "$(cat f)" = base'
+run_land broke
+landed_ok "red (broken by the change)"
+assert_eq "Full check: FAILED: B." "$(printf '%s\n' "$OUT" | sed -n 1p)" "red (broken by the change): the warning is the first line"
+
+setup green build done
+real_full green A true
+run_land green
+landed_ok "green"
+assert_eq "Landed build/green on main in $REPO.
+Removed the worktree $WT.
+Kept the branch build/green.
+Full check: passed.
+Not pushed.
+Push with: git -C $REPO push" "$OUT" "green: passed line after the landing lines"
+
+# the line is also printed when the removal fails (the build is landed then too)
+setup lockedred build done
+real_full lockedred B false
+git -C "$REPO" worktree lock "$WT"
+run_land lockedred
+assert_eq 1 "$RC" "removal failure with a red full check: exit 1"
+assert_eq "Full check: FAILED, also on main without this build: B." "$OUT" "removal failure: the Full check line is printed"
+git -C "$REPO" worktree unlock "$WT"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

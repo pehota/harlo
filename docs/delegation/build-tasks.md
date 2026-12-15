@@ -238,8 +238,8 @@ background while the reviewer runs (not after every fix). The parts are the firs
    repo declares none ...`) when the repo's CLAUDE.md has no `## Verify`, and that the lead picks the
    checks. It is not a failure.
 
-`full.md` in the task folder holds a `Source:` line (which of the two parts sources ran), the table of
-parts and the `diff <hash12>`; the last stdout line is
+`full.md` in the task folder holds a `Source:` line (which of the two parts sources ran), a `Result:` line,
+the table of parts and the `diff <hash12>`; the last stdout line is
 `full: <passed>/<parts> pass @ diff <hash12>`.
 
 **Base re-run (the full check only).** A part that already fails on main can never pass, and a fix
@@ -252,6 +252,12 @@ base run. Each result is printed before the summary line and written to `full.md
 
 - `base: <name> failing on main (also fails on base <sha12>)`
 - `base: <name> broken by the change (passes on base <sha12>)`
+
+`Result:` is the run's own verdict, written from its result arrays by row, never by part name:
+`passed` (the run exits 0 and at least one command ran), `FAILED, also on main without this build:
+<parts>` (every failed part is `failing on main`, nothing else failed the run), `FAILED: <parts>` (the
+parts not failing on main, an invalid line or a part not checked on base among them; or `the files
+changed during the check`) or `nothing ran` (no command). `land.sh` prints it.
 
 The result is cached in `<task dir>/base.md` by base sha, workspace and command, so a repeated run
 needs no worktree. Known ceiling: gitignored files (`.env`) are not copied to the base worktree, so a
@@ -455,7 +461,12 @@ the exit conditions (long-running.md).
    Type, Status, Repo and Worktree from task.md and, in the repo's main checkout, runs
    `git rebase build/<id>` (main moves onto the branch: trunk-based, never a merge). The order is:
    `Status: landing`, the rebase, `Status: landed | Now: landed on main, not pushed`, then
-   `git worktree remove` last (the branch stays), then it prints the push command. It never pushes.
+   `git worktree remove` last (the branch stays), then it prints the push command. It never pushes. Among its success lines (and before the removal-failure message) it prints
+   `Full check: <the Result: header of <task dir>/full.md>.` (`passed`, `FAILED: <parts>`,
+   `FAILED, also on main without this build: <parts>`, `nothing ran`), `Full check: none recorded.` (no
+   full.md) or `Full check: result not recorded, see <full.md>.` (a full.md written before the header).
+   Anything but `passed` is the first line; `passed` follows the landing lines. It is a warning only: no
+   exit code or state changes, and land.sh does not parse the table.
    From `done` it refuses loudly and changes nothing when task.md is missing, the task is not a build,
    its Status is not `done`, `landing` or `landed`, the main checkout is dirty or not on `main`, the
    task worktree is dirty, or the rebase conflicts (aborted, main unchanged, `done` restored). A land

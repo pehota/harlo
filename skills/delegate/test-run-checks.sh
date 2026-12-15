@@ -721,6 +721,42 @@ assert_eq "0|full: 1/1 pass @ diff $hfw" "$rc|$out" "full: ## Verify in CLAUDE.m
 assert_contains "Source: ## Verify in CLAUDE.md" "$(cat "$FT/full.md")" "full.md: the winning source is ## Verify"
 rm -f "$FW/CLAUDE.md"
 
+# full.md `Result:` header: the writer's own verdict, by row index, never by name
+full_result() {   # $1 = the ## Verify lines; sets FULLRES and FULLRC
+  printf '# Repo\n\n## Verify\n\n%s\n' "$1" > "$FW/CLAUDE.md"
+  rm -f "$FT/base.md" "$FT/full.md"
+  bash "$RUNNER" --full "$FT" "$FW" >/dev/null 2>&1; FULLRC=$?
+  FULLRES="$(sed -n 's/^Result: //p' "$FT/full.md")"
+}
+rm -f "$FW/new.txt"; echo n > "$FW/new.txt"
+full_result '- ok part: `true`
+- also ok: `true`'
+assert_eq "0|passed" "$FULLRC|$FULLRES" "Result: every part passes"
+assert_eq "Result: passed" "$(sed -n 4p "$FT/full.md")" "Result: is the header line right after Source:"
+full_result '- ok part: `true`
+- stays: `false`
+- broken: `test ! -f new.txt`'
+assert_eq "1|FAILED: broken" "$FULLRC|$FULLRES" "Result: a part broken by the change is named, one failing on main is not"
+full_result '- stays: `false`
+- also stays: `exit 3`'
+assert_eq "1|FAILED, also on main without this build: stays, also stays" "$FULLRC|$FULLRES" "Result: every failed part failing on main"
+full_result '- dup: `false`
+- dup: `test ! -f new.txt`'
+assert_eq "1|FAILED: dup" "$FULLRC|$FULLRES" "Result: two parts with one name, one on main and one broken by the change, is not on main"
+full_result '- a|b: `false`'
+assert_eq "1|FAILED, also on main without this build: a|b" "$FULLRC|$FULLRES" "Result: a | in a part name is written unescaped"
+full_result '- writes: `echo w > made.txt`'
+rm -f "$FW/made.txt"
+assert_eq "1|FAILED: the files changed during the check" "$FULLRC|$FULLRES" "Result: a run that changed the files and passed is not passed"
+printf '# Task\n\n## Full check\n\n- `true` — fine\n- no backticks here\n' > "$FT/task.md"
+rm -f "$FW/CLAUDE.md" "$FT/base.md" "$FT/full.md"
+bash "$RUNNER" --full "$FT" "$FW" >/dev/null 2>&1
+assert_eq "FAILED: no command" "$(sed -n 's/^Result: //p' "$FT/full.md")" "Result: an invalid line counts as not failing on main"
+printf '# Task\n\n## Full check\n\n- `verifier: look at it` — by hand\n' > "$FT/task.md"
+bash "$RUNNER" --full "$FT" "$FW" >/dev/null 2>&1; rc=$?
+assert_eq "0|nothing ran" "$rc|$(sed -n 's/^Result: //p' "$FT/full.md")" "Result: no command ran is not passed"
+rm -f "$FT/task.md" "$FW/CLAUDE.md" "$FW/new.txt"
+
 bash "$RUNNER" --full "$FT" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "full: missing worktree argument -> usage, exit 2"
 bash "$RUNNER" --full "$FT" "$TMP_ROOT/missing" >/dev/null 2>&1; rc=$?

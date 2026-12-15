@@ -149,18 +149,34 @@ remove_worktree() {
   [ ! -d "$worktree" ] && ! worktree_registered "$repo" "$worktree"
 }
 
+# Prints the last full check's result line from <task dir>/full.md. The `Result:` header is written by
+# `run-checks.sh --full` from its own results (see there); nothing is re-derived here.
+# No file (also after `full: none`): none recorded. A file from before the header: not recorded.
+# Args: <full.md path>
+full_check_line() {
+  local result
+  [ -f "$1" ] || { echo "Full check: none recorded."; return 0; }
+  result="$(sed -n 's/^Result: //p' "$1" | head -n 1)"
+  if [ -n "$result" ]; then echo "Full check: $result."; else echo "Full check: result not recorded, see $1."; fi
+}
+
 # Last step of a land: removes the worktree, exit 1 with the state on failure.
 finish_removal() {
   local repo="$1" worktree="$2" id="$3"
+  local full passed="Full check: passed."
+  full="$(full_check_line "$DELEGATIONS_DIR/$id/full.md")"
   remove_worktree "$repo" "$worktree" "$id" || {
+    echo "$full"   # the build is landed already
     echo "land: build/$id is landed on main and Status is landed." >&2
     echo "land: removing $worktree failed." >&2
     echo "land: rerun land to finish the removal." >&2
     exit 1
   }
+  [ "$full" = "$passed" ] || echo "$full"   # a warning is the first line the popup shows
   echo "Landed build/$id on main in $repo."
   echo "Removed the worktree $worktree."
   echo "Kept the branch build/$id."
+  [ "$full" != "$passed" ] || echo "$full"
   echo "Not pushed."
   echo "Push with: git -C $repo push"
 }

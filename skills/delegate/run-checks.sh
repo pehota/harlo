@@ -42,7 +42,9 @@
 #   full: none (no ## Verify in CLAUDE.md, no ## Full check in task.md)
 # and exits 0. Else runs each part in the worktree, writes <task dir>/full.md (table of part,
 # command, result, exit; `Base:` header; a `Source:` header, `## Verify in CLAUDE.md` or
-# `## Full check in task.md`; the diff hash) and prints as the last line
+# `## Full check in task.md`; a `Result:` header, the run's verdict: `passed`, `FAILED: <parts not
+# failing on main, or: the files changed during the check>`, `FAILED, also on main without this build:
+# <parts>` or `nothing ran`; the diff hash) and prints as the last line
 #   full: <passed>/<parts> pass @ diff <hash12>
 # Each failing part, except an invalid line (never run), is re-run alone on the base commit (run_on_base, cached in base.md) and
 # one line per part is printed before the summary and noted in full.md:
@@ -430,7 +432,7 @@ write_checks() {
   {
     printf '# %s %s @ diff %s%s\n' "$title" "$(date '+%Y-%m-%d %H:%M')" "$after" "$note"
     [ -z "$BASE_SHA" ] || printf 'Base: %s\n' "$BASE_SHA"
-    [ "$title" = Checks ] || printf 'Source: %s\n' "$FULL_SOURCE"
+    [ "$title" = Checks ] || printf 'Source: %s\nResult: %s\n' "$FULL_SOURCE" "$FULL_RESULT"
     [ ${#BASE_NOTES[@]} -eq 0 ] || printf '%s\n' "${BASE_NOTES[@]}"
     printf '\n'
     write_table "$first"
@@ -510,6 +512,7 @@ usage() {
 # Args: <task dir> <worktree>
 label_failing_parts() {
   local task_dir="$1" wt="$2" i cached short="${BASE_SHA:0:12}"
+  R_BASE=()
   : > "$RUN_TMP/need"
   for ((i = 1; i <= N_ROWS; i++)); do
     [ "${R_RESULT[$i]}" = fail ] || continue
@@ -523,11 +526,29 @@ label_failing_parts() {
     [[ "${R_CHECK[$i]}" != invalid:* ]] || continue
     cached="$(base_cached "$task_dir/base.md" "$BASE_SHA" full "${R_CHECK[$i]}")"
     case "$cached" in
-      fail) BASE_NOTES+=("base: ${R_LABEL[$i]} failing on main (also fails on base $short)") ;;
+      fail) R_BASE[i]=main; BASE_NOTES+=("base: ${R_LABEL[$i]} failing on main (also fails on base $short)") ;;
       pass) BASE_NOTES+=("base: ${R_LABEL[$i]} broken by the change (passes on base $short)") ;;
       *)    BASE_NOTES+=("base: ${R_LABEL[$i]} not checked on base $short (no base worktree)") ;;
     esac
   done
+}
+
+# Sets FULL_RESULT, the verdict of the last run_rows (and label_failing_parts) for full.md's
+# `Result:` line, from the result arrays by row index and never by part name. A part counts as failing
+# on main only when its base re-run failed (R_BASE=main); an invalid row, a part broken by the change
+# and one not checked on base do not. Args: <1 when the files changed during the run, else empty>
+full_result_line() {
+  local changed="$1" i parts="" on_main=""
+  [ "$N_CMD" -gt 0 ] || { FULL_RESULT="nothing ran"; return 0; }
+  for ((i = 1; i <= N_ROWS; i++)); do
+    [ "${R_RESULT[$i]}" = fail ] || continue
+    if [ "${R_BASE[$i]:-}" = main ]; then on_main="${on_main:+$on_main, }${R_LABEL[$i]}"
+    else parts="${parts:+$parts, }${R_LABEL[$i]}"; fi
+  done
+  [ -z "$changed" ] || parts="${parts:+$parts, }the files changed during the check"
+  if [ -n "$parts" ]; then FULL_RESULT="FAILED: $parts"
+  elif [ -n "$on_main" ]; then FULL_RESULT="FAILED, also on main without this build: $on_main"
+  else FULL_RESULT="passed"; fi
 }
 
 # The --full mode. Args: <task dir> <worktree>
@@ -557,6 +578,7 @@ main_full() {
   [ "$after" = "$before" ] || changed=yes
   [ "$N_PASS" -eq "$N_CMD" ] || label_failing_parts "$task_dir" "$wt"
   FULL_SOURCE="$source"
+  full_result_line "$changed"
   write_checks "$task_dir/full.md" "$after" "$before" "Full check" || exit 2
   [ ${#BASE_NOTES[@]} -eq 0 ] || printf '%s\n' "${BASE_NOTES[@]}"
   printf 'full: %s/%s pass @ diff %s%s\n' "$N_PASS" "$N_CMD" "$after" "${changed:+ (changed during checks)}"

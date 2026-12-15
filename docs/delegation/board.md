@@ -145,7 +145,7 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 | `q` | quit | close the popup | close the popup |
 
 `L` runs `skills/delegate/land.sh <id>` in the background and, when it ends, opens a text popup
-with its combined output: `<id> · landed` on exit 0 (the output includes the push command), `<id> · land
+with its combined output: `<id> · landed` on exit 0 (the output includes the last full check's result, a first-line warning when it failed, and the push command), `<id> · land
 failed` with the error and the output otherwise. The Summary popup of an eligible card shows `L land`.
 On any other card (not a build, or a Status other than `done`, `landing`, `landed`) `L` only puts a hint
 on the footer. The board adds no landing logic and never pushes: `land.sh` decides, refuses safely
