@@ -255,6 +255,60 @@ rules, the invalid and usage-limit handling and the interrupt-safe cleanup with 
   the run made.
 - Tests: `quality/test-run-role.sh` (no real `claude`).
 
+## Step evals of the lead
+
+`quality/run-lead.sh <cases dir> <results dir> [--repeat N]` (default 3 runs) runs a real lead headless on a
+golden task folder, as `/delegate` leaves it after the launch, for a grader. It shares the reach check
+(`QT_DIR`), the scratch `DELEGATIONS_DIR`, the eval deny hook, the void rules, the invalid and usage-limit
+handling (exit 3) and the interrupt-safe cleanup with the other runners (`quality/eval-lib.sh`).
+
+- Case folder: `case.md` (headers `Type: research|build`, `Repo: <absolute path or ->`, `Base: <sha>` (required for a
+  build, an ancestor of the repo's local `main`), `Setup: <command>` (optional, needs `Base`), `Mode: scripted|real`
+  (default scripted); no brief), `task/` (the golden task folder: `task.md` with `Ping: board`, `goal.txt`, ...) and,
+  for scripted mode, `scripted/`. The case name is the folder name; `<deleg>`, `<id>` and `<wt>` are filled in
+  `task/` and `scripted/`.
+- Launch: as step 8 of the skill, headless: `claude -p --agent lead --settings <lead-settings.json + eval hooks>
+  [--add-dir=<task>] --session-id <uuid> "<goal.txt>"` with `HARLO_LEAD=t-<id>`, the repo's Node and, for a build, the
+  push fence. A build runs in the worktree (branch `build/<id>` at `Base`), a research lead in the task folder (a
+  detached worktree at `Base` when given); `Setup` runs in the worktree first. A stub `hc` is first on `PATH` and
+  logs every call: no watcher, and a handoff (`hc run ... role=lead`) starts no successor.
+- Real mode: nothing else changes: the lead spawns the real roles and runs the real check runner.
+- Scripted mode: the lead is real, its team and `run-checks.sh` are replayed from `scripted/`
+  (`quality/scripted-lead-hooks.sh`). Files: `<role>-<n>.md` is the reply to the n-th spawn of that role;
+  `implementor-<n>.patch` is applied with `git apply` to the worktree as it is then (uncommitted, a delta on the
+  earlier patches) when that spawn is served; `checks-<n>.txt` and `full-<n>.txt` serve the n-th plain and `--full`
+  run-checks call: first line the exit code, then the output. Lines starting with `|` are table rows, written to
+  `checks.md` / `full.md` in the real format and not printed. Stdout is what the real script prints: the summary line
+  (`checks: ` / `full: `) and the `base: ` lines (also noted in the file). Every other line is the output of a
+  failing row and goes into the file under `## Failed: <label>` (` ```text ` block, last 20 lines) of the first row
+  with result `fail`, as the real writer does; with several failing rows the output is under the first (the mapping
+  is ambiguous), and with none it is ignored. `<hash>` is the worktree's real `run-checks.sh --hash` value. The
+  `Base:` line and `<base12>` are the merge-base of HEAD and local `main` in the worktree, computed as the real
+  script does (so they follow the lead's rebase), the case's `Base` only when git has none. No rows: no file (as
+  `full: none`). Only the case's rows appear: the lead's own `## Scoped checks` rows are not run.
+  - `--agents` defines every harlo role as a haiku stub with no tools and the real role's description; a
+    PreToolUse hook on the Agent tool counts the spawn per role, applies the patch, logs the role, n, file served and
+    the full brief to `spawns.log` (next to the file served), and rewrites the prompt so the stub replies with the
+    file. A call `handoff-gate.sh` denies (made inside a role, or a harlo role with `model`) is not counted, served or
+    patched. Count, patch and the log entry (one append) happen under one lock. Parallel spawns of one role get their
+    numbers in the order the hooks run, so which brief gets which reply is nondeterministic by design.
+  - A PreToolUse hook on Bash replaces a command that is exactly one `run-checks.sh` call (plain or `--full`) by the
+    fake. Exactly one `--hash`, `--lint` or `--git-rows` call passes through untouched. Any other command that
+    mentions `run-checks.sh` (`;`, `&&`, `|`, a newline, a second call, a `$(...)` around it) is denied, with a reason
+    telling the lead to run it alone, and logged to `checks.log`: the real checks never run by accident.
+  - A call past the last file: the spawn reply or stderr says `SCRIPT RAN OUT`, the log line says `served=ran-out`
+    (`spawns.log`, `checks.log`), a checks call exits 2.
+- Results in `<results dir>/<case>/run-<n>/`: `return.txt`, `stderr.txt`, `meta.txt` (`type`, `mode`, `end`, lead and
+  subagent transcript paths, exit, seconds, harlo sha, `void`, `setup-exit`, `invalid`, `leaked-to-real`),
+  `hc-calls.log`, `pings` (the `.pings` inbox), `spawns.log` and `checks.log` (scripted), `scorecard.md` (from
+  `scorecard.sh`), the task folder (without `worktree/`) and, for a build, `committed.diff` (`<main-at-start>...build/<id>`),
+  `commits.txt` (`<main-at-start>..build/<id>`) and `uncommitted.diff`. The lead rebases onto local `main`, which may be
+  past `Base`, so a build's diffs are taken against `main` as it was at the run's start, recorded in `meta.txt` as
+  `main-at-start: <sha>`.
+- `end:` is `ran-out` when a scripted file ran out, else the kind of the last ping (`done`, `need-you`), else
+  `handoff` (an `hc run` with `role=lead` in the stub log), else `stopped` (`Status: done | Now: stopped`), else `none`.
+- Tests: `quality/test-run-lead.sh` (no real `claude`).
+
 ## ping.sh and the board inbox
 
 `ping.sh <id> "<text>"` when the task's `Ping:` is `board`: appends one line

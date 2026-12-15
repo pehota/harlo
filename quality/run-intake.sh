@@ -22,20 +22,6 @@ EVAL_SUBJECT=intake
 
 # ---- impure ------------------------------------------------------------------------------
 
-# Write the stub hc into <dir>: logs its argv to $HC_CALLS_LOG, claims every terminal is live and working.
-write_stub_hc() {
-  cat > "$1/hc" <<'STUB'
-#!/bin/bash
-echo "$*" >> "$HC_CALLS_LOG"
-case "$1" in
-  get) echo '{"name":"stub","state":"live","status":{"state":"working"}}' ;;
-  ls) echo '{"terminals":[]}' ;;
-esac
-exit 0
-STUB
-  chmod +x "$1/hc"
-}
-
 # One run. Args: <case name> <request file> <n> <results dir> <scratch root>
 run_one() {
   local name="$1" req="$2" n="$3" results="$4" scratch="$5"

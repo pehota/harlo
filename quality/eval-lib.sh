@@ -227,6 +227,96 @@ copy_tasks() {
   done
 }
 
+
+# ---- shared by the runners (moved from run-role.sh and run-intake.sh) ---------------------------
+
+# The lead's settings, read at run time and never copied.
+LEAD_SETTINGS="$QUALITY_DIR/../skills/delegate/lead-settings.json"
+SKILL_DIR="$QUALITY_DIR/../skills/delegate"
+
+
+# Print <text> with every <needle> replaced by <replacement>, literally (no quoting rules or & of the shell's
+# own substitution, which differ between bash 3.2 and 5). Args: <text> <needle> <replacement>
+replace_all() {
+  local rest="$1" out=""
+  while [ -n "$2" ] && [[ "$rest" == *"$2"* ]]; do
+    out="$out${rest%%"$2"*}$3"
+    rest="${rest#*"$2"}"
+  done
+  printf '%s' "$out$rest"
+}
+
+# Print <text> with the literal placeholders <deleg>, <id> and <wt> filled. Args: <text> <deleg> <id> <wt>
+fill_text() {
+  local t
+  t="$(replace_all "$1" '<deleg>' "$2"; printf x)"; t="${t%x}"
+  t="$(replace_all "$t" '<id>' "$3"; printf x)"; t="${t%x}"
+  replace_all "$t" '<wt>' "$4"
+}
+
+# Fill the placeholders in every non-empty text file under <dir> (a binary file is left alone), in place, keeping
+# each file's final newline as it is. Args: <dir> <deleg> <id> <wt>
+fill_tree() {
+  local f c
+  while IFS= read -r f; do
+    grep -qI . "$f" 2>/dev/null || continue
+    c="$(cat "$f"; printf x)"; c="${c%x}"
+    fill_text "$c" "$2" "$3" "$4" > "$f"
+  done < <(find "$1" -type f)
+}
+
+# Print the tree id of the worktree as it is now (every file git does not ignore), made without touching HEAD,
+# the stash or any ref. Arg: <wt>
+snapshot_tree() {
+  git -C "$1" add -A >/dev/null 2>&1
+  git -C "$1" write-tree
+  git -C "$1" reset -q >/dev/null 2>&1
+}
+
+# Print the diff of the worktree against a snapshot: what changed since, new files included. Args: <wt> <snapshot tree>
+diff_since() {
+  local now
+  now="$(snapshot_tree "$1")"
+  git -C "$1" diff "$2" "$now"
+}
+
+# Print `PATH=<value>` for the Node <repo> asks for (node-path.sh, its $PATH expanded now), or nothing when it
+# asks for none. Computed once per run and used by Setup, the stub and the checks. Arg: <repo or ->
+node_assignment() {
+  local np
+  [ "$1" != - ] || return 0
+  np="$(bash "$SKILL_DIR/node-path.sh" "$1" 2>/dev/null)"
+  [ -z "$np" ] || eval "printf '%s' $np"
+}
+
+# Run a command with the Node assignment (when not empty) in <wt>. Args: <wt> <PATH=... or empty> <command>...
+in_worktree() {
+  local wt="$1" na="$2"; shift 2
+  ( cd "$wt" && env ${na:+"$na"} "$@" )
+}
+
+# Run <setup> in <wt> with the run's Node, output into <out file>. Prints the exit code.
+# Args: <wt> <PATH=... or empty> <setup> <out file>
+run_setup() {
+  in_worktree "$1" "$2" bash -c "$3" > "$4" 2>&1
+  echo $?
+}
+
+# Write the stub hc into <dir>: logs its argv to $HC_CALLS_LOG, claims every terminal is live and working.
+write_stub_hc() {
+  cat > "$1/hc" <<'STUB'
+#!/bin/bash
+echo "$*" >> "$HC_CALLS_LOG"
+case "$1" in
+  get) echo '{"name":"stub","state":"live","status":{"state":"working"}}' ;;
+  ls) echo '{"terminals":[]}' ;;
+esac
+exit 0
+STUB
+  chmod +x "$1/hc"
+}
+
+
 # ---- the runners' main ---------------------------------------------------------------------
 
 # Parse `<input dir> <results dir> [--repeat N]` into EVAL_IN, EVAL_OUT and EVAL_REPEAT (default 3). Exit
