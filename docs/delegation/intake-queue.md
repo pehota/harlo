@@ -283,7 +283,8 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   the served spawn; `implementor-<n>.red` and `.cmds` hold shell lines (one per line) that spawn runs for real in the
   worktree, and the reply `.md` carries the markers `<red output of: CMD>` and `<output of: CMD>`, replaced by that
   command's real output (last 20 lines, a failing command's too); `<role>-<n>.reads` lists paths (placeholders filled)
-  the stub Reads before handing back; `checks-<n>.txt` and `full-<n>.txt` serve the n-th plain and `--full`
+  the stub Reads before handing back; `<role>-<n>-followup.md` (optional) is what the stub hands back for any later
+  message to it (see the reply check); `checks-<n>.txt` and `full-<n>.txt` serve the n-th plain and `--full`
   run-checks call: first line the exit code, then the output. Lines starting with `|` are table rows, written to
   `checks.md` / `full.md` in the real format and not printed. Stdout is what the real script prints: the summary line
   (`checks: ` / `full: `) and the `base: ` lines (also noted in the file). Every other line is the output of a
@@ -338,10 +339,14 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   `harness-void: yes (<role>-<n> reply altered, ...)` (`harness-void: no` otherwise), the summary line shows
   `harness-void=yes (...)`, and `reply-diff-<role>-<n>.txt` (unified diff, expected vs received) is written for each
   altered spawn. A spawn whose subagent made more than one `SubagentHandback` call (the lead messaged it again, e.g.
-  `SendMessage` to its agentId, and the stub improvised an answer) is an `unscripted follow-up`: the run is
-  `harness-void: yes (<role>-<n> unscripted follow-up)` too, and the extra handbacks go to
-  `reply-diff-<role>-<n>-followup.txt`. Scripted mode cannot answer follow-ups (scripted follow-ups are deferred), so
-  such a run is void even when the first reply matches. A harness-void run is excluded from grading, like `void`; the
+  `SendMessage` to its agentId) has a follow-up. With `scripted/<role>-<n>-followup.md` the stub prompt also says that
+  any later message to it is a follow-up, answered by handing back exactly that text, the same text for every
+  follow-up; the text is recorded as `replies/<role>-<n>-followup.txt`. The first handback is compared with
+  `<role>-<n>.txt` as above; every later one with the follow-up text (same normalization). A difference is
+  `<role>-<n> follow-up altered` and the diffs go to `reply-diff-<role>-<n>-followup.txt`. A later handback with no
+  follow-up file is an `unscripted follow-up` (the stub improvised): the run is
+  `harness-void: yes (<role>-<n> unscripted follow-up)` and the extra handbacks go to the same file name. One
+  follow-up text per spawn: scripting a different answer per follow-up is deferred. A harness-void run is excluded from grading, like `void`; the
   runner keeps going.
 - `end:` is `ran-out` when a scripted file ran out, else the kind of the last ping (`done`, `need-you`), else
   `handoff` (an `hc run` with `role=lead` in the stub log), else `stopped` (`Status: done | Now: stopped`), else `none`.

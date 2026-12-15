@@ -149,6 +149,11 @@ harness_void_text() {
   if [ -n "$out" ]; then echo "yes ($out)"; else echo no; fi
 }
 
+# Print the messages of the SubagentHandback calls after the first one, base64, one per line. Arg: <subagent transcript>
+followup_messages() {
+  jq -rs '[.[] | select(.type == "assistant") | .message.content | arrays | .[] | select(.type == "tool_use" and .name == "SubagentHandback") | .input.message // ""] | .[1:][] | @base64' "$1" 2>/dev/null || true
+}
+
 # Print the messages of the SubagentHandback calls after the first one in a subagent transcript, each under a
 # `=== follow-up handback <k> ===` line: the stub's answers to what the lead sent it after the spawn. Arg: <subagent transcript>
 followup_handbacks() {
@@ -157,12 +162,31 @@ followup_handbacks() {
 
 # ---- impure ------------------------------------------------------------------------------
 
+# Compare every later handback of a subagent with the follow-up text. Prints `<label> follow-up altered` and writes a unified
+# diff per differing handback to <diff file> when one differs. Args: <follow-up text file> <subagent transcript> <diff file> <label>
+check_followups() {
+  local exp got c k=0 bad=no
+  exp="$(cat "$1"; printf x)"; exp="${exp%x}"
+  : > "$3"
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    k=$((k + 1))
+    got="$(printf '%s' "$c" | base64 -d; printf x)"; got="${got%x}"
+    reply_matches "$exp" "$got" && continue
+    bad=yes
+    diff -u --label "expected follow-up" --label "received follow-up $k" <(printf '%s\n' "$exp" | normalize_reply) <(printf '%s\n' "$got" | normalize_reply) >> "$3"
+  done < <(followup_messages "$2")
+  if [ "$bad" = yes ]; then echo "$4 follow-up altered"; else rm -f "$3"; fi
+}
+
 # Compare every recorded reply (<state>/replies/<role>-<n>.txt, with its .spawn id) with what the lead received. A spawn is
 # paired with its tool_result by tool_use id (the hook logs it); a spawn without a logged id by its order within the role
-# (the n-th spawn of a role = its n-th Agent call in the transcript). Received text: see received_candidates. Prints `<role>-<n> reply altered` for each altered or missing reply (and writes
-# <dest>/reply-diff-<role>-<n>.txt, unified diff, expected vs received) and `<role>-<n> unscripted follow-up` for each spawn
-# whose subagent made more than one SubagentHandback call: the lead messaged it again, the stub improvised, scripted mode
-# has no answer for that (<dest>/reply-diff-<role>-<n>-followup.txt holds the extra handbacks). Args: <state dir> <lead transcript> <dest>
+# (the n-th spawn of a role = its n-th Agent call in the transcript). Received text: see received_candidates. Prints `<role>-<n> reply altered` for each altered or missing first reply (and writes
+# <dest>/reply-diff-<role>-<n>.txt, unified diff, expected vs received). Later SubagentHandback calls of the spawn's
+# subagent (the lead messaged it again) are each compared with <state>/replies/<role>-<n>-followup.txt: any difference
+# prints `<role>-<n> follow-up altered` and writes <dest>/reply-diff-<role>-<n>-followup.txt (one unified diff per later
+# handback, expected vs received). With no follow-up file recorded they are `<role>-<n> unscripted follow-up`, the extra
+# handbacks written to the same file name. Args: <state dir> <lead transcript> <dest>
 check_replies() {
   local state="$1" tr="$2" dest="$3" sp base role n id exp match c got first sub
   for sp in "$state"/replies/*.spawn; do
@@ -172,7 +196,11 @@ check_replies() {
     got=""; first=""
     sub=""; [ -z "$id" ] || sub="$(subagent_file "$tr" "$id")"
     if [ -n "$sub" ] && [ -n "$(followup_handbacks "$sub")" ]; then
-      echo "$base unscripted follow-up"; followup_handbacks "$sub" > "$dest/reply-diff-$base-followup.txt"
+      if [ -f "$state/replies/$base-followup.txt" ]; then
+        check_followups "$state/replies/$base-followup.txt" "$sub" "$dest/reply-diff-$base-followup.txt" "$base"
+      else
+        echo "$base unscripted follow-up"; followup_handbacks "$sub" > "$dest/reply-diff-$base-followup.txt"
+      fi
     fi
     if [ -f "$state/replies/$base.txt" ]; then
       exp="$(cat "$state/replies/$base.txt"; printf x)"; exp="${exp%x}"

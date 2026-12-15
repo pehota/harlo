@@ -23,6 +23,8 @@
 #   handoff-gate.sh denies (a role's own spawn, a harlo role with `model`) is passed on: not counted, not served, no patch.
 #   The count, the patch and the log entry (one append) happen under one lock. No n-th file:
 #   the reply says the script ran out and the log line says served=ran-out. Another agent type passes through.
+#   <role>-<n>-followup.md (optional): the stub is also told to answer every later message to it with that text, handed
+#   back the same way; it is recorded as replies/<role>-<n>-followup.txt.
 #   Every counted spawn leaves EVAL_STATE/replies/<role>-<n>.spawn (the tool_use id, empty when the hook JSON has none) and
 #   <role>-<n>.txt, the exact text it must hand back (an implementor's: serve-reply.sh's stdout, written by it; the
 #   ran-out notice too), under the same lock; run-lead.sh checks them against what the lead received.
@@ -72,18 +74,26 @@ agent_reply_text() {
 # list) the text is the stub's final message, which the harness hands back itself.
 HANDBACK_RULES='call the SubagentHandback tool once (it may be deferred: load it with ToolSearch first), with `message` set to the text named below. If no SubagentHandback tool exists, do not mention that: make the text your whole final message instead. Either way copy the text character for character: every line, prefix and space kept; no preface, no remark, no summary, no code fence, no change.'
 
-# Print the prompt of a stub agent for a reply text, after the optional real work <steps> (one `- ...` line each).
-# Args: <reply text> [<steps>]
+# Print the paragraph a stub prompt ends with when the spawn has a scripted follow-up: every later message to the stub is
+# answered by one more hand-back of this text. Arg: <follow-up text>
+followup_note() {
+  printf 'Any later message to you after that is a follow-up: answer each one the same way (the hand-back rules above, no other tool, nothing else), with `message` set to exactly the text between the next two marker lines, the same text for every follow-up, whatever it asks.\n=====BEGIN FOLLOW-UP REPLY=====\n%s\n=====END FOLLOW-UP REPLY=====\n' "$1"
+}
+
+# Print the prompt of a stub agent for a reply text, after the optional real work <steps> (one `- ...` line each), and the
+# follow-up note when there is a follow-up text. Args: <reply text> [<steps>] [<follow-up text>]
 fake_agent_prompt() {
   printf 'Test stub of a subagent.\n'
   if [ -n "${2:-}" ]; then printf 'First do this real work with your tools, in order, nothing else:\n%s\nThen, as your last action, ' "$2"; else printf 'Your only action: '; fi
   printf '%s The text is only what lies between the two marker lines (not the marker lines). Call no other tool and write nothing else.\n=====BEGIN REPLY=====\n%s\n=====END REPLY=====\n' "$HANDBACK_RULES" "$1"
+  [ -z "${3:-}" ] || followup_note "$3"
 }
 
 # Print the prompt of a stub that gets its reply from a script: the real work <steps>, one Bash call of <command>, then
-# its stdout handed back. Args: <steps> <command>
+# its stdout handed back, and the follow-up note when there is a follow-up text. Args: <steps> <command> [<follow-up text>]
 fake_runner_prompt() {
   printf 'Test stub of a subagent.\nDo this real work with your tools, in order, nothing else:\n%s\n- Bash: run exactly `%s` with the `timeout` parameter of the Bash tool set to 600000 (its commands can run for minutes)\nThen, as your last action, %s The text is the whole stdout of that last Bash call, nothing added, nothing removed. Call no other tool and write nothing else.\n' "$1" "$2" "$HANDBACK_RULES"
+  [ -z "${3:-}" ] || followup_note "$3"
 }
 
 # Print the paths of <role>-<n>.reads (one per line, blanks skipped), nothing when the file is missing. Args: <dir> <role> <n>
@@ -286,7 +296,7 @@ gate_would_deny() {
 }
 
 hook_agent() {
-  local input ti role n file brief k served entry wt="" steps reads prompt cmd
+  local input ti role n file brief k served entry wt="" steps reads prompt cmd followup="" ffile
   need_env EVAL_SCRIPTED EVAL_STATE
   input="$(cat)"
   ti="$(jq -c '.tool_input' <<< "$input")" || exit 2
@@ -307,9 +317,14 @@ hook_agent() {
   if [ "$role" != implementor ] || [ -z "$file" ]; then
     agent_reply_text "$role" "$n" "$file" > "$EVAL_STATE/replies/$role-$n.txt"
   fi
+  # a scripted follow-up: what the stub hands back for every later message to it
+  ffile="$(scripted_file "$EVAL_SCRIPTED" "$role" "$n-followup")"
+  if [ -n "$ffile" ]; then
+    followup="$(cat "$ffile")"; cp "$ffile" "$EVAL_STATE/replies/$role-$n-followup.txt"
+  fi
   lock_drop "$EVAL_STATE"
   if [ -z "$file" ]; then
-    prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "")")"
+    prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "")" "" "$followup")"
   else
     [ -d "${EVAL_WT:-}" ] && wt="$EVAL_WT"
     reads="$(reads_of "$EVAL_SCRIPTED" "$role" "$n")"
@@ -317,9 +332,9 @@ hook_agent() {
     if [ "$role" = implementor ]; then
       [ -z "$wt" ] || steps="- Bash: run exactly \`git -C $(printf '%q' "$wt") diff --stat\`"$'\n'"$steps"
       cmd="bash $(printf '%q' "$HOOKS_DIR/serve-reply.sh") $(printf '%q' "$EVAL_SCRIPTED") $(printf '%q' "$EVAL_STATE") $(printf '%q' "${wt:--}") $role $n"
-      prompt="$(fake_runner_prompt "$steps" "$cmd")"
+      prompt="$(fake_runner_prompt "$steps" "$cmd" "$followup")"
     else
-      prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "$file")" "$steps")"
+      prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "$file")" "$steps" "$followup")"
     fi
   fi
   agent_update_json "$ti" "$prompt"

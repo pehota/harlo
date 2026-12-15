@@ -488,6 +488,23 @@ printf 'VER OTHER\n' > "$RS/verifier-1.txt"
 assert_eq "verifier-1 unscripted follow-up
 verifier-1 reply altered" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: an altered first reply and a follow-up are both named"
 rm -f "$RS/verifier-1".*
+# a scripted follow-up: every later handback must equal it
+printf '%s' tu_g > "$RS/verifier-1.spawn"; printf 'VER ONE\n' > "$RS/verifier-1.txt"
+printf 'CORRECTION: the claim is wrong\n' > "$RS/verifier-1-followup.txt"
+assert_eq "verifier-1 follow-up altered" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: a later handback that differs from the scripted follow-up is altered"
+case "$(cat "$T/cr/dest/reply-diff-verifier-1-followup.txt" 2>/dev/null)" in *"-CORRECTION: the claim is wrong"*"+THIRD"*) ok "check replies: the follow-up diff names the differing handback only" ;; *) bad "followup diff: $(cat "$T/cr/dest/reply-diff-verifier-1-followup.txt" 2>/dev/null)" ;; esac
+mkdir -p "$T/tr/subagents"
+printf '%s\n' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u1","name":"SubagentHandback","input":{"message":"ONE"}}]}}' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u2","name":"SubagentHandback","input":{"message":"FOLLOW  \n"}}]}}' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u3","name":"SubagentHandback","input":{"message":"FOLLOW"}}]}}' > "$T/tr/subagents/agent-agh.jsonl"
+printf '{"agentType":"verifier","toolUseId":"tu_h"}\n' > "$T/tr/subagents/agent-agh.meta.json"
+printf '%s' tu_h > "$RS/verifier-2.spawn"; printf 'ONE\n' > "$RS/verifier-2.txt"; printf 'FOLLOW\n' > "$RS/verifier-2-followup.txt"
+rm -f "$T/cr/dest"/reply-diff-*; rm -f "$RS/verifier-1".*
+assert_eq "" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: every later handback equal to the follow-up (whitespace aside) is fine"
+[ ! -e "$T/cr/dest/reply-diff-verifier-2-followup.txt" ] && ok "check replies: no follow-up diff file when all match" || bad "stray follow-up file"
+rm -f "$RS/verifier-2".*
+
 # the hook and serve-reply record the expected reply
 rm -rf "$T/rec"; mkdir -p "$T/rec/scripted" "$T/rec/state"
 printf 'REC ONE\n' > "$T/rec/scripted/researcher-1.md"; printf 'IMPL\n' > "$T/rec/scripted/implementor-1.md"
@@ -503,6 +520,22 @@ bash "$PWD/serve-reply.sh" "$T/rec/scripted" "$T/rec/state" - implementor 1 > /d
 assert_eq "IMPL" "$(cat "$T/rec/state/replies/implementor-1.txt")" "recording: serve-reply.sh records the reply it printed"
 bash "$PWD/serve-reply.sh" "$T/rec/scripted" "$T/rec/state" - implementor 9 > /dev/null
 case "$(cat "$T/rec/state/replies/implementor-9.txt")" in "SCRIPT RAN OUT: no scripted reply for spawn 9 of implementor.") ok "recording: serve-reply.sh records the ran-out notice" ;; *) bad "serve ran-out record" ;; esac
+
+# the prompt and the record
+rm -rf "$T/fu"; mkdir -p "$T/fu/scripted" "$T/fu/state"
+printf 'RES\n' > "$T/fu/scripted/researcher-1.md"; printf 'FOLLOW TEXT\nline 2\n' > "$T/fu/scripted/researcher-1-followup.md"
+printf 'IMPL\n' > "$T/fu/scripted/implementor-1.md"; printf 'IMPL FOLLOW\n' > "$T/fu/scripted/implementor-1-followup.md"
+printf 'NO FOLLOWUP\n' > "$T/fu/scripted/reviewer-1.md"
+FP="$(recin researcher | EVAL_SCRIPTED="$T/fu/scripted" EVAL_STATE="$T/fu/state" bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
+case "$FP" in *"=====END REPLY====="*"Any later message to you after that is a follow-up"*"=====BEGIN FOLLOW-UP REPLY====="$'\nFOLLOW TEXT\nline 2\n=====END FOLLOW-UP REPLY=====') ok "follow-up prompt: a researcher stub is told to hand back the follow-up text for any later message" ;; *) bad "researcher follow-up prompt: $FP" ;; esac
+case "$FP" in *"the same text for every follow-up"*) ok "follow-up prompt: the same text for every follow-up" ;; *) bad "no same-text rule" ;; esac
+assert_eq $'FOLLOW TEXT\nline 2' "$(cat "$T/fu/state/replies/researcher-1-followup.txt")" "follow-up record: replies/<role>-<n>-followup.txt holds the text"
+FP="$(recin implementor | EVAL_SCRIPTED="$T/fu/scripted" EVAL_STATE="$T/fu/state" bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
+case "$FP" in *"whole stdout of that last Bash call"*"=====BEGIN FOLLOW-UP REPLY====="$'\nIMPL FOLLOW\n=====END FOLLOW-UP REPLY=====') ok "follow-up prompt: an implementor stub gets it too, after the serve-reply step" ;; *) bad "implementor follow-up prompt: $FP" ;; esac
+assert_eq "IMPL FOLLOW" "$(cat "$T/fu/state/replies/implementor-1-followup.txt")" "follow-up record: an implementor's too"
+FP="$(recin reviewer | EVAL_SCRIPTED="$T/fu/scripted" EVAL_STATE="$T/fu/state" bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
+case "$FP" in *"FOLLOW-UP"*) bad "a spawn without a follow-up file got the note" ;; *) ok "follow-up prompt: no note without a follow-up file" ;; esac
+[ ! -f "$T/fu/state/replies/reviewer-1-followup.txt" ] && ok "follow-up record: none without a follow-up file" || bad "stray record"
 
 echo
 echo "test-run-lead: $PASS passed, $FAIL failed"
