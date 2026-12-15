@@ -153,11 +153,16 @@ remove_worktree() {
 finish_removal() {
   local repo="$1" worktree="$2" id="$3"
   remove_worktree "$repo" "$worktree" "$id" || {
-    echo "land: build/$id is landed on main and Status is landed, but removing $worktree failed; rerun land to finish the removal" >&2
+    echo "land: build/$id is landed on main and Status is landed." >&2
+    echo "land: removing $worktree failed." >&2
+    echo "land: rerun land to finish the removal." >&2
     exit 1
   }
-  echo "landed build/$id on main in $repo, removed worktree $worktree, branch build/$id kept"
-  echo "not pushed. Push with: git -C $repo push"
+  echo "Landed build/$id on main in $repo."
+  echo "Removed the worktree $worktree."
+  echo "Kept the branch build/$id."
+  echo "Not pushed."
+  echo "Push with: git -C $repo push"
 }
 
 main() {
@@ -172,14 +177,17 @@ main() {
     if [ -d "$worktree" ] || worktree_registered "$repo" "$worktree"; then
       finish_removal "$repo" "$worktree" "$id"
     else
-      echo "build/$id is landed and its worktree is removed, nothing left"
+      echo "Build build/$id is already landed."
+      echo "Its worktree is removed, nothing is left to do."
     fi
     exit 0
   fi
 
   original="$(awk '/^Status:/ { print; exit }' "$task_md")"
   if [ "$phase" = landing ]; then
-    rebase_running "$repo" && refuse "a rebase is running in $repo; finish or abort it, then rerun land (build/$id is not landed yet)"
+    rebase_running "$repo" && refuse "a rebase is running in $repo.
+land: finish or abort it, then rerun land.
+land: build/$id is not landed yet."
   fi
   if [ "$phase" = landing ] && in_main "$repo" "$id"; then
     : # the rebase already ran; only landed and the removal are left

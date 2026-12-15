@@ -73,6 +73,11 @@ git -C "$REPO" rev-parse -q --verify refs/heads/build/ok-1 >/dev/null && ok "suc
 assert_eq "Status: landed | Now: landed on main, not pushed | Next: git -C $REPO push | Blocked on: - | Updated: $(date '+%Y-%m-%d %H:%M')" "$(sed -n 2p "$TASK")" "success: Status line"
 assert_eq "Status: second line stays" "$(sed -n 5p "$TASK")" "success: only the first Status line rewritten"
 case "$OUT" in *"git -C $REPO push"*) ok "success: push command printed" ;; *) bad "success: push command printed, got '$OUT'" ;; esac
+assert_eq "Landed build/ok-1 on main in $REPO.
+Removed the worktree $WT.
+Kept the branch build/ok-1.
+Not pushed.
+Push with: git -C $REPO push" "$OUT" "success: one sentence per line"
 [ ! -f "$TASK.tmp" ] && ok "success: no tmp file left" || bad "success: no tmp file left"
 
 # fast-forward case: main untouched since the branch point
@@ -201,7 +206,8 @@ assert_eq 0 "$RC" "removal rerun: exit 0"
 [ ! -d "$WT" ] && ok "removal rerun: worktree gone" || bad "removal rerun: worktree gone"
 run_land locked
 assert_eq 0 "$RC" "nothing left: exit 0"
-case "$OUT" in *"nothing left"*) ok "nothing left: said so" ;; *) bad "nothing left: said so, got '$OUT'" ;; esac
+assert_eq "Build build/locked is already landed.
+Its worktree is removed, nothing is left to do." "$OUT" "nothing left: one sentence per line"
 
 # half-deleted worktree after landing: files gone / untracked left behind
 setup half build done
