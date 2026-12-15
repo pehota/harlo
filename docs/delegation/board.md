@@ -138,10 +138,19 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 | `i` | open the Summary popup of any card | | |
 | `o` | | open task.md in a text popup | |
 | `n` | open the new task popup | | |
+| `L` | land the selected build (`done`, `landing` or `landed`) | land this build (same rule) | |
 | `x` | | | Request popup: delete it; failed intake: remove it; failed Request: delete it |
 | `r` | | | can't-launch popup: retry the task; failed Request: re-queue it |
 | `esc` | | close the popup | back to the previous popup, or the board |
 | `q` | quit | close the popup | close the popup |
+
+`L` runs `skills/delegate/land.sh <id>` in the background and, when it ends, opens a text popup
+with its combined output: `<id> · landed` on exit 0 (the output includes the push command), `<id> · land
+failed` with the error and the output otherwise. The Summary popup of an eligible card shows `L land`.
+On any other card (not a build, or a Status other than `done`, `landing`, `landed`) `L` only puts a hint
+on the footer. The board adds no landing logic and never pushes: `land.sh` decides, refuses safely
+(dirty main, conflict, wrong state) and changes the Status, and the next refresh moves the card. One
+land runs at a time; there is no confirmation step.
 
 A popup fits inside the terminal (at most 80 % of its width and height) and scrolls
 when its content is longer.

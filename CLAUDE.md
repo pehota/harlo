@@ -40,7 +40,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   `cd cli && go build -o harlo . && ./harlo board`; tests: `cd cli && go test ./...` (also run by `run-tests.sh`).
   It reads task rows through the bash `task_rows` of `handoff-gate.sh` and `hc` through the `hc` binary. Env overrides:
   `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION`, `INTAKE_DIR`, `REFRESH_SEC`, `DONE_DAYS`, `STALE_MIN`,
-  `LAUNCH_STALE_MIN`. `n` writes a Request through `request.sh` (an optional repo, no type); Request cards
+  `LAUNCH_STALE_MIN`. `L` (on a card or in its Summary popup) runs `land.sh <id>` for a done, landing or landed build and shows its output in a popup; `n` writes a Request through `request.sh` (an optional repo, no type); Request cards
   are read from `INTAKE_DIR` (failed ones from `failed/`: Enter, `r` re-queue, `x` delete); live and failed intakes come from `hc ls`; a task paused by its intake opens an answer or a
   can't-launch popup (answer and `r` retry go through `request.sh --id`); the ping inbox `DELEGATIONS_DIR/.pings` rings and opens a
   popup, `.pings.seen` holds the seen line count.

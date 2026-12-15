@@ -104,9 +104,10 @@ type model struct {
 	updated time.Time
 	popup   *popup
 
-	loading bool // a load is running: only one at a time
-	reload  bool // an action asked for a load while one was running
-	sending bool // request.sh is running for the open popup
+	loading bool   // a load is running: only one at a time
+	reload  bool   // an action asked for a load while one was running
+	sending bool   // request.sh is running for the open popup
+	landing string // id of the task land.sh is running for
 }
 
 // newModel starts with its first load in flight (Init starts it).
@@ -277,6 +278,9 @@ func (m model) popupBox(p *popup) box {
 		return newBox(body, boxSpec{Left: "pings", Footer: "j/k choose · Enter jump to the task · esc close, all seen", Width: min(w, 100)})
 	case popupSummary:
 		footer := "o task.md · j/k scroll · esc close"
+		if canLand(p.card) {
+			footer = "L land · " + footer
+		}
 		if p.card.LeadLive {
 			footer = "Enter attach · " + footer
 		}
@@ -372,6 +376,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case execDoneMsg:
 		if msg.err != nil {
 			m.actErr = msg.err.Error()
+		}
+		return m.startLoad(true)
+	case landDoneMsg:
+		m.landing = ""
+		if m.formOpen() { // typed text is never replaced: the result goes to the footer
+			m.actErr = "land " + msg.id + ": " + strings.Join(strings.Fields(msg.out), " ")
+		} else {
+			m.popup = landResult(msg)
 		}
 		return m.startLoad(true)
 	case requestDoneMsg:
@@ -589,6 +601,8 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch k {
+	case "L":
+		return m.startLand(p.card)
 	case "o":
 		body, err := os.ReadFile(filepath.Join(m.cfg.DelegationsDir, p.card.ID, "task.md"))
 		if err != nil {
@@ -625,6 +639,10 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 		return m.openSelected(true)
 	case "i":
 		return m.openSelected(false)
+	case "L":
+		if c, ok := m.selected(); ok {
+			return m.startLand(c)
+		}
 	}
 	m.syncScroll()
 	return m, nil
@@ -724,7 +742,7 @@ func (m model) footer() string {
 	case m.loadErr != "":
 		return errStyle.Render(quoteLine(m.loadErr, m.width))
 	}
-	hint := "h/l column · j/k card · Enter open · i summary · n new task · q quit"
+	hint := "h/l column · j/k card · Enter open · i summary · n new task · L land · q quit"
 	if unseen := len(m.pings) - m.seen; unseen > 0 {
 		hint += fmt.Sprintf(" · %d unseen pings", unseen)
 	}
