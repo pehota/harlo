@@ -309,8 +309,8 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
   that line as `- Intake: <the line>` under `## Decisions I made`. `setup: none`: run the setup the repo docs
   name (install deps) in the worktree, as before. `setup: failed ...`: do not launch. In intake mode set
   `Status: paused | Now: can't launch: worktree setup failed | Next: fix the repo's setup, then retry | Blocked on: - | Updated: <now>`
-  and end; in a hand run show the user the script output (the full log is the task folder's `setup.log`), ask them
-  to fix it and /delegate again, and stop. `Worktree:` in task.md is already filled (step 5).
+  and end; in a hand run set `Status: done | Now: worktree setup failed, never launched` (as above), show the user the script
+  output (the full log is the task folder's `setup.log`), ask them to fix it and /delegate again, and stop. `Worktree:` in task.md is already filled (step 5).
 - **Repo scan**: read `<repo>/.claude/settings.json`, `settings.local.json` and `.claude/agents/`.
   Warn the user under the info block (step 9); do not block on: `permissions` deny or ask rules, or `Stop`
   hooks, that could block `hc`, writes under `~/.harlo`, or git; repo agents named like a harlo role

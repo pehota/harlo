@@ -91,4 +91,30 @@ mkrepo long '## Worktree setup
 run "$L"
 eq "20|line30|line11" "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')|$(printf '%s\n' "$ERR" | tail -1)|$(printf '%s\n' "$ERR" | head -1)" "failed: stderr is the last 20 lines"
 
+# stdin is /dev/null: a command that reads stdin ends at once instead of waiting on the caller's stdin
+mkrepo stdin '## Worktree setup
+- setup: cat; echo eof-seen'
+START=$SECONDS
+OUT="$(exec 0< <(sleep 5); bash "$SETUP" "$R" "$W" "$L" 2>/dev/null)"; RC=$?
+eq "0|eof-seen" "$RC|$(cat "$L")" "stdin: the command sees EOF, not the caller's stdin"
+[ $((SECONDS - START)) -lt 4 ] && ok "stdin: returned without waiting on the caller" || bad "stdin: returned without waiting on the caller"
+
+# time limit: WORKTREE_SETUP_TIMEOUT_SEC (default 600)
+mkrepo slow '## Worktree setup
+- setup: echo started; sleep 30'
+START=$SECONDS
+WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
+eq "1|setup: failed (timeout 1s, echo started; sleep 30)" "$RC|$OUT" "timeout: line and exit 1"
+[ $((SECONDS - START)) -lt 10 ] && ok "timeout: stopped at the limit" || bad "timeout: stopped at the limit"
+eq "started" "$(cat "$L")" "timeout: output so far is in the log"
+eq "started" "$ERR" "timeout: output tail on stderr"
+
+# a worktree that does not exist
+mkrepo gone '## Worktree setup
+- setup: echo hi'
+rm -rf "$W"
+run "$L"
+eq "1|setup: failed (no worktree $W)" "$RC|$OUT" "no worktree: line and exit 1"
+eq "worktree-setup: no worktree at $W" "$ERR" "no worktree: clear stderr reason"
+
 [ "$FAIL" -eq 0 ]

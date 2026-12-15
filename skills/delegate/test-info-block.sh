@@ -178,6 +178,11 @@ sed -i.bak "s#Worktree: $TMP/wt#Worktree: $TMP/not-made-yet | After: b-0100-firs
 out="$(bash "$BLOCK" "$s")"
 has "$out" "Worktree setup: bash scripts/worktree-setup.sh (runs when the watcher makes the worktree)" "chained: setup line says the watcher runs it"
 lacks "$out" "cp -n" "chained: no cp -n lines"
+# a retried chained task: its worktree exists, the intake runs the setup
+s="$(make_task ws-retry build "$REPO" 'verifier: start .')"
+sed -i.bak "s#Worktree: $TMP/wt#Worktree: $TMP/wt-setup | After: b-0100-first#" "$s/task.md"
+out="$(bash "$BLOCK" "$s")"
+has "$out" "Worktree setup: bash scripts/worktree-setup.sh (run by the intake)" "chained, worktree exists: run by the intake"
 rm "$REPO/CLAUDE.md"
 out="$(bash "$BLOCK" "$(make_task ws-none build "$REPO" 'verifier: start .')")"
 lacks "$out" "Worktree setup:" "no setup declared: no setup line"

@@ -11,7 +11,8 @@
 # `./` for the repo root). No folder named: no cp lines, one line listing the
 # folders that hold such files.
 # A build whose repo CLAUDE.md declares a worktree setup (`## Worktree setup`, see worktree-setup.sh)
-# gets one line `Worktree setup: <command> (run by the intake)` instead of the cp lines and their hint.
+# gets one line `Worktree setup: <command> (run by the intake)` (`(runs when the watcher makes the worktree)`
+# while the worktree does not exist yet, a chained task) instead of the cp lines and their hint.
 # A build whose repo CLAUDE.md (the Worktree's, else the Repo's) declares no full check
 # (no `- <name>: <cmd>` line under `## Verify`, read with verify_parts from run-checks.sh)
 # gets one line saying so and that the lead picks each touched project's own composite check.
@@ -65,12 +66,14 @@ fi
 
 if [ "$(task_field "$task_md" Type)" = "build" ]; then
   claude_dir="$(task_field "$task_md" Worktree)"
-  { [ -z "$claude_dir" ] || [ "$claude_dir" = "-" ] || [ ! -d "$claude_dir" ]; } && claude_dir="$(task_field "$task_md" Repo)"
+  worktree_exists=yes
+  { [ -z "$claude_dir" ] || [ "$claude_dir" = "-" ] || [ ! -d "$claude_dir" ]; } && worktree_exists=no
+  [ "$worktree_exists" = no ] && claude_dir="$(task_field "$task_md" Repo)"
   claude_md="$claude_dir/CLAUDE.md"
   setup=""
   [ -f "$claude_md" ] && setup="$(setup_command < "$claude_md")"
   if [ -n "$setup" ]; then
-    if [ -n "$(task_field "$task_md" After)" ]; then
+    if [ "$worktree_exists" = no ]; then
       echo "Worktree setup: $setup (runs when the watcher makes the worktree)"
     else
       echo "Worktree setup: $setup (run by the intake)"
