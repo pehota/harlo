@@ -54,13 +54,14 @@ lead_cwd() {
   if [ "$1" = build ]; then printf '%s\n' "$2/worktree"; else printf '%s\n' "$2"; fi
 }
 
-# Set LEAD_CMD to the lead's launch line (SKILL.md step 8, headless): env HARLO_LEAD, PATH, a build's push fence,
+# Set LEAD_CMD to the lead's launch line (SKILL.md step 8, headless): env without HC_SESSION and HARLO_LEADS_SESSION (the caller's
+# own hc session must not reach the lead's hc calls), HARLO_LEAD, PATH, a build's push fence,
 # the extra env, then `claude -p --agent lead --settings ... [--agents ...] [--add-dir=<task>] --session-id ... <goal>`.
 # Reads LEAD_PATH (PATH value), LEAD_SETTINGS_JSON, LEAD_AGENTS (empty: none), LEAD_UUID, LEAD_GOAL, LEAD_EXTRA_ENV (array).
 # Args: <type> <task dir> <id>
 lead_command() {
   local type="$1" task="$2" id="$3"
-  LEAD_CMD=(env "HARLO_LEAD=t-$id" "PATH=$LEAD_PATH")
+  LEAD_CMD=(env -u HC_SESSION -u HARLO_LEADS_SESSION "HARLO_LEAD=t-$id" "PATH=$LEAD_PATH")
   if [ "$type" = build ]; then
     LEAD_CMD+=(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath "GIT_CONFIG_VALUE_0=$(cd "$SKILL_DIR" && pwd -P)/git-hooks")
   fi
@@ -133,7 +134,7 @@ run_one() {
   id_is_free "$CASE_REPO" "$id" || { echo "run-lead: $name run $n: the id $id is already taken in the repo or $REAL_TASKS_DIR" >&2; return 1; }
 
   run="$(canon "$scratch")/$name-$n"
-  export DELEGATIONS_DIR="$run/deleg" HARLO_LEADS_SESSION="eval-$$-$n" HC_CALLS_LOG="$run/hc-calls.log"
+  export DELEGATIONS_DIR="$run/deleg" HC_CALLS_LOG="$run/hc-calls.log"
   task="$DELEGATIONS_DIR/$id"; wt="$task/worktree"; cwd="$(lead_cwd "$CASE_TYPE" "$task")"
   check_reach "$PWD" "$cwd" || return 2
   [ "$CASE_REPO" = - ] || check_reach "$CASE_REPO" || return 2
@@ -166,7 +167,7 @@ run_one() {
     if [ "$CASE_MODE" = scripted ]; then
       settings="$(add_scripted_hooks "$settings" "$RUNNER_DIR/scripted-lead-hooks.sh")"
       LEAD_AGENTS="$(fake_agents_json "$RUNNER_DIR/../agents")"
-      LEAD_EXTRA_ENV+=("EVAL_SCRIPTED=$run/scripted" "EVAL_STATE=$run/state" "EVAL_TASK=$task" "EVAL_WT=$wt" "EVAL_BASE=$CASE_BASE")
+      LEAD_EXTRA_ENV+=("EVAL_SCRIPTED=$run/scripted" "EVAL_STATE=$run/state" "EVAL_TASK=$task" "EVAL_WT=$wt" "EVAL_BASE=$CASE_BASE" "EVAL_STUB_BIN=$run/bin")
     fi
     if [ -n "$na" ]; then LEAD_PATH="$run/bin:${na#PATH=}"; else LEAD_PATH="$run/bin:$PATH"; fi
     LEAD_SETTINGS_JSON="$settings"; LEAD_UUID="$uuid"; LEAD_GOAL="$(cat "$task/goal.txt")"

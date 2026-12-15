@@ -66,10 +66,13 @@ HK="$(cd "$SKILL_DIR" && pwd -P)/git-hooks"
 LEAD_PATH="/bin1:/bin2"; LEAD_SETTINGS_JSON='{"s":1}'; LEAD_AGENTS='{"a":1}'; LEAD_UUID=U1; LEAD_GOAL="the goal"; LEAD_EXTRA_ENV=(EVAL_X=1)
 lead_command build /t/task x-1
 CMD=" ${LEAD_CMD[*]} "
-case "$CMD" in " env HARLO_LEAD=t-x-1 PATH=/bin1:/bin2 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$HK EVAL_X=1 claude -p --agent lead --settings {\"s\":1} --agents {\"a\":1} --add-dir=/t/task --session-id U1 the goal ") ok "launch: a build line has HARLO_LEAD, PATH, the push fence, the extra env, the agents and --add-dir=" ;; *) bad "build line: $CMD" ;; esac
+case "$CMD" in " env -u HC_SESSION -u HARLO_LEADS_SESSION HARLO_LEAD=t-x-1 PATH=/bin1:/bin2 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$HK EVAL_X=1 claude -p --agent lead --settings {\"s\":1} --agents {\"a\":1} --add-dir=/t/task --session-id U1 the goal ") ok "launch: a build line has HARLO_LEAD, PATH, the push fence, the extra env, the agents and --add-dir=" ;; *) bad "build line: $CMD" ;; esac
 assert_eq "the goal" "${LEAD_CMD[${#LEAD_CMD[@]}-1]}" "launch: the goal is the last argument, one word"
 LEAD_AGENTS=""; LEAD_EXTRA_ENV=(); lead_command research /t/task x-1
 case " ${LEAD_CMD[*]} " in *core.hooksPath*|*--add-dir*|*--agents*) bad "research line has a fence, add-dir or agents" ;; *) ok "launch: research, real mode: no fence, no add-dir, no --agents" ;; esac
+HC_SESSION=mine HARLO_LEADS_SESSION=foo lead_command research /t/task x-1
+assert_eq "env -u HC_SESSION -u HARLO_LEADS_SESSION" "${LEAD_CMD[*]:0:5}" "launch: the lead is started with HC_SESSION and HARLO_LEADS_SESSION unset, whatever the caller has"
+assert_eq "no" "$(HC_SESSION=mine HARLO_LEADS_SESSION=foo "${LEAD_CMD[@]:0:7}" bash -c 'echo "${HC_SESSION+yes}${HARLO_LEADS_SESSION+yes}"' | grep -q yes && echo yes || echo no)" "launch: a process started through that env has neither variable"
 assert_eq /t/task/worktree "$(lead_cwd build /t/task)" "cwd: a build lead runs in the worktree"
 assert_eq /t/task "$(lead_cwd research /t/task)" "cwd: a research lead runs in the task folder"
 
@@ -144,7 +147,7 @@ assert_eq "implementor refuter researcher reviewer verifier" "$(jq -r 'keys | jo
 assert_eq "haiku|no tools key" "$(jq -r '.reviewer | [.model, (if has("tools") then "tools key" else "no tools key" end)] | join("|")' <<< "$A")" "agents: haiku, no tools key (SubagentHandback cannot be named in tools)"
 case "$(jq -r .reviewer.prompt <<< "$A")" in *SubagentHandback*) ok "agents: the stub's own prompt names the hand-back call" ;; *) bad "agents prompt: $(jq -r .reviewer.prompt <<< "$A")" ;; esac
 FP="$(fake_agent_prompt $'line 1\n  indented 2')"
-case "$FP" in *"call the SubagentHandback tool once"*"with \`message\` set to the text between the two marker lines"*) ok "stub prompt: call SubagentHandback with the text as message" ;; *) bad "stub prompt: $FP" ;; esac
+case "$FP" in *"call the SubagentHandback tool once"*"with \`message\` set to the text named below"*) ok "stub prompt: call SubagentHandback with the text as message" ;; *) bad "stub prompt: $FP" ;; esac
 case "$FP" in *"no preface"*"final message instead"*|*"final message instead"*"no preface"*) ok "stub prompt: a fallback for a missing tool, no commentary" ;; *) bad "stub prompt fallback: $FP" ;; esac
 case "$FP" in *$'=====BEGIN REPLY=====\nline 1\n  indented 2\n=====END REPLY====='*) ok "stub prompt: the reply sits verbatim between the markers" ;; *) bad "stub prompt markers: $FP" ;; esac
 case "$FP" in *"no tool call"*) bad "stub prompt still says no tool call" ;; *) ok "stub prompt: no longer forbids tool calls" ;; esac
@@ -172,15 +175,30 @@ O="$(agent_in researcher 'second brief' | bash "$HOOKS" agent)"
 case "$(jq -r .hookSpecificOutput.updatedInput.prompt <<< "$O")" in *"SCRIPT RAN OUT: no scripted reply for spawn 2 of researcher."*) ok "agent hook: past the last file, the reply says the script ran out" ;; *) bad "ran out: $O" ;; esac
 case "$(cat "$T/h/state/spawns.log")" in *"=== spawn 2: role=researcher n=2 served=ran-out ==="*) ok "agent hook: ran-out is logged" ;; *) bad "no ran-out log" ;; esac
 ran_out_in "$T/h/state/spawns.log"; assert_eq 0 "$?" "agent hook: the end derivation sees the ran-out"
-agent_in implementor 'impl brief' | bash "$HOOKS" agent > /dev/null
-assert_eq "one
-two" "$(cat "$GR/a.txt")" "agent hook: implementor-1.patch is applied to the worktree, uncommitted"
-agent_in implementor 'impl brief 2' | bash "$HOOKS" agent > /dev/null
-assert_eq "one
-two
-three" "$(cat "$GR/a.txt")" "agent hook: implementor-2.patch is a delta on the current worktree"
-git -C "$GR" checkout -q a.txt
-case "$(cat "$T/h/state/spawns.log")" in *"role=implementor n=1 served=implementor-1.md patch=applied"*) ok "agent hook: the applied patch is logged" ;; *) bad "patch log" ;; esac
+IMPL_OUT="$(agent_in implementor 'impl brief' | bash "$HOOKS" agent)"
+assert_eq "one" "$(cat "$GR/a.txt")" "agent hook: the hook no longer applies the patch"
+IP="$(jq -r .hookSpecificOutput.updatedInput.prompt <<< "$IMPL_OUT")"
+SRV="bash $(printf '%q' "$PWD/serve-reply.sh") $(printf '%q' "$T/h/scripted") $(printf '%q' "$T/h/state") $(printf '%q' "$GR") implementor 1"
+case "$IP" in *"git -C $(printf '%q' "$GR") diff --stat"*"run exactly \`$SRV\`"*) ok "agent hook: the implementor stub diffs --stat, then runs serve-reply.sh with the case files" ;; *) bad "implementor prompt: $IP" ;; esac
+case "$IP" in *"run exactly \`$SRV\` with the \`timeout\` parameter of the Bash tool set to 600000"*) ok "agent hook: the serve-reply call carries timeout 600000" ;; *) bad "no timeout in: $IP" ;; esac
+case "$IP" in *"whole stdout of that last Bash call"*"SubagentHandback"*|*"SubagentHandback"*"whole stdout of that last Bash call"*) ok "agent hook: the implementor stub hands back the script's stdout" ;; *) bad "no handback rule" ;; esac
+case "$IP" in *"IMPL ONE"*) bad "the implementor reply is embedded in its prompt" ;; *) ok "agent hook: the implementor reply is not in the prompt (the script serves it)" ;; esac
+case "$(cat "$T/h/state/spawns.log")" in *"role=implementor n=1 served=implementor-1.md ==="*) ok "agent hook: the implementor spawn is logged" ;; *) bad "implementor log" ;; esac
+# a judge really diffs and reads; a researcher only reads; a missing .reads means no reads
+printf 'REVIEW OK\n' > "$T/h/scripted/reviewer-1.md"; printf '/p/one.ts\n\n/p/two.md\n' > "$T/h/scripted/reviewer-1.reads"
+printf 'REF OK\n' > "$T/h/scripted/refuter-1.md"; printf '/p/r.md\n' > "$T/h/scripted/refuter-1.reads"
+printf 'VER OK\n' > "$T/h/scripted/verifier-1.md"
+RP="$(agent_in reviewer 'b' | bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
+case "$RP" in *"First do this real work"*"- Bash: run exactly \`git -C $(printf '%q' "$GR") diff \$(git -C $(printf '%q' "$GR") merge-base HEAD main)\`"$'\n- Read: /p/one.ts\n- Read: /p/two.md\n'*"Then, as your last action,"*"=====BEGIN REPLY====="$'\nREVIEW OK\n=====END REPLY=====') ok "agent hook: a reviewer diffs against main, Reads each path, then hands back the scripted reply" ;; *) bad "reviewer prompt: $RP" ;; esac
+RP="$(agent_in refuter 'b' | bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
+case "$RP" in *"- Read: /p/r.md"*) ok "agent hook: a refuter Reads its paths" ;; *) bad "refuter prompt: $RP" ;; esac
+case "$RP" in *"diff"*"merge-base"*) bad "a refuter diffs" ;; *) ok "agent hook: a refuter does not diff" ;; esac
+RP="$(agent_in verifier 'b' | bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
+case "$RP" in *"merge-base HEAD main"*) ok "agent hook: a verifier diffs" ;; *) bad "verifier prompt: $RP" ;; esac
+case "$RP" in *"- Read:"*) bad "a missing .reads gave a Read" ;; *) ok "agent hook: a missing .reads file means no reads" ;; esac
+RP="$(agent_in researcher 'b' | bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
+case "$RP" in *"Your only action:"*"=====BEGIN REPLY====="*) ok "agent hook: a researcher with no reads has only the hand-back" ;; *) bad "researcher prompt: $RP" ;; esac
+( EVAL_WT=/nonexistent; export EVAL_WT; RP="$(agent_in verifier 'b' | bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"; case "$RP" in *"merge-base"*) exit 1 ;; esac ); assert_eq 0 "$?" "agent hook: a judge with no worktree does not diff"
 agent_in implementor 'impl brief 3' | bash "$HOOKS" agent > /dev/null
 assert_eq "one" "$(cat "$GR/a.txt")" "agent hook: a spawn with no patch file changes nothing"
 assert_eq "" "$(agent_in general-purpose x | bash "$HOOKS" agent)" "agent hook: another agent type passes through"
@@ -195,7 +213,7 @@ assert_eq "$before_log" "$(cat "$T/h/state/spawns.log")" "agent hook: a denied c
 assert_eq "one" "$(cat "$GR/a.txt")" "agent hook: a denied call applies no patch"
 jq -nc '{agent_type:"reviewer", tool_input:{subagent_type:"researcher", prompt:"x"}}' | bash "$HOOKS" agent > "$T/o.json"
 assert_eq "" "$(cat "$T/o.json")" "agent hook: a spawn made inside a role is passed on untouched"
-assert_eq 2 "$(cat "$T/h/state/count-researcher")" "agent hook: a spawn made inside a role is not counted"
+assert_eq 3 "$(cat "$T/h/state/count-researcher")" "agent hook: a spawn made inside a role is not counted (3 = the spawns before it)"
 jq -nc '{agent_type:"lead", tool_input:{subagent_type:"researcher", prompt:"x", model:""}}' | bash "$HOOKS" agent | jq -e .hookSpecificOutput > /dev/null; assert_eq 0 "$?" "agent hook: an empty model, called by the lead, is served"
 # parallel spawns: one intact entry each in spawns.log, numbers never reused
 rm -rf "$T/h2"; mkdir -p "$T/h2/state" "$T/h2/scripted"
@@ -209,6 +227,103 @@ assert_eq 6 "$(awk '/^=== spawn /{h=1; next} /^=== end ===$/{h=0} h && /^brief-[
 # parallel hooks never reuse a number
 rm -rf "$T/par"; for i in 1 2 3 4 5 6; do ( next_count "$T/par" k > "$T/par-$i.out" ) & done; wait
 assert_eq "1 2 3 4 5 6" "$(cat "$T"/par-*.out | sort -n | tr '\n' ' ' | sed 's/ $//')" "counter: six parallel callers get six different numbers"
+
+
+# ---- serve-reply.sh: the mechanical part of an implementor spawn ---------------------------------------------------
+. ./serve-reply.sh
+SR="$T/sr"; git init -q -b main "$SR"; printf 'old\n' > "$SR/code.txt"; printf 't0\n' > "$SR/x.test.txt"
+git -C "$SR" add -A; git -C "$SR" -c user.email=t@t -c user.name=t commit -qm base
+printf 'new\n' > "$SR/code.txt"; printf 't1\n' > "$SR/x.test.txt"; git -C "$SR" diff > "$T/sr.patch"; git -C "$SR" checkout -q .
+printf 'new2\n' > "$SR/code.txt"; git -C "$SR" diff > "$T/sr-code-only.patch"; git -C "$SR" checkout -q .
+mkdir -p "$T/srs" "$T/srst"
+cp "$T/sr.patch" "$T/srs/implementor-1.patch"
+printf 'cat x.test.txt code.txt\n' > "$T/srs/implementor-1.red"
+printf 'cat code.txt\nexit 3\nseq 1 30\n' > "$T/srs/implementor-1.cmds"
+printf 'RED\n<red output of: cat x.test.txt code.txt>\nGREEN\n<output of: cat code.txt>\nFAILING\n<output of: exit 3>\nLONG\n<output of: seq 1 30>\nSAME\n<output of: cat x.test.txt code.txt>\nend\n' > "$T/srs/implementor-1.md"
+OUT="$(serve_reply "$T/srs" "$T/srst" "$SR" implementor 1; printf x)"; OUT="${OUT%x}"
+case "$OUT" in "RED"$'\nt1\nold\nGREEN\nnew\nFAILING\n\nLONG\n11\n12'*) ok "serve: the red command sees the new tests and the old code, the green one the new code" ;; *) bad "serve output: $OUT" ;; esac
+case "$OUT" in *$'LONG\n11\n'*$'\n30\nSAME\n<output of: cat x.test.txt code.txt>\nend\n') ok "serve: an output is trimmed to its last 20 lines; a <output of:> marker is not a <red output of:> one" ;; *) bad "serve trim: $OUT" ;; esac
+assert_eq "new" "$(cat "$SR/code.txt")" "serve: the whole patch is applied in the end (code)"
+assert_eq "t1" "$(cat "$SR/x.test.txt")" "serve: the whole patch is applied in the end (tests)"
+assert_eq 1 "$(git -C "$SR" log --oneline | wc -l | tr -d ' ')" "serve: no commit is made"
+SL="$(cat "$T/srst/spawns.log")"
+case "$SL" in "    serve implementor-1: patch include test files: applied"$'\n'"    serve implementor-1: red output cmd exit=0: cat x.test.txt code.txt"$'\n'"    serve implementor-1: patch exclude test files: applied"$'\n'"    serve implementor-1: output cmd exit=0: cat code.txt"$'\n'"    serve implementor-1: output cmd exit=3: exit 3"*) ok "serve: the log has each step's exit in order, a failing command's too" ;; *) bad "serve log: $SL" ;; esac
+git -C "$SR" checkout -q .
+# a missing .cmds and .red: only the patch, and the reply as it is
+rm -rf "$T/srs2" "$T/srst2"; mkdir -p "$T/srs2" "$T/srst2"; cp "$T/sr.patch" "$T/srs2/implementor-1.patch"; printf 'PLAIN\n' > "$T/srs2/implementor-1.md"
+assert_eq "PLAIN" "$(serve_reply "$T/srs2" "$T/srst2" "$SR" implementor 1)" "serve: no .red and no .cmds: the reply as scripted"
+assert_eq "new" "$(cat "$SR/code.txt")" "serve: the patch is still applied without .cmds"
+git -C "$SR" checkout -q .
+# a patch-less spawn: the .red is skipped (marker stays), the .cmds run
+rm -rf "$T/srs3" "$T/srst3"; mkdir -p "$T/srs3" "$T/srst3"; printf 'echo hi\n' > "$T/srs3/implementor-1.cmds"; printf 'echo hi\n' > "$T/srs3/implementor-1.red"
+printf 'R <red output of: echo hi> G <output of: echo hi>\n' > "$T/srs3/implementor-1.md"
+assert_eq "R <red output of: echo hi> G hi" "$(serve_reply "$T/srs3" "$T/srst3" "$SR" implementor 1)" "serve: a spawn without a patch skips the red phase and runs the cmds"
+assert_eq "    serve implementor-1: output cmd exit=0: echo hi" "$(cat "$T/srst3/spawns.log")" "serve: a patch-less spawn logs only the cmds"
+assert_eq "old" "$(cat "$SR/code.txt")" "serve: a patch-less spawn changes no file"
+# a patch with no test files: step 1 is a no-op, the code is applied in step 3
+rm -rf "$T/srs4" "$T/srst4"; mkdir -p "$T/srs4" "$T/srst4"; cp "$T/sr-code-only.patch" "$T/srs4/implementor-1.patch"
+printf 'cat code.txt\n' > "$T/srs4/implementor-1.red"; printf 'X <red output of: cat code.txt>\n' > "$T/srs4/implementor-1.md"
+assert_eq "X old" "$(serve_reply "$T/srs4" "$T/srst4" "$SR" implementor 1)" "serve: no test files in the patch: the red command sees the old code"
+assert_eq "new2" "$(cat "$SR/code.txt")" "serve: no test files in the patch: the code is applied in step 3"
+case "$(cat "$T/srst4/spawns.log")" in *"patch include test files: applied"*"patch exclude test files: applied"*) ok "serve: a no-op test apply is logged as applied" ;; *) bad "log4: $(cat "$T/srst4/spawns.log")" ;; esac
+git -C "$SR" checkout -q .
+# a patch that does not apply: logged, the reply is still served
+rm -rf "$T/srs5" "$T/srst5"; mkdir -p "$T/srs5" "$T/srst5"
+printf 'diff --git a/code.txt b/code.txt\n--- a/code.txt\n+++ b/code.txt\n@@ -1 +1 @@\n-nothere\n+x\ndiff --git a/y.test.txt b/y.test.txt\n--- a/y.test.txt\n+++ b/y.test.txt\n@@ -1 +1 @@\n-nothere\n+x\n' > "$T/srs5/implementor-1.patch"
+printf 'SERVED\n' > "$T/srs5/implementor-1.md"
+assert_eq "SERVED" "$(serve_reply "$T/srs5" "$T/srst5" "$SR" implementor 1)" "serve: a patch that does not apply still serves the reply"
+case "$(cat "$T/srst5/spawns.log")" in *"patch include test files: failed"*"patch exclude test files: failed"*) ok "serve: both failed partial applies are logged" ;; *) bad "log5: $(cat "$T/srst5/spawns.log")" ;; esac
+# no reply file: the ran-out notice; the script run directly
+assert_eq "SCRIPT RAN OUT: no scripted reply for spawn 7 of implementor." "$(serve_reply "$T/srs5" "$T/srst5" "$SR" implementor 7)" "serve: past the last reply, the ran-out notice"
+assert_eq "SERVED" "$(bash ./serve-reply.sh "$T/srs5" "$T/srst5" "$SR" implementor 1)" "serve: runs as a script with its five arguments"
+bash ./serve-reply.sh a b 2>/dev/null; assert_eq 2 "$?" "serve: wrong arguments exit 2"
+
+
+# the cmds run in a real role's environment: no eval vars, no stub hc, the repo's Node kept
+rm -rf "$T/srs6" "$T/srst6" "$T/stubbin" "$T/nodebin"; mkdir -p "$T/srs6" "$T/srst6" "$T/stubbin" "$T/nodebin"
+write_stub_hc "$T/stubbin"
+printf 'echo "[$DELEGATIONS_DIR|$HARLO_LEADS_SESSION|$INTAKE_DIR|$HC_CALLS_LOG|$EVAL_STATE|$EVAL_STUB_BIN|$EVAL_ANYTHING|$KEEP_ME]"\ncommand -v hc || echo nohc\necho "$PATH" | tr : "\\n" | head -3\n' > "$T/srs6/implementor-1.cmds"
+printf '<output of: echo "[$DELEGATIONS_DIR|$HARLO_LEADS_SESSION|$INTAKE_DIR|$HC_CALLS_LOG|$EVAL_STATE|$EVAL_STUB_BIN|$EVAL_ANYTHING|$KEEP_ME]">\n<output of: command -v hc || echo nohc>\n<output of: echo "$PATH" | tr : "\\n" | head -3>\n' > "$T/srs6/implementor-1.md"
+ENVOUT="$(DELEGATIONS_DIR=/x INTAKE_DIR=/x HARLO_LEADS_SESSION=leads HC_CALLS_LOG=/x EVAL_STATE=/x EVAL_ANYTHING=/x EVAL_STUB_BIN="$T/stubbin" KEEP_ME=kept \
+  PATH="$T/stubbin:$T/nodebin:$PATH" serve_reply "$T/srs6" "$T/srst6" "$SR" implementor 1)"
+assert_eq "[|||||||kept]" "$(printf '%s\n' "$ENVOUT" | sed -n 1p)" "serve env: no DELEGATIONS_DIR, HARLO_LEADS_SESSION, INTAKE_DIR, HC_CALLS_LOG or EVAL_* var, other vars kept"
+case "$(printf '%s\n' "$ENVOUT" | sed -n 2p)" in "$T/stubbin/hc") bad "serve env: the stub hc is still on PATH" ;; *) ok "serve env: the stub hc is not found" ;; esac
+case "$ENVOUT" in *"$T/stubbin"*) bad "the stub dir is still in PATH" ;; *) ok "serve env: the stub dir is dropped from PATH" ;; esac
+case "$ENVOUT" in *"$T/nodebin"*) ok "serve env: the repo's Node entry stays in PATH" ;; *) bad "node dir lost: $ENVOUT" ;; esac
+assert_eq "a:c" "$(path_without "a:b:c" b)" "path_without: drops one entry"
+assert_eq "a:b" "$(path_without "a:b" "")" "path_without: no dir, no change"
+
+# each step is logged as it finishes: a later command sees the earlier lines
+rm -rf "$T/srs7" "$T/srst7"; mkdir -p "$T/srs7" "$T/srst7"; cp "$T/sr.patch" "$T/srs7/implementor-1.patch"
+printf 'true\ncat "%s/spawns.log"\n' "$T/srst7" > "$T/srs7/implementor-1.cmds"
+printf '<output of: true>\n<output of: cat "%s/spawns.log">\n' "$T/srst7" > "$T/srs7/implementor-1.md"
+OUT7="$(serve_reply "$T/srs7" "$T/srst7" "$SR" implementor 1)"; git -C "$SR" checkout -q .
+case "$OUT7" in *"patch include test files: applied"*"patch exclude test files: applied"*"output cmd exit=0: true"*) ok "serve log: lines are appended as each step finishes (a command sees the earlier ones)" ;; *) bad "incremental log: $OUT7" ;; esac
+assert_eq 1 "$(grep -c 'output cmd exit=0: true' "$T/srst7/spawns.log")" "serve log: no line is written twice"
+
+
+# ---- the stub hc: faked in the user's and the leads session, the real hc for a test's own scratch session ----------
+rm -rf "$T/hcs"; mkdir -p "$T/hcs/stub" "$T/hcs/real"; write_stub_hc "$T/hcs/stub"
+printf '#!/bin/bash\necho "REAL session=${HC_SESSION:-} args=$*"\n' > "$T/hcs/real/hc"; chmod +x "$T/hcs/real/hc"
+hcrun() { # <env assignments...> -- <hc args>
+  local envs=()
+  while [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
+  : > "$T/hcs/calls.log"
+  env -u HC_SESSION -u HARLO_LEADS_SESSION HC_CALLS_LOG="$T/hcs/calls.log" PATH="$T/hcs/stub:$T/hcs/real:$PATH" ${envs[@]+"${envs[@]}"} hc "$@"
+}
+assert_eq '{"name":"stub","state":"live","status":{"state":"working"}}' "$(hcrun -- get x)" "stub hc: no HC_SESSION (the user's default) is faked"
+assert_eq "get x" "$(cat "$T/hcs/calls.log")" "stub hc: a faked call is logged as is"
+assert_eq '{"terminals":[]}' "$(hcrun HC_SESSION=leads -- ls)" "stub hc: the leads session is faked"
+assert_eq '{"terminals":[]}' "$(hcrun HC_SESSION=eval-7 HARLO_LEADS_SESSION=eval-7 -- ls)" "stub hc: an overridden leads session name is faked"
+assert_eq '{"terminals":[]}' "$(hcrun HC_SESSION=default -- ls)" "stub hc: an explicit default session is faked too"
+assert_eq "REAL session=scratch-1 args=send t5q hi" "$(hcrun HC_SESSION=scratch-1 -- send t5q hi)" "stub hc: a scratch session goes to the real hc"
+assert_eq "pass send t5q hi" "$(cat "$T/hcs/calls.log")" "stub hc: a pass-through is logged, marked pass"
+assert_eq '{"terminals":[]}' "$(hcrun HC_SESSION=leads HARLO_LEADS_SESSION=foo -- ls)" "stub hc: the literal session leads is faked even when the leads session is named foo"
+assert_eq "ls" "$(cat "$T/hcs/calls.log")" "stub hc: and logged as faked, not as pass"
+assert_eq "REAL session=foo args=ls" "$(hcrun HC_SESSION=foo HARLO_LEADS_SESSION=eval-7 -- ls)" "stub hc: another named session is still a scratch session"
+( PATH="$T/hcs/stub:/usr/bin:/bin" HC_CALLS_LOG="$T/hcs/calls.log" HC_SESSION=scratch-1 hc ls >/dev/null 2>"$T/hcs/err.txt" ); assert_eq 127 "$?" "stub hc: a scratch session with no real hc after the stub exits 127"
+assert_eq none "$(lead_end no "" $'pass run --bg --label role=lead --name t-x-1\nget x' "execute")" "end: a passed-through hc run of a lead is no handoff"
+assert_eq handoff "$(lead_end no "" $'pass run --label role=lead\nrun --bg --label role=lead --name t-x-1' "execute")" "end: a faked hc run of a lead is still a handoff"
 
 # ---- the Bash hook ----------------------------------------------------------------------------------------
 bash_in() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c, description:"d", timeout:5000}}'; }

@@ -302,10 +302,27 @@ run_setup() {
   echo $?
 }
 
-# Write the stub hc into <dir>: logs its argv to $HC_CALLS_LOG, claims every terminal is live and working.
+# Write the stub hc into <dir>: claims every terminal is live and working, and logs its argv to $HC_CALLS_LOG. A call in a
+# session of its own, HC_SESSION set, not `default` (the user's), not the literal `leads` and not the leads session (what hc-session.sh prints in
+# that environment), is a test's scratch session (test-ping's): it goes to the REAL hc (the next `hc` on PATH after this
+# dir) and is logged as `pass <argv>`. Everything else is faked and logged as `<argv>`.
 write_stub_hc() {
+  local hcs
+  hcs="$(cd "$QUALITY_DIR/../skills/delegate" && pwd -P)/hc-session.sh"
   cat > "$1/hc" <<'STUB'
 #!/bin/bash
+leads="$(bash HC_SESSION_SH)"
+if [ -n "${HC_SESSION:-}" ] && [ "$HC_SESSION" != default ] && [ "$HC_SESSION" != leads ] && [ "$HC_SESSION" != "$leads" ]; then
+  self="$(cd "$(dirname "$0")" && pwd)"; real=""
+  IFS=: read -ra dirs <<< "$PATH"
+  for d in "${dirs[@]}"; do
+    [ "$d" = "$self" ] && continue
+    [ -x "$d/hc" ] && { real="$d/hc"; break; }
+  done
+  echo "pass $*" >> "$HC_CALLS_LOG"
+  [ -n "$real" ] || { echo "stub hc: no real hc after $self on PATH" >&2; exit 127; }
+  exec "$real" "$@"
+fi
 echo "$*" >> "$HC_CALLS_LOG"
 case "$1" in
   get) echo '{"name":"stub","state":"live","status":{"state":"working"}}' ;;
@@ -313,6 +330,7 @@ case "$1" in
 esac
 exit 0
 STUB
+  perl -pi -e "s|HC_SESSION_SH|\Q$hcs\E|" "$1/hc"
   chmod +x "$1/hc"
 }
 

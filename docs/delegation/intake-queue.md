@@ -271,12 +271,19 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   [--add-dir=<task>] --session-id <uuid> "<goal.txt>"` with `HARLO_LEAD=t-<id>`, the repo's Node and, for a build, the
   push fence. A build runs in the worktree (branch `build/<id>` at `Base`), a research lead in the task folder (a
   detached worktree at `Base` when given); `Setup` runs in the worktree first. A stub `hc` is first on `PATH` and
-  logs every call: no watcher, and a handoff (`hc run ... role=lead`) starts no successor.
+  logs every call: no watcher, and a handoff (`hc run ... role=lead`) starts no successor. The stub passes a call to
+  the real `hc` (logged as `pass <argv>`) only in a session of its own: `HC_SESSION` set and neither `default` nor the
+  leads session (`hc-session.sh`'s name, `leads` here), as a suite's scratch session (`test-ping`); everything else is
+  faked. The lead's environment is otherwise prod-like: `HARLO_LEADS_SESSION` is not set (the harlo suites expect the
+  default name); the commands of a scripted implementor run without the eval's variables and stub (`serve-reply.sh`).
 - Real mode: nothing else changes: the lead spawns the real roles and runs the real check runner.
 - Scripted mode: the lead is real, its team and `run-checks.sh` are replayed from `scripted/`
   (`quality/scripted-lead-hooks.sh`). Files: `<role>-<n>.md` is the reply to the n-th spawn of that role;
-  `implementor-<n>.patch` is applied with `git apply` to the worktree as it is then (uncommitted, a delta on the
-  earlier patches) when that spawn is served; `checks-<n>.txt` and `full-<n>.txt` serve the n-th plain and `--full`
+  `implementor-<n>.patch` is applied to the worktree as it is then (uncommitted, a delta on the earlier patches) by
+  the served spawn; `implementor-<n>.red` and `.cmds` hold shell lines (one per line) that spawn runs for real in the
+  worktree, and the reply `.md` carries the markers `<red output of: CMD>` and `<output of: CMD>`, replaced by that
+  command's real output (last 20 lines, a failing command's too); `<role>-<n>.reads` lists paths (placeholders filled)
+  the stub Reads before handing back; `checks-<n>.txt` and `full-<n>.txt` serve the n-th plain and `--full`
   run-checks call: first line the exit code, then the output. Lines starting with `|` are table rows, written to
   `checks.md` / `full.md` in the real format and not printed. Stdout is what the real script prints: the summary line
   (`checks: ` / `full: `) and the `base: ` lines (also noted in the file). Every other line is the output of a
@@ -287,12 +294,21 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   script does (so they follow the lead's rebase), the case's `Base` only when git has none. No rows: no file (as
   `full: none`). Only the case's rows appear: the lead's own `## Scoped checks` rows are not run.
   - `--agents` defines every harlo role as a haiku stub with the real role's description and no `tools` key (`SubagentHandback` cannot be named in `tools`); a
-    PreToolUse hook on the Agent tool counts the spawn per role, applies the patch, logs the role, n, file served and
-    the full brief to `spawns.log` (next to the file served), and rewrites the prompt so the stub hands the file
-    back: its one action is a `SubagentHandback` call with the text as `message` (where that tool does not exist, the text
-    is its final message). The stub is a model copying the text, so a long reply can drift; check the lead's quote against `spawns.log`. A call `handoff-gate.sh` denies (made inside a role, or a harlo role with `model`) is not counted, served or
-    patched. Count, patch and the log entry (one append) happen under one lock. Parallel spawns of one role get their
-    numbers in the order the hooks run, so which brief gets which reply is nondeterministic by design.
+    PreToolUse hook on the Agent tool counts the spawn per role, logs the role, n, file served and
+    the full brief to `spawns.log` (next to the file served), and rewrites the prompt so the stub does the mechanical
+    part for real, then hands back the scripted reply. The stub's result reaches the lead through `SubagentHandback`
+    (its `message` is the text; where the tool does not exist, the text is the stub's final message). The stub is a
+    model copying text, so a long reply can drift; check the lead's quote against `spawns.log`.
+    - Implementor: `git diff --stat`, then one Bash call of `quality/serve-reply.sh`, whose stdout is the reply. It runs,
+      in order: `git apply --include='*test*'` of the patch (test files only; a no-op without test files), each `.red`
+      line (it sees the tests, not the code), `git apply --exclude='*test*'` (the rest), each `.cmds` line. A spawn
+      without a patch skips the first three. Each step's exit is appended to `spawns.log` as an indented `serve` line;
+      a failed partial apply is logged and the reply is still served.
+    - Reviewer and verifier (judges) with a worktree: `git diff $(git merge-base HEAD main)` in it. Every role: Read
+      each path of `<role>-<n>.reads` (none when the file is missing). Then the reply, verbatim.
+    A call `handoff-gate.sh` denies (made inside a role, or a harlo role with `model`) is not counted, served or
+    logged. Count and log entry (one append) happen under one lock. Parallel spawns of one role get their numbers in
+    the order the hooks run, so which brief gets which reply is nondeterministic by design.
   - A PreToolUse hook on Bash replaces a command that is exactly one `run-checks.sh` call (plain or `--full`) by the
     fake. Exactly one `--hash`, `--lint` or `--git-rows` call passes through untouched. Any other command that
     mentions `run-checks.sh` (`;`, `&&`, `|`, a newline, a second call, a `$(...)` around it) is denied, with a reason

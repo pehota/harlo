@@ -12,9 +12,14 @@
 # logs), EVAL_TASK (task folder), EVAL_WT (worktree, may not exist), EVAL_BASE (the case's Base, may be empty).
 #
 # agent: a spawn of a harlo role (researcher, refuter, implementor, verifier, reviewer) is counted per role; its
-#   n-th reply is <role>-<n>.md. The hook applies <role>-<n>.patch to the worktree (uncommitted, `git apply` against
-#   the worktree as it is now), logs the spawn with its full brief to EVAL_STATE/spawns.log, and rewrites the
-#   call's prompt so the stub agent (fake_agents_json, defined by --agents) replies with the file. A call
+#   n-th reply is <role>-<n>.md. The hook logs the spawn with its full brief to EVAL_STATE/spawns.log and rewrites the
+#   call's prompt so the stub agent (fake_agents_json, defined by --agents) does the mechanical part for real, then
+#   hands the scripted reply back. Implementor: `git diff --stat`, then one Bash call of serve-reply.sh, which applies
+#   <role>-<n>.patch (`git apply`, uncommitted, on the worktree as it is now), runs each line of
+#   implementor-<n>.cmds in the worktree and prints the reply with every `<output of: CMD>` marker replaced by that
+#   command's real output (last 20 lines); the stub hands back that stdout. Other roles: a judge (reviewer, verifier)
+#   with a worktree runs `git diff $(git merge-base HEAD main)`, every role Reads each path of <role>-<n>.reads, then
+#   the scripted reply is handed back verbatim. A call
 #   handoff-gate.sh denies (a role's own spawn, a harlo role with `model`) is passed on: not counted, not served, no patch.
 #   The count, the patch and the log entry (one append) happen under one lock. No n-th file:
 #   the reply says the script ran out and the log line says served=ran-out. Another agent type passes through.
@@ -59,12 +64,41 @@ agent_reply_text() {
   if [ -n "$3" ]; then cat "$3"; else printf 'SCRIPT RAN OUT: no scripted reply for spawn %s of %s.\n' "$2" "$1"; fi
 }
 
-# Print the prompt of a stub agent for a reply text. In this Claude Code a subagent's result reaches its caller through a
-# SubagentHandback call, so the stub's one action is that call, with the text as `message`; where the tool does not exist
-# (probed on a haiku stub in claude 2.1.347: it is not in the tool list) the text is the stub's final message, which the
-# harness hands back itself. Arg: <reply text>
+# The hand-back rules every stub prompt ends with. In this Claude Code a subagent's result reaches its caller through a
+# SubagentHandback call; where the tool does not exist (probed on a haiku stub in claude 2.1.347: it is not in the tool
+# list) the text is the stub's final message, which the harness hands back itself.
+HANDBACK_RULES='call the SubagentHandback tool once (it may be deferred: load it with ToolSearch first), with `message` set to the text named below. If no SubagentHandback tool exists, do not mention that: make the text your whole final message instead. Either way copy the text character for character: every line, prefix and space kept; no preface, no remark, no summary, no code fence, no change.'
+
+# Print the prompt of a stub agent for a reply text, after the optional real work <steps> (one `- ...` line each).
+# Args: <reply text> [<steps>]
 fake_agent_prompt() {
-  printf 'Test stub. Your only action: call the SubagentHandback tool once (it may be deferred: load it with ToolSearch first), with `message` set to the text between the two marker lines. If no SubagentHandback tool exists, do not mention that: make the text your whole final message instead. Either way the text is only what lies between the markers (not the marker lines), copied character for character: every line, prefix and space kept; no preface, no remark, no summary, no code fence, no change. Call no other tool and write nothing else.\n=====BEGIN REPLY=====\n%s\n=====END REPLY=====\n' "$1"
+  printf 'Test stub of a subagent.\n'
+  if [ -n "${2:-}" ]; then printf 'First do this real work with your tools, in order, nothing else:\n%s\nThen, as your last action, ' "$2"; else printf 'Your only action: '; fi
+  printf '%s The text is only what lies between the two marker lines (not the marker lines). Call no other tool and write nothing else.\n=====BEGIN REPLY=====\n%s\n=====END REPLY=====\n' "$HANDBACK_RULES" "$1"
+}
+
+# Print the prompt of a stub that gets its reply from a script: the real work <steps>, one Bash call of <command>, then
+# its stdout handed back. Args: <steps> <command>
+fake_runner_prompt() {
+  printf 'Test stub of a subagent.\nDo this real work with your tools, in order, nothing else:\n%s\n- Bash: run exactly `%s` with the `timeout` parameter of the Bash tool set to 600000 (its commands can run for minutes)\nThen, as your last action, %s The text is the whole stdout of that last Bash call, nothing added, nothing removed. Call no other tool and write nothing else.\n' "$1" "$2" "$HANDBACK_RULES"
+}
+
+# Print the paths of <role>-<n>.reads (one per line, blanks skipped), nothing when the file is missing. Args: <dir> <role> <n>
+reads_of() {
+  [ -f "$1/$2-$3.reads" ] || return 0
+  grep . "$1/$2-$3.reads" || true
+}
+
+# Print the real work of a stub as `- ...` lines: a judge with a worktree diffs against main, every role Reads its
+# paths. Args: <role> <worktree or empty (none)> <reads, one path per line>
+work_steps() {
+  local p
+  if { [ "$1" = reviewer ] || [ "$1" = verifier ]; } && [ -n "$2" ]; then
+    printf -- '- Bash: run exactly `git -C %s diff $(git -C %s merge-base HEAD main)`\n' "$(printf '%q' "$2")" "$(printf '%q' "$2")"
+  fi
+  while IFS= read -r p; do
+    [ -z "$p" ] || printf -- '- Read: %s\n' "$p"
+  done <<< "$3"
 }
 
 # Print the PreToolUse output that replaces the prompt of a tool input. Args: <tool_input json> <prompt>
@@ -249,7 +283,7 @@ gate_would_deny() {
 }
 
 hook_agent() {
-  local input ti role n file patch="" brief reply k served entry
+  local input ti role n file brief k served entry wt="" steps reads prompt cmd
   need_env EVAL_SCRIPTED EVAL_STATE
   input="$(cat)"
   ti="$(jq -c '.tool_input' <<< "$input")" || exit 2
@@ -260,15 +294,25 @@ hook_agent() {
   lock_take "$EVAL_STATE"
   n="$(bump_count "$EVAL_STATE" "$role")"; k="$(bump_count "$EVAL_STATE" spawn)"
   file="$(scripted_file "$EVAL_SCRIPTED" "$role" "$n")"
-  if [ -f "$EVAL_SCRIPTED/$role-$n.patch" ]; then
-    if git -C "${EVAL_WT:-/nonexistent}" apply "$EVAL_SCRIPTED/$role-$n.patch" 2>"$EVAL_STATE/patch-error.txt"; then patch=applied; else patch=failed; fi
-  fi
   served=ran-out; [ -z "$file" ] || served="$(basename "$file")"
-  entry="$(printf '=== spawn %s: role=%s n=%s served=%s%s ===\n%s\n=== end ===' "$k" "$role" "$n" "$served" "${patch:+ patch=$patch}" "$brief")"
+  entry="$(printf '=== spawn %s: role=%s n=%s served=%s ===\n%s\n=== end ===' "$k" "$role" "$n" "$served" "$brief")"
   printf '%s\n' "$entry" >> "$EVAL_STATE/spawns.log"
   lock_drop "$EVAL_STATE"
-  reply="$(agent_reply_text "$role" "$n" "$file")"
-  agent_update_json "$ti" "$(fake_agent_prompt "$reply")"
+  if [ -z "$file" ]; then
+    prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "")")"
+  else
+    [ -d "${EVAL_WT:-}" ] && wt="$EVAL_WT"
+    reads="$(reads_of "$EVAL_SCRIPTED" "$role" "$n")"
+    steps="$(work_steps "$role" "$wt" "$reads")"
+    if [ "$role" = implementor ]; then
+      [ -z "$wt" ] || steps="- Bash: run exactly \`git -C $(printf '%q' "$wt") diff --stat\`"$'\n'"$steps"
+      cmd="bash $(printf '%q' "$HOOKS_DIR/serve-reply.sh") $(printf '%q' "$EVAL_SCRIPTED") $(printf '%q' "$EVAL_STATE") $(printf '%q' "${wt:--}") $role $n"
+      prompt="$(fake_runner_prompt "$steps" "$cmd")"
+    else
+      prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "$file")" "$steps")"
+    fi
+  fi
+  agent_update_json "$ti" "$prompt"
 }
 
 # Print the PreToolUse output that denies a tool call. Arg: <reason>
