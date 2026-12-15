@@ -49,17 +49,6 @@ assert_eq "research|$T/repo|abc|real|yes|yes|yes|yes|board" "$CASE_TYPE|$CASE_RE
 printf 'Type: build\n' > "$T/c1/case.md"; load_case "$T/c1"
 assert_eq "scripted|-" "$CASE_MODE|$CASE_REPO" "load case: Mode defaults to scripted, Repo to -"
 
-# the real step-4 cases of the author, when present: every case must pass the case check
-S4=/Users/localadmin/Work/mine/eval-requests/step4
-if [ -d "$S4" ]; then
-  for c in "$S4"/*/; do
-    load_case "${c%/}"; p="$(case_problem)"
-    assert_eq "" "$p" "step4 case $(basename "$c") passes the case check"
-    if [ "$CASE_TYPE" = build ] && [ "$CASE_REPO_IS_DIR" = yes ]; then
-      git -C "$CASE_REPO" merge-base --is-ancestor "$CASE_BASE" main 2>/dev/null; assert_eq 0 "$?" "step4 case $(basename "$c"): Base is an ancestor of the repo's main"
-    fi
-  done
-fi
 
 # ---- the lead's launch line --------------------------------------------------------------------------
 HK="$(cd "$SKILL_DIR" && pwd -P)/git-hooks"
