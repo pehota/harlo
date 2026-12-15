@@ -283,7 +283,7 @@ chain_failed() {
 }
 
 # Starts a queued task whose predecessor is done, landing or landed: a build task gets its worktree
-# on build/<pred>, then Lead: and Status are written and launch.sh runs.
+# on build/<pred> and the repo's worktree setup (worktree-setup.sh; a failure pauses the task, no launch), then Lead: and Status are written and launch.sh runs.
 start_next() {
   local type repo worktree out
   type="$(header_field Type < "$T_DIR/task.md")"
@@ -291,6 +291,9 @@ start_next() {
     repo="$(task_field "$T_DIR/task.md" Repo)"; worktree="$(task_field "$T_DIR/task.md" Worktree)"
     out="$(git -C "$repo" worktree add -b "build/$T_ID" "$worktree" "build/$T_PRED" 2>&1)" \
       || { chain_failed "worktree add: $out"; return; }
+    out="$(bash "$(dirname "${BASH_SOURCE[0]}")/worktree-setup.sh" "$repo" "$worktree" "$T_DIR/setup.log" 2>&1)" \
+      || { set_status paused "can't launch: worktree setup failed" "fix the repo's setup, then retry"
+           ping "can't launch: $T_ID after $T_PRED: worktree setup failed (log: $T_DIR/setup.log)"; return; }
   fi
   [ -f "$T_DIR/launch.sh" ] || { chain_failed "no launch.sh in $T_DIR"; return; }
   sed -E "/^Type:/ s/Lead: *(\\||\$)/Lead: t-$T_ID \\1/" "$T_DIR/task.md" > "$T_DIR/task.md.tmp" && cat "$T_DIR/task.md.tmp" > "$T_DIR/task.md"

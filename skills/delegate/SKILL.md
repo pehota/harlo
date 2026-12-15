@@ -301,9 +301,11 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
   `git -C <repo> worktree add --no-track -b build/<id> "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" <base>` (<base> is the
   ref the script printed after `base: `; a chained task with `After: <pred-id>` keeps branching from
   `build/<pred-id>`, made by the watcher),
-  unless the repo's CLAUDE.md or docs, or the user's words, name another base. Then
+  unless the repo's CLAUDE.md or docs, or the user's words, name another base. A worktree that already
+  exists on `build/<id>` is this task's own (a retry): reuse it, no new add. Then
   `bash ${CLAUDE_SKILL_DIR}/worktree-setup.sh <repo> <worktree> "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/setup.log"`
-  (runs the repo's `## Worktree setup` `- setup: <command>` from its CLAUDE.md; prints one `setup:` line). Record
+  (runs the `## Worktree setup` `- setup: <command>` from the worktree's CLAUDE.md; prints one `setup:` line;
+  a chained task has no worktree yet: skip this, the watcher runs the setup when it makes the worktree). Record
   that line as `- Intake: <the line>` under `## Decisions I made`. `setup: none`: run the setup the repo docs
   name (install deps) in the worktree, as before. `setup: failed ...`: do not launch. In intake mode set
   `Status: paused | Now: can't launch: worktree setup failed | Next: fix the repo's setup, then retry | Blocked on: - | Updated: <now>`

@@ -412,6 +412,10 @@ the exit conditions (long-running.md).
      ## Worktree setup
      - setup: <command>
      ```
+     It is read from the worktree's CLAUDE.md (what the branch really has). A retry finds this task's own worktree on
+     `build/<id>` and reuses it. A chained task (`After:`) has no worktree at launch: the watcher runs the setup right
+     after its `git worktree add` (log in the task folder's `setup.log`), and a failure pauses the task with the same
+     `can't launch: worktree setup failed` Status and a ping, no launch.
      The command runs with cwd = the worktree, env `HARLO_REPO` (the main checkout) and `HARLO_WORKTREE`, and the
      repo's Node (`node-path.sh`) first on PATH, so it can copy the gitignored files the app needs
      (`cp -n "$HARLO_REPO/<file>" <file>`) and install deps. The script prints one line, recorded in task.md as an

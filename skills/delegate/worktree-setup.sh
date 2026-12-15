@@ -2,7 +2,7 @@
 #
 # worktree-setup.sh <repo> <worktree> [<log file>] — run the repo's own worktree setup.
 #
-# A repo advertises it in its CLAUDE.md (the <repo> main checkout's) as a section
+# A repo advertises it in its CLAUDE.md (the <worktree>'s: what the branch really has) as a section
 #   ## Worktree setup
 #   - setup: <command>
 # The command runs with cwd = <worktree>, env HARLO_REPO=<repo> and HARLO_WORKTREE=<worktree>, and
@@ -45,7 +45,7 @@ main() {
   local repo="${1:?usage: worktree-setup.sh <repo> <worktree> [<log file>]}" worktree="${2:?usage: worktree-setup.sh <repo> <worktree> [<log file>]}" log="${3:-}"
   local cmd out rc
   cmd=""
-  [ -f "$repo/CLAUDE.md" ] && cmd="$(setup_command < "$repo/CLAUDE.md")"
+  [ -f "$worktree/CLAUDE.md" ] && cmd="$(setup_command < "$worktree/CLAUDE.md")"
   [ -n "$cmd" ] || { echo "setup: none"; return 0; }
   out="${log:-$(mktemp)}"
   run_setup "$repo" "$worktree" "$out" "$cmd"; rc=$?

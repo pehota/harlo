@@ -333,6 +333,32 @@ assert_eq wait "$CYCLE_ACTION" "chain: pred done but lead still working -> wait"
 assert_eq "" "$(cat "$CH/launched" 2>/dev/null)" "chain: no launch while pred lead is working"
 assert_eq "" "$(git -C "$CH/repo" branch --list build/b-2-second)" "chain: no branch while waiting"
 
+# worktree setup of a chained build: runs right after the watcher's worktree add, from the branch's CLAUDE.md
+set_pred_setup() { # <command>: build/b-1-first gets a CLAUDE.md declaring it
+  local home; home="$(git -C "$CH/repo" symbolic-ref --short HEAD)"
+  git -C "$CH/repo" checkout -q -B tmp-setup "$home"
+  printf '## Worktree setup\n- setup: %s\n' "$1" > "$CH/repo/CLAUDE.md"
+  git -C "$CH/repo" add CLAUDE.md
+  git -C "$CH/repo" -c user.email=t@t -c user.name=t commit -q -m setup
+  git -C "$CH/repo" branch -f build/b-1-first tmp-setup
+  git -C "$CH/repo" checkout -q "$home"
+  git -C "$CH/repo" branch -D tmp-setup >/dev/null
+}
+make_chain "landed | Now: all green"
+set_pred_setup 'echo "$HARLO_WORKTREE" > setup-ran.txt'
+STUB_PRED=gone chain_cycle
+assert_eq 1 "$(launched)" "chain setup ok: launch.sh ran"
+assert_eq "$CH/wt" "$(cat "$CH/wt/setup-ran.txt" 2>/dev/null)" "chain setup ok: command ran in the new worktree with HARLO_WORKTREE"
+[ -f "$CH/d/b-2-second/setup.log" ] && ok "chain setup ok: log in the task folder" || bad "chain setup ok: log in the task folder"
+make_chain "landed | Now: all green"
+set_pred_setup 'echo broken-here; exit 4'
+STUB_PRED=gone chain_cycle
+assert_eq "" "$(launched)" "chain setup failed: no launch"
+assert_has "paused | Now: can't launch: worktree setup failed | Next: fix the repo's setup, then retry" "$(nxt_status)" "chain setup failed: Status like the intake's can't-launch stop"
+assert_has "broken-here" "$(cat "$CH/d/b-2-second/setup.log" 2>/dev/null)" "chain setup failed: output in the task folder's setup.log"
+assert_has "b-2-second" "$(cat "$CH/sent" 2>/dev/null)" "chain setup failed: the user is pinged"
+git -C "$CH/repo" branch -f build/b-1-first "$(git -C "$CH/repo" rev-list --max-parents=0 HEAD)"   # back to the init commit
+
 make_chain "landed | Now: all green"
 STUB_PRED=gone chain_cycle
 assert_eq start-next "$CYCLE_ACTION" "chain: pred landed, lead gone -> start-next"

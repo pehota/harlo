@@ -65,11 +65,17 @@ fi
 
 if [ "$(task_field "$task_md" Type)" = "build" ]; then
   claude_dir="$(task_field "$task_md" Worktree)"
-  { [ -z "$claude_dir" ] || [ "$claude_dir" = "-" ]; } && claude_dir="$(task_field "$task_md" Repo)"
+  { [ -z "$claude_dir" ] || [ "$claude_dir" = "-" ] || [ ! -d "$claude_dir" ]; } && claude_dir="$(task_field "$task_md" Repo)"
   claude_md="$claude_dir/CLAUDE.md"
   setup=""
   [ -f "$claude_md" ] && setup="$(setup_command < "$claude_md")"
-  [ -n "$setup" ] && echo "Worktree setup: $setup (run by the intake)"
+  if [ -n "$setup" ]; then
+    if [ -n "$(task_field "$task_md" After)" ]; then
+      echo "Worktree setup: $setup (runs when the watcher makes the worktree)"
+    else
+      echo "Worktree setup: $setup (run by the intake)"
+    fi
+  fi
   if [ ! -f "$claude_md" ] || [ -z "$(verify_parts < "$claude_md")" ]; then
     echo "full check: the repo declares none (no ## Verify in CLAUDE.md); at the end the lead picks each touched project's own composite check (task.md ## Full check, one-line reason each)"
   fi

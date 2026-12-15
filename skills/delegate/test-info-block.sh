@@ -171,6 +171,14 @@ for variant in "verifier: start ." "verifier: open the page"; do
   lacks "$out" "cp -n" "setup declared ($variant): no cp -n lines"
   lacks "$out" "Before the verifier runs, copy" "setup declared ($variant): no copy header"
 done
+# chained task: no worktree yet, the Repo's CLAUDE.md is read, the watcher runs the setup
+printf '# Demo\n\n## Worktree setup\n- setup: bash scripts/worktree-setup.sh\n' > "$REPO/CLAUDE.md"
+s="$(make_task ws-chain build "$REPO" 'verifier: start .')"
+sed -i.bak "s#Worktree: $TMP/wt#Worktree: $TMP/not-made-yet | After: b-0100-first#" "$s/task.md"
+out="$(bash "$BLOCK" "$s")"
+has "$out" "Worktree setup: bash scripts/worktree-setup.sh (runs when the watcher makes the worktree)" "chained: setup line says the watcher runs it"
+lacks "$out" "cp -n" "chained: no cp -n lines"
+rm "$REPO/CLAUDE.md"
 out="$(bash "$BLOCK" "$(make_task ws-none build "$REPO" 'verifier: start .')")"
 lacks "$out" "Worktree setup:" "no setup declared: no setup line"
 has "$out" "Before the verifier runs, copy:" "no setup declared: copy lines unchanged"

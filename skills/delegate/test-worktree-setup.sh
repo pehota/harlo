@@ -30,7 +30,8 @@ eq "bash first.sh" "$(printf '## Intro\n## Worktree setup\nprose\n- setup: bash 
 mkrepo() { # <name> <claude.md body>
   R="$TMP/$1"; W="$TMP/$1-wt"; L="$TMP/$1.log"
   rm -rf "$R" "$W"; mkdir -p "$R" "$W"
-  printf '%s\n' "$2" > "$R/CLAUDE.md"
+  printf '%s\n' "$2" > "$W/CLAUDE.md"
+  printf '## Worktree setup\n- setup: echo main-checkout-setup\n' > "$R/CLAUDE.md"   # must never be used
 }
 run() { OUT="$(bash "$SETUP" "$R" "$W" "$@" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"; }
 
@@ -45,6 +46,21 @@ run "$L"
 eq "0|setup: ok (echo \"cwd=\$PWD repo=\$HARLO_REPO wt=\$HARLO_WORKTREE\"; echo \"path=\${PATH%%:*}\")" "$RC|$OUT" "ok: one line, exit 0"
 eq "" "$ERR" "ok: nothing on stderr"
 eq "cwd=$W repo=$R wt=$W" "$(sed -n 1p "$L")" "command sees cwd, HARLO_REPO, HARLO_WORKTREE"
+
+# one source: the worktree's CLAUDE.md decides, not the main checkout's
+mkrepo none2 '# Demo'
+run "$L"
+eq "0|setup: none" "$RC|$OUT" "worktree declares none, main declares one: none"
+mkrepo ws '## Worktree setup
+- setup: echo from-worktree'
+run "$L"
+eq "0|setup: ok (echo from-worktree)" "$RC|$OUT" "worktree's setup runs, not the main checkout's"
+rm "$W/CLAUDE.md"
+run "$L"
+eq "0|setup: none" "$RC|$OUT" "no CLAUDE.md in the worktree: none"
+mkrepo okr '## Worktree setup
+- setup: echo "cwd=$PWD repo=$HARLO_REPO wt=$HARLO_WORKTREE"; echo "path=${PATH%%:*}"'
+run "$L"
 
 # the repo's Node first on PATH
 mkdir -p "$TMP/nvm/v20.1.0/bin"; touch "$TMP/nvm/v20.1.0/bin/node"; chmod +x "$TMP/nvm/v20.1.0/bin/node"

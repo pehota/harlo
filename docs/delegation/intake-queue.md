@@ -134,7 +134,7 @@ Unchanged when the user runs it in his own session. When its prompt starts with
   question (brief, question, recommended option) under `## Open questions (need you)`,
   sets `Status: paused | Now: intake question | Next: answer it on the board`, does not
   launch, exits.
-- **Stop** (delegations folder or repo not trusted, `git fetch origin main` fails): sets
+- **Stop** (delegations folder or repo not trusted, `git fetch origin main` fails, worktree setup failed): sets
   `Status: paused | Now: can't launch: <reason> | Next: <the user's fix>, then retry`,
   does not launch, exits.
 - **`resume Id: <id>`**: appends the answer verbatim under `## Goal (the user's words)`,
