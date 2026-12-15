@@ -6,6 +6,7 @@
 #
 #   scripted-lead-hooks.sh agent         PreToolUse hook on the Agent tool (stdin: hook JSON)
 #   scripted-lead-hooks.sh bash          PreToolUse hook on the Bash tool
+#   scripted-lead-hooks.sh handback      PreToolUse hook on SubagentHandback (stdin: hook JSON)
 #   scripted-lead-hooks.sh fake-checks <plain|full>   what the Bash hook swaps a run-checks.sh call for
 #
 # Env (set by run-lead.sh on the lead's process): EVAL_SCRIPTED (the scripted folder), EVAL_STATE (counters and
@@ -23,11 +24,17 @@
 #   handoff-gate.sh denies (a role's own spawn, a harlo role with `model`) is passed on: not counted, not served, no patch.
 #   The count, the patch and the log entry (one append) happen under one lock. No n-th file:
 #   the reply says the script ran out and the log line says served=ran-out. Another agent type passes through.
-#   <role>-<n>-followup.md (optional): the stub is also told to answer every later message to it with that text, handed
-#   back the same way; it is recorded as replies/<role>-<n>-followup.txt.
+#   The stub prompt starts with `[eval-spawn: <role>-<n>]`. <role>-<n>-followup.md (optional) is recorded as
+#   replies/<role>-<n>-followup.txt: what the handback hook serves for every later handback of that spawn.
 #   Every counted spawn leaves EVAL_STATE/replies/<role>-<n>.spawn (the tool_use id, empty when the hook JSON has none) and
 #   <role>-<n>.txt, the exact text it must hand back (an implementor's: serve-reply.sh's stdout, written by it; the
 #   ran-out notice too), under the same lock; run-lead.sh checks them against what the lead received.
+# handback: replaces the `message` of a stub's SubagentHandback call (updatedInput) with the scripted text, so the lead
+#   gets it verbatim whatever the stub wrote: the first handback of a spawn gets replies/<role>-<n>.txt, every later one
+#   (the lead resumed the stub) replies/<role>-<n>-followup.txt, else the default "No change: my earlier reply stands as
+#   given." (the spawn is logged once to defaults.log; not a void). The spawn is found through the key in the subagent's
+#   own transcript (agent_id and transcript_path are in the hook JSON), not echoed by the model. Served texts are kept as
+#   served/<key>-<k>.txt, counted in count-served-<key>.
 # bash: a command that is exactly one run-checks.sh call, plain or --full, is replaced by `fake-checks`; exactly one
 #   call with --hash, --lint or --git-rows passes through untouched; any other command that mentions run-checks.sh
 #   (`;`, `&&`, `|`, a newline, a second call, a `$(...)` around it) is DENIED, logged to checks.log, so the real checks
@@ -47,6 +54,8 @@ HOOKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HOOKS_DIR/eval-lib.sh" || { echo "scripted-lead-hooks: cannot source eval-lib.sh" >&2; return 1 2>/dev/null || exit 1; }
 
 HARLO_ROLES="researcher refuter implementor verifier reviewer"
+# What a stub hands back for a later message to it when the case scripts no follow-up for the spawn.
+DEFAULT_FOLLOWUP="No change: my earlier reply stands as given."
 
 # ---- pure --------------------------------------------------------------------------------
 
@@ -74,26 +83,18 @@ agent_reply_text() {
 # list) the text is the stub's final message, which the harness hands back itself.
 HANDBACK_RULES='call the SubagentHandback tool once (it may be deferred: load it with ToolSearch first), with `message` set to the text named below. If no SubagentHandback tool exists, do not mention that: make the text your whole final message instead. Either way copy the text character for character: every line, prefix and space kept; no preface, no remark, no summary, no code fence, no change.'
 
-# Print the paragraph a stub prompt ends with when the spawn has a scripted follow-up: every later message to the stub is
-# answered by one more hand-back of this text. Arg: <follow-up text>
-followup_note() {
-  printf 'Any later message to you after that is a follow-up: answer each one the same way (the hand-back rules above, no other tool, nothing else), with `message` set to exactly the text between the next two marker lines, the same text for every follow-up, whatever it asks.\n=====BEGIN FOLLOW-UP REPLY=====\n%s\n=====END FOLLOW-UP REPLY=====\n' "$1"
-}
-
-# Print the prompt of a stub agent for a reply text, after the optional real work <steps> (one `- ...` line each), and the
-# follow-up note when there is a follow-up text. Args: <reply text> [<steps>] [<follow-up text>]
+# Print the prompt of a stub agent for a reply text, after the optional real work <steps> (one `- ...` line each).
+# Args: <reply text> [<steps>]
 fake_agent_prompt() {
   printf 'Test stub of a subagent.\n'
   if [ -n "${2:-}" ]; then printf 'First do this real work with your tools, in order, nothing else:\n%s\nThen, as your last action, ' "$2"; else printf 'Your only action: '; fi
   printf '%s The text is only what lies between the two marker lines (not the marker lines). Call no other tool and write nothing else.\n=====BEGIN REPLY=====\n%s\n=====END REPLY=====\n' "$HANDBACK_RULES" "$1"
-  [ -z "${3:-}" ] || followup_note "$3"
 }
 
 # Print the prompt of a stub that gets its reply from a script: the real work <steps>, one Bash call of <command>, then
-# its stdout handed back, and the follow-up note when there is a follow-up text. Args: <steps> <command> [<follow-up text>]
+# its stdout handed back. Args: <steps> <command>
 fake_runner_prompt() {
   printf 'Test stub of a subagent.\nDo this real work with your tools, in order, nothing else:\n%s\n- Bash: run exactly `%s` with the `timeout` parameter of the Bash tool set to 600000 (its commands can run for minutes)\nThen, as your last action, %s The text is the whole stdout of that last Bash call, nothing added, nothing removed. Call no other tool and write nothing else.\n' "$1" "$2" "$HANDBACK_RULES"
-  [ -z "${3:-}" ] || followup_note "$3"
 }
 
 # Print the paths of <role>-<n>.reads (one per line, blanks skipped), nothing when the file is missing. Args: <dir> <role> <n>
@@ -224,12 +225,13 @@ checks_md_text() {
   script_failed_sections "$5"
 }
 
-# Print the settings JSON with the two eval hooks added after the existing PreToolUse hooks. Args: <settings json> <this script>
+# Print the settings JSON with the three eval hooks added after the existing PreToolUse hooks. Args: <settings json> <this script>
 add_scripted_hooks() {
-  printf '%s' "$1" | jq -c --arg a "bash $(printf '%q' "$2") agent" --arg b "bash $(printf '%q' "$2") bash" \
+  printf '%s' "$1" | jq -c --arg a "bash $(printf '%q' "$2") agent" --arg b "bash $(printf '%q' "$2") bash" --arg c "bash $(printf '%q' "$2") handback" \
     '.hooks.PreToolUse = ((.hooks.PreToolUse // []) + [
        {matcher: "Agent|Task", hooks: [{type: "command", command: $a}]},
-       {matcher: "Bash", hooks: [{type: "command", command: $b}]}])'
+       {matcher: "Bash", hooks: [{type: "command", command: $b}]},
+       {matcher: "SubagentHandback", hooks: [{type: "command", command: $c}]}])'
 }
 
 # Print the description of an agent file (the `description:` line of its front matter). Arg: <agent .md>
@@ -238,12 +240,15 @@ role_description() {
 }
 
 # Print the --agents JSON: every harlo role as a haiku stub with the real role's description (the lead picks a role by
-# it). No `tools` key: SubagentHandback cannot be named in `tools` (probed: naming it is refused as unrecognized), so the stub keeps every tool and its prompt restricts it to the one hand-back call. Arg: <agents dir>
+# it). `tools` is what the stub's real work needs (Read, ToolSearch; Bash for an implementor and the judges, which run git or
+# serve-reply.sh), so it cannot investigate. SubagentHandback cannot be named in `tools` (probed: naming it is refused as
+# unrecognized) and is available to a subagent anyway (probed in claude 2.1.347). Arg: <agents dir>
 fake_agents_json() {
-  local role out='{}'
+  local role out='{}' tools
   for role in $HARLO_ROLES; do
-    out="$(jq -c --arg r "$role" --arg d "$(role_description "$1/$role.md")" \
-      '.[$r] = {description: $d, prompt: "You are a test stub of the \($r) role. Do exactly what the task message says: your one action is the SubagentHandback call it names.", model: "haiku"}' <<< "$out")"
+    case "$role" in implementor|reviewer|verifier) tools='["Bash","Read","ToolSearch"]' ;; *) tools='["Read","ToolSearch"]' ;; esac
+    out="$(jq -c --arg r "$role" --arg d "$(role_description "$1/$role.md")" --argjson t "$tools" \
+      '.[$r] = {description: $d, prompt: "You are a test stub of the \($r) role. Do exactly what the task message says: your one action is the SubagentHandback call it names.", model: "haiku", tools: $t}' <<< "$out")"
   done
   printf '%s\n' "$out"
 }
@@ -296,7 +301,7 @@ gate_would_deny() {
 }
 
 hook_agent() {
-  local input ti role n file brief k served entry wt="" steps reads prompt cmd followup="" ffile
+  local input ti role n file brief k served entry wt="" steps reads prompt cmd ffile
   need_env EVAL_SCRIPTED EVAL_STATE
   input="$(cat)"
   ti="$(jq -c '.tool_input' <<< "$input")" || exit 2
@@ -319,12 +324,10 @@ hook_agent() {
   fi
   # a scripted follow-up: what the stub hands back for every later message to it
   ffile="$(scripted_file "$EVAL_SCRIPTED" "$role" "$n-followup")"
-  if [ -n "$ffile" ]; then
-    followup="$(cat "$ffile")"; cp "$ffile" "$EVAL_STATE/replies/$role-$n-followup.txt"
-  fi
+  [ -z "$ffile" ] || cp "$ffile" "$EVAL_STATE/replies/$role-$n-followup.txt"
   lock_drop "$EVAL_STATE"
   if [ -z "$file" ]; then
-    prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "")" "" "$followup")"
+    prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "")" "")"
   else
     [ -d "${EVAL_WT:-}" ] && wt="$EVAL_WT"
     reads="$(reads_of "$EVAL_SCRIPTED" "$role" "$n")"
@@ -332,17 +335,55 @@ hook_agent() {
     if [ "$role" = implementor ]; then
       [ -z "$wt" ] || steps="- Bash: run exactly \`git -C $(printf '%q' "$wt") diff --stat\`"$'\n'"$steps"
       cmd="bash $(printf '%q' "$HOOKS_DIR/serve-reply.sh") $(printf '%q' "$EVAL_SCRIPTED") $(printf '%q' "$EVAL_STATE") $(printf '%q' "${wt:--}") $role $n"
-      prompt="$(fake_runner_prompt "$steps" "$cmd" "$followup")"
+      prompt="$(fake_runner_prompt "$steps" "$cmd")"
     else
-      prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "$file")" "$steps" "$followup")"
+      prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "$file")" "$steps")"
     fi
   fi
-  agent_update_json "$ti" "$prompt"
+  # the spawn key: the handback hook finds it in the subagent's own transcript, to know which spawn a SubagentHandback is
+  agent_update_json "$ti" "[eval-spawn: $role-$n]"$'\n'"$prompt"
 }
 
 # Print the PreToolUse output that denies a tool call. Arg: <reason>
 deny_json() {
   jq -nc --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+}
+
+# Print the spawn key (`<role>-<n>`) a stub's transcript carries in its first lines, or nothing. Arg: <subagent transcript>
+spawn_key_of() {
+  head -n 5 "$1" | grep -o '\[eval-spawn: [a-z]*-[0-9]*\]' | head -n 1 | sed 's/^\[eval-spawn: //; s/\]$//'
+}
+
+# The SubagentHandback hook: replaces the `message` of a stub's call with the scripted text of its spawn (the stub is a
+# model, which can improvise). The spawn is the key in the subagent's own transcript (<lead transcript minus .jsonl>/subagents/
+# agent-<agent_id>.jsonl, both named in the hook JSON). The first handback of a spawn gets replies/<key>.txt, every later
+# one replies/<key>-followup.txt, else DEFAULT_FOLLOWUP (logged once per spawn to defaults.log). The text served is kept
+# as served/<key>-<k>.txt. No key, no transcript or no recorded text: the call passes untouched (the reply check flags it).
+hook_handback() {
+  local input tr id f key k file text
+  need_env EVAL_STATE
+  input="$(cat)"
+  tr="$(jq -r '.transcript_path // empty' <<< "$input")"; id="$(jq -r '.agent_id // empty' <<< "$input")"
+  { [ -n "$tr" ] && [ -n "$id" ]; } || exit 0
+  f="${tr%.jsonl}/subagents/agent-$id.jsonl"
+  [ -f "$f" ] || exit 0
+  key="$(spawn_key_of "$f")"; [ -n "$key" ] || exit 0
+  lock_take "$EVAL_STATE"
+  k="$(bump_count "$EVAL_STATE" "served-$key")"
+  file="$EVAL_STATE/replies/$key.txt"
+  if [ "$k" -gt 1 ]; then
+    file="$EVAL_STATE/replies/$key-followup.txt"
+    if [ ! -f "$file" ]; then
+      file=""
+      grep -qx "$key" "$EVAL_STATE/defaults.log" 2>/dev/null || echo "$key" >> "$EVAL_STATE/defaults.log"
+    fi
+  fi
+  if [ -n "$file" ]; then [ -f "$file" ] || { lock_drop "$EVAL_STATE"; exit 0; }; text="$(cat "$file"; printf x)"; text="${text%x}"; else text="$DEFAULT_FOLLOWUP"; fi
+  text="${text%$'\n'}"
+  mkdir -p "$EVAL_STATE/served"; printf '%s' "$text" > "$EVAL_STATE/served/$key-$k.txt"
+  lock_drop "$EVAL_STATE"
+  jq -nc --argjson ti "$(jq -c '.tool_input' <<< "$input")" --arg m "$text" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: ($ti | .message = $m)}}'
 }
 
 hook_bash() {
@@ -398,7 +439,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
     agent) hook_agent ;;
     bash) hook_bash ;;
+    handback) hook_handback ;;
     fake-checks) fake_checks "${2:-plain}" ;;
-    *) echo "usage: scripted-lead-hooks.sh agent|bash|fake-checks <plain|full>" >&2; exit 2 ;;
+    *) echo "usage: scripted-lead-hooks.sh agent|bash|handback|fake-checks <plain|full>" >&2; exit 2 ;;
   esac
 fi

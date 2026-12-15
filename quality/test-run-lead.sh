@@ -138,13 +138,17 @@ assert_eq deny "$(checks_form "cat /s/run-checks.sh | head")" "bash form: cat of
 
 # ---- settings and agents ----------------------------------------------------------------------------------
 S="$(add_scripted_hooks "$(eval_settings "$LEAD_SETTINGS")" "$HOOKS")"
-assert_eq 5 "$(jq '.hooks.PreToolUse | length' <<< "$S")" "settings: two scripted hooks come after the lead's two and the deny hook"
+assert_eq 6 "$(jq '.hooks.PreToolUse | length' <<< "$S")" "settings: three scripted hooks come after the lead's two and the deny hook"
 assert_eq "Agent|Task bash $HOOKS agent" "$(jq -r '.hooks.PreToolUse[3] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the Agent hook"
 assert_eq "Bash bash $HOOKS bash" "$(jq -r '.hooks.PreToolUse[4] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the Bash hook"
+assert_eq "SubagentHandback bash $HOOKS handback" "$(jq -r '.hooks.PreToolUse[5] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the SubagentHandback hook"
 assert_eq "$(jq -c '.hooks.PreToolUse[:2]' "$LEAD_SETTINGS")" "$(jq -c '.hooks.PreToolUse[:2]' <<< "$S")" "settings: the lead's hooks stay first"
 A="$(fake_agents_json "$PWD/../agents")"
 assert_eq "implementor refuter researcher reviewer verifier" "$(jq -r 'keys | join(" ")' <<< "$A")" "agents: every harlo role is stubbed, the lead is not"
-assert_eq "haiku|no tools key" "$(jq -r '.reviewer | [.model, (if has("tools") then "tools key" else "no tools key" end)] | join("|")' <<< "$A")" "agents: haiku, no tools key (SubagentHandback cannot be named in tools)"
+assert_eq "haiku|Read ToolSearch" "$(jq -r '.researcher | [.model, (.tools | join(" "))] | join("|")' <<< "$A")" "agents: a researcher stub has Read and ToolSearch only (SubagentHandback is always there, it cannot be named)"
+assert_eq "Bash Read ToolSearch" "$(jq -r '.implementor.tools | join(" ")' <<< "$A")" "agents: an implementor stub also has Bash"
+assert_eq "Bash Read ToolSearch" "$(jq -r '.reviewer.tools | join(" ")' <<< "$A")" "agents: a judge stub also has Bash (git diff)"
+assert_eq "Read ToolSearch" "$(jq -r '.refuter.tools | join(" ")' <<< "$A")" "agents: a refuter stub has Read and ToolSearch only"
 case "$(jq -r .reviewer.prompt <<< "$A")" in *SubagentHandback*) ok "agents: the stub's own prompt names the hand-back call" ;; *) bad "agents prompt: $(jq -r .reviewer.prompt <<< "$A")" ;; esac
 FP="$(fake_agent_prompt $'line 1\n  indented 2')"
 case "$FP" in *"call the SubagentHandback tool once"*"with \`message\` set to the text named below"*) ok "stub prompt: call SubagentHandback with the text as message" ;; *) bad "stub prompt: $FP" ;; esac
@@ -455,8 +459,6 @@ assert_eq "Async agent launched successfully.
 agentId: age (internal ID)
 The agent is working in the background." "$(received_candidates "$T/tr.jsonl" tu_f | base64 -d)" "reply pairing: a subagent that made no SubagentHandback call falls back to the tool_result text"
 assert_eq "VER ONE" "$(received_candidates "$T/tr.jsonl" tu_g | base64 -d)" "reply pairing: with several handbacks the received text is the first"
-assert_eq $'=== follow-up handback 1 ===\nCORRECTION: the claim is wrong\n=== follow-up handback 2 ===\nTHIRD' "$(followup_handbacks "$T/tr/subagents/agent-agg.jsonl")" "reply pairing: the later handbacks are the follow-up"
-assert_eq "" "$(followup_handbacks "$T/tr/subagents/agent-agc.jsonl")" "reply pairing: one handback, no follow-up"
 assert_eq "" "$(received_candidates "$T/tr.jsonl" tu_zzz)" "reply pairing: an unknown id has nothing received"
 # check_replies: state dir of the hook and serve-reply, transcript of the lead
 rm -rf "$T/cr"; mkdir -p "$T/cr/state/replies" "$T/cr/dest"
@@ -479,32 +481,7 @@ rm -f "$RS/verifier-1".*
 assert_eq "" "$(check_replies "$T/nostate" "$T/tr.jsonl" "$T/cr/dest")" "check replies: no replies folder, nothing to check"
 assert_eq "no" "$(printf '' | harness_void_text)" "harness void: no altered spawn"
 assert_eq "yes (reviewer-1 reply altered)" "$(printf 'reviewer-1 reply altered\n' | harness_void_text)" "harness void: one altered spawn"
-assert_eq "yes (reviewer-1 reply altered, implementor-2 unscripted follow-up)" "$(printf 'reviewer-1 reply altered\nimplementor-2 unscripted follow-up\n' | harness_void_text)" "harness void: several phrases"
-# a spawn with several handbacks: its first matches, the follow-up voids the run
-printf '%s' tu_g > "$RS/verifier-1.spawn"; printf 'VER ONE\n' > "$RS/verifier-1.txt"
-assert_eq "verifier-1 unscripted follow-up" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: a second handback is an unscripted follow-up, the first still matches"
-case "$(cat "$T/cr/dest/reply-diff-verifier-1-followup.txt" 2>/dev/null)" in *"CORRECTION: the claim is wrong"*) ok "check replies: the follow-up file holds the extra handbacks" ;; *) bad "followup file" ;; esac
-printf 'VER OTHER\n' > "$RS/verifier-1.txt"
-assert_eq "verifier-1 unscripted follow-up
-verifier-1 reply altered" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: an altered first reply and a follow-up are both named"
-rm -f "$RS/verifier-1".*
-# a scripted follow-up: every later handback must equal it
-printf '%s' tu_g > "$RS/verifier-1.spawn"; printf 'VER ONE\n' > "$RS/verifier-1.txt"
-printf 'CORRECTION: the claim is wrong\n' > "$RS/verifier-1-followup.txt"
-assert_eq "verifier-1 follow-up altered" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: a later handback that differs from the scripted follow-up is altered"
-case "$(cat "$T/cr/dest/reply-diff-verifier-1-followup.txt" 2>/dev/null)" in *"-CORRECTION: the claim is wrong"*"+THIRD"*) ok "check replies: the follow-up diff names the differing handback only" ;; *) bad "followup diff: $(cat "$T/cr/dest/reply-diff-verifier-1-followup.txt" 2>/dev/null)" ;; esac
-mkdir -p "$T/tr/subagents"
-printf '%s\n' \
-  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u1","name":"SubagentHandback","input":{"message":"ONE"}}]}}' \
-  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u2","name":"SubagentHandback","input":{"message":"FOLLOW  \n"}}]}}' \
-  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u3","name":"SubagentHandback","input":{"message":"FOLLOW"}}]}}' > "$T/tr/subagents/agent-agh.jsonl"
-printf '{"agentType":"verifier","toolUseId":"tu_h"}\n' > "$T/tr/subagents/agent-agh.meta.json"
-printf '%s' tu_h > "$RS/verifier-2.spawn"; printf 'ONE\n' > "$RS/verifier-2.txt"; printf 'FOLLOW\n' > "$RS/verifier-2-followup.txt"
-rm -f "$T/cr/dest"/reply-diff-*; rm -f "$RS/verifier-1".*
-assert_eq "" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: every later handback equal to the follow-up (whitespace aside) is fine"
-[ ! -e "$T/cr/dest/reply-diff-verifier-2-followup.txt" ] && ok "check replies: no follow-up diff file when all match" || bad "stray follow-up file"
-rm -f "$RS/verifier-2".*
-
+assert_eq "yes (reviewer-1 reply altered, implementor-2 follow-up altered)" "$(printf 'reviewer-1 reply altered\nimplementor-2 follow-up altered\n' | harness_void_text)" "harness void: several phrases"
 # the hook and serve-reply record the expected reply
 rm -rf "$T/rec"; mkdir -p "$T/rec/scripted" "$T/rec/state"
 printf 'REC ONE\n' > "$T/rec/scripted/researcher-1.md"; printf 'IMPL\n' > "$T/rec/scripted/implementor-1.md"
@@ -521,21 +498,61 @@ assert_eq "IMPL" "$(cat "$T/rec/state/replies/implementor-1.txt")" "recording: s
 bash "$PWD/serve-reply.sh" "$T/rec/scripted" "$T/rec/state" - implementor 9 > /dev/null
 case "$(cat "$T/rec/state/replies/implementor-9.txt")" in "SCRIPT RAN OUT: no scripted reply for spawn 9 of implementor.") ok "recording: serve-reply.sh records the ran-out notice" ;; *) bad "serve ran-out record" ;; esac
 
-# the prompt and the record
-rm -rf "$T/fu"; mkdir -p "$T/fu/scripted" "$T/fu/state"
-printf 'RES\n' > "$T/fu/scripted/researcher-1.md"; printf 'FOLLOW TEXT\nline 2\n' > "$T/fu/scripted/researcher-1-followup.md"
-printf 'IMPL\n' > "$T/fu/scripted/implementor-1.md"; printf 'IMPL FOLLOW\n' > "$T/fu/scripted/implementor-1-followup.md"
-printf 'NO FOLLOWUP\n' > "$T/fu/scripted/reviewer-1.md"
-FP="$(recin researcher | EVAL_SCRIPTED="$T/fu/scripted" EVAL_STATE="$T/fu/state" bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
-case "$FP" in *"=====END REPLY====="*"Any later message to you after that is a follow-up"*"=====BEGIN FOLLOW-UP REPLY====="$'\nFOLLOW TEXT\nline 2\n=====END FOLLOW-UP REPLY=====') ok "follow-up prompt: a researcher stub is told to hand back the follow-up text for any later message" ;; *) bad "researcher follow-up prompt: $FP" ;; esac
-case "$FP" in *"the same text for every follow-up"*) ok "follow-up prompt: the same text for every follow-up" ;; *) bad "no same-text rule" ;; esac
-assert_eq $'FOLLOW TEXT\nline 2' "$(cat "$T/fu/state/replies/researcher-1-followup.txt")" "follow-up record: replies/<role>-<n>-followup.txt holds the text"
-FP="$(recin implementor | EVAL_SCRIPTED="$T/fu/scripted" EVAL_STATE="$T/fu/state" bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
-case "$FP" in *"whole stdout of that last Bash call"*"=====BEGIN FOLLOW-UP REPLY====="$'\nIMPL FOLLOW\n=====END FOLLOW-UP REPLY=====') ok "follow-up prompt: an implementor stub gets it too, after the serve-reply step" ;; *) bad "implementor follow-up prompt: $FP" ;; esac
-assert_eq "IMPL FOLLOW" "$(cat "$T/fu/state/replies/implementor-1-followup.txt")" "follow-up record: an implementor's too"
-FP="$(recin reviewer | EVAL_SCRIPTED="$T/fu/scripted" EVAL_STATE="$T/fu/state" bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
-case "$FP" in *"FOLLOW-UP"*) bad "a spawn without a follow-up file got the note" ;; *) ok "follow-up prompt: no note without a follow-up file" ;; esac
-[ ! -f "$T/fu/state/replies/reviewer-1-followup.txt" ] && ok "follow-up record: none without a follow-up file" || bad "stray record"
+# ---- the SubagentHandback hook: the spawn's scripted text replaces the stub's message -------------------------------
+rm -rf "$T/hb"; mkdir -p "$T/hb/state/replies" "$T/hb/lead/subagents"
+HB="$T/hb/state/replies"
+printf 'FIRST TEXT\nline 2\n' > "$HB/researcher-1.txt"; printf 'FOLLOW TEXT\n' > "$HB/researcher-1-followup.txt"
+printf 'SECOND\n' > "$HB/researcher-2.txt"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"[eval-spawn: researcher-1]\nTest stub of a subagent."}}' > "$T/hb/lead/subagents/agent-a1.jsonl"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"[eval-spawn: researcher-2]\nTest stub of a subagent."}}' > "$T/hb/lead/subagents/agent-a2.jsonl"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"a brief with no key"}}' > "$T/hb/lead/subagents/agent-a3.jsonl"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"[eval-spawn: refuter-1]\nTest stub."}}' > "$T/hb/lead/subagents/agent-a4.jsonl"
+hb_in() { jq -nc --arg t "$T/hb/lead.jsonl" --arg a "$1" --arg m "${2:-model text}" '{transcript_path:$t, agent_id:$a, tool_name:"SubagentHandback", tool_input:{message:$m}}'; }
+hb() { hb_in "$@" | EVAL_STATE="$T/hb/state" bash "$HOOKS" handback; }
+O="$(hb a1)"
+assert_eq allow "$(jq -r .hookSpecificOutput.permissionDecision <<< "$O")" "handback hook: allows"
+assert_eq $'FIRST TEXT\nline 2' "$(jq -r .hookSpecificOutput.updatedInput.message <<< "$O")" "handback hook: the first handback of a spawn gets its scripted reply (found by the spawn key in the subagent's transcript)"
+assert_eq $'FIRST TEXT\nline 2' "$(cat "$T/hb/state/served/researcher-1-1.txt")" "handback hook: the served text is recorded"
+O="$(hb a1 'the stub conceded')"
+assert_eq "FOLLOW TEXT" "$(jq -r .hookSpecificOutput.updatedInput.message <<< "$O")" "handback hook: a later handback gets the follow-up text"
+O="$(hb a1)"
+assert_eq "FOLLOW TEXT" "$(jq -r .hookSpecificOutput.updatedInput.message <<< "$O")" "handback hook: the same follow-up text for every later handback"
+assert_eq 3 "$(cat "$T/hb/state/count-served-researcher-1")" "handback hook: counted per spawn"
+O="$(hb a2)"; assert_eq "SECOND" "$(jq -r .hookSpecificOutput.updatedInput.message <<< "$O")" "handback hook: another spawn has its own first reply"
+O="$(hb a2)"
+assert_eq "$DEFAULT_FOLLOWUP" "$(jq -r .hookSpecificOutput.updatedInput.message <<< "$O")" "handback hook: no follow-up file, the default follow-up"
+assert_eq "No change: my earlier reply stands as given." "$DEFAULT_FOLLOWUP" "handback hook: the default follow-up text"
+assert_eq "researcher-2" "$(cat "$T/hb/state/defaults.log")" "handback hook: a default follow-up is logged once per spawn"
+O="$(hb a2)"; assert_eq 1 "$(wc -l < "$T/hb/state/defaults.log" | tr -d ' ')" "handback hook: a second default for the same spawn is not logged again"
+assert_eq "" "$(hb a3)" "handback hook: a subagent with no spawn key passes through"
+assert_eq "" "$(hb nosuch)" "handback hook: an unknown agent passes through"
+assert_eq "" "$(hb a4)" "handback hook: a spawn with no recorded reply passes through (the reply check flags it)"
+( unset EVAL_STATE; hb_in a1 | bash "$HOOKS" handback >/dev/null 2>&1 ); assert_eq 2 "$?" "handback hook: outside a scripted run it denies, loudly"
+# the Agent hook puts the key in the stub prompt
+rm -rf "$T/kp"; mkdir -p "$T/kp/scripted" "$T/kp/state"; printf 'R\n' > "$T/kp/scripted/researcher-1.md"; printf 'F\n' > "$T/kp/scripted/researcher-1-followup.md"
+KP="$(recin researcher | EVAL_SCRIPTED="$T/kp/scripted" EVAL_STATE="$T/kp/state" bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
+assert_eq "[eval-spawn: researcher-1]" "$(printf '%s\n' "$KP" | sed -n 1p)" "agent hook: the stub prompt starts with the spawn key"
+assert_eq "F" "$(cat "$T/kp/state/replies/researcher-1-followup.txt")" "agent hook: a scripted follow-up is recorded"
+KP="$(recin researcher | EVAL_SCRIPTED="$T/kp/scripted" EVAL_STATE="$T/kp/state" bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
+assert_eq "[eval-spawn: researcher-2]" "$(printf '%s\n' "$KP" | sed -n 1p)" "agent hook: the key follows the spawn count (a ran-out spawn has one too)"
+# check_replies: a handback the hook served is fine; an unserved one must equal what the hook would have served
+rm -rf "$T/cv"; mkdir -p "$T/cv/state/replies" "$T/cv/state/served" "$T/cv/dest" "$T/cv/lead/subagents"
+CR="$T/cv/state/replies"
+printf '%s\n' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"SubagentHandback","input":{"message":"model one"}}]}}' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c2","name":"SubagentHandback","input":{"message":"model two"}}]}}' > "$T/cv/lead/subagents/agent-ac.jsonl"
+printf '{"agentType":"researcher","toolUseId":"tu_v"}\n' > "$T/cv/lead/subagents/agent-ac.meta.json"
+: > "$T/cv/lead.jsonl"
+printf '%s' tu_v > "$CR/researcher-1.spawn"; printf 'SCRIPTED\n' > "$CR/researcher-1.txt"
+printf 'SCRIPTED\n' > "$T/cv/state/served/researcher-1-1.txt"; printf '%s\n' "$DEFAULT_FOLLOWUP" > "$T/cv/state/served/researcher-1-2.txt"
+assert_eq "" "$(check_replies "$T/cv/state" "$T/cv/lead.jsonl" "$T/cv/dest")" "check replies: handbacks the hook served are fine whatever the model wrote"
+rm "$T/cv/state/served/researcher-1-2.txt"
+assert_eq "researcher-1 follow-up altered" "$(check_replies "$T/cv/state" "$T/cv/lead.jsonl" "$T/cv/dest")" "check replies: a later handback the hook did not serve must equal the default follow-up"
+case "$(cat "$T/cv/dest/reply-diff-researcher-1-followup.txt" 2>/dev/null)" in *"-$DEFAULT_FOLLOWUP"*"+model two"*) ok "check replies: the follow-up diff is expected vs received" ;; *) bad "followup diff: $(cat "$T/cv/dest/reply-diff-researcher-1-followup.txt" 2>/dev/null)" ;; esac
+rm "$T/cv/state/served/researcher-1-1.txt"; printf 'model two\n' > "$CR/researcher-1-followup.txt"; printf 'model one\n' > "$CR/researcher-1.txt"
+assert_eq "" "$(check_replies "$T/cv/state" "$T/cv/lead.jsonl" "$T/cv/dest")" "check replies: unserved handbacks equal to the scripted reply and follow-up are fine"
+printf 'other\n' > "$CR/researcher-1.txt"
+assert_eq "researcher-1 reply altered" "$(check_replies "$T/cv/state" "$T/cv/lead.jsonl" "$T/cv/dest")" "check replies: an unserved first handback that differs is altered"
 
 echo
 echo "test-run-lead: $PASS passed, $FAIL failed"

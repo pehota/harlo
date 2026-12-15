@@ -283,8 +283,8 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   the served spawn; `implementor-<n>.red` and `.cmds` hold shell lines (one per line) that spawn runs for real in the
   worktree, and the reply `.md` carries the markers `<red output of: CMD>` and `<output of: CMD>`, replaced by that
   command's real output (last 20 lines, a failing command's too); `<role>-<n>.reads` lists paths (placeholders filled)
-  the stub Reads before handing back; `<role>-<n>-followup.md` (optional) is what the stub hands back for any later
-  message to it (see the reply check); `checks-<n>.txt` and `full-<n>.txt` serve the n-th plain and `--full`
+  the stub Reads before handing back; `<role>-<n>-followup.md` (optional) is what the hook serves for every later
+  handback of that spawn, i.e. every message the lead sends to the resumed stub (see the reply check); `checks-<n>.txt` and `full-<n>.txt` serve the n-th plain and `--full`
   run-checks call: first line the exit code, then the output. Lines starting with `|` are table rows, written to
   `checks.md` / `full.md` in the real format and not printed. Stdout is what the real script prints: the summary line
   (`checks: ` / `full: `) and the `base: ` lines (also noted in the file). Every other line is the output of a
@@ -294,12 +294,14 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   `Base:` line and `<base12>` are the merge-base of HEAD and local `main` in the worktree, computed as the real
   script does (so they follow the lead's rebase), the case's `Base` only when git has none. No rows: no file (as
   `full: none`). Only the case's rows appear: the lead's own `## Scoped checks` rows are not run.
-  - `--agents` defines every harlo role as a haiku stub with the real role's description and no `tools` key (`SubagentHandback` cannot be named in `tools`); a
+  - `--agents` defines every harlo role as a haiku stub with the real role's description and only the tools its work needs (`Read`, `ToolSearch`; `Bash` too for the implementor and the judges), so it cannot investigate (`SubagentHandback` cannot be named in `tools` and a subagent has it anyway); a
     PreToolUse hook on the Agent tool counts the spawn per role, logs the role, n, file served and
     the full brief to `spawns.log` (next to the file served), and rewrites the prompt so the stub does the mechanical
-    part for real, then hands back the scripted reply. The stub's result reaches the lead through `SubagentHandback`
-    (its `message` is the text; where the tool does not exist, the text is the stub's final message). The stub is a
-    model copying text, so a long reply can drift; the reply check (below) catches it.
+    part for real, then hands back. The stub's result reaches the lead through `SubagentHandback` (where the tool does not
+    exist, the text is the stub's final message). The stub prompt starts with `[eval-spawn: <role>-<n>]`. A model copying
+    text drifts and, when the lead resumes it, improvises, so the text is not the stub's: a PreToolUse hook on
+    `SubagentHandback` (`scripted-lead-hooks.sh handback`) replaces the call's `message` (`updatedInput`) with the scripted
+    text (see the reply check, below).
     - Implementor: `git diff --stat`, then one Bash call of `quality/serve-reply.sh`, whose stdout is the reply. It runs,
       in order: `git apply --include='*test*'` of the patch (test files only; a no-op without test files), each `.red`
       line (it sees the tests, not the code), `git apply --exclude='*test*'` (the rest), each `.cmds` line. A spawn
@@ -317,37 +319,37 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   - A call past the last file: the spawn reply or stderr says `SCRIPT RAN OUT`, the log line says `served=ran-out`
     (`spawns.log`, `checks.log`), a checks call exits 2.
 - Results in `<results dir>/<case>/run-<n>/`: `return.txt`, `stderr.txt`, `meta.txt` (`type`, `mode`, `end`, lead and
-  subagent transcript paths, exit, seconds, harlo sha, `void`, `harness-void` (scripted), `setup-exit`, `invalid`, `leaked-to-real`),
+  subagent transcript paths, exit, seconds, harlo sha, `void`, `harness-void` and `default follow-up served` (scripted), `setup-exit`, `invalid`, `leaked-to-real`),
   `hc-calls.log`, `pings` (the `.pings` inbox), `spawns.log`, `checks.log` and `reply-diff-<role>-<n>.txt` and `reply-diff-<role>-<n>-followup.txt` (scripted), `scorecard.md` (from
   `scorecard.sh`), the task folder (without `worktree/`) and, for a build, `committed.diff` (`<main-at-start>...build/<id>`),
   `commits.txt` (`<main-at-start>..build/<id>`) and `uncommitted.diff`. The lead rebases onto local `main`, which may be
   past `Base`, so a build's diffs are taken against `main` as it was at the run's start, recorded in `meta.txt` as
   `main-at-start: <sha>`.
-- Reply check (scripted mode): a stub is a model copying text, and in two runs one "corrected" a planted wrong claim
-  before handing it back, so the lead never saw the defect. At serve time every counted spawn records the exact text
-  it must hand back as `EVAL_STATE/replies/<role>-<n>.txt` (an implementor's: what `serve-reply.sh` printed, after the
-  marker substitution; the other roles': the scripted reply; the ran-out notice too), plus `<role>-<n>.spawn` with
-  the `tool_use_id` the Agent hook saw (empty when the hook JSON has none), under the lock. After the run,
-  `run-lead.sh` pairs each spawn with its Agent call by `tool_use_id` (a spawn without one: by order, the n-th spawn
-  of a role = its n-th Agent call in the transcript) and takes what the lead received from the subagent's own
-  transcript (`<lead session>/subagents/agent-<agentId>.jsonl`, found by the `toolUseId` in its `.meta.json`, else by
-  the `agentId:` line of the tool_result): the `message` of its first `SubagentHandback` call (the Agent `tool_result`
-  is only a pointer to it; a later handback answers a `SendMessage` continuation by the lead, not the spawn). A
-  subagent with no such call (the final-message path): the text of the `tool_result`. The comparison normalizes only
-  line endings, trailing whitespace per line and leading and trailing blank lines. Any other difference,
-  a missing `tool_result` or a spawn with no recorded reply is an altered reply: `meta.txt` gets
-  `harness-void: yes (<role>-<n> reply altered, ...)` (`harness-void: no` otherwise), the summary line shows
-  `harness-void=yes (...)`, and `reply-diff-<role>-<n>.txt` (unified diff, expected vs received) is written for each
-  altered spawn. A spawn whose subagent made more than one `SubagentHandback` call (the lead messaged it again, e.g.
-  `SendMessage` to its agentId) has a follow-up. With `scripted/<role>-<n>-followup.md` the stub prompt also says that
-  any later message to it is a follow-up, answered by handing back exactly that text, the same text for every
-  follow-up; the text is recorded as `replies/<role>-<n>-followup.txt`. The first handback is compared with
-  `<role>-<n>.txt` as above; every later one with the follow-up text (same normalization). A difference is
-  `<role>-<n> follow-up altered` and the diffs go to `reply-diff-<role>-<n>-followup.txt`. A later handback with no
-  follow-up file is an `unscripted follow-up` (the stub improvised): the run is
-  `harness-void: yes (<role>-<n> unscripted follow-up)` and the extra handbacks go to the same file name. One
-  follow-up text per spawn: scripting a different answer per follow-up is deferred. A harness-void run is excluded from grading, like `void`; the
-  runner keeps going.
+- Reply check (scripted mode). Why: a stub is a model; in real runs it "corrected" a planted wrong claim before handing it
+  back, and when the lead resumed it (`SendMessage`) it did real work, conceded and wrote its own text, so the lead never
+  saw what the case planted. So the text a stub hands back is set by code, and checked.
+  - Record: at serve time every counted spawn records the exact text it must hand back as
+    `EVAL_STATE/replies/<role>-<n>.txt` (an implementor's: what `serve-reply.sh` printed, after the marker substitution; the
+    other roles': the scripted reply; the ran-out notice too), plus `<role>-<n>.spawn` with the `tool_use_id` the Agent
+    hook saw, and `<role>-<n>-followup.txt` when `scripted/<role>-<n>-followup.md` exists, under the lock.
+  - Serve: the `SubagentHandback` hook finds the spawn by the key in the subagent's own transcript
+    (`<lead transcript minus .jsonl>/subagents/agent-<agent_id>.jsonl`; `agent_id` and `transcript_path` are in the hook
+    JSON), not by anything the model echoes. The first handback of a spawn gets `replies/<role>-<n>.txt`, every later one
+    (the lead resumed the stub) `replies/<role>-<n>-followup.txt`, the same text each time; with no follow-up file the
+    default `No change: my earlier reply stands as given.`, listed in `meta.txt` as `default follow-up served: <role>-<n>`
+    (not a void). What it served is kept as `served/<role>-<n>-<k>.txt`. A call with no key, or a spawn with no recorded
+    text, passes untouched. One follow-up text per spawn; a different answer per follow-up is deferred.
+  - Check (the net under the hook, after the run): `run-lead.sh` pairs each spawn with its Agent call by `tool_use_id` (a
+    spawn without one: by order, the n-th spawn of a role = its n-th Agent call in the transcript) and finds its subagent
+    transcript by the `toolUseId` in its `.meta.json`, else by the `agentId:` line of the `tool_result`. Every handback in
+    it that the hook did not serve (the subagent transcript holds what the model wrote, not what the hook served) must equal
+    what the hook would have served; a subagent with no handback (the final-message path): the text of the Agent
+    `tool_result` must equal the recorded reply. Only line endings, trailing whitespace per line and leading and trailing
+    blank lines are normalized. Any other difference, a missing `tool_result` or a spawn with no recorded reply is
+    `<role>-<n> reply altered` (`reply-diff-<role>-<n>.txt`, unified diff, expected vs received) or, for a later handback,
+    `<role>-<n> follow-up altered` (`reply-diff-<role>-<n>-followup.txt`): `meta.txt` gets
+    `harness-void: yes (<phrase>, ...)` (`harness-void: no` otherwise), the summary line shows `harness-void=yes (...)`.
+    With the hook this should never fire. A harness-void run is excluded from grading, like `void`; the runner keeps going.
 - `end:` is `ran-out` when a scripted file ran out, else the kind of the last ping (`done`, `need-you`), else
   `handoff` (an `hc run` with `role=lead` in the stub log), else `stopped` (`Status: done | Now: stopped`), else `none`.
 - Tests: `quality/test-run-lead.sh` (no real `claude`).

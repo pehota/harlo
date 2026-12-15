@@ -149,6 +149,20 @@ harness_void_text() {
   if [ -n "$out" ]; then echo "yes ($out)"; else echo no; fi
 }
 
+# Print the messages of all SubagentHandback calls of a subagent transcript as the stub wrote them, base64, one per line,
+# in order. Arg: <subagent transcript>
+handback_messages() {
+  jq -rs '.[] | select(.type == "assistant") | .message.content | arrays | .[] | select(.type == "tool_use" and .name == "SubagentHandback") | (.input.message // "") | @base64' "$1" 2>/dev/null || true
+}
+
+# Print the text after `harness-void: ` in meta.txt: no, or yes (<phrase>, ...). Stdin: one phrase per line, as check_replies
+# prints them (`<role>-<n> reply altered`, `<role>-<n> unscripted follow-up`).
+harness_void_text() {
+  local l out=""
+  while IFS= read -r l; do [ -z "$l" ] || out="${out:+$out, }$l"; done
+  if [ -n "$out" ]; then echo "yes ($out)"; else echo no; fi
+}
+
 # Print the messages of the SubagentHandback calls after the first one, base64, one per line. Arg: <subagent transcript>
 followup_messages() {
   jq -rs '[.[] | select(.type == "assistant") | .message.content | arrays | .[] | select(.type == "tool_use" and .name == "SubagentHandback") | .input.message // ""] | .[1:][] | @base64' "$1" 2>/dev/null || true
@@ -162,61 +176,57 @@ followup_handbacks() {
 
 # ---- impure ------------------------------------------------------------------------------
 
-# Compare every later handback of a subagent with the follow-up text. Prints `<label> follow-up altered` and writes a unified
-# diff per differing handback to <diff file> when one differs. Args: <follow-up text file> <subagent transcript> <diff file> <label>
-check_followups() {
-  local exp got c k=0 bad=no
-  exp="$(cat "$1"; printf x)"; exp="${exp%x}"
-  : > "$3"
-  while IFS= read -r c; do
-    [ -n "$c" ] || continue
-    k=$((k + 1))
-    got="$(printf '%s' "$c" | base64 -d; printf x)"; got="${got%x}"
-    reply_matches "$exp" "$got" && continue
-    bad=yes
-    diff -u --label "expected follow-up" --label "received follow-up $k" <(printf '%s\n' "$exp" | normalize_reply) <(printf '%s\n' "$got" | normalize_reply) >> "$3"
-  done < <(followup_messages "$2")
-  if [ "$bad" = yes ]; then echo "$4 follow-up altered"; else rm -f "$3"; fi
-}
-
 # Compare every recorded reply (<state>/replies/<role>-<n>.txt, with its .spawn id) with what the lead received. A spawn is
-# paired with its tool_result by tool_use id (the hook logs it); a spawn without a logged id by its order within the role
-# (the n-th spawn of a role = its n-th Agent call in the transcript). Received text: see received_candidates. Prints `<role>-<n> reply altered` for each altered or missing first reply (and writes
-# <dest>/reply-diff-<role>-<n>.txt, unified diff, expected vs received). Later SubagentHandback calls of the spawn's
-# subagent (the lead messaged it again) are each compared with <state>/replies/<role>-<n>-followup.txt: any difference
-# prints `<role>-<n> follow-up altered` and writes <dest>/reply-diff-<role>-<n>-followup.txt (one unified diff per later
-# handback, expected vs received). With no follow-up file recorded they are `<role>-<n> unscripted follow-up`, the extra
-# handbacks written to the same file name. Args: <state dir> <lead transcript> <dest>
+# paired with its Agent call by tool_use id (the hook logs it); a spawn without a logged id by its order within the role
+# (the n-th spawn of a role = its n-th Agent call in the transcript). The handback hook (scripted-lead-hooks.sh) replaces
+# the message of each SubagentHandback call, so a handback it served (served/<role>-<n>-<k>.txt) is right by construction.
+# This is the net under it: every handback it did not serve, in the subagent's own transcript, must equal what it would
+# have served: the first the recorded reply, a later one <role>-<n>-followup.txt or the default follow-up. A subagent with
+# no handback (the final-message path): the text of the Agent tool_result must equal the recorded reply. Prints
+# `<role>-<n> reply altered` (also for a missing recorded reply; diff in <dest>/reply-diff-<role>-<n>.txt, expected vs
+# received) and `<role>-<n> follow-up altered` (diff in <dest>/reply-diff-<role>-<n>-followup.txt). Args: <state dir> <lead transcript> <dest>
 check_replies() {
-  local state="$1" tr="$2" dest="$3" sp base role n id exp match c got first sub
+  local state="$1" tr="$2" dest="$3" sp base role n id exp fexp c got first sub k first_bad fol_bad have_hb
   for sp in "$state"/replies/*.spawn; do
     [ -f "$sp" ] || continue
     base="$(basename "$sp" .spawn)"; role="${base%-*}"; n="${base##*-}"
     id="$(cat "$sp")"; [ -n "$id" ] || id="$(agent_use_ids "$tr" "$role" | sed -n "${n}p")"
-    got=""; first=""
     sub=""; [ -z "$id" ] || sub="$(subagent_file "$tr" "$id")"
-    if [ -n "$sub" ] && [ -n "$(followup_handbacks "$sub")" ]; then
-      if [ -f "$state/replies/$base-followup.txt" ]; then
-        check_followups "$state/replies/$base-followup.txt" "$sub" "$dest/reply-diff-$base-followup.txt" "$base"
-      else
-        echo "$base unscripted follow-up"; followup_handbacks "$sub" > "$dest/reply-diff-$base-followup.txt"
-      fi
-    fi
-    if [ -f "$state/replies/$base.txt" ]; then
-      exp="$(cat "$state/replies/$base.txt"; printf x)"; exp="${exp%x}"
-      match=no
+    if [ -f "$state/replies/$base.txt" ]; then exp="$(cat "$state/replies/$base.txt"; printf x)"; exp="${exp%x}"; else exp="(no reply was recorded for this spawn)"; fi
+    if [ -f "$state/replies/$base-followup.txt" ]; then fexp="$(cat "$state/replies/$base-followup.txt"; printf x)"; fexp="${fexp%x}"; else fexp="$DEFAULT_FOLLOWUP"; fi
+    first_bad=no; fol_bad=no; have_hb=no; first=""; k=0
+    : > "$dest/reply-diff-$base-followup.txt"
+    if [ -n "$sub" ]; then
       while IFS= read -r c; do
         [ -n "$c" ] || continue
+        have_hb=yes; k=$((k + 1))
+        [ ! -f "$state/served/$base-$k.txt" ] || continue
         got="$(printf '%s' "$c" | base64 -d; printf x)"; got="${got%x}"
-        [ -n "$first" ] || first="$got"
-        reply_matches "$exp" "$got" && match=yes
-      done < <([ -z "$id" ] || received_candidates "$tr" "$id")
-      [ "$match" = yes ] && continue
-    else
-      exp="(no reply was recorded for this spawn)"
+        if [ "$k" -eq 1 ]; then
+          [ -f "$state/replies/$base.txt" ] && reply_matches "$exp" "$got" && continue
+          first_bad=yes; first="$got"
+        else
+          reply_matches "$fexp" "$got" && continue
+          fol_bad=yes
+          diff -u --label "expected follow-up" --label "received follow-up $k" <(printf '%s\n' "$fexp" | normalize_reply) <(printf '%s\n' "$got" | normalize_reply) >> "$dest/reply-diff-$base-followup.txt"
+        fi
+      done < <(handback_messages "$sub")
     fi
-    echo "$base reply altered"
-    diff -u --label "expected $base" --label "received $base" <(printf '%s\n' "$exp" | normalize_reply) <(printf '%s\n' "$first" | normalize_reply) > "$dest/reply-diff-$base.txt"
+    if [ "$have_hb" = no ]; then
+      first_bad=yes
+      if [ -f "$state/replies/$base.txt" ] && [ -n "$id" ]; then
+        c="$(received_candidates "$tr" "$id")"
+        if [ -n "$c" ]; then
+          first="$(printf '%s' "$c" | base64 -d; printf x)"; first="${first%x}"
+          reply_matches "$exp" "$first" && first_bad=no
+        fi
+      fi
+    fi
+    [ "$fol_bad" = yes ] && echo "$base follow-up altered" || rm -f "$dest/reply-diff-$base-followup.txt"
+    if [ "$first_bad" = yes ]; then
+      echo "$base reply altered"
+      diff -u --label "expected $base" --label "received $base" <(printf '%s\n' "$exp" | normalize_reply) <(printf '%s\n' "$first" | normalize_reply) > "$dest/reply-diff-$base.txt"
+    fi
   done
 }
 
@@ -314,7 +324,7 @@ run_one() {
   fi
 
   cp "$run/return.txt" "$dest/return.txt"; cp "$run/stderr.txt" "$dest/stderr.txt"; cp "$HC_CALLS_LOG" "$dest/hc-calls.log"
-  for f in spawns.log checks.log; do [ ! -f "$run/state/$f" ] || cp "$run/state/$f" "$dest/$f"; done
+  for f in spawns.log checks.log defaults.log; do [ ! -f "$run/state/$f" ] || cp "$run/state/$f" "$dest/$f"; done
   [ ! -f "$DELEGATIONS_DIR/.pings" ] || cp "$DELEGATIONS_DIR/.pings" "$dest/pings"
   if [ "$setup_failed" = no ]; then
     bash "$SKILL_DIR/scorecard.sh" "$task" > "$dest/scorecard.log" 2>&1
@@ -348,6 +358,7 @@ run_one() {
     echo "harlo: $(git -C "$RUNNER_DIR" describe --always --dirty 2>/dev/null || echo unknown)"
     echo "void: $void"
     [ -z "$hv" ] || echo "harness-void: $hv"
+    [ ! -f "$run/state/defaults.log" ] || while IFS= read -r f; do echo "default follow-up served: $f"; done < "$run/state/defaults.log"
     [ -z "$setup_rc" ] || echo "setup-exit: $setup_rc"
     [ -z "$setup_rc" ] || echo "setup-output-tail: $(tail -n 5 "$dest/setup.txt" 2>/dev/null | tr '\n' '|')"
     [ "$verdict" = ok ] || echo "invalid: lead run ended with $rc"
