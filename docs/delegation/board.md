@@ -155,7 +155,10 @@ running); there is no confirmation step. The result popup replaces any popup ope
 a new task or answer form keeps its text and gets the result as a footer line.
 
 A popup fits inside the terminal (at most 80 % of its width and height) and scrolls
-when its content is longer.
+when its content is longer. It is as wide as its longest row needs (the whole body, so
+scrolling does not resize it, the title with its right-hand header, and the footer),
+up to that maximum; the Summary and the pings popup are at most 100 columns. Long text
+wraps at the maximum. The New task and Answer forms keep their fixed width.
 
 Attach is `HC_SESSION=<leads session> hc attach <current lead>`; `ctrl+\` detaches
 and returns to the board. The current lead is the live terminal labelled

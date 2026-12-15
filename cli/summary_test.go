@@ -184,8 +184,8 @@ func TestRenderSummaryBox(t *testing.T) {
 	s := projectSummary(loginInput(t))
 	lines := renderSummary(s, "Enter attach · o open task.md · esc back", 72)
 	for i, l := range lines {
-		if runeLen(l) != 72 {
-			t.Errorf("line %d is %d wide, want 72: %q", i, runeLen(l), l)
+		if runeLen(l) != 70 {
+			t.Errorf("line %d is %d wide, want 70 (the header, the longest row): %q", i, runeLen(l), l)
 		}
 	}
 	if !strings.HasPrefix(lines[0], "┌ b-1212-fix-login · build · ⊘ prompt → attach, answer it") || !strings.HasSuffix(lines[0], "12m (2h05) ┐") {

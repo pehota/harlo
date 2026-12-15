@@ -830,3 +830,71 @@ func TestEnterOnARetryingCardShowsTheRetryReadOnly(t *testing.T) {
 		t.Error("r does nothing in the read-only popup")
 	}
 }
+
+func boxWidths(b box) map[int]bool {
+	widths := map[int]bool{}
+	for _, l := range b.all() {
+		widths[runeLen(l)] = true
+	}
+	return widths
+}
+
+func TestBoxHugsItsContent(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		spec boxSpec
+		want int
+	}{
+		{"short body", "hello", boxSpec{Left: "t", Footer: "f", Width: 80}, 5 + 4},
+		{"longer title", "hi", boxSpec{Left: "a long popup title", Footer: "f", Width: 80}, 18 + 4},
+		{"title with right header", "hi", boxSpec{Left: "left", Right: "12m", Footer: "f", Width: 80}, 4 + 1 + 3 + 4},
+		{"longer footer", "hi", boxSpec{Left: "t", Footer: "j/k scroll · esc close", Width: 80}, 22 + 4},
+		{"long text caps at the maximum", strings.Repeat("x", 100), boxSpec{Left: "t", Footer: "f", Width: 40}, 40},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			widths := boxWidths(textBox(tt.text, tt.spec))
+			if len(widths) != 1 || !widths[tt.want] {
+				t.Errorf("row widths = %v, want every row %d wide", widths, tt.want)
+			}
+		})
+	}
+}
+
+func TestBoxWidthIgnoresScrolling(t *testing.T) {
+	text := "a\nb\nc\nd\ne\n" + strings.Repeat("y", 20)
+	b := textBox(text, boxSpec{Left: "t", Footer: "f", Width: 80})
+	for _, scroll := range []int{0, 5} {
+		rows, _ := b.fit(scroll, 6)
+		for _, l := range rows {
+			if runeLen(l) != 24 {
+				t.Errorf("scroll %d: row is %d wide, want 24 (the longest of the whole body): %q", scroll, runeLen(l), l)
+			}
+		}
+	}
+}
+
+func TestSummaryBoxKeepsItsRightHeader(t *testing.T) {
+	s := Summary{HeaderLeft: "b-1 · build · ✓ done", HeaderTime: "12m (2h05)", Title: "t"}
+	rows := summaryBox(s, "f", 100).all()
+	want := "┌ b-1 · build · ✓ done 12m (2h05) ┐"
+	if rows[0] != want {
+		t.Errorf("top border = %q, want %q", rows[0], want)
+	}
+	if runeLen(rows[1]) != runeLen(want) {
+		t.Errorf("body row is %d wide, want %d", runeLen(rows[1]), runeLen(want))
+	}
+}
+
+func TestSummaryBoxWrapsAtTheMaximum(t *testing.T) {
+	s := Summary{HeaderLeft: "h", Title: "t", Items: []SummaryItem{{Label: "Status", Value: strings.Repeat("word ", 40)}}}
+	b := summaryBox(s, "f", 50)
+	widths := boxWidths(b)
+	if len(widths) != 1 || !widths[48] {
+		t.Errorf("row widths = %v, want every row 48 wide (the value wraps at 46, within the 50 maximum)", widths)
+	}
+	if len(b.Body) < 5 {
+		t.Errorf("body rows = %d, the long value must wrap", len(b.Body))
+	}
+}

@@ -286,16 +286,27 @@ func (b box) fit(scroll, maxH int) ([]string, int) {
 }
 
 // boxSpec is the frame of a box: Left and Right fill the top border, Footer is the key
-// hint row, Width the width in characters.
+// hint row, Width the widest the box may be, in characters: it is drawn as wide as its
+// longest row needs, up to that.
 type boxSpec struct {
 	Left, Right, Footer string
 	Width               int
 }
 
-// newBox builds a box around the body rows.
+// newBox builds a box around the body rows. Its width is the longest of the body rows (all
+// of them, so scrolling never resizes it), the header and the footer, plus the 4 frame
+// characters, capped at spec.Width.
 func newBox(body []string, spec boxSpec) box {
 	left, right, footer := spec.Left, spec.Right, spec.Footer
-	width := max(spec.Width, 30)
+	header := runeLen(left)
+	if right != "" {
+		header += 1 + runeLen(right)
+	}
+	content := max(header, runeLen(footer))
+	for _, t := range body {
+		content = max(content, runeLen(t))
+	}
+	width := min(max(spec.Width, 30), content+4)
 	inner := width - 4
 	line := func(text string) string { return "│ " + padRunes(cutRunes(text, inner), inner) + " │" }
 	room := inner
@@ -332,7 +343,8 @@ func hardWrap(line string, width int) []string {
 	return append(out, string(r))
 }
 
-// textBox is a popup showing text as it is (task.md, hc read output).
+// textBox is a popup showing text as it is (task.md, hc read output), wrapped at the
+// widest the box may be.
 func textBox(text string, spec boxSpec) box {
 	inner := max(spec.Width, 30) - 4
 	var body []string
@@ -344,7 +356,7 @@ func textBox(text string, spec boxSpec) box {
 
 const summaryLabelWidth = 10
 
-// summaryBox draws a Summary as a popup box of width characters.
+// summaryBox draws a Summary as a popup box of at most width characters, wrapped at width.
 func summaryBox(s Summary, footer string, width int) box {
 	inner := max(width, 30) - 4
 	body := []string{s.Title, ""}
