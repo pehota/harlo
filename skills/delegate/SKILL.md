@@ -304,7 +304,7 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
   unless the repo's CLAUDE.md or docs, or the user's words, name another base. A worktree that already
   exists on `build/<id>` is this task's own (a retry): reuse it, no new add. Then
   `bash ${CLAUDE_SKILL_DIR}/worktree-setup.sh <repo> <worktree> "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/setup.log"`
-  (runs the `## Worktree setup` `- setup: <command>` from the worktree's CLAUDE.md; prints one `setup:` line;
+  (run it with the Bash tool's `timeout: 600000`, the script's own limit is 540 s; runs the `## Worktree setup` `- setup: <command>` from the worktree's CLAUDE.md; prints one `setup:` line;
   a chained task has no worktree yet: skip this, the watcher runs the setup when it makes the worktree). Record
   that line as `- Intake: <the line>` under `## Decisions I made`. `setup: none`: run the setup the repo docs
   name (install deps) in the worktree, as before. `setup: failed ...`: do not launch. In intake mode set

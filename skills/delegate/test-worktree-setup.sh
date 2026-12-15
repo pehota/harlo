@@ -15,7 +15,9 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
 eq()  { if [ "$1" = "$2" ]; then ok "$3"; else bad "$3: expected '$1', got '$2'"; fi; }
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+LEFT=""   # pid files of processes the tests start; killed on exit whatever happened
+leftovers() { local f; for f in $LEFT; do [ -s "$f" ] && kill -9 "$(cat "$f")" 2>/dev/null; done; rm -rf "$TMP"; }
+trap leftovers EXIT
 
 # ---- setup_command (pure, stdin = CLAUDE.md) ----
 eq "bash scripts/wt.sh" "$(printf '# X\n\n## Worktree setup\n- setup: bash scripts/wt.sh\n\n## Verify\n- t: x\n' | setup_command)" "section present"
@@ -99,7 +101,7 @@ OUT="$(exec 0< <(sleep 5); bash "$SETUP" "$R" "$W" "$L" 2>/dev/null)"; RC=$?
 eq "0|eof-seen" "$RC|$(cat "$L")" "stdin: the command sees EOF, not the caller's stdin"
 [ $((SECONDS - START)) -lt 4 ] && ok "stdin: returned without waiting on the caller" || bad "stdin: returned without waiting on the caller"
 
-# time limit: WORKTREE_SETUP_TIMEOUT_SEC (default 600)
+# time limit: WORKTREE_SETUP_TIMEOUT_SEC (default 540)
 mkrepo slow '## Worktree setup
 - setup: echo started; sleep 30'
 START=$SECONDS
@@ -135,6 +137,46 @@ eq "1|setup: failed (timeout 1s, trap \"\" TERM; echo \$\$ > tp.pid; sleep 30)" 
 [ $((SECONDS - START)) -lt 6 ] && ok "timeout: a command that traps TERM ends shortly after the limit" || bad "timeout: a command that traps TERM ends shortly after the limit"
 TP="$(cat "$W/tp.pid" 2>/dev/null)"
 if [ -n "$TP" ] && ! kill -0 "$TP" 2>/dev/null; then ok "timeout: the TERM-ignoring command is gone"; else bad "timeout: the TERM-ignoring command ($TP) is still running"; kill -9 "$TP" 2>/dev/null; fi
+
+# processes that leave the original process group are still stopped by a timeout (found by parent pid)
+gone() { # <pid file> <label>
+  local f="$1" pid i
+  LEFT="$LEFT $f"
+  pid="$(cat "$f" 2>/dev/null)"
+  for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+  if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then ok "$2: gone"; else bad "$2: pid '$pid' still running"; fi
+}
+mkrepo own1 '## Worktree setup
+- setup: bash -c "set -m; sleep 30 & echo \$! > $HARLO_WORKTREE/own1.pid; wait"'
+WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
+eq "1" "$RC" "own group via set -m: timeout, exit 1"
+gone "$W/own1.pid" "own group via set -m: the background job"
+mkrepo own2 '## Worktree setup
+- setup: perl -e "setpgrp(0,0); open F, \">own2.pid\"; print F \$\$; close F; exec \"sleep\", \"30\""; true'
+WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
+eq "1" "$RC" "setpgrp child: timeout, exit 1"
+gone "$W/own2.pid" "setpgrp child"
+if command -v timeout >/dev/null 2>&1; then
+  mkrepo own3 '## Worktree setup
+- setup: timeout 60 bash -c "echo \$\$ > own3.pid; sleep 30"; true'
+  WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
+  eq "1" "$RC" "timeout(1) wrapper: timeout, exit 1"
+  gone "$W/own3.pid" "timeout(1) wrapper: the wrapped bash"
+fi
+
+# TERM to worktree-setup.sh itself stops the setup and its children, exits 128+15
+mkrepo sig '## Worktree setup
+- setup: bash -c "sleep 30 & echo \$! > kid.pid; echo \$\$ > top.pid; wait"'
+bash "$SETUP" "$R" "$W" "$L" > "$TMP/sig.out" 2>/dev/null &
+SPID=$!
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -s "$W/kid.pid" ] && [ -s "$W/top.pid" ] && break; sleep 0.2; done
+LEFT="$LEFT $W/kid.pid $W/top.pid"
+kill -TERM "$SPID"
+wait "$SPID"; RC=$?
+eq "143" "$RC" "TERM to the script: exit 143"
+eq "" "$(cat "$TMP/sig.out")" "TERM to the script: no result line"
+gone "$W/kid.pid" "TERM to the script: the setup's child"
+gone "$W/top.pid" "TERM to the script: the setup itself"
 
 # a worktree that does not exist
 mkrepo gone '## Worktree setup
