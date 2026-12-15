@@ -35,23 +35,33 @@ setup_command() {
 # Args: <repo> <worktree> <output file> <command>. Runs the command with stdin from /dev/null and the
 # time limit WORKTREE_SETUP_TIMEOUT_SEC (default 600); prints nothing, returns its exit code, 124 on a timeout.
 run_setup() {
-  local repo="$1" worktree="$2" out="$3" cmd="$4" node_env pid ticks=0 limit
+  local repo="$1" worktree="$2" out="$3" cmd="$4" node_env pid ticks=0 grace limit
   limit=$(( ${WORKTREE_SETUP_TIMEOUT_SEC:-600} * 10 ))
   node_env="$(bash "$(dirname "${BASH_SOURCE[0]}")/node-path.sh" "$repo")"
+  # Own process group (set -m for the start only): a timeout signals the whole group, so the command's
+  # children and grandchildren go with it and nothing runs after it. Job messages are kept off the output.
+  set -m
   (
     [ -n "$node_env" ] && eval "export $node_env"
     export HARLO_REPO="$repo" HARLO_WORKTREE="$worktree"
     cd "$worktree" && exec bash -c "$cmd" < /dev/null > "$out" 2>&1
-  ) &
+  ) 2>/dev/null &
   pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$ticks" -ge "$limit" ]; then
-      pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-      return 124
-    fi
-    sleep 0.1; ticks=$((ticks + 1))
-  done
-  wait "$pid"
+  set +m
+  {
+    while kill -0 "$pid" 2>/dev/null; do
+      if [ "$ticks" -ge "$limit" ]; then
+        kill -TERM -- "-$pid" 2>/dev/null
+        grace=0
+        while kill -0 -- "-$pid" 2>/dev/null && [ "$grace" -lt 10 ]; do sleep 0.1; grace=$((grace + 1)); done
+        kill -KILL -- "-$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        return 124
+      fi
+      sleep 0.1; ticks=$((ticks + 1))
+    done
+    wait "$pid"
+  } 2>/dev/null
 }
 
 main() {

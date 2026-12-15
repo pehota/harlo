@@ -109,6 +109,33 @@ eq "1|setup: failed (timeout 1s, echo started; sleep 30)" "$RC|$OUT" "timeout: l
 eq "started" "$(cat "$L")" "timeout: output so far is in the log"
 eq "started" "$ERR" "timeout: output tail on stderr"
 
+# a step after the slow one never runs, a grandchild is gone, a command that ignores TERM still ends
+mkrepo after '## Worktree setup
+- setup: sleep 30; touch after.txt'
+WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
+eq "1|setup: failed (timeout 1s, sleep 30; touch after.txt)" "$RC|$OUT" "timeout: the next step's command line"
+eq "" "$(cat "$L")" "timeout: no job-control message in the log"
+eq "" "$ERR" "timeout: no job-control message on stderr"
+sleep 1
+[ ! -e "$W/after.txt" ] && ok "timeout: the step after the slow one never ran" || bad "timeout: the step after the slow one never ran"
+
+mkrepo grand '## Worktree setup
+- setup: bash -c "sleep 30 & echo \$! > gc.pid; wait"; touch late.txt'
+WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
+GC="$(cat "$W/gc.pid" 2>/dev/null)"
+sleep 1
+if [ -n "$GC" ] && ! kill -0 "$GC" 2>/dev/null; then ok "timeout: the grandchild is gone"; else bad "timeout: the grandchild ($GC) is still running"; kill "$GC" 2>/dev/null; fi
+[ ! -e "$W/late.txt" ] && ok "timeout: nothing runs after the group is stopped" || bad "timeout: nothing runs after the group is stopped"
+
+mkrepo trap '## Worktree setup
+- setup: trap "" TERM; echo $$ > tp.pid; sleep 30'
+START=$SECONDS
+WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
+eq "1|setup: failed (timeout 1s, trap \"\" TERM; echo \$\$ > tp.pid; sleep 30)" "$RC|$OUT" "timeout: a command that traps TERM is reported"
+[ $((SECONDS - START)) -lt 6 ] && ok "timeout: a command that traps TERM ends shortly after the limit" || bad "timeout: a command that traps TERM ends shortly after the limit"
+TP="$(cat "$W/tp.pid" 2>/dev/null)"
+if [ -n "$TP" ] && ! kill -0 "$TP" 2>/dev/null; then ok "timeout: the TERM-ignoring command is gone"; else bad "timeout: the TERM-ignoring command ($TP) is still running"; kill -9 "$TP" 2>/dev/null; fi
+
 # a worktree that does not exist
 mkrepo gone '## Worktree setup
 - setup: echo hi'

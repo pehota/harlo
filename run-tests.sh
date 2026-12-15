@@ -32,12 +32,13 @@ for t in skills/delegate/test-*.sh hooks/test-*.sh quality/test-*.sh; do
 done
 
 # The scripts run under /bin/bash (their shebang), bash 3.2 on macOS; the loop above uses the bash on PATH.
-# The quality suites also run under /bin/bash, where the two differ (substitution quoting, ...).
+# The quality suites and test-worktree-setup.sh (it times out and kills process groups, which differ by bash)
+# also run under /bin/bash, with /bin first on PATH so the scripts' own `bash` is the system one too.
 if [ -x /bin/bash ]; then
-  for t in quality/test-*.sh; do
+  for t in quality/test-*.sh skills/delegate/test-worktree-setup.sh; do
     [ -f "$t" ] || continue
     total=$((total + 1))
-    if /bin/bash "$t" >/dev/null 2>&1; then
+    if PATH="/bin:/usr/bin:$PATH" /bin/bash "$t" >/dev/null 2>&1; then
       echo "PASS  $(basename "$t") (/bin/bash)"
     else
       echo "FAIL  $(basename "$t") (/bin/bash)"
