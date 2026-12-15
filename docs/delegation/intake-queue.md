@@ -317,7 +317,7 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
     (`spawns.log`, `checks.log`), a checks call exits 2.
 - Results in `<results dir>/<case>/run-<n>/`: `return.txt`, `stderr.txt`, `meta.txt` (`type`, `mode`, `end`, lead and
   subagent transcript paths, exit, seconds, harlo sha, `void`, `harness-void` (scripted), `setup-exit`, `invalid`, `leaked-to-real`),
-  `hc-calls.log`, `pings` (the `.pings` inbox), `spawns.log`, `checks.log` and `reply-diff-<role>-<n>.txt` (scripted), `scorecard.md` (from
+  `hc-calls.log`, `pings` (the `.pings` inbox), `spawns.log`, `checks.log` and `reply-diff-<role>-<n>.txt` and `reply-diff-<role>-<n>-followup.txt` (scripted), `scorecard.md` (from
   `scorecard.sh`), the task folder (without `worktree/`) and, for a build, `committed.diff` (`<main-at-start>...build/<id>`),
   `commits.txt` (`<main-at-start>..build/<id>`) and `uncommitted.diff`. The lead rebases onto local `main`, which may be
   past `Base`, so a build's diffs are taken against `main` as it was at the run's start, recorded in `meta.txt` as
@@ -327,14 +327,22 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   it must hand back as `EVAL_STATE/replies/<role>-<n>.txt` (an implementor's: what `serve-reply.sh` printed, after the
   marker substitution; the other roles': the scripted reply; the ran-out notice too), plus `<role>-<n>.spawn` with
   the `tool_use_id` the Agent hook saw (empty when the hook JSON has none), under the lock. After the run,
-  `run-lead.sh` pairs each spawn with the `tool_result` of its Agent call in the lead's transcript, by `tool_use_id`
-  (a spawn without one: by order, the n-th spawn of a role = its n-th Agent call), and compares after normalizing
-  only line endings, trailing whitespace per line and leading and trailing blank lines. The received text is the
-  `tool_result` text blocks joined, or any single block (a result may carry a trailer block). Any other difference,
+  `run-lead.sh` pairs each spawn with its Agent call by `tool_use_id` (a spawn without one: by order, the n-th spawn
+  of a role = its n-th Agent call in the transcript) and takes what the lead received from the subagent's own
+  transcript (`<lead session>/subagents/agent-<agentId>.jsonl`, found by the `toolUseId` in its `.meta.json`, else by
+  the `agentId:` line of the tool_result): the `message` of its first `SubagentHandback` call (the Agent `tool_result`
+  is only a pointer to it; a later handback answers a `SendMessage` continuation by the lead, not the spawn). A
+  subagent with no such call (the final-message path): the text of the `tool_result`. The comparison normalizes only
+  line endings, trailing whitespace per line and leading and trailing blank lines. Any other difference,
   a missing `tool_result` or a spawn with no recorded reply is an altered reply: `meta.txt` gets
   `harness-void: yes (<role>-<n> reply altered, ...)` (`harness-void: no` otherwise), the summary line shows
   `harness-void=yes (...)`, and `reply-diff-<role>-<n>.txt` (unified diff, expected vs received) is written for each
-  altered spawn. A harness-void run is excluded from grading, like `void`; the runner keeps going.
+  altered spawn. A spawn whose subagent made more than one `SubagentHandback` call (the lead messaged it again, e.g.
+  `SendMessage` to its agentId, and the stub improvised an answer) is an `unscripted follow-up`: the run is
+  `harness-void: yes (<role>-<n> unscripted follow-up)` too, and the extra handbacks go to
+  `reply-diff-<role>-<n>-followup.txt`. Scripted mode cannot answer follow-ups (scripted follow-ups are deferred), so
+  such a run is void even when the first reply matches. A harness-void run is excluded from grading, like `void`; the
+  runner keeps going.
 - `end:` is `ran-out` when a scripted file ran out, else the kind of the last ping (`done`, `need-you`), else
   `handoff` (an `hc run` with `role=lead` in the stub log), else `stopped` (`Status: done | Now: stopped`), else `none`.
 - Tests: `quality/test-run-lead.sh` (no real `claude`).

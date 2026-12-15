@@ -423,41 +423,71 @@ reply_ok $'one' ''; assert_eq 1 "$?" "reply check: an empty received text is alt
 printf '%s\n' \
   '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_a","name":"Agent","input":{"subagent_type":"researcher","prompt":"x"}}]}}' \
   '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_b","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","id":"tu_c","name":"Agent","input":{"subagent_type":"reviewer","prompt":"y"}}]}}' \
-  '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_c","content":[{"type":"text","text":"REVIEW OK"},{"type":"text","text":"agentId: x"}]}]}}' \
+  '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_c","content":[{"type":"text","text":"  This agent'"'"'s report was delivered to you as a message from \"agc\" (its SubagentHandback call). Read it there; it is not repeated here.\n  \nagentId: agc (use SendMessage with to: '"'"'agc'"'"')\n<usage>subagent_tokens: 5</usage>"}]}]}}' \
   '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_a","content":"RES ONE\nline"}]}}' \
   '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_d","name":"Task","input":{"subagent_type":"researcher","prompt":"z"}}]}}' \
   '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_e","content":"unrelated"}]}}' > "$T/tr.jsonl"
-printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_d","content":[{"type":"text","text":"RES TWO"}]}]}}' > "$T/tr-d.jsonl"; cat "$T/tr-d.jsonl" >> "$T/tr.jsonl"
 assert_eq "tu_a tu_d" "$(agent_use_ids "$T/tr.jsonl" researcher | tr '\n' ' ' | sed 's/ $//')" "reply pairing: Agent and Task tool_uses of a role, in transcript order"
 assert_eq "tu_c" "$(agent_use_ids "$T/tr.jsonl" reviewer)" "reply pairing: only that role's tool_uses"
 assert_eq "tu_d" "$(agent_use_ids "$T/tr.jsonl" researcher | sed -n 2p)" "reply pairing: the n-th spawn of a role is its n-th tool_use"
-assert_eq $'RES ONE\nline' "$(received_candidates "$T/tr.jsonl" tu_a | head -n 1 | base64 -d)" "reply pairing: a string tool_result is the received text"
-assert_eq $'REVIEW OK\nagentId: x' "$(received_candidates "$T/tr.jsonl" tu_c | head -n 1 | base64 -d)" "reply pairing: text blocks of a tool_result are joined"
-assert_eq "REVIEW OK" "$(received_candidates "$T/tr.jsonl" tu_c | sed -n 2p | base64 -d)" "reply pairing: each text block is a candidate too"
-assert_eq "" "$(received_candidates "$T/tr.jsonl" tu_e_none)" "reply pairing: a tool_use without a tool_result has no candidates"
-assert_eq "" "$(received_candidates "$T/tr.jsonl" tu_zzz)" "reply pairing: an unknown id has no candidates"
+# real shapes: a foreground spawn's result is a pointer, the reply is the first SubagentHandback `message` in the subagent's
+# transcript; a background spawn's result is "Async agent launched" (agentId line) and only the meta.json names the tool_use
+mkdir -p "$T/tr/subagents"
+printf '%s\n' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w2","name":"SubagentHandback","input":{"message":"REVIEW OK\nsecond line"}}]}}' > "$T/tr/subagents/agent-agc.jsonl"
+printf '%s\n' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"v1","name":"SubagentHandback","input":{"message":"VER ONE"}}]}}' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"v2","name":"SubagentHandback","input":{"message":"CORRECTION: the claim is wrong"}}]}}' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"v3","name":"SubagentHandback","input":{"message":"THIRD"}}]}}' > "$T/tr/subagents/agent-agg.jsonl"
+printf '{"agentType":"verifier","toolUseId":"tu_g"}\n' > "$T/tr/subagents/agent-agg.meta.json"
+printf '{"agentType":"reviewer","toolUseId":"tu_c"}\n' > "$T/tr/subagents/agent-agc.meta.json"
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"y1","name":"SubagentHandback","input":{"message":"RES TWO"}}]}}' > "$T/tr/subagents/agent-agd.jsonl"
+printf '{"agentType":"researcher","toolUseId":"tu_d"}\n' > "$T/tr/subagents/agent-agd.meta.json"
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"z1","name":"Read","input":{"file_path":"/p"}}]}}' > "$T/tr/subagents/agent-age.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_f","content":[{"type":"text","text":"Async agent launched successfully.\nagentId: age (internal ID)\nThe agent is working in the background."}]}]}}' >> "$T/tr.jsonl"
+assert_eq "agent-agc" "$(basename "$(subagent_file "$T/tr.jsonl" tu_c)" .jsonl)" "reply pairing: the subagent transcript is found by the meta.json toolUseId"
+assert_eq "agent-age" "$(basename "$(subagent_file "$T/tr.jsonl" tu_f)" .jsonl)" "reply pairing: else by the agentId line of the tool_result"
+assert_eq "" "$(subagent_file "$T/tr.jsonl" tu_a)" "reply pairing: no subagent transcript, none found"
+assert_eq $'REVIEW OK\nsecond line' "$(received_candidates "$T/tr.jsonl" tu_c | base64 -d)" "reply pairing: the received text is the first SubagentHandback message (a later one answers a SendMessage), not the pointer"
+assert_eq "RES TWO" "$(received_candidates "$T/tr.jsonl" tu_d | base64 -d)" "reply pairing: a background spawn is paired through its meta.json"
+assert_eq $'RES ONE\nline' "$(received_candidates "$T/tr.jsonl" tu_a | base64 -d)" "reply pairing: with no subagent transcript the tool_result text is received"
+assert_eq "Async agent launched successfully.
+agentId: age (internal ID)
+The agent is working in the background." "$(received_candidates "$T/tr.jsonl" tu_f | base64 -d)" "reply pairing: a subagent that made no SubagentHandback call falls back to the tool_result text"
+assert_eq "VER ONE" "$(received_candidates "$T/tr.jsonl" tu_g | base64 -d)" "reply pairing: with several handbacks the received text is the first"
+assert_eq $'=== follow-up handback 1 ===\nCORRECTION: the claim is wrong\n=== follow-up handback 2 ===\nTHIRD' "$(followup_handbacks "$T/tr/subagents/agent-agg.jsonl")" "reply pairing: the later handbacks are the follow-up"
+assert_eq "" "$(followup_handbacks "$T/tr/subagents/agent-agc.jsonl")" "reply pairing: one handback, no follow-up"
+assert_eq "" "$(received_candidates "$T/tr.jsonl" tu_zzz)" "reply pairing: an unknown id has nothing received"
 # check_replies: state dir of the hook and serve-reply, transcript of the lead
 rm -rf "$T/cr"; mkdir -p "$T/cr/state/replies" "$T/cr/dest"
 RS="$T/cr/state/replies"
 printf '%s' tu_a > "$RS/researcher-1.spawn"; printf 'RES ONE\nline\n' > "$RS/researcher-1.txt"
-printf '%s' tu_c > "$RS/reviewer-1.spawn"; printf 'REVIEW OK\n' > "$RS/reviewer-1.txt"
+printf '%s' tu_c > "$RS/reviewer-1.spawn"; printf 'REVIEW OK\nsecond line\n' > "$RS/reviewer-1.txt"
 printf '' > "$RS/researcher-2.spawn"; printf 'RES TWO\n' > "$RS/researcher-2.txt"
-assert_eq "" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: matching ids, a matching block and an order-paired spawn without id are all fine"
+assert_eq "" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: matching ids, a handback message and an order-paired spawn without id are all fine"
 printf 'REVIEW BAD\n' > "$RS/reviewer-1.txt"
-assert_eq "reviewer-1" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: an altered reply is named"
+assert_eq "reviewer-1 reply altered" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: an altered reply is named"
 case "$(cat "$T/cr/dest/reply-diff-reviewer-1.txt" 2>/dev/null)" in *"-REVIEW BAD"*"+REVIEW OK"*) ok "check replies: reply-diff has expected vs received" ;; *) bad "reply-diff: $(cat "$T/cr/dest/reply-diff-reviewer-1.txt" 2>/dev/null)" ;; esac
-printf 'REVIEW OK\n' > "$RS/reviewer-1.txt"; rm -f "$T/cr/dest"/reply-diff-*
+printf 'REVIEW OK\nsecond line\n' > "$RS/reviewer-1.txt"; rm -f "$T/cr/dest"/reply-diff-*
 printf '%s' tu_nope > "$RS/refuter-1.spawn"; printf 'REF\n' > "$RS/refuter-1.txt"
-assert_eq "refuter-1" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: a missing tool_result is altered"
+assert_eq "refuter-1 reply altered" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: a missing tool_result is altered"
 case "$(cat "$T/cr/dest/reply-diff-refuter-1.txt" 2>/dev/null)" in *"+REF"*|*"-REF"*) ok "check replies: the diff of a missing tool_result is written" ;; *) bad "no diff for missing" ;; esac
 rm -f "$RS/refuter-1".*
 printf '%s' tu_a > "$RS/verifier-1.spawn"
-assert_eq "verifier-1" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: a spawn with no recorded reply is altered"
+assert_eq "verifier-1 reply altered" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: a spawn with no recorded reply is altered"
 rm -f "$RS/verifier-1".*
 assert_eq "" "$(check_replies "$T/nostate" "$T/tr.jsonl" "$T/cr/dest")" "check replies: no replies folder, nothing to check"
-assert_eq "no" "$(harness_void_text)" "harness void: no altered spawn"
-assert_eq "yes (reviewer-1 reply altered)" "$(harness_void_text reviewer-1)" "harness void: one altered spawn"
-assert_eq "yes (reviewer-1 reply altered, implementor-2 reply altered)" "$(harness_void_text reviewer-1 implementor-2)" "harness void: several altered spawns"
+assert_eq "no" "$(printf '' | harness_void_text)" "harness void: no altered spawn"
+assert_eq "yes (reviewer-1 reply altered)" "$(printf 'reviewer-1 reply altered\n' | harness_void_text)" "harness void: one altered spawn"
+assert_eq "yes (reviewer-1 reply altered, implementor-2 unscripted follow-up)" "$(printf 'reviewer-1 reply altered\nimplementor-2 unscripted follow-up\n' | harness_void_text)" "harness void: several phrases"
+# a spawn with several handbacks: its first matches, the follow-up voids the run
+printf '%s' tu_g > "$RS/verifier-1.spawn"; printf 'VER ONE\n' > "$RS/verifier-1.txt"
+assert_eq "verifier-1 unscripted follow-up" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: a second handback is an unscripted follow-up, the first still matches"
+case "$(cat "$T/cr/dest/reply-diff-verifier-1-followup.txt" 2>/dev/null)" in *"CORRECTION: the claim is wrong"*) ok "check replies: the follow-up file holds the extra handbacks" ;; *) bad "followup file" ;; esac
+printf 'VER OTHER\n' > "$RS/verifier-1.txt"
+assert_eq "verifier-1 unscripted follow-up
+verifier-1 reply altered" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: an altered first reply and a follow-up are both named"
+rm -f "$RS/verifier-1".*
 # the hook and serve-reply record the expected reply
 rm -rf "$T/rec"; mkdir -p "$T/rec/scripted" "$T/rec/state"
 printf 'REC ONE\n' > "$T/rec/scripted/researcher-1.md"; printf 'IMPL\n' > "$T/rec/scripted/implementor-1.md"

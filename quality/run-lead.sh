@@ -109,37 +109,71 @@ agent_use_ids() {
   jq -r --arg r "$2" 'select(.type == "assistant") | .message.content | arrays | .[] | select(.type == "tool_use" and (.name == "Agent" or .name == "Task") and .input.subagent_type == $r) | .id' "$1" 2>/dev/null || true
 }
 
-# Print the texts the lead received for a tool_use id, base64, one per line: first all text blocks joined by a newline,
-# then each block alone (a result may carry a trailer block after the reply). Nothing when there is no tool_result.
-# Args: <transcript jsonl> <tool_use id>
-received_candidates() {
-  jq -r --arg id "$2" '
-    select(.type == "user") | .message.content | arrays | .[] | select(.type == "tool_result" and .tool_use_id == $id)
-    | (if (.content | type) == "string" then [.content] else [.content[]? | select(.type == "text") | .text] end)
-    | ([join("\n")] + .)[] | @base64' "$1" 2>/dev/null | head -n 200 || true
+# Print the path of the subagent transcript of a spawn (<lead transcript minus .jsonl>/subagents/agent-<agentId>.jsonl): the
+# one whose .meta.json has toolUseId = <id>, else the one named by the `agentId: <id>` line of the spawn's tool_result;
+# nothing when neither exists. Args: <lead transcript jsonl> <tool_use id>
+subagent_file() {
+  local dir="${1%.jsonl}/subagents" m agent
+  for m in "$dir"/agent-*.meta.json; do
+    [ -f "$m" ] || continue
+    [ "$(jq -r '.toolUseId // empty' "$m" 2>/dev/null)" = "$2" ] && { printf '%s\n' "${m%.meta.json}.jsonl"; return 0; }
+  done
+  agent="$(jq -r --arg id "$2" 'select(.type == "user") | .message.content | arrays | .[] | select(.type == "tool_result" and .tool_use_id == $id)
+    | (if (.content | type) == "string" then .content else [.content[]? | select(.type == "text") | .text] | join("\n") end)' "$1" 2>/dev/null \
+    | sed -n 's/^agentId: \([A-Za-z0-9]*\).*/\1/p' | head -n 1)"
+  [ -z "$agent" ] || [ ! -f "$dir/agent-$agent.jsonl" ] || printf '%s\n' "$dir/agent-$agent.jsonl"
 }
 
-# Print the text after `harness-void: ` in meta.txt: no, or yes (<role>-<n> reply altered, ...). Args: <altered label>...
+# Print the text the lead received for a spawn, base64 (one line), or nothing when there is none. A subagent that handed
+# back through SubagentHandback delivers its reply as that call's `message` (the first one: later ones answer the lead's SendMessage
+# continuations, not the spawn), in its own transcript; the
+# Agent tool_result is then only a pointer. With no such call, the text blocks of the tool_result, joined by a newline
+# (the final-message path). Args: <lead transcript jsonl> <tool_use id>
+received_candidates() {
+  local sub msg
+  sub="$(subagent_file "$1" "$2")"
+  if [ -n "$sub" ]; then
+    msg="$(jq -rs '[.[] | select(.type == "assistant") | .message.content | arrays | .[] | select(.type == "tool_use" and .name == "SubagentHandback") | .input.message // ""] | if length > 0 then first | @base64 else empty end' "$sub" 2>/dev/null)"
+    [ -z "$msg" ] || { printf '%s\n' "$msg"; return 0; }
+  fi
+  jq -r --arg id "$2" '
+    select(.type == "user") | .message.content | arrays | .[] | select(.type == "tool_result" and .tool_use_id == $id)
+    | (if (.content | type) == "string" then .content else [.content[]? | select(.type == "text") | .text] | join("\n") end) | @base64' "$1" 2>/dev/null | head -n 1 || true
+}
+
+# Print the text after `harness-void: ` in meta.txt: no, or yes (<phrase>, ...). Stdin: one phrase per line, as check_replies
+# prints them (`<role>-<n> reply altered`, `<role>-<n> unscripted follow-up`).
 harness_void_text() {
   local l out=""
-  for l in "$@"; do out="${out:+$out, }$l reply altered"; done
+  while IFS= read -r l; do [ -z "$l" ] || out="${out:+$out, }$l"; done
   if [ -n "$out" ]; then echo "yes ($out)"; else echo no; fi
+}
+
+# Print the messages of the SubagentHandback calls after the first one in a subagent transcript, each under a
+# `=== follow-up handback <k> ===` line: the stub's answers to what the lead sent it after the spawn. Arg: <subagent transcript>
+followup_handbacks() {
+  jq -rs '[.[] | select(.type == "assistant") | .message.content | arrays | .[] | select(.type == "tool_use" and .name == "SubagentHandback") | .input.message // ""] | .[1:] | to_entries[] | "=== follow-up handback \(.key + 1) ===\n\(.value)"' "$1" 2>/dev/null || true
 }
 
 # ---- impure ------------------------------------------------------------------------------
 
 # Compare every recorded reply (<state>/replies/<role>-<n>.txt, with its .spawn id) with what the lead received. A spawn is
 # paired with its tool_result by tool_use id (the hook logs it); a spawn without a logged id by its order within the role
-# (the n-th spawn of a role = its n-th Agent call in the transcript). Matching: the normalized text equals the joined
-# tool_result text or one of its blocks. Prints the <role>-<n> of each altered or missing reply and writes
-# <dest>/reply-diff-<role>-<n>.txt (unified diff, expected vs received). Args: <state dir> <lead transcript> <dest>
+# (the n-th spawn of a role = its n-th Agent call in the transcript). Received text: see received_candidates. Prints `<role>-<n> reply altered` for each altered or missing reply (and writes
+# <dest>/reply-diff-<role>-<n>.txt, unified diff, expected vs received) and `<role>-<n> unscripted follow-up` for each spawn
+# whose subagent made more than one SubagentHandback call: the lead messaged it again, the stub improvised, scripted mode
+# has no answer for that (<dest>/reply-diff-<role>-<n>-followup.txt holds the extra handbacks). Args: <state dir> <lead transcript> <dest>
 check_replies() {
-  local state="$1" tr="$2" dest="$3" sp base role n id exp match c got first
+  local state="$1" tr="$2" dest="$3" sp base role n id exp match c got first sub
   for sp in "$state"/replies/*.spawn; do
     [ -f "$sp" ] || continue
     base="$(basename "$sp" .spawn)"; role="${base%-*}"; n="${base##*-}"
     id="$(cat "$sp")"; [ -n "$id" ] || id="$(agent_use_ids "$tr" "$role" | sed -n "${n}p")"
     got=""; first=""
+    sub=""; [ -z "$id" ] || sub="$(subagent_file "$tr" "$id")"
+    if [ -n "$sub" ] && [ -n "$(followup_handbacks "$sub")" ]; then
+      echo "$base unscripted follow-up"; followup_handbacks "$sub" > "$dest/reply-diff-$base-followup.txt"
+    fi
     if [ -f "$state/replies/$base.txt" ]; then
       exp="$(cat "$state/replies/$base.txt"; printf x)"; exp="${exp%x}"
       match=no
@@ -153,7 +187,7 @@ check_replies() {
     else
       exp="(no reply was recorded for this spawn)"
     fi
-    echo "$base"
+    echo "$base reply altered"
     diff -u --label "expected $base" --label "received $base" <(printf '%s\n' "$exp" | normalize_reply) <(printf '%s\n' "$first" | normalize_reply) > "$dest/reply-diff-$base.txt"
   done
 }
@@ -268,7 +302,7 @@ run_one() {
 
   if [ "$CASE_MODE" = scripted ] && [ "$setup_failed" = no ] && [ -f "$tdir/$uuid.jsonl" ]; then
     altered="$(check_replies "$run/state" "$tdir/$uuid.jsonl" "$dest")"
-    hv="$(harness_void_text $altered)"
+    hv="$(printf '%s\n' "$altered" | harness_void_text)"
   fi
   ran_out_in "$run/state/spawns.log" "$run/state/checks.log" && ran_out=yes
   pings_text="$(cat "$dest/pings" 2>/dev/null)"; hc_text="$(cat "$HC_CALLS_LOG")"
