@@ -141,7 +141,13 @@ assert_eq "Bash bash $HOOKS bash" "$(jq -r '.hooks.PreToolUse[4] | [.matcher, .h
 assert_eq "$(jq -c '.hooks.PreToolUse[:2]' "$LEAD_SETTINGS")" "$(jq -c '.hooks.PreToolUse[:2]' <<< "$S")" "settings: the lead's hooks stay first"
 A="$(fake_agents_json "$PWD/../agents")"
 assert_eq "implementor refuter researcher reviewer verifier" "$(jq -r 'keys | join(" ")' <<< "$A")" "agents: every harlo role is stubbed, the lead is not"
-assert_eq "haiku|0" "$(jq -r '.reviewer | [.model, (.tools | length)] | join("|")' <<< "$A")" "agents: haiku, no tools"
+assert_eq "haiku|no tools key" "$(jq -r '.reviewer | [.model, (if has("tools") then "tools key" else "no tools key" end)] | join("|")' <<< "$A")" "agents: haiku, no tools key (SubagentHandback cannot be named in tools)"
+case "$(jq -r .reviewer.prompt <<< "$A")" in *SubagentHandback*) ok "agents: the stub's own prompt names the hand-back call" ;; *) bad "agents prompt: $(jq -r .reviewer.prompt <<< "$A")" ;; esac
+FP="$(fake_agent_prompt $'line 1\n  indented 2')"
+case "$FP" in *"call the SubagentHandback tool once"*"with \`message\` set to the text between the two marker lines"*) ok "stub prompt: call SubagentHandback with the text as message" ;; *) bad "stub prompt: $FP" ;; esac
+case "$FP" in *"no preface"*"final message instead"*|*"final message instead"*"no preface"*) ok "stub prompt: a fallback for a missing tool, no commentary" ;; *) bad "stub prompt fallback: $FP" ;; esac
+case "$FP" in *$'=====BEGIN REPLY=====\nline 1\n  indented 2\n=====END REPLY====='*) ok "stub prompt: the reply sits verbatim between the markers" ;; *) bad "stub prompt markers: $FP" ;; esac
+case "$FP" in *"no tool call"*) bad "stub prompt still says no tool call" ;; *) ok "stub prompt: no longer forbids tool calls" ;; esac
 assert_eq "$(role_description "$PWD/../agents/reviewer.md")" "$(jq -r .reviewer.description <<< "$A")" "agents: the real role's description"
 case "$(jq -r .reviewer.description <<< "$A")" in Reviews*) ok "agents: the description is read from the front matter" ;; *) bad "description: $(jq -r .reviewer.description <<< "$A")" ;; esac
 

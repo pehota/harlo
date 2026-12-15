@@ -286,10 +286,11 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   `Base:` line and `<base12>` are the merge-base of HEAD and local `main` in the worktree, computed as the real
   script does (so they follow the lead's rebase), the case's `Base` only when git has none. No rows: no file (as
   `full: none`). Only the case's rows appear: the lead's own `## Scoped checks` rows are not run.
-  - `--agents` defines every harlo role as a haiku stub with no tools and the real role's description; a
+  - `--agents` defines every harlo role as a haiku stub with the real role's description and no `tools` key (`SubagentHandback` cannot be named in `tools`); a
     PreToolUse hook on the Agent tool counts the spawn per role, applies the patch, logs the role, n, file served and
-    the full brief to `spawns.log` (next to the file served), and rewrites the prompt so the stub replies with the
-    file. A call `handoff-gate.sh` denies (made inside a role, or a harlo role with `model`) is not counted, served or
+    the full brief to `spawns.log` (next to the file served), and rewrites the prompt so the stub hands the file
+    back: its one action is a `SubagentHandback` call with the text as `message` (where that tool does not exist, the text
+    is its final message). The stub is a model copying the text, so a long reply can drift; check the lead's quote against `spawns.log`. A call `handoff-gate.sh` denies (made inside a role, or a harlo role with `model`) is not counted, served or
     patched. Count, patch and the log entry (one append) happen under one lock. Parallel spawns of one role get their
     numbers in the order the hooks run, so which brief gets which reply is nondeterministic by design.
   - A PreToolUse hook on Bash replaces a command that is exactly one `run-checks.sh` call (plain or `--full`) by the

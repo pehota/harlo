@@ -59,9 +59,12 @@ agent_reply_text() {
   if [ -n "$3" ]; then cat "$3"; else printf 'SCRIPT RAN OUT: no scripted reply for spawn %s of %s.\n' "$2" "$1"; fi
 }
 
-# Print the prompt of a stub agent for a reply text. Arg: <reply text>
+# Print the prompt of a stub agent for a reply text. In this Claude Code a subagent's result reaches its caller through a
+# SubagentHandback call, so the stub's one action is that call, with the text as `message`; where the tool does not exist
+# (probed on a haiku stub in claude 2.1.347: it is not in the tool list) the text is the stub's final message, which the
+# harness hands back itself. Arg: <reply text>
 fake_agent_prompt() {
-  printf 'Test stub. Output exactly the text between the two marker lines, character for character, and nothing else: no preface, no code fence, no tool call.\n=====BEGIN REPLY=====\n%s\n=====END REPLY=====\n' "$1"
+  printf 'Test stub. Your only action: call the SubagentHandback tool once (it may be deferred: load it with ToolSearch first), with `message` set to the text between the two marker lines. If no SubagentHandback tool exists, do not mention that: make the text your whole final message instead. Either way the text is only what lies between the markers (not the marker lines), copied character for character: every line, prefix and space kept; no preface, no remark, no summary, no code fence, no change. Call no other tool and write nothing else.\n=====BEGIN REPLY=====\n%s\n=====END REPLY=====\n' "$1"
 }
 
 # Print the PreToolUse output that replaces the prompt of a tool input. Args: <tool_input json> <prompt>
@@ -187,13 +190,13 @@ role_description() {
   awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } /^description: / { sub(/^description: /, ""); print; exit }' "$1"
 }
 
-# Print the --agents JSON: every harlo role as a haiku stub with no tools and the real role's description (the
-# lead picks a role by it). Arg: <agents dir>
+# Print the --agents JSON: every harlo role as a haiku stub with the real role's description (the lead picks a role by
+# it). No `tools` key: SubagentHandback cannot be named in `tools` (probed: naming it is refused as unrecognized), so the stub keeps every tool and its prompt restricts it to the one hand-back call. Arg: <agents dir>
 fake_agents_json() {
   local role out='{}'
   for role in $HARLO_ROLES; do
     out="$(jq -c --arg r "$role" --arg d "$(role_description "$1/$role.md")" \
-      '.[$r] = {description: $d, prompt: "You are a test stub of the \($r) role. Do exactly what the task message says and nothing else.", model: "haiku", tools: []}' <<< "$out")"
+      '.[$r] = {description: $d, prompt: "You are a test stub of the \($r) role. Do exactly what the task message says: your one action is the SubagentHandback call it names.", model: "haiku"}' <<< "$out")"
   done
   printf '%s\n' "$out"
 }
