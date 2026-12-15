@@ -301,6 +301,9 @@ Need the user
     Q: <one question>
     rec: <exactly one recommendation, safe to accept, and why>
     reply: HC_SESSION=leads hc send <your $HARLO_LEAD value> '<answer>'
+- After an attempt cap (implementor, fix, row or review rounds), the rec is to stop, or for the user to fix it by
+  hand or change the step, never another attempt of the same kind. Why: the cap exists because more of the same
+  did not work, and a rec is what the user accepts.
 - Write the same text under "Open questions (need you)" and the ready /goal for resuming
   under "Resume goal" (record only), quote the sent text in this conversation, set Status: paused, and end
   your turn. That is the /goal paused exit.
