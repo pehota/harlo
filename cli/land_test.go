@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // fakeLandScript points the skills folder at a temp one whose land.sh is the given body, so the
@@ -66,7 +68,12 @@ func cardByID(m model, id string) (Card, bool) {
 func TestLandKeyOnTheBoardRunsLandShForTheSelectedID(t *testing.T) {
 	fakeLandScript(t, `echo "landed $1 in $DELEGATIONS_DIR"
 echo "push with: git push"`)
-	m, cmd := press(landBoard("d"), "L")
+	start := landBoard("d")
+	start.actErr = "an old error"
+	m, cmd := press(start, "L")
+	if m.actErr != "" {
+		t.Errorf("an eligible land clears the old error, got %q", m.actErr)
+	}
 	if cmd == nil || m.landing != "d" {
 		t.Fatalf("L on a done build starts land.sh: cmd=%v landing=%q", cmd != nil, m.landing)
 	}
@@ -74,8 +81,15 @@ echo "push with: git push"`)
 	if done.err != nil || done.id != "d" || !strings.Contains(done.out, "landed d in "+testCfg.DelegationsDir) {
 		t.Errorf("land.sh runs with the task id and the board's DELEGATIONS_DIR: %+v", done)
 	}
-	if _, again := press(m, "L"); again != nil {
+	if !strings.Contains(ansi.Strip(m.footer()), "landing d…") {
+		t.Errorf("the footer says land.sh is running: %q", m.footer())
+	}
+	again, cmd2 := press(m, "L")
+	if cmd2 != nil {
 		t.Error("a second L while land.sh runs must not start another one")
+	}
+	if !strings.Contains(again.actErr, "landing d already running") {
+		t.Errorf("a second L says so on the footer, got %q", again.actErr)
 	}
 }
 
@@ -129,8 +143,8 @@ func TestLandResultPopupShowsTheOutputOrTheError(t *testing.T) {
 		!strings.Contains(m.popup.text, "push with: git push") {
 		t.Errorf("exit 0 shows land.sh's output with the push command: %+v", m.popup)
 	}
-	if m.landing != "" {
-		t.Error("land is over")
+	if m.landing != "" || strings.Contains(m.footer(), "landing") {
+		t.Error("land is over: the footer line is cleared")
 	}
 
 	bad, _ := landBoard("d").Update(landDoneMsg{id: "d", out: "land: refused: main is dirty", err: os.ErrInvalid})

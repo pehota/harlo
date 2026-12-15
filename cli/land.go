@@ -66,9 +66,10 @@ func (m model) startLand(c Card) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.landing != "" {
+		m.actErr = "landing " + m.landing + " already running"
 		return m, nil
 	}
-	m.landing = c.ID
+	m.actErr, m.landing = "", c.ID
 	return m, landCmd(m.cfg, c.ID)
 }
 

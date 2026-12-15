@@ -52,7 +52,7 @@ finished.
 
 | When | Row 1 | Urgency |
 |---|---|---|
-| done build that waits for landing | `✓ → land: ask your session` | magenta |
+| done build that waits for landing | `✓ → L land` | magenta |
 | `landing` (land.sh was interrupted) | `✓ → land: rerun to finish` | magenta |
 | `done` research | `✓ → read the report` | dim |
 | `done` build that was stopped or never launched | `✗ <Now up to its first comma>` (`✗ stopped`, `✗ declined`) | dim |
@@ -150,7 +150,9 @@ failed` with the error and the output otherwise. The Summary popup of an eligibl
 On any other card (not a build, or a Status other than `done`, `landing`, `landed`) `L` only puts a hint
 on the footer. The board adds no landing logic and never pushes: `land.sh` decides, refuses safely
 (dirty main, conflict, wrong state) and changes the Status, and the next refresh moves the card. One
-land runs at a time; there is no confirmation step.
+land runs at a time (the footer shows `landing <id>…` meanwhile, and a second `L` says it is already
+running); there is no confirmation step. The result popup replaces any popup open when `land.sh` ends;
+a new task or answer form keeps its text and gets the result as a footer line.
 
 A popup fits inside the terminal (at most 80 % of its width and height) and scrolls
 when its content is longer.

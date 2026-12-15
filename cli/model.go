@@ -739,6 +739,8 @@ func (m model) footer() string {
 	switch {
 	case m.actErr != "":
 		return errStyle.Render(quoteLine(m.actErr, m.width))
+	case m.landing != "":
+		return dimStyle.Render(cutRunes("landing "+m.landing+"…", m.width))
 	case m.loadErr != "":
 		return errStyle.Render(quoteLine(m.loadErr, m.width))
 	}

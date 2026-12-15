@@ -83,7 +83,7 @@ type StateInput struct {
 func stateOf(in StateInput, cfg Config) State {
 	switch {
 	case waitsForLanding(in.Phase, in.Type, in.Now):
-		return State{1, "✓", "done → land: ask your session"}
+		return State{1, "✓", "done → L land"}
 	case in.Phase == "landing":
 		return State{1, "✓", "landing → land: rerun to finish"}
 	case in.Phase == "done":
