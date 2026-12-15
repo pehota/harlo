@@ -301,8 +301,14 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
   `git -C <repo> worktree add --no-track -b build/<id> "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" <base>` (<base> is the
   ref the script printed after `base: `; a chained task with `After: <pred-id>` keeps branching from
   `build/<pred-id>`, made by the watcher),
-  unless the repo's CLAUDE.md or docs, or the user's words, name another base. Run the setup the repo docs name
-  (install deps) in it. `Worktree:` in task.md is already filled (step 5).
+  unless the repo's CLAUDE.md or docs, or the user's words, name another base. Then
+  `bash ${CLAUDE_SKILL_DIR}/worktree-setup.sh <repo> <worktree> "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/setup.log"`
+  (runs the repo's `## Worktree setup` `- setup: <command>` from its CLAUDE.md; prints one `setup:` line). Record
+  that line as `- Intake: <the line>` under `## Decisions I made`. `setup: none`: run the setup the repo docs
+  name (install deps) in the worktree, as before. `setup: failed ...`: do not launch. In intake mode set
+  `Status: paused | Now: can't launch: worktree setup failed | Next: fix the repo's setup, then retry | Blocked on: - | Updated: <now>`
+  and end; in a hand run show the user the script output (the full log is the task folder's `setup.log`), ask them
+  to fix it and /delegate again, and stop. `Worktree:` in task.md is already filled (step 5).
 - **Repo scan**: read `<repo>/.claude/settings.json`, `settings.local.json` and `.claude/agents/`.
   Warn the user under the info block (step 9); do not block on: `permissions` deny or ask rules, or `Stop`
   hooks, that could block `hc`, writes under `~/.harlo`, or git; repo agents named like a harlo role
@@ -398,7 +404,7 @@ warnings from step 7 (incl. `node-path.sh`'s warning) as a short list under it. 
 not to approve.
 
 The script prints the title, the Done when, the Done means table verbatim from task.md (with the Check
-column for a build), for a build with a verifier row the `cp -n` lines for the repo's gitignored `.env`
+column for a build), for a build whose repo declares a worktree setup one `Worktree setup: <command> (run by the intake)` line, else for a build with a verifier row the `cp -n` lines for the repo's gitignored `.env`
 files in the folders the verifier rows name (none named: one line listing the folders that hold such files), and the stop line (its `HC_SESSION` prefix is the leads session name `hc-session.sh` prints).
 `t-<id>` in the stop line is the first lead, which plans the
 task, so it is the lead while the user reads this block, the moment the user is most likely to spot a wrong

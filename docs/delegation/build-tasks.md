@@ -406,6 +406,21 @@ the exit conditions (long-running.md).
    - `git -C <repo> worktree add --no-track -b build/<id> ~/.harlo/delegations/<id>/worktree <base>`
      (<base> is the printed ref; no upstream is configured on the branch),
      unless the repo's CLAUDE.md, docs or his words say to work on another base: it follows them.
+   - Repo worktree setup: right after the `git worktree add`, `worktree-setup.sh <repo> <worktree> <task folder>/setup.log`.
+     The repo advertises its setup in its own CLAUDE.md, the repo contract:
+     ```
+     ## Worktree setup
+     - setup: <command>
+     ```
+     The command runs with cwd = the worktree, env `HARLO_REPO` (the main checkout) and `HARLO_WORKTREE`, and the
+     repo's Node (`node-path.sh`) first on PATH, so it can copy the gitignored files the app needs
+     (`cp -n "$HARLO_REPO/<file>" <file>`) and install deps. The script prints one line, recorded in task.md as an
+     `- Intake:` decision: `setup: ok (<command>)`, `setup: none` (the repo declares none: the setup its docs name
+     is run as before, the user copies the env files) or `setup: failed (exit <n>, <command>)` (output tail on
+     stderr, full output in `setup.log`): no launch, `Status: paused | Now: can't launch: worktree setup failed |
+     Next: fix the repo's setup, then retry` (a hand run tells the user). With a setup in place the info block
+     prints `Worktree setup: <command> (run by the intake)` instead of the `cp -n` lines, and no agent reads or
+     copies the app's env files.
    - Writes the path into `Worktree:` and puts it in the Restart line's `--cwd`.
    - Repo scan, reported as warnings under the info block, never blocking: `permissions` deny or ask
      rules, or `Stop` hooks, in the repo's `settings.json` / `settings.local.json` that touch `hc`,

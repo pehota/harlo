@@ -14,6 +14,7 @@ How to check
 - Exercise the behaviour on the local target as the user would: run the CLI, start the app and drive
   it, use Chrome DevTools MCP for a web UI. Read the real output. Never infer a result from the
   code, because code that reads right can still fail when run.
+- When the repo's worktree setup ran (task.md `- Intake: setup: ok ...`), the app's env files are already in the worktree: never read or copy them yourself.
 - Every row is `PROXY`: a local run is never proof on the real target (production, a device, a
   deployed URL), so it is never reported as more.
 - Evidence that rests on faked, stubbed or verifier-seeded data (a stub, a mock, seeded rows, a faked

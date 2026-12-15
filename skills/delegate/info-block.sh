@@ -10,6 +10,8 @@
 # whose repo-relative folder a verifier row names as a whole path token (`.` or
 # `./` for the repo root). No folder named: no cp lines, one line listing the
 # folders that hold such files.
+# A build whose repo CLAUDE.md declares a worktree setup (`## Worktree setup`, see worktree-setup.sh)
+# gets one line `Worktree setup: <command> (run by the intake)` instead of the cp lines and their hint.
 # A build whose repo CLAUDE.md (the Worktree's, else the Repo's) declares no full check
 # (no `- <name>: <cmd>` line under `## Verify`, read with verify_parts from run-checks.sh)
 # gets one line saying so and that the lead picks each touched project's own composite check.
@@ -17,8 +19,10 @@
 # hc call here, so the command name is held in a variable.
 
 set -u
+setup=""
 . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
 . "$(dirname "${BASH_SOURCE[0]}")/run-checks.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/worktree-setup.sh" || exit 1
 
 dir="${1:-}"
 task_md="$dir/task.md"
@@ -63,12 +67,15 @@ if [ "$(task_field "$task_md" Type)" = "build" ]; then
   claude_dir="$(task_field "$task_md" Worktree)"
   { [ -z "$claude_dir" ] || [ "$claude_dir" = "-" ]; } && claude_dir="$(task_field "$task_md" Repo)"
   claude_md="$claude_dir/CLAUDE.md"
+  setup=""
+  [ -f "$claude_md" ] && setup="$(setup_command < "$claude_md")"
+  [ -n "$setup" ] && echo "Worktree setup: $setup (run by the intake)"
   if [ ! -f "$claude_md" ] || [ -z "$(verify_parts < "$claude_md")" ]; then
     echo "full check: the repo declares none (no ## Verify in CLAUDE.md); at the end the lead picks each touched project's own composite check (task.md ## Full check, one-line reason each)"
   fi
 fi
 
-if [ "$(task_field "$task_md" Type)" = "build" ] && printf '%s\n' "$table" | grep -Eq '(^|[^\\])\| *verifier:'; then
+if [ -z "$setup" ] && [ "$(task_field "$task_md" Type)" = "build" ] && printf '%s\n' "$table" | grep -Eq '(^|[^\\])\| *verifier:'; then
   repo="$(task_field "$task_md" Repo)"
   worktree="$(task_field "$task_md" Worktree)"
   files="$(ignored_env_files "$repo")"

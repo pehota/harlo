@@ -1,0 +1,78 @@
+#!/bin/bash
+#
+# test-worktree-setup.sh — tests for worktree-setup.sh: the `## Worktree setup` section parser
+# (pure) and the run (result line, exit code, log, cwd and env the command sees), on temp repos.
+
+set -u
+cd "$(dirname "$0")" || exit 1
+SETUP="$PWD/worktree-setup.sh"
+. "$SETUP"
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "ok   - $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
+eq()  { if [ "$1" = "$2" ]; then ok "$3"; else bad "$3: expected '$1', got '$2'"; fi; }
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# ---- setup_command (pure, stdin = CLAUDE.md) ----
+eq "bash scripts/wt.sh" "$(printf '# X\n\n## Worktree setup\n- setup: bash scripts/wt.sh\n\n## Verify\n- t: x\n' | setup_command)" "section present"
+eq "" "$(printf '# X\n\n## Verify\n- t: x\n' | setup_command)" "section absent"
+eq "" "$(printf '## Verify\n- setup: bash nope.sh\n' | setup_command)" "setup line in another section is ignored"
+eq "bash a.sh --x  y" "$(printf '## Worktree setup  \n-   setup:   bash a.sh --x  y  \n' | setup_command)" "extra spaces trimmed, inner kept"
+eq "cp -n a b" "$(printf '## Worktree setup\n- setup: `cp -n a b`\n' | setup_command)" "backticks stripped"
+eq "" "$(printf '## Worktree setup\n- other: x\n- setup:\n' | setup_command)" "empty command is none"
+eq "bash first.sh" "$(printf '## Intro\n## Worktree setup\nprose\n- setup: bash first.sh\n- setup: bash second.sh\n## After\n' | setup_command)" "prose around, first line wins"
+
+# ---- run ----
+mkrepo() { # <name> <claude.md body>
+  R="$TMP/$1"; W="$TMP/$1-wt"; L="$TMP/$1.log"
+  rm -rf "$R" "$W"; mkdir -p "$R" "$W"
+  printf '%s\n' "$2" > "$R/CLAUDE.md"
+}
+run() { OUT="$(bash "$SETUP" "$R" "$W" "$@" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"; }
+
+mkrepo none '# Demo'
+run "$L"
+eq "0|setup: none" "$RC|$OUT" "none: line and exit 0"
+[ ! -e "$L" ] && ok "none: no log" || bad "none: no log"
+
+mkrepo okr '## Worktree setup
+- setup: echo "cwd=$PWD repo=$HARLO_REPO wt=$HARLO_WORKTREE"; echo "path=${PATH%%:*}"'
+run "$L"
+eq "0|setup: ok (echo \"cwd=\$PWD repo=\$HARLO_REPO wt=\$HARLO_WORKTREE\"; echo \"path=\${PATH%%:*}\")" "$RC|$OUT" "ok: one line, exit 0"
+eq "" "$ERR" "ok: nothing on stderr"
+eq "cwd=$W repo=$R wt=$W" "$(sed -n 1p "$L")" "command sees cwd, HARLO_REPO, HARLO_WORKTREE"
+
+# the repo's Node first on PATH
+mkdir -p "$TMP/nvm/v20.1.0/bin"; touch "$TMP/nvm/v20.1.0/bin/node"; chmod +x "$TMP/nvm/v20.1.0/bin/node"
+echo 20 > "$R/.nvmrc"
+NODE_VERSION_ROOTS="$TMP/nvm" run "$L"
+eq "path=$TMP/nvm/v20.1.0/bin" "$(sed -n 2p "$L")" "repo's Node is first on PATH"
+
+# no log argument: runs, no file
+mkrepo nolog '## Worktree setup
+- setup: touch ran.txt'
+run
+eq "0|setup: ok (touch ran.txt)" "$RC|$OUT" "no log file: ok"
+[ -f "$W/ran.txt" ] && ok "no log file: command ran in the worktree" || bad "no log file: command ran in the worktree"
+
+mkrepo bad '## Worktree setup
+- setup: echo one; echo two >&2; echo three; exit 3'
+run "$L"
+eq "1|setup: failed (exit 3, echo one; echo two >&2; echo three; exit 3)" "$RC|$OUT" "failed: line and exit 1"
+eq "one
+two
+three" "$(cat "$L")" "failed: log holds the full output"
+eq "one
+two
+three" "$ERR" "failed: output tail on stderr"
+
+mkrepo long '## Worktree setup
+- setup: for i in $(seq 1 30); do echo line$i; done; exit 1'
+run "$L"
+eq "20|line30|line11" "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')|$(printf '%s\n' "$ERR" | tail -1)|$(printf '%s\n' "$ERR" | head -1)" "failed: stderr is the last 20 lines"
+
+[ "$FAIL" -eq 0 ]

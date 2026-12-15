@@ -159,4 +159,20 @@ out="$(bash "$BLOCK" "$q")"
 has "$out" "Starts after b-0100-first is done. Stopping b-0100-first cancels it." "queued: stop line names the predecessor"
 lacks "$out" "Wrong? Stop it" "queued: no hc stop command"
 
+# repo declares a worktree setup: one line instead of the cp -n lines and their hint
+N=0
+mkdir -p "$TMP/wt-setup"
+printf '# Demo\n\n## Worktree setup\n- setup: bash scripts/worktree-setup.sh\n' > "$TMP/wt-setup/CLAUDE.md"
+for variant in "verifier: start ." "verifier: open the page"; do
+  s="$(make_task "ws$((++N))" build "$REPO" "$variant")"
+  sed -i.bak "s#Worktree: $TMP/wt#Worktree: $TMP/wt-setup#" "$s/task.md"
+  out="$(bash "$BLOCK" "$s")"
+  has "$out" "Worktree setup: bash scripts/worktree-setup.sh (run by the intake)" "setup declared ($variant): one setup line"
+  lacks "$out" "cp -n" "setup declared ($variant): no cp -n lines"
+  lacks "$out" "Before the verifier runs, copy" "setup declared ($variant): no copy header"
+done
+out="$(bash "$BLOCK" "$(make_task ws-none build "$REPO" 'verifier: start .')")"
+lacks "$out" "Worktree setup:" "no setup declared: no setup line"
+has "$out" "Before the verifier runs, copy:" "no setup declared: copy lines unchanged"
+
 [ "$FAIL" -eq 0 ]
