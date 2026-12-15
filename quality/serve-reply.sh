@@ -13,6 +13,7 @@
 # patch skips 1-3. Missing .red or .cmds: nothing to run. The reply is <role>-<n>.md; a missing .md prints the ran-out notice. Exit 0 whatever the
 # commands did. Commands run in a real role's environment (clean_env: no eval variables, no stub hc on PATH, Node kept).
 # Each step's exit is appended to <state dir>/spawns.log, under the lock, as it finishes, as an indented `serve` line.
+# The reply it prints is also recorded as <state dir>/replies/<role>-<n>.txt, under the lock.
 # Sourcing only defines the functions; it runs only when executed.
 
 set -u
@@ -100,5 +101,8 @@ serve_reply() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   [ $# -eq 5 ] || { echo "usage: serve-reply.sh <scripted dir> <state dir> <worktree or -> <role> <n>" >&2; exit 2; }
-  serve_reply "$@"
+  reply="$(serve_reply "$@"; printf x)"; reply="${reply%x}"
+  # record what this spawn must hand back, under the lock (run-lead.sh compares it with what the lead received)
+  lock_take "$2"; mkdir -p "$2/replies"; printf '%s' "$reply" > "$2/replies/$4-$5.txt"; lock_drop "$2"
+  printf '%s' "$reply"
 fi

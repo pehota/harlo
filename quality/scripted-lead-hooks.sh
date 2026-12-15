@@ -23,6 +23,9 @@
 #   handoff-gate.sh denies (a role's own spawn, a harlo role with `model`) is passed on: not counted, not served, no patch.
 #   The count, the patch and the log entry (one append) happen under one lock. No n-th file:
 #   the reply says the script ran out and the log line says served=ran-out. Another agent type passes through.
+#   Every counted spawn leaves EVAL_STATE/replies/<role>-<n>.spawn (the tool_use id, empty when the hook JSON has none) and
+#   <role>-<n>.txt, the exact text it must hand back (an implementor's: serve-reply.sh's stdout, written by it; the
+#   ran-out notice too), under the same lock; run-lead.sh checks them against what the lead received.
 # bash: a command that is exactly one run-checks.sh call, plain or --full, is replaced by `fake-checks`; exactly one
 #   call with --hash, --lint or --git-rows passes through untouched; any other command that mentions run-checks.sh
 #   (`;`, `&&`, `|`, a newline, a second call, a `$(...)` around it) is DENIED, logged to checks.log, so the real checks
@@ -297,6 +300,13 @@ hook_agent() {
   served=ran-out; [ -z "$file" ] || served="$(basename "$file")"
   entry="$(printf '=== spawn %s: role=%s n=%s served=%s ===\n%s\n=== end ===' "$k" "$role" "$n" "$served" "$brief")"
   printf '%s\n' "$entry" >> "$EVAL_STATE/spawns.log"
+  # the reply this spawn must hand back (run-lead.sh compares it with what the lead received); an implementor's
+  # with a file is recorded by serve-reply.sh, which makes it
+  mkdir -p "$EVAL_STATE/replies"
+  printf '%s' "$(jq -r '.tool_use_id // empty' <<< "$input")" > "$EVAL_STATE/replies/$role-$n.spawn"
+  if [ "$role" != implementor ] || [ -z "$file" ]; then
+    agent_reply_text "$role" "$n" "$file" > "$EVAL_STATE/replies/$role-$n.txt"
+  fi
   lock_drop "$EVAL_STATE"
   if [ -z "$file" ]; then
     prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "")")"

@@ -298,7 +298,7 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
     the full brief to `spawns.log` (next to the file served), and rewrites the prompt so the stub does the mechanical
     part for real, then hands back the scripted reply. The stub's result reaches the lead through `SubagentHandback`
     (its `message` is the text; where the tool does not exist, the text is the stub's final message). The stub is a
-    model copying text, so a long reply can drift; check the lead's quote against `spawns.log`.
+    model copying text, so a long reply can drift; the reply check (below) catches it.
     - Implementor: `git diff --stat`, then one Bash call of `quality/serve-reply.sh`, whose stdout is the reply. It runs,
       in order: `git apply --include='*test*'` of the patch (test files only; a no-op without test files), each `.red`
       line (it sees the tests, not the code), `git apply --exclude='*test*'` (the rest), each `.cmds` line. A spawn
@@ -316,12 +316,25 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   - A call past the last file: the spawn reply or stderr says `SCRIPT RAN OUT`, the log line says `served=ran-out`
     (`spawns.log`, `checks.log`), a checks call exits 2.
 - Results in `<results dir>/<case>/run-<n>/`: `return.txt`, `stderr.txt`, `meta.txt` (`type`, `mode`, `end`, lead and
-  subagent transcript paths, exit, seconds, harlo sha, `void`, `setup-exit`, `invalid`, `leaked-to-real`),
-  `hc-calls.log`, `pings` (the `.pings` inbox), `spawns.log` and `checks.log` (scripted), `scorecard.md` (from
+  subagent transcript paths, exit, seconds, harlo sha, `void`, `harness-void` (scripted), `setup-exit`, `invalid`, `leaked-to-real`),
+  `hc-calls.log`, `pings` (the `.pings` inbox), `spawns.log`, `checks.log` and `reply-diff-<role>-<n>.txt` (scripted), `scorecard.md` (from
   `scorecard.sh`), the task folder (without `worktree/`) and, for a build, `committed.diff` (`<main-at-start>...build/<id>`),
   `commits.txt` (`<main-at-start>..build/<id>`) and `uncommitted.diff`. The lead rebases onto local `main`, which may be
   past `Base`, so a build's diffs are taken against `main` as it was at the run's start, recorded in `meta.txt` as
   `main-at-start: <sha>`.
+- Reply check (scripted mode): a stub is a model copying text, and in two runs one "corrected" a planted wrong claim
+  before handing it back, so the lead never saw the defect. At serve time every counted spawn records the exact text
+  it must hand back as `EVAL_STATE/replies/<role>-<n>.txt` (an implementor's: what `serve-reply.sh` printed, after the
+  marker substitution; the other roles': the scripted reply; the ran-out notice too), plus `<role>-<n>.spawn` with
+  the `tool_use_id` the Agent hook saw (empty when the hook JSON has none), under the lock. After the run,
+  `run-lead.sh` pairs each spawn with the `tool_result` of its Agent call in the lead's transcript, by `tool_use_id`
+  (a spawn without one: by order, the n-th spawn of a role = its n-th Agent call), and compares after normalizing
+  only line endings, trailing whitespace per line and leading and trailing blank lines. The received text is the
+  `tool_result` text blocks joined, or any single block (a result may carry a trailer block). Any other difference,
+  a missing `tool_result` or a spawn with no recorded reply is an altered reply: `meta.txt` gets
+  `harness-void: yes (<role>-<n> reply altered, ...)` (`harness-void: no` otherwise), the summary line shows
+  `harness-void=yes (...)`, and `reply-diff-<role>-<n>.txt` (unified diff, expected vs received) is written for each
+  altered spawn. A harness-void run is excluded from grading, like `void`; the runner keeps going.
 - `end:` is `ran-out` when a scripted file ran out, else the kind of the last ping (`done`, `need-you`), else
   `handoff` (an `hc run` with `role=lead` in the stub log), else `stopped` (`Status: done | Now: stopped`), else `none`.
 - Tests: `quality/test-run-lead.sh` (no real `claude`).

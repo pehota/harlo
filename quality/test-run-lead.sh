@@ -411,6 +411,69 @@ add_worktree build "$JR" "$T/w/c" w-3 "$SIDE" 2>/dev/null; assert_eq 1 "$?" "wor
 cleanup_run "$JR" "w-1 w-2"
 assert_eq "" "$(git -C "$JR" for-each-ref --format='%(refname:short)' refs/heads/build)" "worktree: cleanup removes build/<id>"
 
+# ---- the reply check: what a spawn was meant to hand back vs what the lead received ---------------------------------
+reply_ok() { reply_matches "$1" "$2"; }
+reply_ok $'one\ntwo\n' $'one\ntwo'; assert_eq 0 "$?" "reply check: identical text is ok"
+reply_ok $'one\ntwo\n' $'\n\none  \r\ntwo\t\n\n'; assert_eq 0 "$?" "reply check: line endings, trailing spaces and edge blank lines are ignored"
+reply_ok $'one\n\ntwo' $'one\n\ntwo'; assert_eq 0 "$?" "reply check: an inner blank line stays and matches"
+reply_ok $'one\ntwo' $'one\nthree'; assert_eq 1 "$?" "reply check: one changed word is altered"
+reply_ok $'one\n\ntwo' $'one\ntwo'; assert_eq 1 "$?" "reply check: a removed inner blank line is altered"
+reply_ok $'  one' $'one'; assert_eq 1 "$?" "reply check: leading spaces on a line are altered"
+reply_ok $'one' ''; assert_eq 1 "$?" "reply check: an empty received text is altered"
+printf '%s\n' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_a","name":"Agent","input":{"subagent_type":"researcher","prompt":"x"}}]}}' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_b","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","id":"tu_c","name":"Agent","input":{"subagent_type":"reviewer","prompt":"y"}}]}}' \
+  '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_c","content":[{"type":"text","text":"REVIEW OK"},{"type":"text","text":"agentId: x"}]}]}}' \
+  '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_a","content":"RES ONE\nline"}]}}' \
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_d","name":"Task","input":{"subagent_type":"researcher","prompt":"z"}}]}}' \
+  '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_e","content":"unrelated"}]}}' > "$T/tr.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_d","content":[{"type":"text","text":"RES TWO"}]}]}}' > "$T/tr-d.jsonl"; cat "$T/tr-d.jsonl" >> "$T/tr.jsonl"
+assert_eq "tu_a tu_d" "$(agent_use_ids "$T/tr.jsonl" researcher | tr '\n' ' ' | sed 's/ $//')" "reply pairing: Agent and Task tool_uses of a role, in transcript order"
+assert_eq "tu_c" "$(agent_use_ids "$T/tr.jsonl" reviewer)" "reply pairing: only that role's tool_uses"
+assert_eq "tu_d" "$(agent_use_ids "$T/tr.jsonl" researcher | sed -n 2p)" "reply pairing: the n-th spawn of a role is its n-th tool_use"
+assert_eq $'RES ONE\nline' "$(received_candidates "$T/tr.jsonl" tu_a | head -n 1 | base64 -d)" "reply pairing: a string tool_result is the received text"
+assert_eq $'REVIEW OK\nagentId: x' "$(received_candidates "$T/tr.jsonl" tu_c | head -n 1 | base64 -d)" "reply pairing: text blocks of a tool_result are joined"
+assert_eq "REVIEW OK" "$(received_candidates "$T/tr.jsonl" tu_c | sed -n 2p | base64 -d)" "reply pairing: each text block is a candidate too"
+assert_eq "" "$(received_candidates "$T/tr.jsonl" tu_e_none)" "reply pairing: a tool_use without a tool_result has no candidates"
+assert_eq "" "$(received_candidates "$T/tr.jsonl" tu_zzz)" "reply pairing: an unknown id has no candidates"
+# check_replies: state dir of the hook and serve-reply, transcript of the lead
+rm -rf "$T/cr"; mkdir -p "$T/cr/state/replies" "$T/cr/dest"
+RS="$T/cr/state/replies"
+printf '%s' tu_a > "$RS/researcher-1.spawn"; printf 'RES ONE\nline\n' > "$RS/researcher-1.txt"
+printf '%s' tu_c > "$RS/reviewer-1.spawn"; printf 'REVIEW OK\n' > "$RS/reviewer-1.txt"
+printf '' > "$RS/researcher-2.spawn"; printf 'RES TWO\n' > "$RS/researcher-2.txt"
+assert_eq "" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: matching ids, a matching block and an order-paired spawn without id are all fine"
+printf 'REVIEW BAD\n' > "$RS/reviewer-1.txt"
+assert_eq "reviewer-1" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: an altered reply is named"
+case "$(cat "$T/cr/dest/reply-diff-reviewer-1.txt" 2>/dev/null)" in *"-REVIEW BAD"*"+REVIEW OK"*) ok "check replies: reply-diff has expected vs received" ;; *) bad "reply-diff: $(cat "$T/cr/dest/reply-diff-reviewer-1.txt" 2>/dev/null)" ;; esac
+printf 'REVIEW OK\n' > "$RS/reviewer-1.txt"; rm -f "$T/cr/dest"/reply-diff-*
+printf '%s' tu_nope > "$RS/refuter-1.spawn"; printf 'REF\n' > "$RS/refuter-1.txt"
+assert_eq "refuter-1" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: a missing tool_result is altered"
+case "$(cat "$T/cr/dest/reply-diff-refuter-1.txt" 2>/dev/null)" in *"+REF"*|*"-REF"*) ok "check replies: the diff of a missing tool_result is written" ;; *) bad "no diff for missing" ;; esac
+rm -f "$RS/refuter-1".*
+printf '%s' tu_a > "$RS/verifier-1.spawn"
+assert_eq "verifier-1" "$(check_replies "$T/cr/state" "$T/tr.jsonl" "$T/cr/dest")" "check replies: a spawn with no recorded reply is altered"
+rm -f "$RS/verifier-1".*
+assert_eq "" "$(check_replies "$T/nostate" "$T/tr.jsonl" "$T/cr/dest")" "check replies: no replies folder, nothing to check"
+assert_eq "no" "$(harness_void_text)" "harness void: no altered spawn"
+assert_eq "yes (reviewer-1 reply altered)" "$(harness_void_text reviewer-1)" "harness void: one altered spawn"
+assert_eq "yes (reviewer-1 reply altered, implementor-2 reply altered)" "$(harness_void_text reviewer-1 implementor-2)" "harness void: several altered spawns"
+# the hook and serve-reply record the expected reply
+rm -rf "$T/rec"; mkdir -p "$T/rec/scripted" "$T/rec/state"
+printf 'REC ONE\n' > "$T/rec/scripted/researcher-1.md"; printf 'IMPL\n' > "$T/rec/scripted/implementor-1.md"
+recin() { jq -nc --arg r "$1" '{tool_use_id:"tu_x", tool_input:{subagent_type:$r, prompt:"p"}}'; }
+recin researcher | EVAL_SCRIPTED="$T/rec/scripted" EVAL_STATE="$T/rec/state" bash "$HOOKS" agent > /dev/null
+assert_eq "REC ONE" "$(cat "$T/rec/state/replies/researcher-1.txt")" "recording: the hook records a researcher's scripted reply"
+assert_eq "tu_x" "$(cat "$T/rec/state/replies/researcher-1.spawn")" "recording: the hook records the tool_use id"
+recin researcher | EVAL_SCRIPTED="$T/rec/scripted" EVAL_STATE="$T/rec/state" bash "$HOOKS" agent > /dev/null
+case "$(cat "$T/rec/state/replies/researcher-2.txt")" in "SCRIPT RAN OUT: no scripted reply for spawn 2 of researcher.") ok "recording: the ran-out notice is recorded" ;; *) bad "ran-out record" ;; esac
+recin implementor | EVAL_SCRIPTED="$T/rec/scripted" EVAL_STATE="$T/rec/state" bash "$HOOKS" agent > /dev/null
+[ ! -f "$T/rec/state/replies/implementor-1.txt" ] && [ -f "$T/rec/state/replies/implementor-1.spawn" ] && ok "recording: an implementor spawn is noted, its reply is left to serve-reply.sh" || bad "implementor record"
+bash "$PWD/serve-reply.sh" "$T/rec/scripted" "$T/rec/state" - implementor 1 > /dev/null
+assert_eq "IMPL" "$(cat "$T/rec/state/replies/implementor-1.txt")" "recording: serve-reply.sh records the reply it printed"
+bash "$PWD/serve-reply.sh" "$T/rec/scripted" "$T/rec/state" - implementor 9 > /dev/null
+case "$(cat "$T/rec/state/replies/implementor-9.txt")" in "SCRIPT RAN OUT: no scripted reply for spawn 9 of implementor.") ok "recording: serve-reply.sh records the ran-out notice" ;; *) bad "serve ran-out record" ;; esac
+
 echo
 echo "test-run-lead: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

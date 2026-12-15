@@ -94,7 +94,69 @@ ran_out_in() {
   grep -qs 'served=ran-out' "$@"
 }
 
+# Normalize a reply for the comparison: CRLF and trailing whitespace per line, leading and trailing blank lines. stdin to stdout.
+normalize_reply() {
+  sed 's/[[:space:]]*$//' | awk '{ l[NR] = $0 } END { s = 1; e = NR; while (s <= e && l[s] == "") s++; while (e >= s && l[e] == "") e--; for (i = s; i <= e; i++) print l[i] }'
+}
+
+# Succeed when two reply texts are the same after normalize_reply. Args: <expected> <received>
+reply_matches() {
+  [ "$(printf '%s\n' "$1" | normalize_reply; printf x)" = "$(printf '%s\n' "$2" | normalize_reply; printf x)" ]
+}
+
+# Print the tool_use ids of a role's spawns (Agent or Task calls), in transcript order. Args: <transcript jsonl> <role>
+agent_use_ids() {
+  jq -r --arg r "$2" 'select(.type == "assistant") | .message.content | arrays | .[] | select(.type == "tool_use" and (.name == "Agent" or .name == "Task") and .input.subagent_type == $r) | .id' "$1" 2>/dev/null || true
+}
+
+# Print the texts the lead received for a tool_use id, base64, one per line: first all text blocks joined by a newline,
+# then each block alone (a result may carry a trailer block after the reply). Nothing when there is no tool_result.
+# Args: <transcript jsonl> <tool_use id>
+received_candidates() {
+  jq -r --arg id "$2" '
+    select(.type == "user") | .message.content | arrays | .[] | select(.type == "tool_result" and .tool_use_id == $id)
+    | (if (.content | type) == "string" then [.content] else [.content[]? | select(.type == "text") | .text] end)
+    | ([join("\n")] + .)[] | @base64' "$1" 2>/dev/null | head -n 200 || true
+}
+
+# Print the text after `harness-void: ` in meta.txt: no, or yes (<role>-<n> reply altered, ...). Args: <altered label>...
+harness_void_text() {
+  local l out=""
+  for l in "$@"; do out="${out:+$out, }$l reply altered"; done
+  if [ -n "$out" ]; then echo "yes ($out)"; else echo no; fi
+}
+
 # ---- impure ------------------------------------------------------------------------------
+
+# Compare every recorded reply (<state>/replies/<role>-<n>.txt, with its .spawn id) with what the lead received. A spawn is
+# paired with its tool_result by tool_use id (the hook logs it); a spawn without a logged id by its order within the role
+# (the n-th spawn of a role = its n-th Agent call in the transcript). Matching: the normalized text equals the joined
+# tool_result text or one of its blocks. Prints the <role>-<n> of each altered or missing reply and writes
+# <dest>/reply-diff-<role>-<n>.txt (unified diff, expected vs received). Args: <state dir> <lead transcript> <dest>
+check_replies() {
+  local state="$1" tr="$2" dest="$3" sp base role n id exp match c got first
+  for sp in "$state"/replies/*.spawn; do
+    [ -f "$sp" ] || continue
+    base="$(basename "$sp" .spawn)"; role="${base%-*}"; n="${base##*-}"
+    id="$(cat "$sp")"; [ -n "$id" ] || id="$(agent_use_ids "$tr" "$role" | sed -n "${n}p")"
+    got=""; first=""
+    if [ -f "$state/replies/$base.txt" ]; then
+      exp="$(cat "$state/replies/$base.txt"; printf x)"; exp="${exp%x}"
+      match=no
+      while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        got="$(printf '%s' "$c" | base64 -d; printf x)"; got="${got%x}"
+        [ -n "$first" ] || first="$got"
+        reply_matches "$exp" "$got" && match=yes
+      done < <([ -z "$id" ] || received_candidates "$tr" "$id")
+      [ "$match" = yes ] && continue
+    else
+      exp="(no reply was recorded for this spawn)"
+    fi
+    echo "$base"
+    diff -u --label "expected $base" --label "received $base" <(printf '%s\n' "$exp" | normalize_reply) <(printf '%s\n' "$first" | normalize_reply) > "$dest/reply-diff-$base.txt"
+  done
+}
 
 # Fill the CASE_* globals from a case folder. Arg: <case dir>
 load_case() {
@@ -126,7 +188,7 @@ add_worktree() {
 run_one() {
   local cdir="$1" name="$2" n="$3" results="$4" scratch="$5"
   local problem id run task wt cwd dest na uuid tdir start rc secs void verdict qtraw settings f
-  local setup_rc="" setup_failed=no end pings_text hc_text status ran_out=no main_start=""
+  local setup_rc="" setup_failed=no end pings_text hc_text status ran_out=no main_start="" altered hv=""
   load_case "$cdir"
   problem="$(case_problem)"
   [ -z "$problem" ] || { echo "run-lead: $name: $problem" >&2; return 1; }
@@ -204,6 +266,10 @@ run_one() {
   fi
   copy_tasks "$dest" "$id"
 
+  if [ "$CASE_MODE" = scripted ] && [ "$setup_failed" = no ] && [ -f "$tdir/$uuid.jsonl" ]; then
+    altered="$(check_replies "$run/state" "$tdir/$uuid.jsonl" "$dest")"
+    hv="$(harness_void_text $altered)"
+  fi
   ran_out_in "$run/state/spawns.log" "$run/state/checks.log" && ran_out=yes
   pings_text="$(cat "$dest/pings" 2>/dev/null)"; hc_text="$(cat "$HC_CALLS_LOG")"
   status="$(sed -n 's/^Status: //p' "$task/task.md" 2>/dev/null | head -n 1)"
@@ -219,6 +285,7 @@ run_one() {
     echo "seconds: $secs"
     echo "harlo: $(git -C "$RUNNER_DIR" describe --always --dirty 2>/dev/null || echo unknown)"
     echo "void: $void"
+    [ -z "$hv" ] || echo "harness-void: $hv"
     [ -z "$setup_rc" ] || echo "setup-exit: $setup_rc"
     [ -z "$setup_rc" ] || echo "setup-output-tail: $(tail -n 5 "$dest/setup.txt" 2>/dev/null | tr '\n' '|')"
     [ "$verdict" = ok ] || echo "invalid: lead run ended with $rc"
@@ -226,10 +293,11 @@ run_one() {
   cleanup_all "$CASE_REPO" "$DELEGATIONS_DIR" "$id"
   CUR_REPO=""; CUR_IDS=""; CUR_DELEG=""
   if rescue_leak "$id" "$dest"; then echo "leaked-to-real: yes" >> "$dest/meta.txt"; fi
+  case "$hv" in yes*) hv=" harness-void=$hv" ;; *) hv="" ;; esac
   if [ "$verdict" = ok ]; then
-    echo "$name run-$n: id=$id exit=$rc end=$end seconds=$secs void=$void -> $dest"
+    echo "$name run-$n: id=$id exit=$rc end=$end seconds=$secs void=$void$hv -> $dest"
   else
-    echo "$name run-$n: INVALID ($rc) id=$id seconds=$secs void=$void -> $dest"
+    echo "$name run-$n: INVALID ($rc) id=$id seconds=$secs void=$void$hv -> $dest"
   fi
   [ "$verdict" != limit ] || return 3
 }
