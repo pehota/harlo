@@ -16,8 +16,10 @@
 #   setup: failed (exit <n>, <command>)       exit 1, the last 20 lines of output on stderr
 # A timeout, or a TERM, INT or HUP sent to this script (exit 128+signal), stops the setup the same way
 # (stop_setup): its process tree is collected by parent pid before the first TERM, then the process group and
-# those pids get TERM, after a 1 s grace KILL. Remaining limit: a process that left the group AND was already
-# reparented (its parent gone) is not found and escapes. The default limit is below the 600 s
+# those pids get TERM. After a 1 s grace the set is frozen (STOP) and collected again until it stops growing
+# (a step the setup started meanwhile, even in a new group, is added, never replacing the set), then KILL.
+# Remaining limit: a process that left the group AND was already reparented (its parent gone) before the
+# first collection is not found and escapes. The default limit is below the 600 s
 # a caller's Bash tool can wait, so the script always ends the setup and prints its own line.
 # Shape: setup_command (pure) -> run_setup, main (impure). Sourcing only defines the functions.
 
@@ -38,6 +40,7 @@ setup_command() {
 }
 
 SETUP_PID=""   # the running setup, for the signal traps
+TMP_OUT=""     # the temp output file when no log was given, removed on a signal
 
 # Every descendant pid of the given pids, one per line (walks the whole tree by parent pid).
 descendants() {
@@ -50,7 +53,7 @@ descendants() {
 # Stops the setup started as process-group leader <pid> and everything below it: TERM, a 1 s grace, KILL,
 # to the group and to the descendants collected before the first signal; never to any other pid.
 stop_setup() {
-  local pid="$1" pids p grace=0 alive=yes
+  local pid="$1" pids p grace=0 alive=yes more
   pids="$pid $(descendants "$pid")"
   kill -TERM -- "-$pid" 2>/dev/null
   for p in $pids; do kill -TERM "$p" 2>/dev/null; done
@@ -61,6 +64,15 @@ stop_setup() {
     [ "$alive" = yes ] && sleep 0.1
     grace=$((grace + 1))
   done
+  # Freeze what we know, so it can start nothing new, and collect what it started during the grace.
+  more=yes
+  while [ "$more" = yes ]; do
+    more=no
+    for p in $pids; do kill -STOP "$p" 2>/dev/null; done
+    for p in $(descendants $pids); do
+      case " $pids " in *" $p "*) ;; *) pids="$pids $p"; more=yes ;; esac
+    done
+  done
   kill -KILL -- "-$pid" 2>/dev/null
   for p in $pids; do kill -KILL "$p" 2>/dev/null; done
   wait "$pid" 2>/dev/null
@@ -69,6 +81,7 @@ stop_setup() {
 # Trap handler: stop the setup, exit 128+<signal number>.
 on_signal() {
   [ -n "$SETUP_PID" ] && stop_setup "$SETUP_PID"
+  [ -n "$TMP_OUT" ] && rm -f "$TMP_OUT"
   exit $((128 + $1))
 }
 
@@ -109,7 +122,7 @@ main() {
   cmd=""
   [ -f "$worktree/CLAUDE.md" ] && cmd="$(setup_command < "$worktree/CLAUDE.md")"
   [ -n "$cmd" ] || { echo "setup: none"; return 0; }
-  out="${log:-$(mktemp)}"
+  if [ -n "$log" ]; then out="$log"; else out="$(mktemp "${TMPDIR:-/tmp}/worktree-setup.XXXXXX")"; TMP_OUT="$out"; fi
   trap 'on_signal 15' TERM; trap 'on_signal 2' INT; trap 'on_signal 1' HUP
   run_setup "$repo" "$worktree" "$out" "$cmd"; rc=$?
   SETUP_PID=""

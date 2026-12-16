@@ -16,7 +16,7 @@ eq()  { if [ "$1" = "$2" ]; then ok "$3"; else bad "$3: expected '$1', got '$2'"
 
 TMP="$(mktemp -d)"
 LEFT=""   # pid files of processes the tests start; killed on exit whatever happened
-leftovers() { local f; for f in $LEFT; do [ -s "$f" ] && kill -9 "$(cat "$f")" 2>/dev/null; done; rm -rf "$TMP"; }
+leftovers() { local f; for f in $LEFT; do [ -s "$f" ] && kill -9 "$(cat "$f")" 2>/dev/null; done; pkill -9 -f "sleep 307" 2>/dev/null; rm -rf "$TMP"; }
 trap leftovers EXIT
 
 # ---- setup_command (pure, stdin = CLAUDE.md) ----
@@ -177,6 +177,26 @@ eq "143" "$RC" "TERM to the script: exit 143"
 eq "" "$(cat "$TMP/sig.out")" "TERM to the script: no result line"
 gone "$W/kid.pid" "TERM to the script: the setup's child"
 gone "$W/top.pid" "TERM to the script: the setup itself"
+
+# a setup that traps TERM and starts its next step in a new group: the step started during the grace is stopped too
+mkrepo again '## Worktree setup
+- setup: trap "echo got" TERM; for i in 1 2 3 4 5 6; do perl -e "setpgrp(0,0); exec \"sleep\", \"307\""; done'
+WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
+eq "1" "$RC" "TERM trapped, next step in a new group: timeout, exit 1"
+sleep 1
+eq "" "$(pgrep -f 'sleep 307')" "TERM trapped, next step in a new group: nothing left running"
+
+# a signal with no log file removes the temp output file
+mkdir "$TMP/tmpd"
+mkrepo sigtmp '## Worktree setup
+- setup: echo $$ > top.pid; sleep 30'
+TMPDIR="$TMP/tmpd" bash "$SETUP" "$R" "$W" > /dev/null 2>&1 &
+SPID=$!
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -s "$W/top.pid" ] && break; sleep 0.2; done
+LEFT="$LEFT $W/top.pid"
+eq "1" "$(ls "$TMP/tmpd" | wc -l | tr -d ' ')" "signal, no log: the temp file exists while the setup runs"
+kill -TERM "$SPID"; wait "$SPID"
+eq "0" "$(ls "$TMP/tmpd" | wc -l | tr -d ' ')" "signal, no log: the temp output file is removed"
 
 # a worktree that does not exist
 mkrepo gone '## Worktree setup
