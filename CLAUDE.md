@@ -8,6 +8,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
 
 ## Layout
 
+- `skills/project-partner/` — the `/project-partner` skill (manual only): how the main session runs a multi-week project as the owner's chief of staff (plan ledger, boards, gates, build loop, rhythm). Independent of the delegation harness.
 - `skills/delegate/` — the `/delegate` skill, the task file template, `hc-session.sh` (the one home of the
   hc session leads and the watcher run in, `leads`, overridable via `HARLO_LEADS_SESSION`; sourced it gives
   `hc_leads`, `hc_for_task`, `task_field`, executed it prints the name), `ping.sh` (`<task-id> <text>`: pings
