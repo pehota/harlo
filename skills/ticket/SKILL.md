@@ -40,7 +40,7 @@ A target the ticket does not offer is a failure (section 5), never a near match.
 
 `bash ~/.claude/skills/ticket/config.sh get jira:<PROJECT>` prints `{"start":"..","done":".."}`.
 
-Exit 1 (no mapping yet for this project): discover it and move nothing.
+Exit 1 (no mapping yet for this project, and the event needs a move): discover it and move nothing.
 
 1. Read the ticket's transitions and statuses. Propose `start` = the in-progress status (category
    In Progress), `done` = the status the project finishes work in (category Done; a project whose
@@ -60,7 +60,9 @@ Exit 2: the config file is broken; report config.sh's message as a failure (sect
 
 ## 4. The events
 
-Read the ticket's current status category first.
+Read the ticket's current status category first. When the event needs no move (start on a ticket
+already past To Do, done on a ticket already in a Done-category status), say where it is
+(`left in <its status>`) and stop: no mapping is needed, and none is proposed.
 
 - `start`: work begins (planning, delegating or implementing). Move to the mapped `start` only from
   a To Do-category status (category key `new`). Any later status: leave it.
