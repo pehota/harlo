@@ -218,7 +218,7 @@ All files, no scripts. Smallest shape.
 | `/delegate` skill | `~/Work/mine/harlo/skills/delegate/SKILL.md` | See below |
 | Task file template | `~/Work/mine/harlo/skills/delegate/task-template.md` | Sections as in the sample above |
 | Role files (5) | `~/Work/mine/harlo/agents/{lead,researcher,refuter,implementor,verifier}.md` | See table below. `~/.claude/agents` is empty today |
-| Links into `~/.claude` | `ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate`; `ln -s ~/Work/mine/harlo/agents/<role>.md ~/.claude/agents/<role>.md` per role | Sources stay in the harlo repo; Claude Code reads the links |
+| Links into `~/.claude` | `ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate`; `ln -s ~/Work/mine/harlo/skills/ticket ~/.claude/skills/ticket`; `ln -s ~/Work/mine/harlo/agents/<role>.md ~/.claude/agents/<role>.md` per role | Sources stay in the harlo repo; Claude Code reads the links |
 | State folder | `~/.harlo/delegations/<id>/` (task.md, report.md, scratch) | All delegation state and temp files, nothing elsewhere |
 | Trusted folder | `~/.harlo/delegations` | Trust once (open question 2); `/delegate` checks it before every launch |
 | hc templates | optional | Skip: `hc run` with `claude --agent <role>` is one line |
@@ -662,6 +662,7 @@ Links (sources stay in harlo):
 
 ```
 ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate
+ln -s ~/Work/mine/harlo/skills/ticket ~/.claude/skills/ticket
 ln -s ~/Work/mine/harlo/agents/lead.md ~/.claude/agents/lead.md
 ln -s ~/Work/mine/harlo/agents/researcher.md ~/.claude/agents/researcher.md
 ln -s ~/Work/mine/harlo/agents/refuter.md ~/.claude/agents/refuter.md

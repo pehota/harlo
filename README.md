@@ -33,6 +33,7 @@ Link the skill and agents into `~/.claude`:
 
 ```
 ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate
+ln -s ~/Work/mine/harlo/skills/ticket ~/.claude/skills/ticket
 ln -s ~/Work/mine/harlo/agents/lead.md ~/.claude/agents/lead.md
 ln -s ~/Work/mine/harlo/agents/researcher.md ~/.claude/agents/researcher.md
 ln -s ~/Work/mine/harlo/agents/refuter.md ~/.claude/agents/refuter.md
