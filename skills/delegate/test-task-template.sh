@@ -51,6 +51,11 @@ for sec in "Full check" "Escapes"; do
   if grep -qx "## $sec" "$TEMPLATE" && [ -z "$body" ]; then ok "template: ## $sec exists and is empty"; else bad "template: ## $sec missing or has a body: $body"; fi
 done
 
+# the optional Ticket: line is a note under the Repo line, so a task the intake leaves without a ticket parses no Ticket field
+. ./hc-session.sh
+if awk '/^Repo:/{getline; exit !/^\(Ticket: jira <KEY>/}' "$TEMPLATE"; then ok "template: the Ticket note follows the Repo line"; else bad "template: no Ticket note under the Repo line"; fi
+if [ -z "$(task_field "$TEMPLATE" Ticket)" ]; then ok "template: the Ticket note parses as no Ticket field"; else bad "template: the Ticket note parses as a Ticket field"; fi
+
 echo "---"
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

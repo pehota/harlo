@@ -43,6 +43,10 @@ Task file
 - Then, before any other step, quote the `## Done when` line and every `## Done means` row in this
   conversation. The /goal evaluator reads only the conversation, so it judges "done" against
   these quotes.
+- Ticket: when task.md has a `Ticket:` line, load the `ticket` skill when work starts (your first
+  plan step, not after a handoff that finds a `Tracker:` line already there) and run its `start` event. It
+  writes the `Tracker:` line; the tracker is never a blocker, so carry on whatever that line says. Both done
+  pings carry it as `Tracker: <its text>.` (double quotes in it turned to single).
 - `Status: paused` with `Now: stuck start, resume <phase>` while `Lead:` is you means the pause was
   only for a lead's start screen, and you have started, so it is over: ensure the watcher is live
   (as in handoff step 4), set `Status: <phase>` and carry on. The ping about that stuck start is not
@@ -269,7 +273,7 @@ Stop
 - When done, send one ping in this shape (research; the build ping is under Build tasks) and
   quote it here:
     bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary of the key claims, no [cN] ids>.
-    Refuter PASS, round <n>. [meeting: <one-line outcome>.] Report: <delegations folder>/<id>/report.md. <n> decisions I made, <n> open questions in the task file."
+    Refuter PASS, round <n>. [meeting: <one-line outcome>.] [Tracker: <its text>.] Report: <delegations folder>/<id>/report.md. <n> decisions I made, <n> open questions in the task file."
   Every ping to the user goes through `ping.sh`, never a bare `hc send` (the handoff-gate hook blocks it:
   terminal ids are unique only per session, and `ping.sh` reads the user's target and session from task.md).
   The hook accepts the call only when the whole Bash command is exactly that one `ping.sh <id> <text>`
@@ -434,7 +438,7 @@ Build tasks (Type: build)
   8. Set Status: done and send the done ping.
   Never push, never remove the worktree or the branch: the user lands it with `land.sh`, which removes the worktree.
 - Done ping (build), quoted here, then end your turn:
-    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [meeting: <one-line outcome>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
+    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [meeting: <one-line outcome>.] [Tracker: <its text>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
 - Need the user (build) only for a blocker only the user can fix (credentials, access, the user's call such as a
   breaking change or removing an affordance), a rebase conflict that is not mechanical, a check
   row still failing after 2 fix attempts, blocking findings past round 2, or the exit conditions.

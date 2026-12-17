@@ -257,6 +257,22 @@ assert_eq 3 "$(card "$V" full_check_commands)" "verify: the parts run, from full
 grep -q '^- lint: `bun run lint`$' "$V/scorecard.md"; assert_eq 0 "$?" "verify evidence lists part and command"
 grep -q 'pnpm --filter api test' "$V/scorecard.md"; assert_eq 1 "$?" "verify evidence ignores the task.md Full check lines"
 
+# ---- ticket: the Ticket: and Tracker: lines of task.md ------------------------------------
+assert_eq none "$(card "$B" ticket)" "no Ticket: line -> ticket none"
+cp -R "$FIX/tasks/b-1210-fix" "$TMP/b-ticket"
+rm -f "$TMP/b-ticket/scorecard.md"
+sed -i.bak 's#^Repo: /x/repo .*#&\
+Ticket: jira CFC-3362#' "$TMP/b-ticket/task.md" && rm "$TMP/b-ticket/task.md.bak"
+bash "$SCORECARD" "$TMP/b-ticket" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
+assert_eq "not recorded" "$(card "$TMP/b-ticket" ticket)" "Ticket: line without a Tracker: line -> not recorded"
+sed -i.bak 's#^Ticket: jira CFC-3362$#&\
+Tracker: CFC-3362 move to In Progress failed: 401 | fix: run acli jira auth login#' "$TMP/b-ticket/task.md" && rm "$TMP/b-ticket/task.md.bak"
+bash "$SCORECARD" "$TMP/b-ticket" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
+assert_eq 'CFC-3362 move to In Progress failed: 401 \| fix: run acli jira auth login' "$(card "$TMP/b-ticket" ticket)" "Tracker: text after the prefix, its | escaped for the table"
+assert_eq 1 "$(grep -c '^| ticket | ' "$TMP/b-ticket/scorecard.md")" "one ticket row"
+sum3="$(bash "$SCORECARD" --summary "$TMP/b-ticket")"
+assert_eq 1 "$(printf '%s\n' "$sum3" | head -1 | grep -c '| ticket |')" "summary: header has the ticket column"
+
 # ---- usage errors ----------------------------------------------------------------------
 bash "$SCORECARD" "$TMP/nope" >/dev/null 2>&1
 assert_eq 2 "$?" "no task.md -> exit 2"

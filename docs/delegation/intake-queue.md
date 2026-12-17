@@ -124,6 +124,10 @@ Unchanged when the user runs it in his own session. When its prompt starts with
   `/delegate` does; nobody picked it. A build with no repo it can identify (none given,
   none in the words) is a step-6 question ("which repo?").
 - **Ping target**: `Ping: $HARLO_PING` (`board`), `Ping-session:` the leads session.
+- **Ticket**: writes a `Ticket: jira <KEY>` line under the Repo line only when the words name a
+  Jira key (`CFC-3362`) or a Jira browse URL outright; never guessed, absent when none. The lead
+  then keeps that ticket's status in step through the `ticket` skill
+  ([build-tasks.md §8.1](build-tasks.md#81-ticket-tracking)). A hand-run `/delegate` does the same.
 - **Several units**: when the words name several units of work, it still makes one task, with
   the given id, and records `- Intake: several units kept as one task`. The watcher computes
   the id in code before the intake runs and an intake never invents one; the lead handles every

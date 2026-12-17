@@ -225,7 +225,10 @@ Then copy [task-template.md](task-template.md) (`${CLAUDE_SKILL_DIR}/task-templa
 `Meeting:` on the Type line (`yes` when the user asks for a meeting or debate, `no` when they say not to hold one, otherwise leave `auto`), `Created: <YYYY-MM-DD HH:MM>` at the end of the Type line (the current local time, the moment the task file is written; chained tasks too; the board's total time counts from it), `Iteration: 0/8` (or the cap the user's words name), `Lead: t-<id>`, `Ping: <target>` and `Ping-session: <session>` (the ping session from step 1; both go on the same header line as
 `Ping:`, `... | Ping: <target> | Ping-session: <session>`; only the `hc send` destination for done / need-you / blocked / dead / no-progress pings, which `ping.sh` reads), Goal (the user's words, verbatim: do not
 polish them into your own), Done when, the Done means table, Stop point
-`report ready (nothing published; send only the pings to me)`, the `## Restart` line with `<id>`
+`report ready (nothing published; send only the pings to me)`, the Ticket line (replace the template's
+`(Ticket: ...)` note line with `Ticket: jira <KEY>` only when the user's words name a Jira key, `[A-Z][A-Z0-9_]+-[0-9]+`,
+or a Jira browse URL `https://<site>/browse/<KEY>` outright; the key as written, never guessed from a title or a branch;
+otherwise delete the note line, so a task without a ticket has no `Ticket:` line), the `## Restart` line with `<id>`
 and `<delegations folder>` (as in the /goal above) filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line).
 
 Also create `~/.harlo/delegations/<id>/findings.md` with the heading `# <id> findings`, an empty `## Findings not used (why)` section whose first line is the comment `(each [cN] finding that report.md does not cite, one line, starting with its [cN], then the reason; a research finding is one line `- [cN] <claim> source: <url> quote: "<verbatim text>"`)`, and any lookup findings above that section.

@@ -391,6 +391,24 @@ the exit conditions (long-running.md).
 - An issue it spots itself gets the reviewer's breaks test (`agents/reviewer.md`): blocking, so it
   offers a re-round; otherwise it goes on the skipped list.
 
+### 8.1 Ticket tracking
+
+A task that names a Jira ticket keeps that ticket's status in step with the work. Research tasks too.
+
+| Piece | What it is |
+|---|---|
+| `Ticket: jira <KEY>` | A task.md header line of its own, written by the intake only when the user's words name a Jira key (`CFC-3362`) or a Jira browse URL outright. Never guessed; absent when none. |
+| `Tracker: <KEY> <what happened> [\| fix: <what he does>]` | One task.md line, replaced on each update, written by the `ticket` skill inside a delegation: a move made (`Tracker: CFC-3362 moved to In Progress`), a mapping that needs his confirmation, or a failure with his fix. The lead's done ping carries it; the scorecard's `ticket` row records it. |
+| `ticket` skill (`skills/ticket/SKILL.md`) | Moves the ticket on two events, `start` (work begins: only from a to-do status) and `done` (pushed to main and seen live: his main session, "CFC-3362 is live"), and posts comments such as the prod runbook. Uses the agent's own integration: the Atlassian MCP, `acli` as the fallback. v1 is Jira only. |
+| `~/.harlo/config.json` (`HARLO_CONFIG`) | Each project's start and done status under `"trackers"`, e.g. `"jira:CFC": {"start": "In Progress", "done": "Done"}`. Written only by `skills/ticket/config.sh set`, after he confirmed the mapping; read with `config.sh get`. |
+
+Flow: the lead, when task.md has a `Ticket:` line, loads the skill at the start of work and runs its `start`
+event. The first ticket of a project has no mapping yet: the skill reads the ticket's statuses, proposes
+`start=<status>, done=<status>`, moves nothing, and writes the proposal into the `Tracker:` line with his fix
+(say `confirm jira:<PROJECT> start=<status> done=<status> for <KEY>` in his main session, which saves it with
+`config.sh set` and then runs the pending `start` move for that ticket). A tracker failure never blocks or pauses the task: the lead goes on and the line says what to fix.
+A repo whose own docs say its Jira status follows PRs is left to that flow.
+
 ---
 
 ## 9. Worktree lifecycle

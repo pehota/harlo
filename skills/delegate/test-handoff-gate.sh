@@ -209,6 +209,8 @@ run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "x"'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: ping.sh call passes"
 run_hook '. ~/.claude/skills/delegate/hc-session.sh && hc_leads send t-b-1 x'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: hc_leads send passes"
+run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "done: b-1 x. Tracker: CFC-1 mapping needs you: start=In Progress, done=Done | fix: say '"'"'confirm jira:CFC start=In Progress done=Done for CFC-1'"'"' in your main session. Land: x"'
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: done ping carrying a Tracker line (| and single quotes inside) passes"
 run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "x" && hc send t5q y'
 assert_eq 2 "$RC" "hook: ping.sh mixed with bare hc send -> exit 2"
 

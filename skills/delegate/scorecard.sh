@@ -21,6 +21,9 @@
 # failed>`, one per failure the harness checks missed after the user landed and
 # pushed; written by hand after the push, and scorecard.sh is re-run by hand then.
 #
+# Ticket: `ticket` is none (no `Ticket:` line in task.md), else the text of the `Tracker:`
+# line after `Tracker: ` (its `|` escaped for the table), or `not recorded` without one.
+#
 # Everything is resolved from task.md (H1 id, Type, Status, Repo, Worktree), never
 # from the folder path, so an archived copy of a task folder scores the same.
 # Transcripts (root ${CLAUDE_PROJECTS_DIR:-~/.claude/projects}):
@@ -396,6 +399,13 @@ score_task() {
   fc_lines="$(printf '%s\n' "${fc_lines:-}" | grep . | jq -R . | jq -sc .)"
   escapes_json="$(section_lines "$task_md" "Escapes" | grep '^- ' | jq -R . | jq -sc .)"
 
+  # ticket: none without a Ticket: line, else the Tracker: line's text (the ticket skill writes it)
+  local ticket=none tracker
+  if [ -n "$(task_field "$task_md" Ticket)" ]; then
+    tracker="$(sed -n 's/^Tracker: //p' "$task_md" | head -1)"
+    ticket="${tracker:-not recorded}"
+  fi
+
   local tmp="$dir/scorecard.md.$$"
   printf '%s\n' "$events" | jq -sr "$SC_JQ_LIB"'
     def counts: group_by(.) | map("\(.[0]) \(length)") | join(", ");
@@ -457,6 +467,7 @@ score_task() {
         ["full_check_source", $fc_source],
         ["full_check_commands", ($fc_lines | length | tostring)],
         ["escapes", ($escapes | length | tostring)],
+        ["ticket", ($ticket | gsub("\\|"; "\\|"))],
         ["intake_seconds", (if $intake != null then ($intake.seconds | rnd | tostring) else $no_intake end)],
         ["phases", (if $has_lead then (if $phases == "" then "n/a (no done Status write)" else $phases end) else $no_lead end)],
         ["total_seconds", (if $done_t != null and $start != null then (($done_t | secs) - ($start | secs) | rnd | tostring) else "n/a (no done Status write)" end)],
@@ -501,7 +512,7 @@ score_task() {
       "- intake: \(if $intake != null then $intake.file else "not found" end)"
   ' --arg id "$id" --arg type "$type" --arg status "$status_w" --arg pdir "$pdir" \
     --argjson lead "$lead_count" --argjson spawns "$spawns" --argjson intake "$intake_json" \
-    --arg fc_source "$fc_source" --argjson fc_lines "$fc_lines" --argjson escapes "$escapes_json" \
+    --arg fc_source "$fc_source" --argjson fc_lines "$fc_lines" --argjson escapes "$escapes_json" --arg ticket "$ticket" \
     --argjson polish "$polish" --argjson open_needyou "$open_needyou" \
     --argjson changed_ok "$([ "$changed_ok" = yes ] && echo true || echo false)" --arg diff_note "$diff_note" \
     --argjson files "$files_json" --argjson outside "$outside_json" > "$tmp" \
