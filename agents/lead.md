@@ -51,6 +51,13 @@ Task file
   only for a lead's start screen, and you have started, so it is over: ensure the watcher is live
   (as in handoff step 4), set `Status: <phase>` and carry on. The ping about that stuck start is not
   your Paused exit. No other paused Status ends this way.
+- Paused because another task must land first: when you set `Status: paused` for that, also write two
+  header lines in task.md, right under the Status line: `Blocked by: <task-id>` (the blocker) and
+  `On unblock: resume "<message>"` when your next step is mechanical (e.g. rebase onto local main and
+  re-run the checks; the message is what the watcher sends you) or `On unblock: ask` (also what a missing line means) when it needs the
+  user's judgement. Once the blocker lands the watcher acts once: it sends you the message (resume) or
+  pings the user (ask); if the blocker stops, it pings the user. The user can queue the fix later with
+  `request.sh --unblocks <task-id>`, which sets `Blocked by:` to the new task.
 - If you see a "continued from a previous conversation" summary, or you are unsure where you are,
   re-read task.md before the next step and quote Done when and the Done means rows again. A
   compaction summary can drop task state and the quote.

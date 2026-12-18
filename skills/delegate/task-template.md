@@ -4,6 +4,7 @@ Status: plan | Now: <what I am doing> | Next: <next step> | Blocked on: - | Upda
 Type: research | Iteration: 0/8 | Lead: t-<id> | Ping: <target> | Ping-session: <session> | Meeting: auto | Created: <YYYY-MM-DD HH:MM>
 Repo: - | Worktree: -
 (Ticket: jira <KEY>: only when the user's words name a Jira key or browse URL; else delete this line)
+(Blocked by: <task-id> and On unblock: resume "<message>" | ask: only a lead that pauses on another task writes these, under the Status line; delete this line)
 
 ## Goal (the user's words)
 <the user's words, verbatim>
