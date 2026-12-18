@@ -97,6 +97,8 @@ Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the tr
 
 Status phases of a build task: `launching` (task.md written, the lead's terminal not up yet: the board shows `… setting up` in Plan, `⧗ setup stuck → check /delegate` after 15 min; the watcher skips it), then `plan` and the phases above, then `done` (the lead's commit is ready; a build waits in Needs you as `✓ → L land`, never hidden), then `landing` (written only by `land.sh` before its rebase; an interrupted land waits in Needs you as magenta `✓ → land: rerun to finish`, never hidden), then `landed` (written only by `land.sh`; Done column, hidden after 3 days). `done`, `landing` and `landed` all count as finished for the watcher, the chain and the done-lead sweep. A task that never launched, was declined or was stopped is `done` with that in Now and stays in Done as dim `✗ <Now up to its first comma>` (e.g. `✗ declined`): there is nothing to land.
 
+**Who writes task.md.** The `/delegate` intake writes it once, the lead edits it with the Edit tool (by absolute path), and three scripts rewrite fields: the watcher (the Status line of a chained task, and `Lead:` when it starts one), `land.sh` (Status `landing`, `landed`, and the restore after a conflict) and `migrate-landed.sh` (Status `landed`). The three go through the one helper `skills/delegate/task-field.sh` (`set <task.md> <field> <value>`, `set-line <task.md> <field> <line>`): it takes `task.md.lock` (a `mkdir` lock; a dead holder's lock is taken over; after `TASK_FIELD_WAIT_SEC`, default 10, it exits 1 and writes nothing), copies task.md in the same folder, edits the copy and `mv`s it over task.md, so a reader sees the old or the new file, never half of one, and two scripts never overwrite each other's change. A writer that cannot write stops loudly: `land.sh` refuses before its rebase, the watcher pings instead of launching a chained lead. The lock only holds the scripts against each other: the Edit tool does not take it. **Why `mv`, not the watcher's earlier `cat tmp > task.md`:** that in-place write was not deliberate. Its commit (`6a1eff9`, the chained-task start) and the docs give no reason, and nothing relies on task.md keeping its inode: the board (`cli/`) and every script open task.md by path on each read, nothing tails or watches it (no `tail -f`, no fswatch), `hc` never opens it, and the Edit tool's change check goes by path and content. The in-place write only made the watcher the one writer that truncated the file before refilling it.
+
 ### 4.1 Triage (both task types)
 
 The last step of the plan phase, before the lead spawns its first role: it writes a `## Triage` block into task.md, exactly four lines.
@@ -504,10 +506,10 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
 Parallel safety: one worktree and one branch per task; task ids are unique; two leads on one repo
 never share a checkout.
 
-**Stash fence.** `refs/stash` is shared by all worktrees of a repo: a `git stash pop` in a task
-worktree applied his own unrelated stash (seen). So `handoff-gate.sh` (lead PreToolUse, matcher
 **Review cap.** The max of 2 review rounds is enforced by `handoff-gate.sh` (PreToolUse, matcher `Agent|Task`): it appends a line `<role> <time>` to `spawn-counts.log` next to task.md for every allowed `reviewer` or `refuter` spawn and denies the third spawn of a role (exit 2, "review cap reached": send a need-you ping with what is blocking and your safe rec, as `agents/lead.md` says). The task folder comes from the lead's `HARLO_LEAD` under `DELEGATIONS_DIR`; none found: allowed, not counted. Proof: `test-handoff-gate.sh`.
 
+**Stash fence.** `refs/stash` is shared by all worktrees of a repo: a `git stash pop` in a task
+worktree applied his own unrelated stash (seen). So `handoff-gate.sh` (lead PreToolUse, matcher
 `Bash`, from `lead-settings.json`) denies every `git stash` form (exit 2): bare, push, save, pop,
 apply, drop, list. The `--settings` hooks fire for the lead's role subagents too (the same hook's
 role spawn deny reads their `agent_type`), so the roles are fenced as well. The check first

@@ -36,11 +36,10 @@ gone_worktree() {
   printf '%s\n' "$worktree"
 }
 
-# Replaces the phase word on the first Status line with landed, atomically. Args: <task.md>
+# Replaces the phase word on the first Status line with landed, through task-field.sh (lock, tmp, mv).
+# Args: <task.md>
 set_landed() {
-  local task_md="$1" tmp="$1.tmp.$$"
-  awk '!done && /^Status:/ { sub(/^Status: *done/, "Status: landed"); done = 1 } { print }' "$task_md" > "$tmp" || { rm -f "$tmp"; return 1; }
-  mv "$tmp" "$task_md"
+  bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" set "$1" Status landed
 }
 
 main() {

@@ -386,6 +386,18 @@ assert_eq 1 "$(launched)" "chain: launch.sh ran once"
 chain_cycle
 assert_eq 1 "$(launched)" "chain: next pass does not launch again (Status is plan, Lead set)"
 
+# the Status and Lead: writes go through task-field.sh: a held lock blocks them, a finished write leaves no tmp or lock
+make_chain "done | Now: all green"
+mkdir "$CH/d/b-2-second/task.md.lock"; echo "$$" > "$CH/d/b-2-second/task.md.lock/pid"   # held by a live pid
+before_lock="$(cksum < "$CH/d/b-2-second/task.md")"
+TASK_FIELD_WAIT_SEC=1 STUB_PRED=gone chain_cycle
+assert_eq "$before_lock" "$(cksum < "$CH/d/b-2-second/task.md")" "chain: a held task.md lock stops the Lead: and Status writes"
+assert_eq "" "$(launched)" "chain: no launch when task.md could not be written"
+rm -f "$CH/d/b-2-second/task.md.lock/pid"; rmdir "$CH/d/b-2-second/task.md.lock"
+make_chain "done | Now: all green"
+STUB_PRED=gone chain_cycle
+assert_eq "" "$(ls -A "$CH/d/b-2-second" | grep -E 'task\.md\.(tmp|lock)')" "chain: no task.md tmp or lock left after the writes"
+
 # research: no worktree
 make_chain "done | Now: all green" research
 STUB_PRED=gone chain_cycle

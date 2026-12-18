@@ -81,6 +81,17 @@ Not pushed.
 Push with: git -C $REPO push" "$OUT" "success: one sentence per line"
 [ ! -f "$TASK.tmp" ] && ok "success: no tmp file left" || bad "success: no tmp file left"
 
+# the Status writes go through task-field.sh: a held lock stops the land before the rebase, nothing is changed
+setup locked-task build done
+mkdir "$TASK.lock"; echo "$$" > "$TASK.lock/pid"   # held by a live pid
+sha="$(shasum "$TASK")"; head_before="$(git -C "$REPO" rev-parse main)"
+TASK_FIELD_WAIT_SEC=1 run_land locked-task
+assert_untouched "locked task.md" "$head_before" "$sha"
+rm -f "$TASK.lock/pid"; rmdir "$TASK.lock"
+run_land locked-task
+assert_eq 0 "$RC" "locked task.md: lands once the lock is free"
+assert_eq "" "$(ls -A "$(dirname "$TASK")" | grep -E 'task\.md\.(tmp|lock)')" "no task.md tmp or lock left after a land"
+
 # fast-forward case: main untouched since the branch point
 setup ok-2 build done
 run_land ok-2

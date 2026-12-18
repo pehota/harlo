@@ -266,12 +266,10 @@ ping() {
   fi
 }
 
-# Replaces the Status: line of the task just read. Args: <phase> <Now text> <Next text>
+# Replaces the Status: line of the task just read, through task-field.sh (lock, tmp, mv). Args: <phase> <Now text> <Next text>
 set_status() {
   local line="Status: $1 | Now: $2 | Next: $3 | Blocked on: - | Updated: $(date '+%Y-%m-%d %H:%M')"
-  awk -v new="$line" '/^Status:/ && !done { print new; done = 1; next } { print }' "$T_DIR/task.md" > "$T_DIR/task.md.tmp" \
-    && cat "$T_DIR/task.md.tmp" > "$T_DIR/task.md"
-  rm -f "$T_DIR/task.md.tmp"
+  bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" set-line "$T_DIR/task.md" Status "$line"
 }
 
 # Chain start failed: pause the task so it never loops, ping the user. Args: <short error>
@@ -296,9 +294,9 @@ start_next() {
            ping "can't launch: $T_ID after $T_PRED: worktree setup failed (log: $T_DIR/setup.log)"; return; }
   fi
   [ -f "$T_DIR/launch.sh" ] || { chain_failed "no launch.sh in $T_DIR"; return; }
-  sed -E "/^Type:/ s/Lead: *(\\||\$)/Lead: t-$T_ID \\1/" "$T_DIR/task.md" > "$T_DIR/task.md.tmp" && cat "$T_DIR/task.md.tmp" > "$T_DIR/task.md"
-  rm -f "$T_DIR/task.md.tmp"
-  set_status plan "chain start after $T_PRED" plan
+  bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" set "$T_DIR/task.md" Lead "t-$T_ID" \
+    && set_status plan "chain start after $T_PRED" plan \
+    || { ping "chain start failed: $T_ID after $T_PRED: could not write task.md (see the watcher log)"; return; }
   out="$(bash "$T_DIR/launch.sh" 2>&1)" || { chain_failed "launch.sh exit $?: $out"; return; }
   echo "$(date '+%F %T') $T_ID: chain started after $T_PRED"
 }

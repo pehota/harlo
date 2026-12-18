@@ -1,0 +1,108 @@
+#!/bin/bash
+#
+# test-task-field.sh — tests for task-field.sh on throwaway task.md files (mktemp, removed on exit).
+
+set -u
+cd "$(dirname "$0")" || exit 1
+TF="$PWD/task-field.sh"
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "ok   - $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
+assert_eq() {
+  if [ "$2" = "$1" ]; then ok "$3"; else bad "$3: expected '$1' got '$2'"; fi
+}
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+T="$TMP/task.md"
+
+fixture() {
+  cat > "$T" <<'TASKMD'
+# b-1 title
+
+Status: build | Now: x | Next: y | Blocked on: - | Updated: 2026-01-01 00:00
+Type: build | Iteration: 0/8 | Lead:  | Ping: t5 | Ping-session: mine
+Repo: /r | Worktree: /w
+
+## Goal (the user's words)
+Status: not a header line
+Lead: nor this | one
+TASKMD
+}
+
+# ---- set ------------------------------------------------------------------------
+fixture
+bash "$TF" set "$T" Lead t-b-1; rc=$?
+assert_eq 0 "$rc" "set: exit 0"
+assert_eq "Type: build | Iteration: 0/8 | Lead: t-b-1 | Ping: t5 | Ping-session: mine" "$(sed -n 4p "$T")" "set: an empty Lead: gets the value, the rest of the line is intact"
+bash "$TF" set "$T" Lead t-b-1-2
+assert_eq "Type: build | Iteration: 0/8 | Lead: t-b-1-2 | Ping: t5 | Ping-session: mine" "$(sed -n 4p "$T")" "set: a filled Lead: is replaced"
+bash "$TF" set "$T" Status review
+assert_eq "Status: review | Now: x | Next: y | Blocked on: - | Updated: 2026-01-01 00:00" "$(sed -n 3p "$T")" "set Status: replaces the phase word only"
+assert_eq "Status: not a header line" "$(sed -n 8p "$T")" "set: a line under a ## heading is never touched"
+bash "$TF" set "$T" Worktree /w2
+assert_eq "Repo: /r | Worktree: /w2" "$(sed -n 5p "$T")" "set: the last segment of a line"
+
+fixture; before="$(cksum < "$T")"
+bash "$TF" set "$T" Nope x 2>/dev/null; rc=$?
+assert_eq 1 "$rc" "set: a missing field exits 1"
+assert_eq "$before" "$(cksum < "$T")" "set: a missing field leaves task.md byte-identical"
+bash "$TF" set "$T" Lead 'a|b' 2>/dev/null; rc=$?
+assert_eq 2 "$rc" "set: a value with | exits 2"
+bash "$TF" set "$T" Lead $'a\nb' 2>/dev/null; rc=$?
+assert_eq 2 "$rc" "set: a value with a newline exits 2"
+assert_eq "$before" "$(cksum < "$T")" "set: a refused value leaves task.md byte-identical"
+bash "$TF" set "$TMP/none.md" Lead x 2>/dev/null; rc=$?
+assert_eq 1 "$rc" "set: no task.md exits 1"
+bash "$TF" bogus "$T" Lead x 2>/dev/null; rc=$?
+assert_eq 2 "$rc" "usage: an unknown command exits 2"
+
+# ---- set-line -------------------------------------------------------------------
+fixture
+bash "$TF" set-line "$T" Status "Status: done | Now: ok | Next: - | Blocked on: - | Updated: 2026-02-02 02:02"
+assert_eq "Status: done | Now: ok | Next: - | Blocked on: - | Updated: 2026-02-02 02:02" "$(sed -n 3p "$T")" "set-line: the first Status line is replaced whole"
+assert_eq "Status: not a header line" "$(sed -n 8p "$T")" "set-line: a Status line under a ## heading is never touched"
+assert_eq "Type: build | Iteration: 0/8 | Lead:  | Ping: t5 | Ping-session: mine" "$(sed -n 4p "$T")" "set-line: other lines intact"
+
+# ---- file hygiene ---------------------------------------------------------------
+fixture; chmod 640 "$T"
+bash "$TF" set "$T" Lead t-x
+assert_eq "" "$(ls -A "$TMP" | grep -v '^task.md$')" "no tmp file and no lock left in the folder"
+assert_eq "640" "$(stat -f %Lp "$T" 2>/dev/null || stat -c %a "$T")" "the file mode is kept"
+
+# ---- lock -----------------------------------------------------------------------
+fixture; before="$(cksum < "$T")"
+mkdir "$T.lock"; echo "$$" > "$T.lock/pid"      # held by a live pid (this shell)
+TASK_FIELD_WAIT_SEC=1 bash "$TF" set "$T" Lead t-x 2>/dev/null; rc=$?
+assert_eq 1 "$rc" "lock: a lock held by a live pid times out with exit 1"
+assert_eq "$before" "$(cksum < "$T")" "lock: nothing written while the lock is held"
+rm -f "$T.lock/pid"; rmdir "$T.lock"
+
+mkdir "$T.lock"; echo 999999 > "$T.lock/pid"   # a dead pid
+bash "$TF" set "$T" Lead t-x; rc=$?
+assert_eq 0 "$rc" "lock: a lock of a dead pid is taken over"
+assert_eq "t-x" "$(sed -n 4p "$T" | sed -E 's/.*Lead: ([^ ]*).*/\1/')" "lock: the write happened after the takeover"
+
+fixture
+mkdir "$T.lock"; echo "$$" > "$T.lock/pid"
+( sleep 0.5; rm -f "$T.lock/pid"; rmdir "$T.lock" ) &
+TASK_FIELD_WAIT_SEC=5 bash "$TF" set "$T" Lead t-waited; rc=$?
+wait
+assert_eq 0 "$rc" "lock: a writer waits for a lock that is released"
+assert_eq "Type: build | Iteration: 0/8 | Lead: t-waited | Ping: t5 | Ping-session: mine" "$(sed -n 4p "$T")" "lock: the waiting write landed"
+
+# ---- parallel writers never lose an update ----------------------------------------
+fixture
+for n in 1 2 3 4 5 6 7 8; do
+  ( bash "$TF" set "$T" Now "n$n" ) &
+  ( bash "$TF" set "$T" Worktree "/w$n" ) &
+done
+wait
+case "$(sed -n 3p "$T")" in "Status: build | Now: n"?" | Next: y | Blocked on: - | Updated: 2026-01-01 00:00") ok "parallel: Status line whole after 16 writers" ;; *) bad "parallel: Status line: $(sed -n 3p "$T")" ;; esac
+case "$(sed -n 5p "$T")" in "Repo: /r | Worktree: /w"?) ok "parallel: Repo line whole after 16 writers" ;; *) bad "parallel: Repo line: $(sed -n 5p "$T")" ;; esac
+assert_eq "" "$(ls -A "$TMP" | grep -v '^task.md$')" "parallel: no tmp file and no lock left"
+
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

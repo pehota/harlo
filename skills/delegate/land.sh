@@ -96,12 +96,10 @@ rebase_running() {
   return 1
 }
 
-# Replaces the first Status: line with the given full line, atomically.
+# Replaces the first Status: line with the given full line, through task-field.sh (lock, tmp, mv).
 # Args: <task.md> <line>
 set_status_line() {
-  local task_md="$1"
-  NEW_LINE="$2" awk '/^Status:/ && !done { print ENVIRON["NEW_LINE"]; done = 1; next } { print }' "$task_md" > "$task_md.tmp" \
-    && mv "$task_md.tmp" "$task_md"
+  bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" set-line "$1" Status "$2"
 }
 
 set_landing() {
@@ -209,13 +207,15 @@ land: build/$id is not landed yet."
     : # the rebase already ran; only landed and the removal are left
   else
     check_trees "$repo" "$worktree"
-    [ "$phase" = done ] && set_landing "$task_md" "$id"
+    if [ "$phase" = done ]; then
+      set_landing "$task_md" "$id" || refuse "could not write Status landing to $task_md, nothing changed"
+    fi
     rebase_main "$repo" "$id" || {
       [ "$phase" = done ] && set_status_line "$task_md" "$original"
       refuse "rebase onto build/$id failed, main unchanged: $REBASE_ERR"
     }
   fi
-  set_landed "$task_md" "$repo"
+  set_landed "$task_md" "$repo" || { echo "land: could not write Status landed to $task_md, rerun land to finish." >&2; exit 1; }
   finish_removal "$repo" "$worktree" "$id"
 }
 
