@@ -200,6 +200,25 @@ case "$(cat "$path")" in *"Repo:"*) bad "no Repo for a task without one" ;; *) o
 unset DELEGATIONS_DIR
 
 
+# ---- --unblocks: link the new task to a paused one -----------------------------------------------------
+export DELEGATIONS_DIR="$TMP/deleg"
+mkdir -p "$DELEGATIONS_DIR/b-1213-blocked"
+printf '# b-1213-blocked t\n\nStatus: paused | Now: waiting for b-1213-fix | Next: x\nType: build | Iteration: 2/8 | Lead: t-b-1213-blocked\nRepo: %s | Worktree: -\n' "$TMP/repo" > "$DELEGATIONS_DIR/b-1213-blocked/task.md"
+reset
+path="$(run "fix the thing it waits for" --unblocks b-1213-blocked)"; rc=$?
+assert_eq 0 "$rc" "--unblocks a paused task exits 0"
+assert_eq "Unblocks: b-1213-blocked" "$(sed -n 1p "$path")" "the Request has an Unblocks: header"
+assert_eq "fix the thing it waits for" "$(tail -1 "$path")" "the body is the text"
+run "x" --unblocks b-0101-none 2> "$TMP/err"; assert_eq 2 "$?" "--unblocks a task whose folder does not exist exits 2"
+case "$(cat "$TMP/err")" in *"no task b-0101-none"*) ok "the refusal names the missing task" ;; *) bad "the refusal names the missing task: $(cat "$TMP/err")" ;; esac
+run "x" --unblocks b-1213-running 2> "$TMP/err"; assert_eq 2 "$?" "--unblocks a task that is not paused exits 2"
+case "$(cat "$TMP/err")" in *"b-1213-running"*"not paused"*) ok "the refusal says the task is not paused" ;; *) bad "the refusal says the task is not paused: $(cat "$TMP/err")" ;; esac
+run "x" --unblocks ../etc 2>/dev/null; assert_eq 2 "$?" "--unblocks a path exits 2"
+run "x" --unblocks b-1213-blocked --id b-1213-stuck 2> "$TMP/err"; assert_eq 2 "$?" "--unblocks with --id exits 2"
+case "$(cat "$TMP/err")" in *"--unblocks"*"--id"*) ok "the refusal names both flags" ;; *) bad "the refusal names both flags: $(cat "$TMP/err")" ;; esac
+assert_eq 1 "$(files)" "refused --unblocks requests write nothing"
+unset DELEGATIONS_DIR
+
 # ---- a follow-up only for a task that waits for it ---------------------------------------------------
 export DELEGATIONS_DIR="$TMP/deleg"
 reset

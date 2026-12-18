@@ -38,7 +38,7 @@ which keeps checking the real folder.
 
 ## Intake mode
 
-Only when the user's words start with `Id: <id> | Repo: <repo or ->` (a new task or a retry) or with
+Only when the user's words start with `Id: <id> | Repo: <repo or ->` (a new task or a retry; a new task's line may end with `| Unblocks: <task-id>`) or with
 `resume Id: <id>`: then you are a headless intake, started by the watcher as `claude -p` with `HARLO_PING`
 set ([docs/delegation/intake-queue.md](../../docs/delegation/intake-queue.md)). The user's words are the text
 after the blank line. You never wait on a person: a question becomes task state the board shows. Run by hand
@@ -71,6 +71,13 @@ without `Id:`, this skill is exactly as written in the steps below. In intake mo
   `- Intake: several units kept as one task (headless intake makes one task per Request)`. Why: the watcher
   computes the id in code before the intake runs, and an intake never invents one, so a second task would have
   no id to take.
+- **Unblocks**: when the first line ends with `| Unblocks: <task-id>`, the task you create is what that paused
+  task waits for. After task.md of the new task is written, set `Blocked by: <new id>` in the header of
+  `<delegations folder>/<task-id>/task.md` (a line of its own under the Status line, replacing an existing
+  `Blocked by:`). Leave an existing `On unblock:` line as it is; with none, add none (the watcher and board
+  treat a missing `On unblock:` as `ask`). Record it as `- Intake: this task unblocks <task-id>, wrote
+  Blocked by: <new id> there` under `## Decisions I made`. A folder that is gone or a task that is not paused
+  now: write nothing there and record that in the decision instead.
 - **`resume Id: <id>`**: the task folder exists, paused on a question. Read its task.md and append the answer
   verbatim under `## Goal (the user's words)`. The answer may name the repo (an absolute path or a repo name
   you can find): take it as the build's repo, set `Repo:` and `Worktree:` in task.md, and record it as an
@@ -228,7 +235,7 @@ polish them into your own), Done when, the Done means table, Stop point
 `report ready (nothing published; send only the pings to me)`, the Ticket line (replace the template's
 `(Ticket: ...)` note line with `Ticket: jira <KEY>` only when the user's words name a Jira key, `[A-Z][A-Z0-9_]+-[0-9]+`,
 or a Jira browse URL `https://<site>/browse/<KEY>` outright; the key as written, never guessed from a title or a branch;
-otherwise delete the note line, so a task without a ticket has no `Ticket:` line), the `## Restart` line with `<id>`
+otherwise delete the note line, so a task without a ticket has no `Ticket:` line), the `Blocked by:` note line (delete it: only a lead that pauses on another task writes `Blocked by:` and `On unblock:`, see agents/lead.md), the `## Restart` line with `<id>`
 and `<delegations folder>` (as in the /goal above) filled in (delete the build Restart line and the `(build: ...)` note line, so task.md has exactly one Restart line).
 
 Also create `~/.harlo/delegations/<id>/findings.md` with the heading `# <id> findings`, an empty `## Findings not used (why)` section whose first line is the comment `(each [cN] finding that report.md does not cite, one line, starting with its [cN], then the reason; a research finding is one line `- [cN] <claim> source: <url> quote: "<verbatim text>"`)`, and any lookup findings above that section.

@@ -2,9 +2,9 @@
 #
 # request.sh — the only way into the intake queue (docs/delegation/intake-queue.md).
 #
-#   request.sh "<text>" [--repo <path>] [--source <name>] [--id <id> [--answer]]
+#   request.sh "<text>" [--repo <path>] [--source <name>] [--id <id> [--answer]] [--unblocks <task-id>]
 #
-# Writes one Request file into INTAKE_DIR (default ~/.harlo/intake): `Id:`, `Repo:`, `Answer:`, `Source:`
+# Writes one Request file into INTAKE_DIR (default ~/.harlo/intake): `Id:`, `Repo:`, `Answer:`, `Unblocks:`, `Source:`
 # and `Created:` lines (those that apply), a blank line, then the text verbatim. There is no type: the
 # intake decides research or build from the words, and --repo is optional. --id makes a follow-up to an
 # existing task: an answer to its open question (--answer) or a retry after a stop (text "-"); the repo
@@ -20,7 +20,10 @@
 # does not exist, or a follow-up the task cannot take (below) (message on stderr).
 # A follow-up is refused (exit 2) unless the task is paused on what it answers (`Now: intake question` for
 # --answer, `Now: can't launch ...` for a retry), no intake-<id> terminal is live and no Request for the id
-# is pending. Env: INTAKE_DIR, HARLO_LEADS_SESSION (hc-session.sh), DELEGATIONS_DIR.
+# is pending. --unblocks <task-id> says the new task is what a paused task waits for: the task folder must
+# exist and be paused (exit 2 otherwise), and the Request carries `Unblocks: <task-id>`, which the intake
+# turns into `Blocked by: <new id>` in that task's task.md. It cannot be combined with --id (a follow-up
+# works on an existing task, --unblocks makes a new one): exit 2. Env: INTAKE_DIR, HARLO_LEADS_SESSION (hc-session.sh), DELEGATIONS_DIR.
 
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,12 +59,13 @@ check_follow_up() {
 }
 
 # Print the Request file content: header lines for each non-empty value, a blank line, the text.
-# Args: <id> <repo> <answer yes|""> <source> <created> <text>
+# Args: <id> <repo> <answer yes|""> <unblocks> <source> <created> <text>
 request_content() {
   [ -z "$1" ] || printf 'Id: %s\n' "$1"
   [ -z "$2" ] || printf 'Repo: %s\n' "$2"
   [ -z "$3" ] || printf 'Answer: %s\n' "$3"
-  printf 'Source: %s\nCreated: %s\n\n%s\n' "$4" "$5" "$6"
+  [ -z "$4" ] || printf 'Unblocks: %s\n' "$4"
+  printf 'Source: %s\nCreated: %s\n\n%s\n' "$5" "$6" "$7"
 }
 
 # Publish the temp file under the lowest free name of this second, never replacing a Request
@@ -113,19 +117,27 @@ ensure_watcher() {
 }
 
 main() {
-  local text="" have_text=no repo="" source="cli" id="" answer="" tmp path locked=no restarted task_md
+  local text="" have_text=no repo="" source="cli" id="" answer="" unblocks="" tmp path locked=no restarted task_md
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo)   [ $# -ge 2 ] || { echo "request: --repo needs a path" >&2; exit 2; }; repo="$2"; shift 2 ;;
       --source) [ $# -ge 2 ] || { echo "request: --source needs a name" >&2; exit 2; }; source="$2"; shift 2 ;;
       --id)     [ $# -ge 2 ] || { echo "request: --id needs a task id" >&2; exit 2; }; id="$2"; shift 2 ;;
       --answer) answer=yes; shift ;;
+      --unblocks) [ $# -ge 2 ] || { echo "request: --unblocks needs a task id" >&2; exit 2; }; unblocks="$2"; shift 2 ;;
       *) if [ "$have_text" = no ]; then text="$1"; have_text=yes; shift
          else echo "request: unexpected argument: $1" >&2; exit 2; fi ;;
     esac
   done
   case "$text" in *[![:space:]]*) ;; *) echo "request: the text is empty" >&2; exit 2 ;; esac
   [ -z "$answer" ] || [ -n "$id" ] || { echo "request: --answer needs --id" >&2; exit 2; }
+  if [ -n "$unblocks" ]; then
+    [ -z "$id" ] || { echo "request: --unblocks cannot be combined with --id (a follow-up works on an existing task, --unblocks makes a new one)" >&2; exit 2; }
+    case "$unblocks" in */*|.*) echo "request: not a task id: $unblocks" >&2; exit 2 ;; esac
+    task_md="$DELEGATIONS_DIR/$unblocks/task.md"
+    [ -f "$task_md" ] || { echo "request: no task $unblocks (no $task_md)" >&2; exit 2; }
+    [ "$(task_field "$task_md" Status)" = paused ] || { echo "request: task $unblocks is not paused (Status: $(task_field "$task_md" Status))" >&2; exit 2; }
+  fi
   if [ -n "$id" ]; then
     case "$id" in */*|.*) echo "request: not a task id: $id" >&2; exit 2 ;; esac
     task_md="$DELEGATIONS_DIR/$id/task.md"
@@ -143,7 +155,7 @@ main() {
   mkdir -p "$INTAKE_DIR" || exit 1
   tmp="$(mktemp "$INTAKE_DIR/.request.XXXXXX")" || exit 1   # not *.md: readers never see it
   chmod 644 "$tmp"
-  request_content "$id" "$repo" "$answer" "$source" "$(date '+%Y-%m-%d %H:%M')" "$text" > "$tmp" || { rm -f "$tmp"; exit 1; }
+  request_content "$id" "$repo" "$answer" "$unblocks" "$source" "$(date '+%Y-%m-%d %H:%M')" "$text" > "$tmp" || { rm -f "$tmp"; exit 1; }
   # The lock covers publishing and the watcher check: the watcher takes it for its last look at the
   # queue before it exits, so it cannot leave between the two (the Request would be stranded).
   if intake_lock_acquire request 30; then

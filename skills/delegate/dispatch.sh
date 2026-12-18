@@ -108,7 +108,7 @@ name_fits() {
 # follow-up without it is a retry, whose words are read again from the task's task.md.
 # Args: <file> <id>
 intake_prompt() {
-  local file="$1" id="$2" repo body
+  local file="$1" id="$2" repo body unblocks
   repo="$(request_field "$file" Repo)"
   if [ -n "$(request_field "$file" Id)" ]; then
     if [ "$(request_field "$file" Answer)" = yes ]; then
@@ -119,7 +119,8 @@ intake_prompt() {
   else
     body="$(request_body "$file")"
   fi
-  printf '/delegate Id: %s | Repo: %s\n\n%s' "$id" "${repo:--}" "$body"
+  unblocks="$(request_field "$file" Unblocks)"
+  printf '/delegate Id: %s | Repo: %s%s\n\n%s' "$id" "${repo:--}" "${unblocks:+ | Unblocks: $unblocks}" "$body"
 }
 
 # Print the oldest Request file (by name) or nothing.

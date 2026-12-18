@@ -69,6 +69,8 @@ assert_eq "" "$(request_field "$TMP/r-new.md" Fix)" "request_field never reads t
 assert_eq $'Fix the login.\n\nSecond paragraph.' "$(request_body "$TMP/r-new.md")" "request_body is everything after the blank line, verbatim"
 assert_eq $'/delegate Id: 1213-x | Repo: /w/app\n\nFix the login.\n\nSecond paragraph.' "$(intake_prompt "$TMP/r-new.md" 1213-x)" "prompt, new task: Id and Repo, no Type (a Type: header in the file is ignored)"
 assert_eq $'/delegate Id: 1213-y | Repo: -\n\nwho owns it' "$(intake_prompt "$TMP/r-norepo.md" 1213-y)" "prompt, new task without a repo: Repo: -"
+printf 'Repo: /w/app\nUnblocks: b-1213-blocked\nSource: cli\nCreated: x\n\nFix the dependency.\n' > "$TMP/r-unblocks.md"
+assert_eq $'/delegate Id: 1213-z | Repo: /w/app | Unblocks: b-1213-blocked\n\nFix the dependency.' "$(intake_prompt "$TMP/r-unblocks.md" 1213-z)" "prompt, new task that unblocks another: Unblocks: after the Repo"
 assert_eq $'/delegate resume Id: b-1213-fix-login\n\nkeep the cookie' "$(intake_prompt "$TMP/r-answer.md" b-1213-fix-login)" "prompt, answer: resume Id and the answer verbatim"
 mkdir -p "$DELEGATIONS_DIR/b-1213-fix-login"
 printf '# b-1213-fix-login t\n\nStatus: paused | Now: can'"'"'t launch: x\n\n## Goal (the user'"'"'s words)\nFix the login redirect loop\non Safari.\n\n## Done when\nsoon\n' > "$DELEGATIONS_DIR/b-1213-fix-login/task.md"
@@ -112,6 +114,12 @@ today="$(date +%m%d)"
 reset
 run; assert_eq 0 "$?" "empty queue: exit 0"
 assert_eq "" "$(cat "$STUB/calls")" "empty queue: no hc call at all"
+
+reset; add 20261213-100000-1.md $'Repo: '"$TMP"$'\nUnblocks: b-1213-blocked\nSource: cli\n\nFix the dependency'
+run; assert_eq 0 "$?" "a Request with Unblocks: dispatches"
+assert_eq 1 "$(runs)" "it starts one intake"
+case "$(last_run | sed -n '/^-p$/,/^--settings$/p' | sed '1d;$d' | head -1)" in "/delegate Id: $today-fix-dependency | Repo: $TMP | Unblocks: b-1213-blocked") ok "the link reaches the intake prompt" ;; *) bad "the link reaches the intake prompt: $(last_run | sed -n '/^-p$/,/^--settings$/p' | sed '1d;$d' | head -1)" ;; esac
+assert_eq "" "$(queued)" "and leaves the queue"
 
 reset; add 20261213-100000-1.md $'Type: build\nRepo: '"$TMP"$'\nSource: board\nCreated: x\n\nFix the login'
 run; assert_eq 0 "$?" "one Request: exit 0"

@@ -44,6 +44,8 @@ Fix the login redirect loop on Safari after SSO.
 - `Id:` only on a follow-up Request (an answer or a retry, below): the existing task's id.
 - `Answer:` `yes` only on an answer Request: the body is the user's answer to the task's
   open question.
+- `Unblocks:` the id of a paused task that waits for the task this Request creates (set by
+  `request.sh --unblocks`). Only on a new-task Request, never together with `Id:`.
 - `Source:` who wrote it (`board`, a loop's name, `cli`). Informational.
 - Body: the user's words (or answer), verbatim; never empty.
 - Oldest first by file name.
@@ -51,14 +53,16 @@ Fix the login redirect loop on Safari after SSO.
 ## request.sh
 
 `skills/delegate/request.sh "<text>" [--repo <path>] [--source <name>]
-[--id <id> [--answer]]`, the only way in:
+[--id <id> [--answer]] [--unblocks <task-id>]`, the only way in:
 
 1. Refuses empty text, a `--repo` that is not a directory, `--answer` without `--id`, or an
    `--id` whose task folder does not exist (exit 2, message on stderr). With `--id`, the repo
    comes from the task unless given, and the follow-up must fit the task: the task is `paused` with `Now: intake question` for an answer or
    `Now: can't launch …` for a retry (read with `task_field`), no `intake-<id>` terminal is
    live, and no Request with that `Id:` is pending. Otherwise exit 2 with the reason, which
-   the board shows on its bottom line.
+   the board shows on its bottom line. `--unblocks <task-id>` needs a task folder that exists and
+   is `paused` (else exit 2) and cannot be combined with `--id` (exit 2: a follow-up works on an
+   existing task, `--unblocks` makes a new one); it writes the `Unblocks:` header.
 2. Stores `--repo` as an absolute path (`cd && pwd -P`).
 3. Publishes atomically (temp file, then `ln` + `rm`, so an existing Request is never
    replaced), holding the intake lock, and makes sure the watcher is live (passing the
@@ -104,6 +108,7 @@ read again from the task's `## Goal (the user's words)`):
 
 <body>
 ```
+A new task with `Unblocks: <task-id>` in its Request gets `/delegate Id: <id> | Repo: <repo or -> | Unblocks: <task-id>`.
 Answer to an open question (`Answer: yes`):
 ```
 /delegate resume Id: <id>
@@ -128,6 +133,10 @@ Unchanged when the user runs it in his own session. When its prompt starts with
   Jira key (`CFC-3362`) or a Jira browse URL outright; never guessed, absent when none. The lead
   then keeps that ticket's status in step through the `ticket` skill
   ([build-tasks.md §8.1](build-tasks.md#81-ticket-tracking)). A hand-run `/delegate` does the same.
+- **Unblocks**: a prompt ending `| Unblocks: <task-id>` makes the intake write `Blocked by: <new id>`
+  into that paused task's task.md once the new task exists, leave its `On unblock:` line as it is
+  (none: unset, which the watcher and board treat as `ask`), and log it under the new task's
+  `## Decisions I made`.
 - **Several units**: when the words name several units of work, it still makes one task, with
   the given id, and records `- Intake: several units kept as one task`. The watcher computes
   the id in code before the intake runs and an intake never invents one; the lead handles every
