@@ -506,6 +506,8 @@ never share a checkout.
 
 **Stash fence.** `refs/stash` is shared by all worktrees of a repo: a `git stash pop` in a task
 worktree applied his own unrelated stash (seen). So `handoff-gate.sh` (lead PreToolUse, matcher
+**Review cap.** The max of 2 review rounds is enforced by `handoff-gate.sh` (PreToolUse, matcher `Agent|Task`): it appends a line `<role> <time>` to `spawn-counts.log` next to task.md for every allowed `reviewer` or `refuter` spawn and denies the third spawn of a role (exit 2, "review cap reached": send a need-you ping with what is blocking and your safe rec, as `agents/lead.md` says). The task folder comes from the lead's `HARLO_LEAD` under `DELEGATIONS_DIR`; none found: allowed, not counted. Proof: `test-handoff-gate.sh`.
+
 `Bash`, from `lead-settings.json`) denies every `git stash` form (exit 2): bare, push, save, pop,
 apply, drop, list. The `--settings` hooks fire for the lead's role subagents too (the same hook's
 role spawn deny reads their `agent_type`), so the roles are fenced as well. The check first

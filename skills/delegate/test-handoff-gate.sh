@@ -301,6 +301,40 @@ assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent call by agent_type lead -> exit 0"
 run_agent Agent general-purpose ""
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: Agent call with no agent_type -> exit 0"
 
+# Review cap: the first 2 reviewer and the first 2 refuter spawns of a task are
+# allowed, the 3rd of each role is denied. Counted in spawn-counts.log next to
+# task.md, only for a spawn that is allowed; other roles are not counted.
+CAP_ID=b-1218-cap
+mkdir -p "$FIX_DIR/$CAP_ID"
+printf '# b T\n\nStatus: implement | Now: x | Updated: 2026-12-18 10:00\nType: build | Iteration: 0/8 | Lead: t-%s\nRepo: /r | Worktree: /w/%s\n' "$CAP_ID" "$CAP_ID" > "$FIX_DIR/$CAP_ID/task.md"
+REVIEW_MSG="review cap reached"
+for role in reviewer refuter; do
+  AGENT_LEAD=t-$CAP_ID run_agent Agent "$role" ""
+  assert_eq "0||" "$RC|$OUT|$ERR" "hook: first $role spawn -> exit 0"
+  AGENT_LEAD=t-$CAP_ID-2 run_agent Agent "$role" ""
+  assert_eq "0||" "$RC|$OUT|$ERR" "hook: second $role spawn (successor lead t-<id>-2) -> exit 0"
+  AGENT_LEAD=t-$CAP_ID run_agent Agent "$role" ""
+  assert_eq "2|" "$RC|$OUT" "hook: third $role spawn -> exit 2"
+  assert_has "$REVIEW_MSG" "$ERR" "hook: third $role deny message"
+  assert_has "agents/lead.md" "$ERR" "hook: third $role deny names lead.md"
+  assert_has "need-you" "$ERR" "hook: third $role deny names the need-you ping"
+done
+AGENT_LEAD=t-$CAP_ID run_agent Agent implementor ""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor spawn after the review cap -> exit 0"
+AGENT_LEAD=t-$CAP_ID run_agent Task reviewer ""
+assert_eq 2 "$RC" "hook: Task reviewer past the cap -> exit 2"
+assert_eq "reviewer reviewer refuter refuter" "$(awk '{print $1}' "$FIX_DIR/$CAP_ID/spawn-counts.log" | tr '\n' ' ' | sed 's/ $//')" "spawn-counts.log lists only the allowed reviewer and refuter spawns"
+# a denied spawn is not counted: a model override on a first reviewer leaves the count at 0
+mkdir -p "$FIX_DIR/b-1218-deny"
+printf '# b T\n\nStatus: implement | Now: x | Updated: 2026-12-18 10:00\nType: build | Iteration: 0/8 | Lead: t-b-1218-deny\n' > "$FIX_DIR/b-1218-deny/task.md"
+AGENT_LEAD=t-b-1218-deny run_agent Agent reviewer opus
+assert_eq 2 "$RC" "hook: reviewer with model -> exit 2"
+assert_eq no "$([ -e "$FIX_DIR/b-1218-deny/spawn-counts.log" ] && echo yes || echo no)" "hook: a denied spawn is not counted"
+# no task folder found: allowed, nothing counted
+AGENT_LEAD=t-b-1218-none run_agent Agent reviewer ""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: reviewer spawn with no task folder -> exit 0"
+assert_eq no "$([ -e "$FIX_DIR/b-1218-none" ] && echo yes || echo no)" "hook: no task folder -> nothing created"
+
 # the launch line with the HC_SESSION prefix is still gated
 NEW_LAUNCH="HC_SESSION=\"\$(bash \"\$HOME/.claude/skills/delegate/hc-session.sh\")\" $(launch "$ID" 9)"
 run_hook "$NEW_LAUNCH"

@@ -170,7 +170,9 @@ Done
 - A judge's (reviewer's or refuter's) blocking finding stays blocking: you never reclassify it as
   polish. The judge guards the user's words; a lead that downgraded flagged doc-vs-code differences
   to polish shipped a report that was wrong.
-- Max 2 review-fix rounds, blocking findings only. Research, past that: no more rounds, apply the
+- Max 2 review-fix rounds, blocking findings only. `handoff-gate.sh` enforces it: it counts the
+  allowed `reviewer` and `refuter` spawns in `spawn-counts.log` next to task.md and denies the third
+  of each role ("review cap reached"). Research, past that: no more rounds, apply the
   safe rec, list it under "Decisions I made", and ask the user only when no safe rec exists (a build
   sends a need-you instead, under Build tasks).
 - Polish findings on your own deliverable (the report; a build never applies polish) that do not
@@ -400,7 +402,7 @@ Build tasks (Type: build)
   the blocking list only; its fix lands as a new plain commit on the branch (no autosquash). Then run the
   checks, the full check (as in Commit step 4) and quote the lines, then a fresh reviewer told
   "round 2" with the round-1 blocking list and the fix (the fix implementor's Changed list); it
-  only reconfirms. Max 2 rounds. Still blocking after round 2: no round 3; send a need-you ping
+  only reconfirms. Max 2 rounds (the hook denies a third reviewer spawn, counted in `spawn-counts.log`). Still blocking after round 2: no round 3; send a need-you ping
   with what is left and your safe rec as rec, because done needs a PASS.
 - Polish is never applied, not even "while in there", because each polish edit needs its own
   review: one line each under "Polish skipped (why)", default skip. Issues in untouched code go

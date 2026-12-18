@@ -349,6 +349,32 @@ block_role_model() {
   exit 2
 }
 
+# The review-round cap (agents/lead.md: max 2 rounds) in code: the first 2 reviewer
+# and the first 2 refuter spawns of a task are allowed, the 3rd of each is denied
+# (exit 2). Spawns are counted in spawn-counts.log next to task.md, one line
+# "<role> <time>" per allowed spawn; call this after the other denies so only an
+# allowed spawn is counted. The task folder comes from the lead's env: HARLO_LEAD
+# (t-<id> or t-<id>-<n>) under DELEGATIONS_DIR. No task folder: allowed, nothing counted.
+# Args: <hook JSON>
+count_review_spawn() {
+  local role lead id dir log n
+  role="$(printf '%s' "$1" | jq -r 'select((.tool_input.subagent_type // "") | test("^(reviewer|refuter)$")) | .tool_input.subagent_type')"
+  [ -n "$role" ] || return 0
+  lead="${HARLO_LEAD:-}"
+  [ -n "$lead" ] || return 0
+  id="${lead#t-}"
+  dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
+  [ -f "$dir/$id/task.md" ] || id="${id%-[0-9]*}"
+  [ -f "$dir/$id/task.md" ] || return 0
+  log="$dir/$id/spawn-counts.log"
+  n="$(grep -c "^$role " "$log" 2>/dev/null)"
+  if [ "${n:-0}" -ge 2 ]; then
+    echo "subagent spawn blocked by handoff-gate.sh (review cap reached): $n $role spawns already ran for $id, the cap is 2 rounds. Do not spawn a third $role. Send a need-you ping with what is still blocking and your safe rec, as agents/lead.md says, and end your turn." >&2
+    exit 2
+  fi
+  printf '%s %s\n' "$role" "$(date '+%Y-%m-%d %H:%M:%S')" >> "$log"
+}
+
 # Hook mode: stdin is the PreToolUse JSON; acts on a spawn from inside a role and a role-model override
 # (Agent/Task tool) and on a lead launch or bare send (Bash tool).
 hook() {
@@ -357,7 +383,7 @@ hook() {
   input="$(cat)"
   tool="$(printf '%s' "$input" | jq -r '.tool_name // empty')"
   case "$tool" in
-    Agent|Task) block_role_spawn "$input"; block_role_model "$input"; exit 0 ;;
+    Agent|Task) block_role_spawn "$input"; block_role_model "$input"; count_review_spawn "$input"; exit 0 ;;
   esac
   # one line: a launch may be split with `\` continuations
   raw_cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty')"
