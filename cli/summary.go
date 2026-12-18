@@ -150,10 +150,11 @@ func checksSummary(md string) string {
 		if !inTable || len(cells) < 2 {
 			continue
 		}
-		switch strings.TrimSpace(cells[len(cells)-2]) {
-		case "verifier":
+		result := strings.TrimSpace(cells[len(cells)-2])
+		switch {
+		case result == "verifier":
 			verifiers++
-		case "pass":
+		case strings.HasPrefix(result, "pass") && (len(result) == 4 || result[4] == ' '):
 			commands++
 			pass++
 		default:

@@ -155,6 +155,10 @@ func TestChecksSummary(t *testing.T) {
 	if got := checksSummary(onlyVerifiers); got != "0/0 pass, 1 verifier @ diff c4d3" {
 		t.Errorf("verifier rows are not in the denominator: got %q", got)
 	}
+	reused := "# Checks 2026-12-07 19:57 @ diff c4d3\n\n| Done means | Check | Result | Exit |\n|---|---|---|---|\n| a | `x` | pass (reused from checks @ diff 3f2a) | 0 |\n"
+	if got := checksSummary(reused); got != "1/1 pass, 0 verifier @ diff c4d3" {
+		t.Errorf("a reused row counts as a pass: got %q", got)
+	}
 	if got := checksSummary(""); got != "" {
 		t.Errorf("no checks.md: got %q", got)
 	}
