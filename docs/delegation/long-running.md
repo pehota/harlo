@@ -225,7 +225,7 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 
 **Never started:** a live lead stopped at a startup dialog (trust prompt) has no hooks loaded, so `lead-hooks.sh blocked` never pings. The watcher pings it (row 3): terminal live, `.status.state` null or blocked, and the watcher never saw that lead name working, idle or done, on 2 consecutive checks. `/delegate` also checks the first launch ([tool-mapping.md](tool-mapping.md), `/delegate` skill step 8); the watcher covers successor and restart launches too. A lead that did start and is then blocked stays with `lead-hooks.sh blocked` (no double ping).
 
-**Exit when idle:** it exits when no task is active. Active = a task folder with a `Lead:` and Status not done/landed/landing/launching/paused, or Status `queued` (a queued task has no lead yet, and stays active while its predecessor is paused). A paused lead still idle survives the watcher's exit through `--outlive-parent`. When his answer resumes a paused task, the lead first checks the watcher is live and restarts it as in handoff step 4 (it exits while every task is paused).
+**Exit when idle:** it exits when no task is active. Active = a task folder with a `Lead:` and Status not done/landed/landing/launching/paused, or Status `queued` (a queued task has no lead yet, and stays active while its predecessor is paused), or a paused task with `Blocked by:` that the watcher has not yet acted on for the blocker's current state (see Blocked tasks). A paused lead still idle survives the watcher's exit through `--outlive-parent`. When his answer resumes a paused task, the lead first checks the watcher is live and restarts it as in handoff step 4 (it exits while every task is paused).
 
 **Config block** (top of the script, one place; each overridable by an env var of the same name):
 
@@ -234,7 +234,7 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 | `CHECK_EVERY_MIN` | 5 | Loop interval |
 | `SPIN_MIN` | 30 | Working but no file in the task folder changed for this long ⇒ ping. Covers one long subagent call |
 | `DELEGATIONS_DIR` | `~/.harlo/delegations` | Task folders to read |
-| `WATCH_DIR` | `$DELEGATIONS_DIR/.watch` | Episode files `<id>.pinged`, `<id>.dead`, `<id>.nostart`, `<id>.started` |
+| `WATCH_DIR` | `$DELEGATIONS_DIR/.watch` | Episode files `<id>.pinged`, `<id>.dead`, `<id>.nostart`, `<id>.started`, `<id>.blocked` |
 
 **Inputs per task folder** (only folders under `DELEGATIONS_DIR` that contain task.md; `.watch/` and `.dod/` are skipped by that rule). The task.md parsers (`status_line`, `status_word`, `header_field`) live in `handoff-gate.sh`, which the watcher sources:
 
@@ -246,7 +246,7 @@ Step 3 runs before the launch so task.md never names a dead lead while a live on
 | Terminal state | `hc get <lead> --json` `.state`: `live` / `finished` / missing |
 | Program state | same, `.status.state`: `idle` / `working` / `done` / `blocked` / `error` / null |
 | Recent progress | `find <folder> -type f -mmin -$SPIN_MIN` non-empty, `worktree/` skipped (macOS has no `stat -c`) |
-| Episode files | `.watch/<id>.pinged` (a ping was sent this episode), `.watch/<id>.dead` (consecutive checks with the terminal not live), `.watch/<id>.nostart` (consecutive checks live but never started), `.watch/<id>.started` (the lead name once seen working, idle or done; a new lead name after a handoff starts fresh) |
+| Episode files | `.watch/<id>.pinged` (a ping was sent this episode), `.watch/<id>.dead` (consecutive checks with the terminal not live), `.watch/<id>.blockdead` (consecutive checks the blocker's lead of a blocked paused task was not live; removed with `.blocked`), `.watch/<id>.nostart` (consecutive checks live but never started), `.watch/<id>.started` (the lead name once seen working, idle or done; a new lead name after a handoff starts fresh), `.watch/<id>.blocked` (`<blocker> <state>`: the blocker state a blocked paused task was last acted on) |
 
 **State table** (first matching row wins):
 
@@ -272,6 +272,26 @@ hc get --json                (no I/O; state table above)      hc send / .watch f
 ```
 
 `classify` takes plain values and prints one action word (`start-next|chain-cancel|wait|skip|dead|not-started|ping-spin|ping-stalled|clear|none`). The script runs `main` only when executed, not when sourced, so `test-delegation-watch.sh` sources it and drives `classify` with a case table (one case per row above).
+
+**Blocked tasks.** A lead that pauses on another task writes `Blocked by: <task-id>` and `On unblock: resume "<message>"` or `On unblock: ask` into its task.md (header fields, like `Next:`). Row 1 skips a paused task for liveness, but the watcher also reads that blocker with the facts it reads for `After:` (`read_pred`: task.md exists, Status word, `Now:`, type, the lead's terminal), and `blocker_state` (pure) turns them into one state:
+
+| Blocker state | When |
+|---|---|
+| `landed` | Status `landed`; a `done` research blocker counts as landed (research never lands) |
+| `done` | Status `done` or `landing`, waiting to land |
+| `stopped` | no task.md; Status `done`, `landing` or `landed` with `Now:` starting `stopped` or containing `never launched` (chain-cancel's cases); or a task at work whose lead terminal was not live on 2 consecutive checks (one dead check is `running`: a handoff bumps `Lead:` before the successor is live) |
+| `running` | anything else (queued, launching and paused included) |
+
+`blocked_action` (pure) decides, once per (task, blocker, state):
+
+| Blocker state | `On unblock:` | Action |
+|---|---|---|
+| `landed` | `resume "<message>"`, the paused lead's terminal live | send `<message>` to that lead's terminal (in the lead's own hc session) |
+| `landed` | `ask`, no line, or `resume` with the lead's terminal not live | need-you ping: `blocker landed: <blocker> landed, <id> waits for you. Next: <Next>` |
+| `stopped` | any | need-you ping: `blocker stopped: <blocker> stopped, <id> is paused on it. Next: <Next>`; never a resume |
+| `running`, `done` | any | nothing (the blocked lead rebases onto local main, so it waits for `landed`) |
+
+`.watch/<id>.blocked` holds `<blocker> <state>` once the message or ping went out; a failed send or ping is retried on the next check. A new `Blocked by:` value acts afresh, and the file is removed when the task is no longer paused on a blocker, so pausing again on the same blocker acts again.
 
 **Chain start** (row 0). A chained task is one of several units the user named that build on each other ([tool-mapping.md](tool-mapping.md), `/delegate` skill, Several units). `/delegate` writes it without a lead or a worktree: `Status: queued`, empty `Lead:`, `After: <pred id>` on the `Repo:` line, and `launch.sh` in the task folder (for a build task: `cd` into the task's worktree, the repo setup there, then the step 8 launch line for this task). The watcher runs it from its own cwd, so the `cd` is what makes the setup run in the worktree. The watcher is the starter, so no new process exists. The gate is "the predecessor is done (or landing or landed) for real and its lead no longer working": the lead sets `Status: done`, sends the done ping, then ends its turn, so a lead that is not working has sent it. A predecessor stopped (`Now: stopped`) or never launched is not done for real.
 

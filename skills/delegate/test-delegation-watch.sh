@@ -684,6 +684,160 @@ assert_eq 0 "$(ls "$WATCH_DIR" | wc -l | tr -d ' ')" "and no dead/stalled bookke
 unset -f ping
 assert_action skip "paused by an intake question -> skip, whatever the lead terminal says" $HEALTHY status=paused term=missing deadc=2 prog= recent=no
 DELEGATIONS_DIR="$OLD_PZ_DD"; WATCH_DIR="$OLD_PZ_WD"; rm -rf "$PZ"
+
+# ---- a paused task blocked by another task (Blocked by:, On unblock:) -------------------------
+# blocker_state (pure): running | done | landed | stopped, from the predecessor facts read_pred gathers.
+# B: a blocker mid-work; each case overrides the facts it is about.
+B="predexists=yes predstatus=implement prednow=x predlead=t-b-1 predterm=live predtype=build"
+assert_eq running "$(blocker_state $B)"                                   "blocker_state: implementing, lead live -> running"
+assert_eq running "$(blocker_state $B predstatus=queued predlead= predterm=missing)" "blocker_state: queued (no lead yet) -> running"
+assert_eq running "$(blocker_state $B predstatus=paused predterm=missing)" "blocker_state: paused -> running (not a dead lead)"
+assert_eq running "$(blocker_state $B predstatus=launching predterm=missing)" "blocker_state: launching -> running"
+assert_eq running "$(blocker_state $B predterm=missing)"                  "blocker_state: lead terminal gone, first check -> running"
+assert_eq running "$(blocker_state $B predterm=missing deadc=1)"          "blocker_state: lead terminal gone, 1 dead check -> running"
+assert_eq stopped "$(blocker_state $B predterm=missing deadc=2)"          "blocker_state: lead terminal gone, 2 dead checks -> stopped"
+assert_eq stopped "$(blocker_state $B predterm=finished deadc=2)"         "blocker_state: lead terminal finished, 2 dead checks -> stopped"
+assert_eq stopped "$(blocker_state predexists=no)"                        "blocker_state: no task.md -> stopped"
+assert_eq done "$(blocker_state $B predstatus=done)"                      "blocker_state: done -> done"
+assert_eq done "$(blocker_state $B predstatus=landing)"                   "blocker_state: landing -> done"
+assert_eq done "$(blocker_state $B predstatus=done predterm=missing)"     "blocker_state: done, lead gone -> done (a finished lead is normal)"
+assert_eq landed "$(blocker_state $B predstatus=landed predterm=missing)" "blocker_state: landed -> landed"
+assert_eq landed "$(blocker_state $B predstatus=done predtype=research)"  "blocker_state: done research -> landed (research never lands)"
+assert_eq stopped "$(blocker_state $B predstatus=done prednow=stopped)"   "blocker_state: done, Now stopped -> stopped"
+assert_eq stopped "$(blocker_state $B predstatus=landed prednow='cancelled, b-0 stopped, never launched')" "blocker_state: never launched -> stopped"
+assert_eq stopped "$(blocker_state $B predstatus=done predtype=research prednow=stopped)" "blocker_state: stopped research -> stopped"
+
+# blocked_action (pure): resume | ask | none. Args: state mode leadlive acted
+assert_eq resume "$(blocked_action landed resume yes no)"  "blocked_action: landed + resume + lead live -> resume"
+assert_eq ask    "$(blocked_action landed resume no no)"   "blocked_action: landed + resume, lead not live -> ask"
+assert_eq ask    "$(blocked_action landed ask yes no)"     "blocked_action: landed + ask -> ask"
+assert_eq ask    "$(blocked_action landed '' yes no)"      "blocked_action: landed, no On unblock -> ask"
+assert_eq ask    "$(blocked_action stopped resume yes no)" "blocked_action: stopped + resume -> ask, never resume"
+assert_eq ask    "$(blocked_action stopped ask yes no)"    "blocked_action: stopped + ask -> ask"
+assert_eq none   "$(blocked_action running resume yes no)" "blocked_action: running -> none"
+assert_eq none   "$(blocked_action done resume yes no)"    "blocked_action: merely done -> none"
+assert_eq none   "$(blocked_action landed resume yes yes)" "blocked_action: already acted -> none"
+assert_eq none   "$(blocked_action stopped ask yes yes)"   "blocked_action: stopped, already acted -> none"
+
+# the cycle: stub hc (get -> live when the name is in STUB_LIVE, calls logged) and a recording ping
+BL="$(mktemp -d)" || exit 1
+mkdir -p "$BL/d/b-1-fix" "$BL/d/b-2-wait" "$BL/bin" "$BL/w"
+cat > "$BL/bin/hc" <<STUB
+#!/bin/bash
+echo "\$HC_SESSION \$*" >> "$BL/hc.log"
+if [ "\$1" = get ]; then
+  case " \$STUB_LIVE " in *" \$2 "*) echo '{"state":"live","status":{"state":"idle"}}' ;; *) echo '{"error":"not found"}' ;; esac
+fi
+STUB
+chmod +x "$BL/bin/hc"
+OLD_BL_PATH="$PATH"; OLD_BL_DD="$DELEGATIONS_DIR"; OLD_BL_WD="$WATCH_DIR"; OLD_BL_CDL="${CLOSE_DONE_LEADS_SH:-}"
+PATH="$BL/bin:$PATH"; DELEGATIONS_DIR="$BL/d"; WATCH_DIR="$BL/w"; CLOSE_DONE_LEADS_SH="$BL/missing.sh"
+ping() { echo "ping $*" >> "$BL/pings"; }
+blocker_task() { # <Status line rest, e.g. "landed | Now: ok"> [Type]
+  printf '# b-1-fix t\n\nStatus: %s | Next: - | Blocked on: - | Updated: 2026-12-01 10:00\nType: %s | Lead: t-b-1-fix | Ping: board | Ping-session: leads\n' "$1" "${2:-build}" > "$BL/d/b-1-fix/task.md"
+}
+waiter_task() { # <extra header fields, e.g. "| Blocked by: b-1-fix | On unblock: ask">
+  printf '# b-2-wait t\n\nStatus: paused | Now: waiting on b-1-fix | Next: rebase and re-run checks | Blocked on: - | Updated: 2026-12-01 10:00\nType: build | Lead: t-b-2-wait | Ping: board | Ping-session: leads %s\n' "$1" > "$BL/d/b-2-wait/task.md"
+}
+bl_cycle() { : > "$BL/hc.log"; : > "$BL/pings"; STUB_LIVE="$1" check_cycle > /dev/null 2>&1; }
+bl_sends() { grep -c ' send ' "$BL/hc.log"; }
+bl_pings() { wc -l < "$BL/pings" | tr -d ' '; }
+
+blocker_task "landed | Now: all green"
+waiter_task '| Blocked by: b-1-fix | On unblock: resume "rebase onto main and re-run the checks"'
+bl_cycle "t-b-2-wait"
+assert_eq 1 "$(bl_sends)" "blocked: landed + resume + lead live -> one message sent to the lead"
+assert_has "leads send t-b-2-wait rebase onto main and re-run the checks" "$(cat "$BL/hc.log")" "blocked: the message goes to the paused lead in the leads session, quotes stripped"
+assert_eq 0 "$(bl_pings)" "blocked: resume sends no ping"
+bl_cycle "t-b-2-wait"
+assert_eq 0 "$(bl_sends)" "blocked: second cycle, same blocker state -> nothing more is sent"
+assert_eq 0 "$ACTIVE" "blocked: acted on, paused: not active"
+
+rm -f "$BL/w/"*
+bl_cycle ""
+assert_eq 0 "$(bl_sends)" "blocked: landed + resume, lead not live -> nothing sent"
+assert_eq 1 "$(bl_pings)" "blocked: landed + resume, lead not live -> asks with a ping"
+assert_has "b-1-fix" "$(cat "$BL/pings")" "blocked: the ping names the blocker"
+assert_has "rebase and re-run checks" "$(cat "$BL/pings")" "blocked: the ping carries the task's Next"
+bl_cycle ""
+assert_eq 0 "$(bl_pings)" "blocked: the ask ping is sent once"
+
+rm -f "$BL/w/"*
+waiter_task '| Blocked by: b-1-fix | On unblock: ask'
+bl_cycle "t-b-2-wait"
+assert_eq 1 "$(bl_pings)" "blocked: landed + ask -> one ping"
+assert_eq 0 "$(bl_sends)" "blocked: landed + ask -> nothing sent to the lead"
+rm -f "$BL/w/"*
+waiter_task '| Blocked by: b-1-fix'
+bl_cycle "t-b-2-wait"
+assert_eq 1 "$(bl_pings)" "blocked: landed, no On unblock line -> ask ping"
+assert_eq 0 "$(bl_sends)" "blocked: landed, no On unblock line -> nothing sent"
+
+rm -f "$BL/w/"*
+blocker_task "done | Now: stopped"
+waiter_task '| Blocked by: b-1-fix | On unblock: resume "go"'
+bl_cycle "t-b-2-wait"
+assert_eq 1 "$(bl_pings)" "blocked: blocker stopped + resume -> ask ping"
+assert_eq 0 "$(bl_sends)" "blocked: blocker stopped + resume -> never resume"
+rm -f "$BL/w/"*; rm -rf "$BL/d/b-1-fix"
+bl_cycle "t-b-2-wait"
+assert_eq 1 "$(bl_pings)" "blocked: blocker task gone -> ask ping"
+assert_eq 0 "$(bl_sends)" "blocked: blocker task gone -> nothing sent"
+
+# a blocker at work whose lead terminal is not live: stopped only on the 2nd consecutive dead check
+mkdir -p "$BL/d/b-1-fix"; rm -f "$BL/w/"*
+blocker_task "implement | Now: working"
+waiter_task '| Blocked by: b-1-fix | On unblock: resume "go"'
+bl_cycle "t-b-2-wait"
+assert_eq 0 "$(( $(bl_sends) + $(bl_pings) ))" "blocked: blocker lead not live, first check -> running, nothing"
+bl_cycle "t-b-2-wait t-b-1-fix"
+assert_eq 0 "$(( $(bl_sends) + $(bl_pings) ))" "blocked: blocker lead live again -> still nothing"
+bl_cycle "t-b-2-wait"
+assert_eq 0 "$(( $(bl_sends) + $(bl_pings) ))" "blocked: a live check resets the dead count -> one dead check is nothing"
+bl_cycle "t-b-2-wait"
+assert_eq 1 "$(grep -c "blocker stopped" "$BL/pings")" "blocked: 2 consecutive dead checks -> stopped, one ask ping"
+assert_eq 0 "$(bl_sends)" "blocked: stopped blocker -> never resume"
+bl_cycle "t-b-2-wait"
+assert_eq 0 "$(grep -c "blocker stopped" "$BL/pings")" "blocked: the stopped ask is sent once"
+
+rm -f "$BL/w/"*
+blocker_task "implement | Now: working"
+bl_cycle "t-b-2-wait t-b-1-fix"
+assert_eq 0 "$(( $(bl_sends) + $(bl_pings) ))" "blocked: blocker running -> nothing"
+assert_eq 1 "$ACTIVE" "blocked: blocker running -> the watcher stays alive"
+blocker_task "done | Now: all green"
+bl_cycle "t-b-2-wait"
+assert_eq 0 "$(( $(bl_sends) + $(bl_pings) ))" "blocked: blocker merely done -> nothing"
+assert_eq 1 "$ACTIVE" "blocked: blocker done, waiting to land -> the watcher stays alive"
+blocker_task "landed | Now: all green"
+bl_cycle "t-b-2-wait"
+assert_eq 1 "$(bl_sends)" "blocked: the same blocker, running -> done -> landed, acts once on landing"
+bl_cycle "t-b-2-wait"
+assert_eq 0 "$(( $(bl_sends) + $(bl_pings) ))" "blocked: and not again"
+
+# a new Blocked by: value acts afresh
+mkdir -p "$BL/d/b-3-other"
+printf '# b-3-other t\n\nStatus: landed | Now: ok | Next: - | Blocked on: - | Updated: 2026-12-01 10:00\nType: build | Lead: t-b-3-other | Ping: board | Ping-session: leads\n' > "$BL/d/b-3-other/task.md"
+waiter_task '| Blocked by: b-3-other | On unblock: resume "go on"'
+bl_cycle "t-b-2-wait"
+assert_eq 1 "$(bl_sends)" "blocked: a new Blocked by: value acts afresh"
+# a task that left paused and is paused again on the same blocker acts afresh
+printf '# b-2-wait t\n\nStatus: implement | Now: x | Next: y | Blocked on: - | Updated: 2026-12-01 10:00\nType: build | Lead: t-b-2-wait | Ping: board | Ping-session: leads\n' > "$BL/d/b-2-wait/task.md"
+bl_cycle "t-b-2-wait"
+waiter_task '| Blocked by: b-3-other | On unblock: resume "go on"'
+bl_cycle "t-b-2-wait"
+assert_eq 1 "$(bl_sends)" "blocked: resumed, then paused again on the same landed blocker -> acts afresh"
+
+# a legacy paused task (no Ping-session:) has its lead in the default session
+printf '# b-2-wait t\n\nStatus: paused | Now: w | Next: n | Blocked on: - | Updated: 2026-12-01 10:00\nType: build | Lead: t-b-2-wait | Ping: board | Blocked by: b-3-other | On unblock: resume "go on"\n' > "$BL/d/b-2-wait/task.md"
+rm -f "$BL/w/"*
+bl_cycle "t-b-2-wait"
+assert_has "default send t-b-2-wait go on" "$(cat "$BL/hc.log")" "blocked: a legacy task's lead is messaged in the default session"
+
+unset -f ping
+PATH="$OLD_BL_PATH"; DELEGATIONS_DIR="$OLD_BL_DD"; WATCH_DIR="$OLD_BL_WD"; CLOSE_DONE_LEADS_SH="$OLD_BL_CDL"
+rm -rf "$BL"
+
 DELEGATIONS_DIR="$OLD_ENV_DD"; INTAKE_DIR="$OLD_ENV_INTAKE"; DISPATCH_SH="$OLD_ENV_DISPATCH"; PATH="$OLD_ENV_PATH"
 rm -rf "$ID"
 

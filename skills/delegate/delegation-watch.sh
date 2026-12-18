@@ -46,6 +46,12 @@
 # predecessor that was stopped, never launched or is gone cancels the chain.
 # A queued task never skips: the watcher stays alive while the predecessor is paused.
 #
+# A paused task with `Blocked by: <task-id>` (its lead paused it on another task) is watched too: once
+# the blocker has landed (a done research blocker counts as landed), `On unblock: resume "<msg>"` sends
+# <msg> to the paused lead's live terminal, anything else pings the user; a blocker that was stopped,
+# never launched, is gone or has a dead lead always pings. One action per (task, blocker, blocker state)
+# (see blocked_cycle).
+#
 # Shape: read_task (impure) -> classify (pure, one action word) -> act (impure).
 # Sourcing this file only defines the functions; main runs only when executed,
 # so test-delegation-watch.sh can drive classify with fixture values.
@@ -58,7 +64,9 @@ DISPATCH_EVERY_SEC="${DISPATCH_EVERY_SEC:-15}"     # interval of the intake disp
 SPIN_MIN="${SPIN_MIN:-30}"                         # working or idle, no file changed this long => ping
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.pinged, <id>.dead (consecutive dead checks),
-                                                   # <id>.nostart (consecutive never-started checks), <id>.started (lead name seen started)
+                                                   # <id>.nostart (consecutive never-started checks), <id>.started (lead name seen started),
+                                                   # <id>.blocked ("<blocker> <state>" a blocked paused task was last acted on),
+                                                   # <id>.blockdead (consecutive checks its blocker's lead was not live)
 
 # ---- pure parsers (stdin = task.md) -------------------------------------------
 # status_line, status_word and header_field live in handoff-gate.sh.
@@ -196,10 +204,56 @@ classify() {
   echo none
 }
 
+# ---- blocked paused tasks (pure) ---------------------------------------------------------
+# The state of the task a paused task is blocked on, from the facts read_pred gathers. Input: key=value args
+#   predexists yes|no   predstatus  its phase word   prednow  its Now: text
+#   predlead  its Lead: name   predterm  hc .state of that terminal   predtype  build|research
+#   deadc  consecutive checks with that terminal not live (dead_count)
+# Output: one word. The stopped cases are chain-cancel's (Now stopped or never launched, no task.md), plus a
+# lead whose terminal has been gone for 2 consecutive checks while the task is still at work (a handoff
+# bumps Lead: before the successor is live, so one dead check is not stopped).
+#   landed   Status landed, or done research (research never lands)
+#   done     Status done or landing: waiting to land
+#   stopped  see above         running  anything else (queued, launching and paused included)
+blocker_state() {
+  local predexists="no" predstatus="" prednow="" predlead="" predterm="" predtype="" deadc=0
+  local kv
+  for kv in "$@"; do
+    case "$kv" in
+      predexists=*) predexists="${kv#*=}" ;;  predstatus=*) predstatus="${kv#*=}" ;;
+      prednow=*) prednow="${kv#*=}" ;;        predlead=*) predlead="${kv#*=}" ;;
+      predterm=*) predterm="${kv#*=}" ;;      predtype=*) predtype="${kv#*=}" ;;
+      deadc=*) deadc="${kv#*=}" ;;
+    esac
+  done
+  if [ "$predexists" != yes ]; then echo stopped; return; fi
+  case "$predstatus" in
+    done|landed|landing)
+      case "$prednow" in stopped*|*"never launched"*) echo stopped; return ;; esac
+      if [ "$predstatus" = landed ] || { [ "$predstatus" = done ] && [ "$predtype" = research ]; }; then echo landed; else echo done; fi ;;
+    queued|launching|paused) echo running ;;
+    *) if [ -n "$predlead" ] && [ "$predterm" != live ] && [ "$deadc" -ge 2 ] 2>/dev/null; then echo stopped; else echo running; fi ;;
+  esac
+}
+
+# What to do for a blocked paused task: resume | ask | none. Act once per (task, blocker, state), so
+# `acted` yes means this state was handled. A resume needs the paused lead's terminal live and never
+# follows a stopped blocker. Args: <blocker state> <On unblock mode: resume|ask|""> <paused lead live yes|no> <acted yes|no>
+blocked_action() {
+  local state="$1" mode="$2" leadlive="$3" acted="$4"
+  if [ "$acted" = yes ]; then echo none; return; fi
+  case "$state" in
+    landed) if [ "$mode" = resume ] && [ "$leadlive" = yes ]; then echo resume; else echo ask; fi ;;
+    stopped) echo ask ;;
+    *) echo none ;;
+  esac
+}
+
 # ---- impure: read one task folder -------------------------------------------------
 # Args: <task dir>. Sets T_DIR T_ID T_STATUS_LINE T_STATUS T_LEAD T_PING T_RESTART
 # T_TERM T_PROG T_RECENT T_SESSION, and for a queued task T_PRED T_PRED_EXISTS T_PRED_STATUS
-# T_PRED_NOW T_PRED_WORKING. Calls hc only when there is a lead to ask about.
+# T_PRED_NOW T_PRED_WORKING, and for a paused task T_BLOCKED T_ONUNBLOCK T_NEXT (the facts of its blocker
+# in T_PRED*). Calls hc only when there is a lead to ask about.
 read_task() {
   local dir="${1%/}" task json
   task="$(cat "$dir/task.md")"
@@ -215,6 +269,15 @@ read_task() {
   [ -n "$(task_field "$dir/task.md" Ping-session)" ] || T_SESSION=default
   T_TERM="missing"; T_PROG=""; T_RECENT="no"
   [ "$T_STATUS" = queued ] && read_pred "$dir"
+  T_BLOCKED=""; T_ONUNBLOCK=""; T_NEXT=""
+  if [ "$T_STATUS" = paused ]; then
+    T_BLOCKED="$(task_field "$dir/task.md" "Blocked by")"
+    if [ -n "$T_BLOCKED" ]; then
+      read_pred "$dir" "Blocked by"
+      T_ONUNBLOCK="$(task_field "$dir/task.md" "On unblock")"
+      T_NEXT="$(task_field "$dir/task.md" Next)"
+    fi
+  fi
   [ -n "$T_LEAD" ] || return 0
   case "$T_STATUS" in done|landed|landing|launching|paused) return 0 ;; esac
   # hc get prints an error object (no .state) for an unknown name.
@@ -227,13 +290,15 @@ read_task() {
   return 0
 }
 
-# Gathers the predecessor facts of a queued task (After: on its Repo line) into
-# T_PRED T_PRED_EXISTS T_PRED_STATUS T_PRED_NOW T_PRED_WORKING.
-# Args: <task dir>
+# Gathers the predecessor facts of a queued task (After: on its Repo line), or the blocker facts of a
+# paused one (Blocked by:), into T_PRED T_PRED_EXISTS T_PRED_STATUS T_PRED_NOW T_PRED_WORKING
+# T_PRED_TYPE T_PRED_LEAD T_PRED_TERM (the lead terminal's hc .state, missing when unknown).
+# Args: <task dir> [<header field, default After>]
 read_pred() {
   local pred_md pred_line pred_lead="" json
-  T_PRED="$(task_field "$1/task.md" After)"
+  T_PRED="$(task_field "$1/task.md" "${2:-After}")"
   T_PRED_EXISTS=no; T_PRED_STATUS=""; T_PRED_NOW=""; T_PRED_WORKING=no
+  T_PRED_TYPE=""; T_PRED_LEAD=""; T_PRED_TERM=missing
   pred_md="$DELEGATIONS_DIR/$T_PRED/task.md"
   [ -n "$T_PRED" ] && [ -f "$pred_md" ] || return 0
   T_PRED_EXISTS=yes
@@ -241,10 +306,14 @@ read_pred() {
   T_PRED_STATUS="$(status_word "$pred_line")"
   T_PRED_NOW="${pred_line#*Now: }"; T_PRED_NOW="${T_PRED_NOW%% | *}"
   [ "$T_PRED_NOW" != "$pred_line" ] || T_PRED_NOW=""
+  T_PRED_TYPE="$(header_field Type < "$pred_md")"
   pred_lead="$(header_field Lead < "$pred_md")"
+  T_PRED_LEAD="$pred_lead"
   [ -n "$pred_lead" ] || return 0
   json="$(hc_for_task "$pred_md" get "$pred_lead" --json 2>/dev/null)"
-  [ "$(printf '%s' "$json" | jq -r '.state // ""' 2>/dev/null)" = live ] \
+  T_PRED_TERM="$(printf '%s' "$json" | jq -r '.state // "missing"' 2>/dev/null)"
+  [ -n "$T_PRED_TERM" ] || T_PRED_TERM=missing
+  [ "$T_PRED_TERM" = live ] \
     && [ "$(printf '%s' "$json" | jq -r '.status.state // ""' 2>/dev/null)" = working ] \
     && T_PRED_WORKING=yes
   return 0
@@ -264,6 +333,46 @@ ping() {
   else
     echo "$(date '+%F %T') $T_ID: ping.sh to $T_PING refused: $text" >&2
   fi
+}
+
+# Acts on a paused task blocked on another task (T_BLOCKED, T_ONUNBLOCK, T_NEXT and the blocker facts
+# T_PRED* just read). The record `.watch/<id>.blocked` ("<blocker> <state>") makes it once per blocker
+# state, and a new `Blocked by:` value acts afresh; it is written only after the message or ping went
+# out, so a failure retries on the next cycle. Keeps the watcher alive (ACTIVE=1) until it has acted.
+blocked_cycle() {
+  local state mode msg="" leadlive=no acted=no action text rec="$WATCH_DIR/$T_ID.blocked" next="${T_NEXT:--}"
+  local deadf="$WATCH_DIR/$T_ID.blockdead" deadc prev=""
+  [ -f "$deadf" ] && prev="$(cat "$deadf")"
+  deadc="$(dead_count "$prev" "$T_PRED_TERM")"
+  echo "$deadc" > "$deadf"
+  state="$(blocker_state deadc="$deadc" predexists="$T_PRED_EXISTS" predstatus="$T_PRED_STATUS" prednow="$T_PRED_NOW" \
+    predlead="$T_PRED_LEAD" predterm="$T_PRED_TERM" predtype="$T_PRED_TYPE")"
+  mode="${T_ONUNBLOCK%% *}"
+  if [ "$mode" = resume ]; then
+    msg="${T_ONUNBLOCK#resume}"; msg="${msg#"${msg%%[! ]*}"}"; msg="${msg%\"}"; msg="${msg#\"}"
+    [ -n "$msg" ] || mode=ask
+  fi
+  [ "$next" != - ] || next="answer the ping"
+  [ -f "$rec" ] && [ "$(cat "$rec")" = "$T_BLOCKED $state" ] && acted=yes
+  if [ "$state" = landed ] && [ "$mode" = resume ] && [ "$acted" = no ] \
+    && [ "$(hc_for_task "$T_DIR/task.md" get "$T_LEAD" --json 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = live ]; then
+    leadlive=yes
+  fi
+  action="$(blocked_action "$state" "$mode" "$leadlive" "$acted")"
+  [ "$acted" = yes ] || ACTIVE=1
+  case "$action" in
+    resume)
+      if hc_for_task "$T_DIR/task.md" send "$T_LEAD" "$msg" >/dev/null 2>&1; then
+        echo "$T_BLOCKED $state" > "$rec"
+        echo "$(date '+%F %T') $T_ID: $T_BLOCKED landed, resumed $T_LEAD: $msg"
+      else
+        echo "$(date '+%F %T') $T_ID: could not send the resume message to $T_LEAD" >&2
+      fi ;;
+    ask)
+      if [ "$state" = landed ]; then text="blocker landed: $T_BLOCKED landed, $T_ID waits for you. Next: $next"
+      else text="blocker stopped: $T_BLOCKED stopped, $T_ID is paused on it. Next: $next"; fi
+      ping "$text" && echo "$T_BLOCKED $state" > "$rec" ;;
+  esac
 }
 
 # Replaces the Status: line of the task just read, through task-field.sh (lock, tmp, mv). Args: <phase> <Now text> <Next text>
@@ -394,6 +503,7 @@ check_cycle() {
       predexists="${T_PRED_EXISTS:-no}" predstatus="${T_PRED_STATUS:-}" prednow="${T_PRED_NOW:-}" predworking="${T_PRED_WORKING:-no}")"
     act "$action"
     [ "$action" = skip ] || ACTIVE=1
+    if [ "$T_STATUS" = paused ] && [ -n "$T_BLOCKED" ]; then blocked_cycle; else rm -f "$WATCH_DIR/$T_ID.blocked" "$WATCH_DIR/$T_ID.blockdead"; fi
   done
   sweep_done_leads
   return 0
