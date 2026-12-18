@@ -350,11 +350,18 @@ Then run exactly this line (the /goal is read from goal.txt, so the launch line 
 every task):
 
 ```
-HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" env HARLO_LEAD=t-<id> claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")"
+HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")"
 ```
 
 - `env HARLO_LEAD=t-<id>`: the lead's own name, set for its process only (never exported), so
   parallel leads never mix. The lead compares it with `Lead:` in task.md.
+- `GIT_CONFIG_*=... core.hooksPath ... git-hooks`: push is the user's. The env points git's hooks at
+  [git-hooks/](git-hooks/), whose `pre-push` refuses every push, whatever the command form (an rtk
+  rewrite, `git -C`, a URL, a remote pushurl); every other hook runs the repo's own hook, so its
+  pre-commit and commit-msg still apply. Both launch lines carry it. The lead's Bash and its subagents inherit the env. It
+  stops accidents, not a lead that deliberately uses `git push --no-verify` or unsets the env. A
+  repo whose own tests push (to a local fixture) fails those checks under the fence.
+  `probe-push-deny.sh` in this folder checks it in the lead and in a subagent.
 - `--parent delegation-watch`: hc types a lead's blocked/error/exit notes into its parent. The lead
   hands off to a fresh copy of itself at a phase boundary when its context is full
   (`context-used.sh`, threshold `CONTEXT_HANDOFF_TOKENS`, default 150000), and each planned exit
@@ -366,8 +373,8 @@ HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-par
   blocks a successor launch past the Iteration cap or without progress), the leftover kill at start
   (`lead-hooks.sh start`) and the blocked ping on a permission prompt (`lead-hooks.sh blocked`).
 
-For a build, run this line instead (same as above but `type=build`, `--cwd` the worktree,
-`--add-dir` the task folder and a git push fence in `env`):
+For a build, run this line instead (same as above but `type=build`, `--cwd` the worktree
+and `--add-dir` the task folder):
 
 ```
 HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")"
@@ -380,14 +387,6 @@ HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-par
   start in it too.
 - `--add-dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>"`: task.md and the reports stay writable. Keep the `=`
   form and an absolute path: `--add-dir <dir> "<goal>"` reads the goal as a second dir.
-
-- `GIT_CONFIG_*=... core.hooksPath ... git-hooks`: push is the user's. The env points git's hooks at
-  [git-hooks/](git-hooks/), whose `pre-push` refuses every push, whatever the command form (an rtk
-  rewrite, `git -C`, a URL, a remote pushurl); every other hook runs the repo's own hook, so its
-  pre-commit and commit-msg still apply. The lead's Bash and its subagents inherit the env. It
-  stops accidents, not a lead that deliberately uses `git push --no-verify` or unsets the env. A
-  repo whose own tests push (to a local fixture) fails those checks under the fence.
-  `probe-push-deny.sh` in this folder checks it in the lead and in a subagent.
 
 Right after `hc run` returns without error, set the task's Status word to `plan` (`Status: plan | Now: lead starting | ...`, Updated now): the lead's terminal is up, so the board and the watcher judge it as a lead from here on. If `hc run` fails, leave `launching`: the board shows `setup stuck` after 15 minutes (step 9). A queued chained task is set to `plan` by the watcher when it starts it.
 

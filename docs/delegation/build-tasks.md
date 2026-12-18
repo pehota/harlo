@@ -338,7 +338,7 @@ The three exits are written out in full, word for word as in the research /goal:
 sees only goal.txt. `/delegate` writes this text to goal.txt (SKILL.md step 5).
 
 **Launch line (build).** Same as research, plus `--label type=build`, `--cwd` the worktree,
-`--add-dir=$HOME/.harlo/delegations/<id>` and the git push fence in `env` (§11 q1). The task.md
+`--add-dir=$HOME/.harlo/delegations/<id>`. Both launch lines carry the git push fence in `env` (§11 q1). The task.md
 `## Restart` line is the same with `t-<id>-1`, plus `CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}"` in `env` (a lowered threshold passes on to every successor; the first launch leaves it out), and it is the one source of a successor's launch
 (lead.md runs it as written):
 ```
