@@ -37,7 +37,7 @@ body="Research only, no code changes. How do invites work in cp-hub? List every 
 assert_eq "invites-work-cp-hu" "$(slug_of "$body")" "slug: filler dropped, then cut to the cap"
 assert_eq "invites-work-cp-hub-list-every-place-sends-one" "$(SLUG_MAX=99 slug_of "$body")" "slug: uncut, the kept words are the real ones (research only no code changes how do in that are dropped)"
 assert_eq "invites-work-cp-hub" "$(SLUG_MAX=19 slug_of "${body%%\?*}")" "slug: the example reads invites-work-cp-hub"
-for w in research only no not the a an how do does what why please can could you i we our my to of in on for and or is are it this that change changes code; do
+for w in research only no not the a an how "do" does what why please can could you i we our my to of in on for and or is are it this that change changes code; do
   [ "$(slug_of "$w zebra")" = "zebra" ] || bad "slug: $w is a filler word"
 done
 ok "slug: every filler word is dropped (the list in one place)"

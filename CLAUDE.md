@@ -47,7 +47,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   saved after the user confirms a proposed mapping); test `test-config.sh`. Symlinked as `~/.claude/skills/ticket`.
 - `cli/` — the `harlo` Go CLI (Bubble Tea, Lip Gloss); one command, `harlo board`: the interactive kanban board of the
   tasks (spec: [`docs/delegation/board.md`](docs/delegation/board.md)). Build and run:
-  `cd cli && go build -o harlo . && ./harlo board`; tests: `cd cli && go test ./...` (also run by `run-tests.sh`).
+  `cd cli && go build -o harlo . && ./harlo board`; tests: `cd cli && go test ./...` (also run by `run-tests.sh`, which also runs `shellcheck -S error` over the tracked shell scripts).
   It reads task rows through the bash `task_rows` of `handoff-gate.sh` and `hc` through the `hc` binary. Env overrides:
   `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION`, `INTAKE_DIR`, `REFRESH_SEC`, `DONE_DAYS`, `STALE_MIN`,
   `LAUNCH_STALE_MIN`. `L` (on a card or in its Summary popup) runs `land.sh <id>` for a done, landing or landed build and shows its output in a popup; `n` writes a Request through `request.sh` (an optional repo, no type); Request cards

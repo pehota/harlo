@@ -1,6 +1,7 @@
 #!/bin/bash
 #
-# Run the delegation test suites: skills/delegate/ and skills/ticket/ test-*.sh, hooks/ and quality/.
+# Run the delegation test suites: skills/delegate/ and skills/ticket/ test-*.sh, hooks/ and quality/,
+# the Go suite of cli/, and `shellcheck -S error` over the tracked shell scripts (errors only, no warnings).
 #
 # Each suite sources the real script it tests, so no install step is needed.
 # Each test-*.sh ends with `[ "$FAIL" -eq 0 ]`, so its exit code is meaningful;
@@ -58,6 +59,28 @@ if command -v go >/dev/null 2>&1; then
   fi
 else
   echo "SKIP  cli (go test): go is not installed"
+fi
+
+# Lint: run shellcheck -S error over the tracked shell scripts (*.sh and extensionless ones with a sh/bash shebang,
+# outside cli/). Errors fail the run, warnings do not. Skipped, visibly, where shellcheck is not installed.
+if command -v shellcheck >/dev/null 2>&1; then
+  total=$((total + 1))
+  shell_scripts=()
+  while IFS= read -r f; do
+    case "$f" in
+      cli/*) continue ;;
+      *.sh) shell_scripts+=("$f") ;;
+      *) [ -f "$f" ] && head -n 1 "$f" | grep -qE '^#!.*(ba)?sh' && shell_scripts+=("$f") ;;
+    esac
+  done < <(git ls-files)
+  if shellcheck -S error "${shell_scripts[@]}" >/dev/null 2>&1; then
+    echo "PASS  shellcheck -S error (${#shell_scripts[@]} scripts)"
+  else
+    echo "FAIL  shellcheck -S error"
+    fail=1
+  fi
+else
+  echo "SKIP  shellcheck -S error: shellcheck is not installed"
 fi
 
 if [ "$fail" -eq 0 ]; then
