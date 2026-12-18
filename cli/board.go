@@ -20,6 +20,11 @@ type TaskInfo struct {
 	Repo     string    // Repo:
 	GoalMod  time.Time // goal.txt mtime, the start of a legacy task with no Created; zero when unknown
 	NoTriage bool
+
+	BlockedBy    string // Blocked by: the task a paused task waits on
+	OnUnblock    string // On unblock: `resume "<message>"` or `ask`
+	BlockerPhase string // Status and Now of the blocker, read from its task.md when its row is not on the board
+	BlockerNow   string
 }
 
 // LiveLead is one live named hc terminal.
@@ -156,15 +161,54 @@ func timeText(t TaskInfo, now time.Time, ageMin int) (text string, total int) {
 	return fmtTime(ageMin, total), total
 }
 
+// blockerStateOf is where the task a paused task waits on stands: running, done (waits to land),
+// landed or stopped. A blocker that is missing, stopped, cancelled, never launched or whose lead is
+// dead is stopped: the cases the watcher's chain-cancel treats as a dead predecessor.
+func blockerStateOf(t TaskInfo, in BuildInput) string {
+	phase, now, typ, lead := t.BlockerPhase, t.BlockerNow, "build", ""
+	for _, o := range in.Tasks {
+		if o.Row.ID == t.BlockedBy {
+			phase, now, typ, lead = o.Row.Phase, o.Row.Now, o.Row.Type, o.Row.Lead
+		}
+	}
+	stoppedNow := strings.HasPrefix(now, "stopped") || strings.HasPrefix(now, "cancelled") || strings.Contains(now, "never launched")
+	switch phase {
+	case "":
+		return "stopped"
+	case "landed":
+		return "landed"
+	case "done":
+		switch {
+		case stoppedNow:
+			return "stopped"
+		case typ == "research":
+			return "landed"
+		}
+		return "done"
+	case "landing":
+		return "done"
+	case "queued", "paused", "launching":
+		return "running"
+	}
+	if _, live := findLead(in.Live, lead); !live {
+		return "stopped"
+	}
+	return "running"
+}
+
 func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 	row := t.Row
 	age := minutesSince(row.Updated, in.Now)
 	lead, live := findLead(in.Live, row.Lead)
-	stateIn := StateInput{
+	si := StateInput{
 		Phase: row.Phase, LeadLive: live, HCStatus: lead.HCStatus,
 		AgeMin: age, Type: row.Type, Pred: t.After, Now: row.Now, Next: row.Next, BlockedOn: row.BlockedOn,
 	}
-	st := stateOf(stateIn, cfg)
+	if t.BlockedBy != "" {
+		si.BlockedBy, si.BlockerState = blockerSlug(t.BlockedBy), blockerStateOf(t, in)
+		si.OnUnblock, _, _ = strings.Cut(t.OnUnblock, " ")
+	}
+	st := stateOf(si, cfg)
 	// The flag shows once the task is past plan (plan, queued, launching and no Status never flag).
 	noTriage := t.NoTriage
 	switch row.Phase {
@@ -189,7 +233,7 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 		Col: columnOf(ColumnInput{Phase: row.Phase, AgeMin: age, Type: row.Type, Now: row.Now}, cfg),
 		View: CardView{
 			Title: title, Type: row.Type, AgeText: ageText, Now: row.Now,
-			Path: machine + "/" + leadName, State: st, NoTriage: noTriage, FullState: pausedOnBlocker(stateIn),
+			Path: machine + "/" + leadName, State: st, NoTriage: noTriage, FullState: pausedOnBlocker(si),
 		},
 	}
 	return markFollowUp(c, in)

@@ -231,3 +231,90 @@ func TestLoadTasksReadsTheFixtureDirThroughTheSharedParser(t *testing.T) {
 		t.Log("DELEGATIONS_DIR is set in the environment; the test passes the fixture dir explicitly")
 	}
 }
+
+func blockedTask(blocker, mode string) TaskInfo {
+	b := task("blk", "paused", "2026-12-12 14:50")
+	b.Row.Now = "waits for the fix"
+	b.Row.Next = "rebase, re-run checks"
+	b.BlockedBy, b.OnUnblock = blocker, mode
+	return b
+}
+
+func TestBlockedCardShowsWhatItWaitsOnFromTheBlockersRow(t *testing.T) {
+	live := []LiveLead{{Name: "t-1218-build-fix", HCStatus: "working"}}
+	fix := func(phase, now string, lead string) TaskInfo {
+		f := task("1218-build-fix", phase, "2026-12-12 14:55")
+		f.Row.Now, f.Row.Lead = now, lead
+		return f
+	}
+	tests := []struct {
+		name    string
+		blocker []TaskInfo
+		mode    string
+		want    State
+	}{
+		{"blocker working", []TaskInfo{fix("implement", "doing", "t-1218-build-fix")}, "resume", State{4, "·", "blocked by fix → auto"}},
+		{"blocker working, ask", []TaskInfo{fix("implement", "doing", "t-1218-build-fix")}, "ask", State{4, "·", "blocked by fix → your call"}},
+		{"blocker done waits for landing", []TaskInfo{fix("done", "committed abc", "t-1218-build-fix")}, "resume", State{4, "·", "resumes when fix lands"}},
+		{"blocker landing", []TaskInfo{fix("landing", "landing", "t-1218-build-fix")}, "resume", State{4, "·", "resumes when fix lands"}},
+		{"blocker landed, ask", []TaskInfo{fix("landed", "landed", "t-1218-build-fix")}, "ask", State{1, "?", "fix landed → rebase, re-run checks"}},
+		{"blocker stopped", []TaskInfo{fix("done", "stopped by him", "t-1218-build-fix")}, "resume", State{1, "✖", "blocker fix stopped → rebase, re-run checks"}},
+		{"blocker cancelled", []TaskInfo{fix("done", "cancelled, b-1 never launched", "")}, "ask", State{1, "✖", "blocker fix stopped → rebase, re-run checks"}},
+		{"blocker lead dead", []TaskInfo{fix("implement", "doing", "t-gone")}, "resume", State{1, "✖", "blocker fix stopped → rebase, re-run checks"}},
+		{"blocker missing", nil, "resume", State{1, "✖", "blocker fix stopped → rebase, re-run checks"}},
+		{"blocker landed long ago (only its phase is known)", func() []TaskInfo { return nil }(), "ask", State{1, "?", "fix landed → rebase, re-run checks"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := blockedTask("1218-build-fix", tt.mode)
+			if tt.name == "blocker landed long ago (only its phase is known)" {
+				b.BlockerPhase = "landed"
+			}
+			cols := buildBoard(BuildInput{Tasks: append([]TaskInfo{b}, tt.blocker...), Live: live, Now: testNow, Host: "mbp"}, testCfg)
+			for _, c := range cols[ColNeeds] {
+				if c.ID == "blk" {
+					if c.View.State != tt.want {
+						t.Errorf("state = %+v, want %+v", c.View.State, tt.want)
+					}
+					return
+				}
+			}
+			t.Fatalf("blk not in Needs you")
+		})
+	}
+}
+
+func TestLoadTasksReadsBlockedByOnUnblockAndNext(t *testing.T) {
+	if _, err := skillsDir(); err != nil {
+		t.Skip("skills/delegate not found: " + err.Error())
+	}
+	dir := t.TempDir()
+	write := func(id, body string) {
+		if err := os.MkdirAll(dir+"/"+id, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/"+id+"/task.md", []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("b-1-blocked", "# b-1-blocked Blocked\n\nStatus: paused | Now: waits | Next: rebase | Blocked on: - | Updated: 2026-12-12 14:00\nType: build | Lead: t-b-1\nRepo: /r | Worktree: -\nBlocked by: b-0-old\nOn unblock: resume \"rebase and re-run\"\n")
+	write("b-0-old", "# b-0-old Old\n\nStatus: landed | Now: landed | Next: - | Updated: 2020-01-01 10:00\nType: build | Lead: t-b-0\nRepo: /r | Worktree: -\n")
+	cfg := testCfg
+	cfg.DelegationsDir = dir
+	tasks, err := loadTasks(cfg, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got TaskInfo
+	for _, ti := range tasks {
+		if ti.Row.ID == "b-1-blocked" {
+			got = ti
+		}
+	}
+	if got.BlockedBy != "b-0-old" || got.OnUnblock != `resume "rebase and re-run"` || got.Row.Next != "rebase" {
+		t.Errorf("fields: %+v", got)
+	}
+	if got.BlockerPhase != "landed" {
+		t.Errorf("an old landed blocker is not a visible row; its phase is read from its task.md: %q", got.BlockerPhase)
+	}
+}

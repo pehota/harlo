@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -80,6 +81,10 @@ type StateInput struct {
 	Now       string
 	Next      string // Next: of the Status line
 	BlockedOn string // Blocked on: of the Status line; "-" or empty when nothing blocks
+
+	BlockedBy    string // slug of the task a paused task waits on (Blocked by:)
+	BlockerState string // running, done, landed or stopped
+	OnUnblock    string // resume or ask
 }
 
 // pausedOnBlocker reports a paused task that names what blocks it (and is not a
@@ -89,7 +94,51 @@ func pausedOnBlocker(in StateInput) bool {
 		!strings.HasPrefix(in.Now, cantLaunch) && blocked(in.BlockedOn)
 }
 
+// blockerPrefix is the `MMDD-type-` (or `b-MMDD-`) start of a task id.
+var blockerPrefix = regexp.MustCompile(`^(?:[br]-)?\d{4}-(?:(?:build|research)-)?`)
+
+// blockerSlug is a task id without its date and type prefix, so a card line fits 40 columns.
+func blockerSlug(id string) string { return blockerPrefix.ReplaceAllString(id, "") }
+
+// asksOnUnblock: anything but `resume ...` in On unblock: (unset too) is ask, as the watcher reads it.
+func asksOnUnblock(v string) bool {
+	f := strings.Fields(v)
+	return len(f) == 0 || f[0] != "resume"
+}
+
+// blockedState is the card of a paused task waiting on another task. handled is false when the
+// task is not blocked, or its blocker landed and the lead resumes by itself: its own card then shows.
+func blockedState(in StateInput) (st State, handled bool) {
+	if in.Phase != "paused" || in.BlockedBy == "" || in.Now == "intake question" || strings.HasPrefix(in.Now, cantLaunch) {
+		return State{}, false
+	}
+	next := strings.TrimSpace(in.Next)
+	if next == "" || next == "-" {
+		next = "answer the ping"
+	}
+	asks := asksOnUnblock(in.OnUnblock)
+	switch {
+	case in.BlockerState == "stopped":
+		return State{1, "✖", "blocker " + in.BlockedBy + " stopped → " + next}, true
+	case in.BlockerState == "landed" && asks:
+		return State{1, "?", in.BlockedBy + " landed → " + next}, true
+	case in.BlockerState == "landed":
+		return State{}, false
+	case in.BlockerState == "done" && !asks:
+		return State{4, "·", "resumes when " + in.BlockedBy + " lands"}, true
+	case asks:
+		return State{4, "·", "blocked by " + in.BlockedBy + " → your call"}, true
+	}
+	return State{4, "·", "blocked by " + in.BlockedBy + " → auto"}, true
+}
+
 func stateOf(in StateInput, cfg Config) State {
+	if st, ok := blockedState(in); ok {
+		return st
+	}
+	if in.BlockedBy != "" && in.Phase == "paused" && in.BlockerState == "landed" && !asksOnUnblock(in.OnUnblock) {
+		in.Phase = "implement" // the lead is about to resume: show the normal working card
+	}
 	switch {
 	case waitsForLanding(in.Phase, in.Type, in.Now):
 		return State{1, "✓", "done → L land"}

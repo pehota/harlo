@@ -61,6 +61,12 @@ finished.
 | `launching` | `… setting up` | dim |
 | `paused`, Now `intake question` | `? → answer the intake question` | magenta |
 | `paused`, Now `can't launch: <reason>` | `✖ can't launch → <reason>` | magenta |
+| `paused`, `Blocked by:` a task that is running (or queued, paused), `On unblock: resume …` | `· blocked by <slug> → auto` | dim |
+| `paused`, `Blocked by:` a running task, `On unblock: ask` (also when the blocker is done and waits to land) | `· blocked by <slug> → your call` | dim |
+| `paused`, `Blocked by:` a task done or landing (waits to land), `On unblock: resume …` | `· resumes when <slug> lands` | dim |
+| `paused`, `Blocked by:` a landed task, `On unblock: ask` | `? <slug> landed → <Next>` | magenta |
+| `paused`, `Blocked by:` a landed task, `On unblock: resume …` | the card of the working lead (`▶ <Now>`, or the rows below for its hc status): the watcher is resuming it | by hc status |
+| `paused`, `Blocked by:` a task that stopped or failed (either mode) | `✖ blocker <slug> stopped → <Next>` | magenta |
 | `paused`, Blocked on set (not `-`, not empty) | `? <Now> → <Next>` (`? <Now>` when Next is empty) | magenta |
 | `paused`, Blocked on `-` or empty | `? → answer the ping` | magenta |
 | `queued` | `· <Now>`, or `· starts after <After:>` when Now is empty | dim |
@@ -70,6 +76,14 @@ finished.
 | live lead, hc status `idle` or `done` | `■ <Now>` (`■ stopped → read screen, nudge` when Now is empty) | yellow |
 | live lead working, `Updated:` over `STALE_MIN` (30 min) ago | `⧗ <Now>` (no progress) | yellow |
 | live lead working | `▶ <Now>` (`▶ working` when Now is empty) | green |
+
+`<slug>` is the blocker's id without its `MMDD-type-` prefix (`1218-build-harlo-board` is `harlo-board`),
+so the line fits 40 columns; `<Next>` is the `Next:` of the paused task (`answer the ping` when empty or `-`).
+The blocker's state comes from its own row: landed is `Status: landed` (a landed task whose row the board
+no longer shows is read from its task.md); done is `Status: done` or `landing`; stopped is a blocker whose
+task.md is missing, whose `Now:` starts with `stopped` or `cancelled` or says `never launched`, or whose lead
+is not live (the cases the watcher's chain-cancel treats as a dead predecessor); anything else is running.
+`On unblock:` is `resume "<message>"` (the first word counts) or `ask`; unset, or any other first word, counts as `ask`.
 
 A done, landed or landing task and a launching task are never judged by their lead. A lead is live
 when an hc terminal of that name is live in the leads session (or `default`, for legacy leads).
@@ -142,6 +156,7 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 | `i` | open the Summary popup of any card | | |
 | `o` | | open task.md in a text popup | |
 | `n` | open the new task popup | | |
+| `b` | on a card with `Blocked by:` select its blocker's card (nothing otherwise, or when the blocker has no card) | | |
 | `L` | land the selected build (`done`, `landing` or `landed`) | land this build (same rule) | |
 | `x` | | | Request popup: delete it; failed intake: remove it; failed Request: delete it |
 | `r` | | | can't-launch popup: retry the task; failed Request: re-queue it |

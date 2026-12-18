@@ -643,6 +643,10 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 		if c, ok := m.selected(); ok {
 			return m.startLand(c)
 		}
+	case "b":
+		if c, ok := m.selected(); ok && c.Kind == cardTask && c.Task.BlockedBy != "" {
+			m.follow(c.Task.BlockedBy)
+		}
 	}
 	m.syncScroll()
 	return m, nil
@@ -744,7 +748,7 @@ func (m model) footer() string {
 	case m.loadErr != "":
 		return errStyle.Render(quoteLine(m.loadErr, m.width))
 	}
-	hint := "h/l column · j/k card · Enter open · i summary · n new task · L land · q quit"
+	hint := "h/l column · j/k card · Enter open · i summary · n new task · L land · b blocker · q quit"
 	if unseen := len(m.pings) - m.seen; unseen > 0 {
 		hint += fmt.Sprintf(" · %d unseen pings", unseen)
 	}

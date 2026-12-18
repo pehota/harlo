@@ -898,3 +898,38 @@ func TestSummaryBoxWrapsAtTheMaximum(t *testing.T) {
 		t.Errorf("body rows = %d, the long value must wrap", len(b.Body))
 	}
 }
+
+func TestBJumpsFromABlockedCardToItsBlockerAndIsANoOpElsewhere(t *testing.T) {
+	m := boardModel()
+	blocked := task("blk", "paused", "2026-12-12 14:57")
+	blocked.BlockedBy, blocked.OnUnblock = "a", "ask"
+	tasks := append(m.tasks, blocked)
+	m.tasks = tasks
+	m.cols = buildBoard(BuildInput{Tasks: tasks, Live: []LiveLead{{Name: "t-a", HCStatus: "working"}}, Now: testNow, Host: "mbp"}, testCfg)
+	m.col = int(ColNeeds)
+	m.sel = [5]int{}
+	if c, _ := m.selected(); c.ID != "blk" {
+		t.Fatalf("setup: selected %q", c.ID)
+	}
+	next, cmd := m.Update(keyMsg("b"))
+	got := next.(model)
+	if c, ok := got.selected(); !ok || c.ID != "a" || got.col != int(ColDoing) {
+		t.Errorf("b selects the blocker's card: col %d %+v", got.col, c)
+	}
+	if cmd != nil || got.popup != nil {
+		t.Error("b only moves the selection")
+	}
+	// on a card that is not blocked, b does nothing
+	next, _ = got.Update(keyMsg("b"))
+	if c, _ := next.(model).selected(); c.ID != "a" {
+		t.Errorf("b on an unblocked card is a no-op: %q", c.ID)
+	}
+	// blocker with no card on the board: no-op
+	m.tasks[len(m.tasks)-1].BlockedBy = "ghost"
+	m.cols = buildBoard(BuildInput{Tasks: m.tasks, Now: testNow, Host: "mbp"}, testCfg)
+	m.col, m.sel = int(ColNeeds), [5]int{}
+	next, _ = m.Update(keyMsg("b"))
+	if c, _ := next.(model).selected(); c.ID != "blk" {
+		t.Errorf("a blocker without a card leaves the selection: %q", c.ID)
+	}
+}

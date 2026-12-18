@@ -210,7 +210,7 @@ func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
 			ids = append(ids, r.ID)
 		}
 	}
-	fields, err := readHeaderFields(cfg, ids, []string{"After", "Created", "Repo"})
+	fields, err := readHeaderFields(cfg, ids, []string{"After", "Created", "Repo", "Blocked by", "On unblock"})
 	if err != nil {
 		return nil, err
 	}
@@ -218,12 +218,25 @@ func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
 	for _, id := range ids {
 		visible[id] = true
 	}
+	// a blocker with no visible row (landed long ago) is read from its own task.md
+	var missing []string
+	for _, id := range ids {
+		if b := fields[id]["Blocked by"]; b != "" && !visible[b] {
+			missing = append(missing, b)
+		}
+	}
+	blockers, err := readHeaderFields(cfg, missing, []string{"Status", "Now"})
+	if err != nil {
+		return nil, err
+	}
 	var tasks []TaskInfo
 	for _, r := range rows {
 		if !visible[r.ID] {
 			continue
 		}
-		t := TaskInfo{Row: r, After: fields[r.ID]["After"], Created: fields[r.ID]["Created"], Repo: fields[r.ID]["Repo"]}
+		f := fields[r.ID]
+		t := TaskInfo{Row: r, After: f["After"], Created: f["Created"], Repo: f["Repo"], BlockedBy: f["Blocked by"], OnUnblock: f["On unblock"]}
+		t.BlockerPhase, t.BlockerNow = blockers[t.BlockedBy]["Status"], blockers[t.BlockedBy]["Now"]
 		dir := filepath.Join(cfg.DelegationsDir, r.ID)
 		if body, err := os.ReadFile(filepath.Join(dir, "task.md")); err == nil {
 			t.NoTriage = noTriage(string(body))

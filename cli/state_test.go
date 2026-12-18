@@ -228,3 +228,52 @@ func TestDefaultsComeFromTheScripts(t *testing.T) {
 		t.Errorf("env overrides still win, got %+v", cfg)
 	}
 }
+
+func TestStateOfBlockedTask(t *testing.T) {
+	blocked := func(state, mode string) StateInput {
+		return StateInput{Phase: "paused", Type: "build", Now: "waits", Next: "rebase, re-run checks", BlockedBy: "harlo-board", BlockerState: state, OnUnblock: mode, LeadLive: true, HCStatus: "idle", AgeMin: 5}
+	}
+	tests := []struct {
+		name string
+		in   StateInput
+		want State
+	}{
+		{"running, resume", blocked("running", "resume"), State{4, "·", "blocked by harlo-board → auto"}},
+		{"running, ask", blocked("running", "ask"), State{4, "·", "blocked by harlo-board → your call"}},
+		{"done not landed, resume", blocked("done", "resume"), State{4, "·", "resumes when harlo-board lands"}},
+		{"done not landed, ask", blocked("done", "ask"), State{4, "·", "blocked by harlo-board → your call"}},
+		{"landed, resume: the normal working lead card", func() StateInput { in := blocked("landed", "resume"); in.HCStatus = "working"; return in }(), State{3, "▶", "working"}},
+		{"landed, resume, lead gone: dead", func() StateInput { in := blocked("landed", "resume"); in.LeadLive = false; return in }(), State{0, "✖", "dead → restart from task.md"}},
+		{"landed, ask", blocked("landed", "ask"), State{1, "?", "harlo-board landed → rebase, re-run checks"}},
+		{"stopped, resume", blocked("stopped", "resume"), State{1, "✖", "blocker harlo-board stopped → rebase, re-run checks"}},
+		{"stopped, ask", blocked("stopped", "ask"), State{1, "✖", "blocker harlo-board stopped → rebase, re-run checks"}},
+		{"landed, ask, no Next", func() StateInput { in := blocked("landed", "ask"); in.Next = "-"; return in }(), State{1, "?", "harlo-board landed → answer the ping"}},
+		{"running, unset counts as ask", blocked("running", ""), State{4, "·", "blocked by harlo-board → your call"}},
+		{"done not landed, unset counts as ask", blocked("done", ""), State{4, "·", "blocked by harlo-board → your call"}},
+		{"landed, unset counts as ask", blocked("landed", ""), State{1, "?", "harlo-board landed → rebase, re-run checks"}},
+		{"stopped, unset", blocked("stopped", ""), State{1, "✖", "blocker harlo-board stopped → rebase, re-run checks"}},
+		{"resume with a message", blocked("running", `resume "go"`), State{4, "·", "blocked by harlo-board → auto"}},
+		{"no Blocked by: the plain paused card", StateInput{Phase: "paused", Now: "waits"}, State{1, "?", "needs you → answer the ping"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stateOf(tt.in, testCfg); got != tt.want {
+				t.Errorf("stateOf(%+v) = %+v, want %+v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBlockerSlugDropsTheDatePrefixAndType(t *testing.T) {
+	for id, want := range map[string]string{
+		"1218-build-harlo-board": "harlo-board",
+		"1218-research-x-y":      "x-y",
+		"b-1212-fix-login":       "fix-login",
+		"r-1211-old-done":        "old-done",
+		"plain":                  "plain",
+	} {
+		if got := blockerSlug(id); got != want {
+			t.Errorf("blockerSlug(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
