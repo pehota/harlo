@@ -706,7 +706,7 @@ assert_eq 1 "$rc" "full: an invalid ## Full check line exits 1"
 assert_contains "no reason" "$(cat "$FT/full.md")" "full.md: the reasonless line is a part"
 
 # an invalid line is never run, not even on the base, and gets no base label
-rm -f "$FT/base.md" "$TMP_ROOT/base-marker"
+rm -f "$FT/base.md" "$FT/full.md" "$TMP_ROOT/base-marker"
 printf '# Task\n\n## Full check\n\n- `true` — fine\n- `touch %s`\n' "$TMP_ROOT/base-marker" > "$FT/task.md"
 out="$(bash "$RUNNER" --full "$FT" "$FW" 2>&1)"; rc=$?
 assert_eq "1|full: 1/2 pass @ diff $hfw" "$rc|$out" "full: an invalid line is a failing part with no base: line"
@@ -761,6 +761,74 @@ bash "$RUNNER" --full "$FT" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "full: missing worktree argument -> usage, exit 2"
 bash "$RUNNER" --full "$FT" "$TMP_ROOT/missing" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "full: no worktree -> exit 2"
+
+# ---- reuse of a pass recorded at the same diff hash --------------------------------------------
+
+RW="$TMP_ROOT/reuse-wt"; make_repo "$RW"
+echo change >> "$RW/a.txt"
+RT="$TMP_ROOT/reuse-task"
+RCOUNT="$TMP_ROOT/reuse-count"
+runs() { wc -l < "$RCOUNT" 2>/dev/null | tr -d ' ' || echo 0; }
+: > "$RCOUNT"
+write_task "$RT" "| Counts | a | \`echo x >> $RCOUNT\` |"
+hrw="$(diff_hash "$RW")"
+out="$(bash "$RUNNER" "$RT" "$RW")"
+assert_eq 1 "$(runs)" "reuse: first run executes the command"
+out="$(bash "$RUNNER" "$RT" "$RW")"; rc=$?
+assert_eq 1 "$(runs)" "reuse: same command, passed at the same hash -> not run again"
+assert_contains "reused from checks @ diff $hrw" "$out" "reuse: the printed output marks the reused row"
+assert_eq "checks: 1/1 pass, 0 verifier @ diff $hrw" "$(printf '%s\n' "$out" | tail -n 1)" "reuse: summary line keeps its format, reused counts as pass"
+assert_eq 0 "$rc" "reuse: exit 0"
+assert_contains "| Counts |" "$(cat "$RT/checks.md")" "reuse: checks.md keeps the row"
+assert_contains "pass (reused from checks @ diff $hrw) | 0 |" "$(cat "$RT/checks.md")" "reuse: checks.md row says reused, exit stays 0"
+out="$(bash "$RUNNER" "$RT" "$RW")"
+assert_eq 1 "$(runs)" "reuse: a reused row is reusable again"
+echo more >> "$RW/a.txt"
+out="$(bash "$RUNNER" "$RT" "$RW")"
+assert_eq 2 "$(runs)" "reuse: a record at another hash is not reused"
+assert_eq 0 "$(printf '%s\n' "$out" | grep -c reused)" "reuse: nothing marked reused after a hash change"
+
+: > "$RCOUNT"
+write_task "$RT" "| Counts fail | a | \`echo x >> $RCOUNT; exit 3\` |"
+rm -f "$RT/checks.md"
+bash "$RUNNER" "$RT" "$RW" >/dev/null
+out="$(bash "$RUNNER" "$RT" "$RW")"; rc=$?
+assert_eq 2 "$(runs)" "reuse: a failed record is run again"
+assert_eq "1|checks: 0/1 pass, 0 verifier @ $(printf 'diff %s' "$(diff_hash "$RW")")" "$rc|$out" "reuse: failed again -> exit 1, plain summary"
+
+# row side reads full.md, --full reads checks.md and full.md
+: > "$RCOUNT"
+rm -f "$RT/checks.md" "$RT/full.md"
+printf '# Task\n\n## Full check\n\n- `echo x >> %s` — counter\n' "$RCOUNT" > "$RT/task.md"
+hrw="$(diff_hash "$RW")"
+bash "$RUNNER" --full "$RT" "$RW" >/dev/null
+assert_eq 1 "$(runs)" "reuse full: first --full run executes"
+out="$(bash "$RUNNER" --full "$RT" "$RW")"
+assert_eq 1 "$(runs)" "reuse full: second --full run reuses full.md"
+assert_contains "reused from full @ diff $hrw" "$out" "reuse full: printed output marks it"
+assert_eq "full: 1/1 pass @ diff $hrw" "$(printf '%s\n' "$out" | tail -n 1)" "reuse full: summary line keeps its format"
+assert_eq "passed" "$(sed -n 's/^Result: //p' "$RT/full.md")" "reuse full: Result header passed"
+assert_contains "pass (reused from full @ diff $hrw) | 0 |" "$(cat "$RT/full.md")" "reuse full: full.md row says reused"
+bash "$RUNNER" --full "$RT" "$RW" >/dev/null
+assert_eq 1 "$(runs)" "reuse full: reusable again"
+write_task "$RT" "| Counts | a | \`echo x >> $RCOUNT\` |"
+out="$(bash "$RUNNER" "$RT" "$RW")"
+assert_eq 1 "$(runs)" "reuse: the row side reuses a pass from full.md"
+assert_contains "reused from full @ diff $hrw" "$out" "reuse: row side names full as the source"
+printf '# Task\n\n## Full check\n\n- `echo x >> %s` — counter\n' "$RCOUNT" > "$RT/task.md"
+rm -f "$RT/full.md"
+bash "$RUNNER" --full "$RT" "$RW" > "$RT/out.txt"
+assert_eq 1 "$(runs)" "reuse full: --full reuses a pass from checks.md"
+assert_contains "reused from checks @ diff $hrw" "$(cat "$RT/out.txt")" "reuse full: names checks as the source"
+
+# --git-rows still runs its git rows
+printf '# Task\n\n## Status\n' > "$RT/task.md"
+write_task "$RT" "| Git | a | \`git log -1 --format=%h >> $RCOUNT\` |"
+rm -f "$RT/checks.md" "$RT/full.md"
+bash "$RUNNER" "$RT" "$RW" >/dev/null
+n1="$(runs)"
+bash "$RUNNER" --git-rows "$RT" "$RW" >/dev/null
+assert_eq "$((n1 + 1))" "$(runs)" "reuse: --git-rows runs its git rows, no reuse"
 
 # The deleted gate machinery stays deleted: the runner names none of it.
 G1="gate"; G2="-candidates"; G3="repo ${G1}"

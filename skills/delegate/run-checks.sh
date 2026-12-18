@@ -24,6 +24,14 @@
 # A row's label is `scoped: <reason>`; it is counted and written like any row. A line without
 # a reason, or without a backticked command, is a failing row: the reason is mandatory.
 #
+# Reuse: before running a command (a row, or a --full part) the runner looks in <task dir>/checks.md
+# and full.md for a record of the exact same command that passed (exit 0) in a file whose
+# `@ diff <h>` is the current hash (and that is not from a run that changed during the checks). Such a
+# command is not run again: the row counts as a pass, its Result cell reads
+# `pass (reused from checks @ diff <h>)` (or `from full`), its exit stays 0 (so it is reusable again)
+# and one line `reused: <label> (reused from <file> @ diff <h>)` is printed before the summary line.
+# A failed record, or one at another hash, is never reused. --git-rows never reuses.
+#
 # --git-rows runs only the command rows whose command contains `git ` (the
 # dedupe still applies); every other row keeps its Result and Exit from
 # <task dir>/checks.md. Exit 2, nothing run, when checks.md is missing, its
@@ -70,8 +78,8 @@
 # .yarnrc.yml; bun.lock or bun.lockb: `bun install --frozen-lockfile`; no lockfile: no install).
 # Results are cached in <task dir>/base.md by base sha + workspace + command (--full uses workspace `full`).
 #
-# Shape: table_rows, scoped_rows, verify_parts, parse_checks, lint_checks, kept_rows, summary_line, escape_cell (pure) -> diff_hash,
-# load_kept, run_rows, write_checks (impure). Sourcing this file only defines the functions; main
+# Shape: table_rows, scoped_rows, verify_parts, parse_checks, lint_checks, kept_rows, reusable_checks, summary_line, escape_cell (pure) -> diff_hash,
+# load_kept, load_reuse, run_rows, write_checks (impure). Sourcing this file only defines the functions; main
 # runs only when executed, so test-run-checks.sh can drive the pure parts.
 
 set -u
@@ -251,13 +259,13 @@ lint_checks() {
     }'
 }
 
-# Read a checks.md (stdin) and print `hash<TAB><hash12>` (its header), then one
+# Read a checks.md or full.md (stdin) and print `hash<TAB><hash12>` (its header), then one
 # `row<TAB>check<TAB>result<TAB>exit` line per row of its table, in order. `\|`
 # in a cell is a literal `|`, backticks of the check are stripped.
 kept_rows() {
   awk '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    /^# Checks/ && !hashed { if (match($0, /@ diff [0-9a-f]+/)) print "hash\t" substr($0, RSTART + 7, RLENGTH - 7); hashed = 1; next }
+    /^# (Checks|Full check)/ && !hashed { if (match($0, /@ diff [0-9a-f]+/)) print "hash\t" substr($0, RSTART + 7, RLENGTH - 7); hashed = 1; next }
     done { next }
     /^\|[-| :]*$/ { in_table = 1; next }
     !in_table { next }
@@ -269,6 +277,18 @@ kept_rows() {
       if (c[2] ~ /^`.*`$/) c[2] = substr(c[2], 2, length(c[2]) - 2)
       print "row\t" c[2] "\t" c[3] "\t" c[4]
     }'
+}
+
+# Read a checks.md or full.md (stdin) and print the command of each row that passed (exit 0) when
+# the file's `@ diff <h>` is <hash12> and its run did not change during the checks. The Result
+# cell may carry a reuse note (`pass (reused from ...)`): its first word counts.
+# Args: <hash12>
+reusable_checks() {
+  local content; content="$(cat)"
+  case "$content" in *"changed during checks"*) return 0 ;; esac
+  printf '%s\n' "$content" | kept_rows | awk -F'\t' -v h="$1" '
+    $1 == "hash" { ok = ($2 == h); next }
+    ok && $1 == "row" { split($3, r, " "); if (r[1] == "pass" && $4 == "0") print $2 }'
 }
 
 # Print the one-line result.
@@ -330,17 +350,50 @@ load_kept() {
   [ -n "$K_HASH" ] || { echo "run-checks: no diff hash in $file: run the full checks" >&2; return 2; }
 }
 
+# Fill $RUN_TMP/reuse.checks and reuse.full with the commands that passed in the task dir's
+# checks.md and full.md at <hash12> (see reusable_checks); REUSE_HASH is that hash. Not for
+# --git-rows (its git rows must run).
+# Args: <task dir> <hash12>
+load_reuse() {
+  local dir="$1" name
+  REUSE_HASH="$2"
+  for name in checks full; do
+    : > "$RUN_TMP/reuse.$name"
+    [ -f "$dir/$name.md" ] && reusable_checks "$REUSE_HASH" < "$dir/$name.md" > "$RUN_TMP/reuse.$name"
+  done
+  return 0
+}
+
+# Print the file name (checks or full) whose reuse list holds the command, nothing when none.
+# Args: <command>
+reuse_source() {
+  local name
+  [ -n "${REUSE_HASH:-}" ] || return 0
+  for name in checks full; do
+    if grep -Fxq -- "$1" "$RUN_TMP/reuse.$name" 2>/dev/null; then echo "$name"; return 0; fi
+  done
+}
+
+# Print one `reused:` line per reused row of the last run_rows.
+print_reused() {
+  local i
+  for ((i = 1; i <= N_ROWS; i++)); do
+    [ -z "${R_NOTE[$i]:-}" ] || printf 'reused: %s (%s)\n' "${R_LABEL[$i]}" "${R_NOTE[$i]}"
+  done
+}
+
 # Run each parsed row; fills R_RESULT/R_EXIT (one entry per row) and counts.
 # Output of row i goes to $RUN_TMP/out.<i>. A row whose command equals an
 # earlier row's reuses that row's result and output instead of running again
-# (counted and listed like any row). Returns 2 on a row without a
+# (counted and listed like any row). A command that passed at the current hash in checks.md or
+# full.md (load_reuse) is not run: R_NOTE[i] says where it was reused from. Returns 2 on a row without a
 # command: `bash -c ""` exits 0, so it must never be run as a pass.
 # With GIT_ONLY=yes (load_kept done, rows matched) a command row that does not
 # read git keeps K_RESULT/K_EXIT of its row instead of running.
 # Args: <worktree> <parsed rows file>
 run_rows() {
-  local wt="$1" rows="$2" label check rc i=0 j first cmd
-  N_PASS=0; N_CMD=0; N_VERIFIER=0; R_RESULT=(); R_EXIT=(); R_LABEL=(); R_CHECK=(); R_CMD=()
+  local wt="$1" rows="$2" label check rc i=0 j first cmd src
+  N_PASS=0; N_CMD=0; N_VERIFIER=0; R_RESULT=(); R_EXIT=(); R_LABEL=(); R_CHECK=(); R_CMD=(); R_NOTE=()
   while IFS="$(printf '\t')" read -r label check; do
     i=$((i + 1))
     R_LABEL[i]="$label"; R_CHECK[i]="$check"
@@ -362,7 +415,7 @@ run_rows() {
     # old result. Upgrade path: an explicit per-row marker.
     if [ "${GIT_ONLY:-}" = yes ]; then
       case "$cmd" in *"git "*) ;; *)
-        R_RESULT[i]="${K_RESULT[i]}"; R_EXIT[i]="${K_EXIT[i]}"
+        R_RESULT[i]="${K_RESULT[i]%% *}"; R_EXIT[i]="${K_EXIT[i]}"
         printf 'kept from diff %s, output not kept\n' "$K_HASH" > "$RUN_TMP/out.$i"
         [ "${R_RESULT[i]}" = pass ] && N_PASS=$((N_PASS + 1))
         continue ;;
@@ -374,9 +427,16 @@ run_rows() {
       [ "${R_CMD[j]:-}" = "$cmd" ] && [ -n "${R_EXIT[j]:-}" ] && { first=$j; break; }
     done
     if [ -n "$first" ]; then
-      R_EXIT[i]="${R_EXIT[first]}"; R_RESULT[i]="${R_RESULT[first]}"
+      R_EXIT[i]="${R_EXIT[first]}"; R_RESULT[i]="${R_RESULT[first]}"; R_NOTE[i]="${R_NOTE[first]:-}"
       cp "$RUN_TMP/out.$first" "$RUN_TMP/out.$i"
       [ "${R_RESULT[i]}" = pass ] && N_PASS=$((N_PASS + 1))
+      continue
+    fi
+    src="$(reuse_source "$cmd")"
+    if [ -n "$src" ]; then
+      R_RESULT[i]=pass; R_EXIT[i]=0; R_NOTE[i]="reused from $src @ diff $REUSE_HASH"
+      printf '%s\n' "${R_NOTE[i]}, not run again" > "$RUN_TMP/out.$i"
+      N_PASS=$((N_PASS + 1))
       continue
     fi
     (cd "$wt" && bash -c "$cmd") < /dev/null > "$RUN_TMP/out.$i" 2>&1
@@ -410,7 +470,7 @@ write_table() {
     printf '| %s | Check | Result | Exit |\n|---|---|---|---|\n' "$first"
     for ((i = 1; i <= N_ROWS; i++)); do
       printf '| %s | `%s` | %s | %s |\n' "$(escape_cell "${R_LABEL[$i]}")" \
-        "$(escape_cell "${R_CHECK[$i]}")" "${R_RESULT[$i]}" "${R_EXIT[$i]}"
+        "$(escape_cell "${R_CHECK[$i]}")" "${R_RESULT[$i]}${R_NOTE[$i]:+ (${R_NOTE[$i]})}" "${R_EXIT[$i]}"
     done
     for ((i = 1; i <= N_ROWS; i++)); do
       [ "${R_RESULT[$i]}" = fail ] || continue
@@ -573,6 +633,7 @@ main_full() {
     exit 0
   fi
   before="$(diff_hash "$wt")" || exit 2
+  load_reuse "$task_dir" "$before"
   run_rows "$wt" "$RUN_TMP/parsed" || exit 2
   after="$(diff_hash "$wt")" || exit 2
   [ "$after" = "$before" ] || changed=yes
@@ -581,6 +642,7 @@ main_full() {
   full_result_line "$changed"
   write_checks "$task_dir/full.md" "$after" "$before" "Full check" || exit 2
   [ ${#BASE_NOTES[@]} -eq 0 ] || printf '%s\n' "${BASE_NOTES[@]}"
+  print_reused
   printf 'full: %s/%s pass @ diff %s%s\n' "$N_PASS" "$N_CMD" "$after" "${changed:+ (changed during checks)}"
   [ "$N_PASS" -eq "$N_CMD" ] && [ -z "$changed" ] || exit 1
   exit 0
@@ -628,12 +690,14 @@ main() {
     verify_kept "$before" "$RUN_TMP/parsed" || exit 2
   fi
   BASE_SHA="$(git -C "$wt" merge-base HEAD refs/heads/main)" || exit 2
+  [ -n "$gitonly" ] || load_reuse "$task_dir" "$before"
   run_rows "$wt" "$RUN_TMP/parsed" || exit 2
   after="$(diff_hash "$wt")" || exit 2
   [ "$after" = "$before" ] || changed=yes
 
   write_checks "$task_dir/checks.md" "$after" "$before" || exit 2
   [ ${#BASE_NOTES[@]} -eq 0 ] || printf '%s\n' "${BASE_NOTES[@]}"
+  print_reused
   summary_line "$N_PASS" "$N_CMD" "$N_VERIFIER" "$after" "$changed" "$gitonly"
   [ "$N_PASS" -eq "$N_CMD" ] && [ -z "$changed" ] || exit 1
   exit 0
