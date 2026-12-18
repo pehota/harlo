@@ -562,8 +562,11 @@ get through; quotes inside a `$(...)` are not parsed, so a
      `HARLO_LEAD`:
      `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks"`.
      - `skills/delegate/git-hooks/pre-push` prints `push is his: delegated leads never push` and
-       exits 1. git runs it for every push, whatever the remote, URL, pushurl, pushInsteadOf or
-       command form (rtk, `git -C`).
+       exits 1 for every push to a non-local remote (`git@host:repo`, `ssh://`, `https://`, ...).
+       git runs it for every push, whatever the remote, URL, pushurl, pushInsteadOf or command form
+       (rtk, `git -C`). A push whose URL is a local path (`/`, `./`, `../`) or a `file://` URL is
+       allowed: check runs inherit the fence env and test suites push into throwaway local repos,
+       and such a push never leaves the machine.
      - Every other client hook name there is a symlink to `run-repo-hook`, which runs the repo's
        own hook of that name with the same args and stdin: from `core.hooksPath` read without the
        env override (relative to the working tree top), else `<git common dir>/hooks` (also right
@@ -573,14 +576,15 @@ get through; quotes inside a `$(...)` are not parsed, so a
        in lead.md, since hc run does not pass env.
      - Known bypasses: `git push --no-verify` and unsetting the env. It stops accidents, not a lead
        that means to push.
-     - Known limit: a repo whose own tests push (e.g. to a local fixture origin) fails those check
-       rows under the fence; the lead sees `push is his` in the failing output.
      - No pushInsteadOf second layer: it would only add a bypassable rule and more env for the
        dispatcher to strip.
    - Proof:
      - `skills/delegate/test-git-hooks.sh` (in `run-tests.sh`, no claude): under the fence env a
        plain push, a `git -C` push, a direct URL push, a push via a remote pushurl and via a repo
-       pushInsteadOf all fail with origin unchanged; fetch and commit work; a repo pre-commit (in
+       pushInsteadOf, each over `git@`, `ssh://` and `https://`, all fail with origin unchanged (no
+       network: a fake ssh and a fake https remote helper run `git receive-pack` on a local bare
+       origin and must receive only the aborting flush packet); a push to a local path and to a
+       `file://` URL lands; fetch and commit work; a repo pre-commit (in
        `.git/hooks`, in a linked worktree, and in a relative `core.hooksPath` like `.githooks`) and a
        commit-msg still run and can block a commit; `--no-verify` is asserted as the known bypass.
      - `skills/delegate/probe-push-deny.sh` (by hand, calls claude) reads the fence from SKILL.md's

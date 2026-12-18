@@ -356,11 +356,11 @@ HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-par
 - `env HARLO_LEAD=t-<id>`: the lead's own name, set for its process only (never exported), so
   parallel leads never mix. The lead compares it with `Lead:` in task.md.
 - `GIT_CONFIG_*=... core.hooksPath ... git-hooks`: push is the user's. The env points git's hooks at
-  [git-hooks/](git-hooks/), whose `pre-push` refuses every push, whatever the command form (an rtk
-  rewrite, `git -C`, a URL, a remote pushurl); every other hook runs the repo's own hook, so its
+  [git-hooks/](git-hooks/), whose `pre-push` refuses every push to a non-local remote (`git@`, `ssh://`, `https://`),
+  whatever the command form (an rtk rewrite, `git -C`, a URL, a remote pushurl), and allows a push to a
+  local path or a `file://` URL (check runs push into throwaway local repos); every other hook runs the repo's own hook, so its
   pre-commit and commit-msg still apply. Both launch lines carry it. The lead's Bash and its subagents inherit the env. It
-  stops accidents, not a lead that deliberately uses `git push --no-verify` or unsets the env. A
-  repo whose own tests push (to a local fixture) fails those checks under the fence.
+  stops accidents, not a lead that deliberately uses `git push --no-verify` or unsets the env.
   `probe-push-deny.sh` in this folder checks it in the lead and in a subagent.
 - `--parent delegation-watch`: hc types a lead's blocked/error/exit notes into its parent. The lead
   hands off to a fresh copy of itself at a phase boundary when its context is full

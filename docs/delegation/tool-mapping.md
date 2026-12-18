@@ -255,7 +255,7 @@ Steps:
    `all changes committed on build/<id>, rebased onto local main (nothing pushed)`, and a Restart
    line with `--label type=build`. Every launch line, research and build, carries
    `env ... GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<skill dir>/git-hooks`
-   (its pre-push hook refuses every push; the repo's own other hooks still run)
+   (its pre-push hook refuses every push to a non-local remote; the repo's own other hooks still run)
    (open question 6).
 5. Ask only if step 3 found two readings or a blocker only he can fix. His answer is appended to
    `## Goal (the user's words)`; goal.txt does not change. Declined: `Status: done | Now: declined, never
@@ -546,7 +546,7 @@ Suggested fish alias (not installed by this repo): `alias hcl 'HC_SESSION=leads 
 | Task file current, decisions listed | Folder trust (built-in: untrusted folders run without hooks and /goal); a build checks the repo's trust before launch |
 | Stop at the stop point, ping format | /goal Stop hook (keeps the lead going, checks the transcript only) |
 | Iteration cap and no progress (lead.md exit conditions) | `handoff-gate.sh`, a PreToolUse hook in `lead-settings.json`, blocks the successor launch (exit 2) past the cap or after 2 handoffs without progress ([long-running.md](long-running.md) §3.5) |
-| Push stays his | Steered by his standing rule in his instructions and the auto-mode classifier. Every lead (research and build) also gets a git-level fence: the launch line's env sets `core.hooksPath` to `skills/delegate/git-hooks`, whose pre-push hook refuses every push; `--no-verify` or unsetting the env bypasses it, so it stops accidents, not intent (open question 6, [build-tasks.md §11 q1](build-tasks.md)). A `permissions.deny` rule for `git push` and a `pushInsteadOf` rewrite were tried and do not fence it |
+| Push stays his | Steered by his standing rule in his instructions and the auto-mode classifier. Every lead (research and build) also gets a git-level fence: the launch line's env sets `core.hooksPath` to `skills/delegate/git-hooks`, whose pre-push hook refuses every push to a non-local remote (local paths and `file://` are allowed); `--no-verify` or unsetting the env bypasses it, so it stops accidents, not intent (open question 6, [build-tasks.md §11 q1](build-tasks.md)). A `permissions.deny` rule for `git push` and a `pushInsteadOf` rewrite were tried and do not fence it |
 
 **Honest risk.** Prose steering has failed before:
 - rules repeated across sessions ("put the changes on main" in 4 sessions; "reload my-rules")
