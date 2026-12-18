@@ -101,7 +101,7 @@ in task.md, else none) and writes `full.md`.
 
 **Push fence**:
 `skills/delegate/git-hooks/`, set as `core.hooksPath` in a build lead's launch
-env. Its `pre-push` refuses every push. Stops accidents, not a deliberate bypass.
+env. Its `pre-push` refuses every push to a non-local remote (local paths and `file://` are allowed). Stops accidents, not a deliberate bypass.
 
 **Researcher**:
 Answers one sub-question from primary sources and returns sourced claims as

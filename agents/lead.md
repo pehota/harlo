@@ -226,7 +226,7 @@ Hand off at phase boundaries when the context is full
      the task folder (research) or the worktree (build); `env HARLO_LEAD=...` gives it its name;
      `CONTEXT_HANDOFF_TOKENS=...` passes your threshold on (hc run does not pass your env), so a
      lowered threshold holds across handoffs; the three `GIT_CONFIG_*` vars are the git push fence
-     (its pre-push hook refuses every push; the repo's other hooks still run), on every successor
+     (its pre-push hook refuses every push to a non-local remote; the repo's other hooks still run), on every successor
      because a lead never pushes, research or build; `--settings .../lead-settings.json` loads the
      lead hooks (handoff gate, leftover kill at start, blocked ping). A build line also carries
      `--add-dir` for the task folder.
