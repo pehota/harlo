@@ -58,6 +58,8 @@ Task file
   user's judgement. Once the blocker lands the watcher acts once: it sends you the message (resume) or
   pings the user (ask); if the blocker stops, it pings the user. The user can queue the fix later with
   `request.sh --unblocks <task-id>`, which sets `Blocked by:` to the new task.
+  When you resume after the blocker (the watcher's message or the user's answer), delete the `Blocked by:` and
+  `On unblock:` lines from task.md first, then handle it like a user's answer (Status back, re-arm the /goal).
 - If you see a "continued from a previous conversation" summary, or you are unsure where you are,
   re-read task.md before the next step and quote Done when and the Done means rows again. A
   compaction summary can drop task state and the quote.

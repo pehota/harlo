@@ -375,6 +375,16 @@ blocked_cycle() {
   esac
 }
 
+# Outside a blocked pause: keeps the record `.watch/<id>.blocked` while task.md still names the blocker
+# it was written for, so stale `Blocked by:` lines never act twice; removes it (and the dead count)
+# when the line is gone or names another blocker.
+forget_blocked_unless_same() {
+  local rec="$WATCH_DIR/$T_ID.blocked" cur
+  cur="$(task_field "$T_DIR/task.md" "Blocked by")"
+  if [ -n "$cur" ] && [ -f "$rec" ] && [ "$(cut -d' ' -f1 "$rec")" = "$cur" ]; then return 0; fi
+  rm -f "$rec" "$WATCH_DIR/$T_ID.blockdead"
+}
+
 # Replaces the Status: line of the task just read, through task-field.sh (lock, tmp, mv). Args: <phase> <Now text> <Next text>
 set_status() {
   local line="Status: $1 | Now: $2 | Next: $3 | Blocked on: - | Updated: $(date '+%Y-%m-%d %H:%M')"
@@ -503,7 +513,7 @@ check_cycle() {
       predexists="${T_PRED_EXISTS:-no}" predstatus="${T_PRED_STATUS:-}" prednow="${T_PRED_NOW:-}" predworking="${T_PRED_WORKING:-no}")"
     act "$action"
     [ "$action" = skip ] || ACTIVE=1
-    if [ "$T_STATUS" = paused ] && [ -n "$T_BLOCKED" ]; then blocked_cycle; else rm -f "$WATCH_DIR/$T_ID.blocked" "$WATCH_DIR/$T_ID.blockdead"; fi
+    if [ "$T_STATUS" = paused ] && [ -n "$T_BLOCKED" ]; then blocked_cycle; else forget_blocked_unless_same; fi
   done
   sweep_done_leads
   return 0

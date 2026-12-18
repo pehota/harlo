@@ -821,12 +821,19 @@ printf '# b-3-other t\n\nStatus: landed | Now: ok | Next: - | Blocked on: - | Up
 waiter_task '| Blocked by: b-3-other | On unblock: resume "go on"'
 bl_cycle "t-b-2-wait"
 assert_eq 1 "$(bl_sends)" "blocked: a new Blocked by: value acts afresh"
-# a task that left paused and is paused again on the same blocker acts afresh
+# resumed, the task leaves paused with the stale Blocked by:/On unblock: lines still in task.md, then
+# pauses again for another reason: the record is kept, so nothing is sent or pinged a second time
+printf '# b-2-wait t\n\nStatus: implement | Now: x | Next: y | Blocked on: - | Updated: 2026-12-01 10:00\nType: build | Lead: t-b-2-wait | Ping: board | Ping-session: leads | Blocked by: b-3-other | On unblock: resume "go on"\n' > "$BL/d/b-2-wait/task.md"
+bl_cycle "t-b-2-wait"
+waiter_task '| Blocked by: b-3-other | On unblock: resume "go on"'
+bl_cycle "t-b-2-wait"
+assert_eq 0 "$(( $(bl_sends) + $(bl_pings) ))" "blocked: left paused and paused again with the stale lines -> nothing acted twice"
+# the lead deleted the lines (the record goes), then pauses on the same blocker again: acts afresh
 printf '# b-2-wait t\n\nStatus: implement | Now: x | Next: y | Blocked on: - | Updated: 2026-12-01 10:00\nType: build | Lead: t-b-2-wait | Ping: board | Ping-session: leads\n' > "$BL/d/b-2-wait/task.md"
 bl_cycle "t-b-2-wait"
 waiter_task '| Blocked by: b-3-other | On unblock: resume "go on"'
 bl_cycle "t-b-2-wait"
-assert_eq 1 "$(bl_sends)" "blocked: resumed, then paused again on the same landed blocker -> acts afresh"
+assert_eq 1 "$(bl_sends)" "blocked: Blocked by: line removed, then paused on the same blocker again -> acts afresh"
 
 # a legacy paused task (no Ping-session:) has its lead in the default session
 printf '# b-2-wait t\n\nStatus: paused | Now: w | Next: n | Blocked on: - | Updated: 2026-12-01 10:00\nType: build | Lead: t-b-2-wait | Ping: board | Blocked by: b-3-other | On unblock: resume "go on"\n' > "$BL/d/b-2-wait/task.md"
