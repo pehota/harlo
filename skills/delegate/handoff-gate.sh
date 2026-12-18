@@ -105,9 +105,11 @@ task_rows() {
         if (match(s, /[ |]/)) phase = substr(s, 1, RSTART - 1)
         upd = value(s, "Updated")
         now = value(s, "Now")
+        nxt = value(s, "Next")
+        blocked = value(s, "Blocked on")
         waits = (phase == "done" && type[f] != "research" && now !~ /^stopped/ && now !~ /never launched/)
         if ((phase == "done" || phase == "landed") && !waits && upd ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]$/ && (upd "") <= (cutoff "")) continue
-        print id, title[f], type[f], lead[f], phase, upd, now, q[f], rec[f]
+        print id, title[f], type[f], lead[f], phase, upd, now, q[f], rec[f], nxt, blocked
       }
     }' "${files[@]}"
 }

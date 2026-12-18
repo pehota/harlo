@@ -177,13 +177,13 @@ func TestParseHCList(t *testing.T) {
 
 func TestParseTaskRows(t *testing.T) {
 	fs := fieldSep
-	out := "b-1" + fs + "Title" + fs + "build" + fs + "t-b-1" + fs + "check" + fs + "2026-12-12 14:00" + fs + "now" + fs + "q?" + fs + "rec\n" +
-		"b-2" + fs + "T2" + fs + "research" + fs + "" + fs + "plan" + fs + "" + fs + "" + fs + "" + fs + "\n"
+	out := "b-1" + fs + "Title" + fs + "build" + fs + "t-b-1" + fs + "check" + fs + "2026-12-12 14:00" + fs + "now" + fs + "q?" + fs + "rec" + fs + "nxt" + fs + "him\n" +
+		"b-2" + fs + "T2" + fs + "research" + fs + "" + fs + "plan" + fs + "" + fs + "" + fs + "" + fs + "" + fs + "" + fs + "\n"
 	rows := parseTaskRows(out)
 	if len(rows) != 2 {
 		t.Fatalf("rows = %d", len(rows))
 	}
-	if rows[0] != (TaskRow{"b-1", "Title", "build", "t-b-1", "check", "2026-12-12 14:00", "now", "q?", "rec"}) {
+	if rows[0] != (TaskRow{"b-1", "Title", "build", "t-b-1", "check", "2026-12-12 14:00", "now", "q?", "rec", "nxt", "him"}) {
 		t.Errorf("row 0 = %+v", rows[0])
 	}
 	if rows[1].ID != "b-2" || rows[1].Lead != "" || rows[1].Phase != "plan" {

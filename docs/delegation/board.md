@@ -61,7 +61,8 @@ finished.
 | `launching` | `… setting up` | dim |
 | `paused`, Now `intake question` | `? → answer the intake question` | magenta |
 | `paused`, Now `can't launch: <reason>` | `✖ can't launch → <reason>` | magenta |
-| `paused` | `? → answer the ping` | magenta |
+| `paused`, Blocked on set (not `-`, not empty) | `? <Now> → <Next>` (`? <Now>` when Next is empty) | magenta |
+| `paused`, Blocked on `-` or empty | `? → answer the ping` | magenta |
 | `queued` | `· <Now>`, or `· starts after <After:>` when Now is empty | dim |
 | any other phase, no live lead | `✖ → restart from task.md` | red |
 | live lead, hc status `error` | `! → read screen, restart` | red |
@@ -75,6 +76,9 @@ when an hc terminal of that name is live in the leads session (or `default`, for
 `⚠ no triage` (yellow) replaces row 1 when the card's urgency is yellow, green or dim, for a task past
 plan (not `plan`, `queued`, `launching`, no Status) whose `## Triage` block has no `Verdict:` line;
 a task without the block is exempt, and a dead, crashed, paused or prompt card keeps its own row 1.
+
+Row 1 of a paused card with Blocked on set shows its full `? <Now> → <Next>` text: it is the lead's
+own state, and the card reads `Next:` and `Blocked on:` from the `Status:` line for it.
 
 ### Card rows
 

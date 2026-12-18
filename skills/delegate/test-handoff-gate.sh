@@ -389,11 +389,11 @@ row_of() { # <id> -> its row from the whole fixture set
   task_rows "$CUTOFF" "$BOARD_FIX"/*/task.md | awk -F"$US" -v id="$1" '$1 == id'
 }
 ROWS="$(task_rows "$CUTOFF" "$BOARD_FIX"/*/task.md)"
-assert_eq "b-1207-plan${US}Plan a thing${US}build${US}t-live1${US}plan${US}2026-12-07 11:50${US}drafting the plan${US}${US}" \
+assert_eq "b-1207-plan${US}Plan a thing${US}build${US}t-live1${US}plan${US}2026-12-07 11:50${US}drafting the plan${US}${US}${US}step next${US}-" \
   "$(row_of b-1207-plan)" "rows: plan task, all fields"
-assert_eq "b-1207-paused-q${US}Paused with a question${US}build${US}t-dead-gone${US}paused${US}2026-12-07 08:00${US}waiting for him${US}Which option should we take for the thing?${US}Option A, because it is simplest." \
+assert_eq "b-1207-paused-q${US}Paused with a question${US}build${US}t-dead-gone${US}paused${US}2026-12-07 08:00${US}waiting for him${US}Which option should we take for the thing?${US}Option A, because it is simplest.${US}step next${US}-" \
   "$(row_of b-1207-paused-q)" "rows: paused task carries first Q and its rec"
-assert_eq "b-1207-paused-noq${US}Paused, no open question${US}build${US}t-dead-gone${US}paused${US}2026-12-07 08:30${US}waiting${US}${US}" \
+assert_eq "b-1207-paused-noq${US}Paused, no open question${US}build${US}t-dead-gone${US}paused${US}2026-12-07 08:30${US}waiting${US}${US}${US}step next${US}-" \
   "$(row_of b-1207-paused-noq)" "rows: paused without a question has empty Q/rec"
 assert_eq "" "$(row_of b-1127-done-old)" "rows: old done task is dropped"
 assert_eq "" "$(row_of b-1207-done-cut-before)" "rows: done one minute before the cutoff is dropped"
@@ -402,15 +402,15 @@ assert_has "b-1207-done-cut-after" "$(row_of b-1207-done-cut-after)" "rows: done
 assert_has "b-1207-done-recent" "$(row_of b-1207-done-recent)" "rows: recent done task is kept"
 assert_has "${US}2026-12-7 9:05${US}" "$(row_of b-1207-done-loose)" "rows: done with a loose stamp is kept"
 assert_has "${US}2026-12-07 09:05 (UTC+1) extra${US}" "$(row_of b-1207-done-trail)" "rows: done with text after the stamp is kept"
-assert_eq "b-1207-bad-nopipe${US}Malformed status, no pipe${US}build${US}t-live1${US}implement${US}${US}${US}${US}" \
+assert_eq "b-1207-bad-nopipe${US}Malformed status, no pipe${US}build${US}t-live1${US}implement${US}${US}${US}${US}${US}${US}" \
   "$(row_of b-1207-bad-nopipe)" "rows: Status without | has the phase word and nothing else"
-assert_eq "b-1207-bad-noupd${US}Missing Updated${US}build${US}t-live2${US}implement${US}${US}no updated field${US}${US}" \
+assert_eq "b-1207-bad-noupd${US}Missing Updated${US}build${US}t-live2${US}implement${US}${US}no updated field${US}${US}${US}x${US}" \
   "$(row_of b-1207-bad-noupd)" "rows: Status without Updated has an empty Updated"
-assert_eq "b-1207-bad-empty${US}Empty status value${US}build${US}t-live3${US}${US}${US}${US}${US}" \
+assert_eq "b-1207-bad-empty${US}Empty status value${US}build${US}t-live3${US}${US}${US}${US}${US}${US}${US}" \
   "$(row_of b-1207-bad-empty)" "rows: empty Status: has an empty phase"
-assert_eq "b-1207-no-type${US}Missing Type field${US}${US}${US}implement${US}2026-12-07 11:50${US}no type line${US}${US}" \
+assert_eq "b-1207-no-type${US}Missing Type field${US}${US}${US}implement${US}2026-12-07 11:50${US}no type line${US}${US}${US}step next${US}-" \
   "$(row_of b-1207-no-type)" "rows: no Type line gives empty Type and Lead"
-assert_eq "b-1207-no-title${US}${US}build${US}t-live1${US}implement${US}2026-12-07 11:51${US}untitled task${US}${US}" \
+assert_eq "b-1207-no-title${US}${US}build${US}t-live1${US}implement${US}2026-12-07 11:51${US}untitled task${US}${US}${US}step next${US}-" \
   "$(row_of b-1207-no-title)" "rows: no title gives an empty title"
 assert_eq "" "$(row_of b-1207-no-taskmd)" "rows: folder without task.md gives no row"
 assert_eq "21" "$(printf '%s\n' "$ROWS" | wc -l | tr -d ' ')" "rows: 25 folders - 1 without task.md - 3 hidden done = 21 rows"
@@ -432,15 +432,17 @@ rm -rf "$OLD_DIR"
 assert_eq "" "$(task_rows "$CUTOFF" "$BOARD_FIX/none-*/task.md")" "rows: unmatched glob gives no rows"
 assert_eq "" "$(task_rows "$CUTOFF")" "rows: no files gives no rows"
 # a read of a row keeps empty fields in place (tab would collapse them)
-IFS="$US" read -r r_id r_title r_type r_lead r_phase r_upd r_now r_q r_rec <<< "$(row_of b-1207-bad-nopipe)"
+IFS="$US" read -r r_id r_title r_type r_lead r_phase r_upd r_now r_q r_rec r_next r_blocked <<< "$(row_of b-1207-bad-nopipe)"
 assert_eq "b-1207-bad-nopipe|implement||" "$r_id|$r_phase|$r_upd|$r_now" "rows: read keeps empty fields in place"
 # empty task.md still gets a row; a relative path and a folder named a=b work
 EMPTY_DIR="$(mktemp -d)"
 mkdir "$EMPTY_DIR/t-empty" "$EMPTY_DIR/a=b"
 : > "$EMPTY_DIR/t-empty/task.md"
 printf '# a=b Eq title\n\nStatus: plan | Updated: 2026-12-07 10:00\n' > "$EMPTY_DIR/a=b/task.md"
-assert_eq "t-empty${US}${US}${US}${US}${US}${US}${US}${US}" "$(task_rows "$CUTOFF" "$EMPTY_DIR/t-empty/task.md")" "rows: empty task.md prints an empty row"
-assert_eq "a=b${US}Eq title${US}${US}${US}plan${US}2026-12-07 10:00${US}${US}${US}" "$(cd "$EMPTY_DIR" && task_rows "$CUTOFF" a=b/task.md)" "rows: relative path under a=b is not an awk assignment"
+assert_eq "t-empty${US}${US}${US}${US}${US}${US}${US}${US}${US}${US}" "$(task_rows "$CUTOFF" "$EMPTY_DIR/t-empty/task.md")" "rows: empty task.md prints an empty row"
+assert_eq "a=b${US}Eq title${US}${US}${US}plan${US}2026-12-07 10:00${US}${US}${US}${US}${US}" "$(cd "$EMPTY_DIR" && task_rows "$CUTOFF" a=b/task.md)" "rows: relative path under a=b is not an awk assignment"
+printf '# Blk\n\nStatus: paused | Now: waiting | Next: answer it | Blocked on: his decision | Updated: 2026-12-07 10:00\n' > "$EMPTY_DIR/a=b/task.md"
+assert_eq "answer it${US}his decision" "$(cd "$EMPTY_DIR" && task_rows "$CUTOFF" a=b/task.md | cut -d "$US" -f10-11)" "rows: Next and Blocked on come through as the last two fields"
 rm -rf "$EMPTY_DIR"
 # an unreadable task.md is skipped; awk would abort the whole run on it
 LOCK_DIR="$(mktemp -d)"
@@ -450,7 +452,7 @@ printf '# t-locked Locked title\n\nStatus: plan | Updated: 2026-12-07 10:00\n' >
 chmod 000 "$LOCK_DIR/t-locked/task.md"
 LOCK_ROWS="$(task_rows "$CUTOFF" "$LOCK_DIR"/*/task.md 2>/dev/null)"
 chmod 644 "$LOCK_DIR/t-locked/task.md"
-assert_eq "t-ok${US}Ok title${US}${US}${US}plan${US}2026-12-07 10:00${US}${US}${US}" "$LOCK_ROWS" "rows: unreadable task.md is skipped, readable task keeps its row"
+assert_eq "t-ok${US}Ok title${US}${US}${US}plan${US}2026-12-07 10:00${US}${US}${US}${US}${US}" "$LOCK_ROWS" "rows: unreadable task.md is skipped, readable task keeps its row"
 rm -rf "$LOCK_DIR"
 
 echo

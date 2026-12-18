@@ -27,13 +27,14 @@ const cardIndent = 2
 
 // CardView is what a card shows.
 type CardView struct {
-	Title    string
-	Type     string
-	AgeText  string // right-aligned on row 1, e.g. "12m (2h05)"
-	Now      string
-	Path     string // <machine>/<lead>
-	State    State
-	NoTriage bool
+	Title     string
+	Type      string
+	AgeText   string // right-aligned on row 1, e.g. "12m (2h05)"
+	Now       string
+	Path      string // <machine>/<lead>
+	State     State
+	NoTriage  bool
+	FullState bool // row 1 shows the whole state text: a paused task that names its blocker
 }
 
 func runeLen(s string) int { return utf8.RuneCountInString(s) }
@@ -100,6 +101,9 @@ func afterArrow(text string) string {
 // user must do (the part from → on); ▶ ■ ⧗ say what the lead is doing.
 func rowOneText(c CardView) string {
 	text := c.State.Text
+	if c.FullState {
+		return text
+	}
 	switch c.State.Sign {
 	case "?", "!", "⊘", "✖":
 		if strings.HasPrefix(text, cantLaunch) || strings.HasPrefix(text, "intake failed") ||

@@ -88,6 +88,20 @@ func TestCardRows(t *testing.T) {
 			rank:  1,
 		},
 		{
+			name:  "paused with Blocked on shows its Next",
+			card:  CardView{Title: "T", Type: "build", AgeText: "1m", Now: "waiting for his call", Path: "p", State: State{1, "?", "waiting for his call → answer the question"}, FullState: true},
+			width: 60,
+			want:  []string{aligned("? waiting for his call → answer the question", "1m", 60), "  T", "  build", "  p"},
+			rank:  1,
+		},
+		{
+			name:  "paused with Blocked on and no Next shows its Now alone",
+			card:  CardView{Title: "T", Type: "build", AgeText: "1m", Now: "user fixing main", Path: "p", State: State{1, "?", "user fixing main"}, FullState: true},
+			width: 50,
+			want:  []string{aligned("? user fixing main", "1m", 50), "  T", "  build", "  p"},
+			rank:  1,
+		},
+		{
 			name:  "done build waits for landing shows the next action",
 			card:  CardView{Title: "T", Type: "build", AgeText: "2d", Now: "finished the work", Path: "p", State: State{1, "✓", "done → L land"}},
 			width: 40,

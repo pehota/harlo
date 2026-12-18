@@ -9,7 +9,7 @@ import (
 
 // TaskRow is one line of the shared task_rows parser (see taskio.go).
 type TaskRow struct {
-	ID, Title, Type, Lead, Phase, Updated, Now, Question, Rec string
+	ID, Title, Type, Lead, Phase, Updated, Now, Question, Rec, Next, BlockedOn string
 }
 
 // TaskInfo is a task row plus what the card needs beyond it.
@@ -160,10 +160,11 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 	row := t.Row
 	age := minutesSince(row.Updated, in.Now)
 	lead, live := findLead(in.Live, row.Lead)
-	st := stateOf(StateInput{
+	stateIn := StateInput{
 		Phase: row.Phase, LeadLive: live, HCStatus: lead.HCStatus,
-		AgeMin: age, Type: row.Type, Pred: t.After, Now: row.Now,
-	}, cfg)
+		AgeMin: age, Type: row.Type, Pred: t.After, Now: row.Now, Next: row.Next, BlockedOn: row.BlockedOn,
+	}
+	st := stateOf(stateIn, cfg)
 	// The flag shows once the task is past plan (plan, queued, launching and no Status never flag).
 	noTriage := t.NoTriage
 	switch row.Phase {
@@ -188,7 +189,7 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 		Col: columnOf(ColumnInput{Phase: row.Phase, AgeMin: age, Type: row.Type, Now: row.Now}, cfg),
 		View: CardView{
 			Title: title, Type: row.Type, AgeText: ageText, Now: row.Now,
-			Path: machine + "/" + leadName, State: st, NoTriage: noTriage,
+			Path: machine + "/" + leadName, State: st, NoTriage: noTriage, FullState: pausedOnBlocker(stateIn),
 		},
 	}
 	return markFollowUp(c, in)

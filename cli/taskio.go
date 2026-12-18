@@ -128,11 +128,11 @@ func parseTaskRows(out string) []TaskRow {
 		if line == "" {
 			continue
 		}
-		f := strings.SplitN(line, fieldSep, 9)
-		for len(f) < 9 {
+		f := strings.SplitN(line, fieldSep, 11)
+		for len(f) < 11 {
 			f = append(f, "")
 		}
-		rows = append(rows, TaskRow{f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8]})
+		rows = append(rows, TaskRow{f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10]})
 	}
 	return rows
 }

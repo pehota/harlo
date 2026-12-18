@@ -71,13 +71,22 @@ type State struct {
 
 // StateInput is what stateOf reads. HCStatus is the hc status of the live lead.
 type StateInput struct {
-	Phase    string
-	LeadLive bool
-	HCStatus string
-	AgeMin   int
-	Type     string
-	Pred     string // After: of a queued task
-	Now      string
+	Phase     string
+	LeadLive  bool
+	HCStatus  string
+	AgeMin    int
+	Type      string
+	Pred      string // After: of a queued task
+	Now       string
+	Next      string // Next: of the Status line
+	BlockedOn string // Blocked on: of the Status line; "-" or empty when nothing blocks
+}
+
+// pausedOnBlocker reports a paused task that names what blocks it (and is not a
+// question of its intake or a failed launch, which have their own states).
+func pausedOnBlocker(in StateInput) bool {
+	return in.Phase == "paused" && in.Now != "intake question" &&
+		!strings.HasPrefix(in.Now, cantLaunch) && blocked(in.BlockedOn)
 }
 
 func stateOf(in StateInput, cfg Config) State {
@@ -104,6 +113,11 @@ func stateOf(in StateInput, cfg Config) State {
 	case in.Phase == "paused" && strings.HasPrefix(in.Now, cantLaunch):
 		reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(in.Now, cantLaunch), ":"))
 		return State{1, "✖", cantLaunch + " → " + reason}
+	case pausedOnBlocker(in):
+		if in.Next == "" {
+			return State{1, "?", in.Now}
+		}
+		return State{1, "?", in.Now + " → " + in.Next}
 	case in.Phase == "paused":
 		return State{1, "?", "needs you → answer the ping"}
 	case in.Phase == "queued":
@@ -127,6 +141,12 @@ func stateOf(in StateInput, cfg Config) State {
 		return State{2, "⧗", fmt.Sprintf("no progress %dm → read screen", cfg.StaleMin)}
 	}
 	return State{3, "▶", "working"}
+}
+
+// blocked reports whether a Blocked on value names something (not "-", not empty).
+func blocked(v string) bool {
+	v = strings.TrimSpace(v)
+	return v != "" && v != "-"
 }
 
 // cantLaunch starts the Now of a task its intake could not launch: `can't launch: <reason>`.
