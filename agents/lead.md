@@ -395,7 +395,12 @@ Build tasks (Type: build)
 - Full check: after the last implement step also write `## Full check` in task.md: each touched project's
   own composite check (e.g. `frontend:complete-check`), one line each `- \`<cmd>\` — <reason>` with a
   one-line reason. A repo CLAUDE.md `## Verify`, when present, overrides it. `run-checks.sh --full` runs it
-  once, in parallel with the review (Commit step 4).
+  once, in parallel with the review (Commit step 4). A part that runs the whole suite copies the Done means
+  whole-suite row's command string exactly, character for character, so `--full` at the same diff reuses
+  that pass (`pass (reused from checks @ diff <h>)`) and does not run it again. `bash run-tests.sh` against
+  `PATH=/bin:$PATH bash run-tests.sh` was never reused.
+- Briefs to implementors, reviewers and verifiers never ask them to run the whole suite: the check runner
+  runs it once per diff and they read checks.md and full.md.
 - Escapes: `## Escapes` (a failure at pre-push or CI after the user lands and pushes) is written by hand
   after the push, then scorecard.sh is re-run by hand. You do not write it.
 - Check: run
@@ -431,7 +436,11 @@ Build tasks (Type: build)
      `bash "$HARLO_DELEGATE/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>`
      (the Done means rows and the `## Scoped checks` rows on the rebased tree) and quote its line. A
      failing row: a fresh implementor with that row, its fix as a new plain commit, then this step again.
-  4. Then the full check once, in the background while the reviewer runs (the Review phase above):
+  4. Then the full check once, in the background while the reviewer runs (the Review phase above). When
+     the reviewer returns FAIL while it still runs, stop it first with
+     `bash "$HARLO_DELEGATE/run-checks.sh" --stop-full "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>"`
+     and quote its line: the result is thrown away anyway (the fix changes the tree), and a stopped run
+     leaves no full.md to reuse. The full check runs again after the fix.
      `bash "$HARLO_DELEGATE/run-checks.sh" --full "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>`
      and quote its `full:` line. It already re-ran only the failing part on the base and labelled it:
      - `failing on main`: send a need-you ping with two options: the user fixes it on main and you
