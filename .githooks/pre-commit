@@ -1,0 +1,63 @@
+#!/bin/bash
+#
+# pre-commit hook: on main, run the test suites (run-tests.sh) against the tree
+# being committed (the index). A non-zero exit refuses the commit.
+#
+# Not gated: other branches and detached HEAD, and commits that stage only
+# Markdown files. A rebase onto main (land.sh) runs no pre-commit hook.
+#
+# The suites run in an isolated detached worktree of a commit made from the
+# index, never in-place: the user's index and working tree stay untouched.
+#
+# Active once per clone via the tracked .gitconfig (sets core.hooksPath):
+#
+#     git config --local include.path ../.gitconfig
+#
+# Bypass with `git commit --no-verify`.
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+branch=$(git symbolic-ref --short -q HEAD) || exit 0
+[ "$branch" = "main" ] || exit 0
+
+non_markdown=$(git diff --cached --name-only --no-renames -z | tr '\0' '\n' | grep -v '^$' | grep -v '\.md$')
+if [ -z "$non_markdown" ]; then
+  echo "pre-commit: only Markdown staged, test suites skipped."
+  exit 0
+fi
+
+# Read what the index gives us, then drop repo-local git env (GIT_INDEX_FILE, ...)
+# so the worktree ops below never touch the user's index, and the commit identity env.
+tree=$(git write-tree) || { echo "pre-commit: git write-tree failed. Commit refused." >&2; exit 1; }
+if parent=$(git rev-parse -q --verify HEAD); then
+  commit=$(git commit-tree "$tree" -p "$parent" -m "pre-commit test tree")
+else
+  commit=$(git commit-tree "$tree" -m "pre-commit test tree")
+fi
+[ -n "$commit" ] || { echo "pre-commit: could not build the tree to test. Commit refused." >&2; exit 1; }
+
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+# `git commit` also exports the commit identity to the hook; the suite must not inherit it.
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE
+
+echo "pre-commit: running test suites (isolated worktree of the staged tree)…"
+WT_DIR=$(mktemp -d) && [ -n "$WT_DIR" ] && [ -d "$WT_DIR" ] \
+  || { echo "pre-commit: mktemp -d failed, cannot isolate the test run. Commit refused." >&2; exit 1; }
+cleanup_wt() {
+  git worktree remove --force "$WT_DIR" >/dev/null 2>&1
+  rm -rf "$WT_DIR" 2>/dev/null
+}
+trap cleanup_wt EXIT
+
+if ! git worktree add --detach --quiet "$WT_DIR" "$commit" >/dev/null 2>&1; then
+  echo "pre-commit: could not create isolated worktree. Commit refused." >&2
+  exit 1
+fi
+
+if ! (cd "$WT_DIR" && bash run-tests.sh); then
+  echo "pre-commit: tests FAILED. Commit refused. (bypass: git commit --no-verify)" >&2
+  exit 1
+fi
+echo "pre-commit: tests passed, allowing commit."
+exit 0
