@@ -442,6 +442,24 @@ func foldDone(full []Card, open string) ([]Card, string) {
 	return out, open
 }
 
+// foldedDoneDate returns the date of the task id when it is in full but not in shown.
+func foldedDoneDate(full, shown []Card, id string) (string, bool) {
+	for _, c := range shown {
+		if c.ID == id {
+			return "", false
+		}
+	}
+	date := ""
+	for _, c := range full {
+		if c.Kind == cardDateHeader {
+			date = strings.TrimPrefix(c.ID, dateHeaderPrefix)
+		} else if c.ID == id {
+			return date, true
+		}
+	}
+	return "", false
+}
+
 // cardViews returns the views of a column's cards.
 func cardViews(cards []Card) []CardView {
 	views := make([]CardView, len(cards))

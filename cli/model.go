@@ -229,8 +229,12 @@ func (m *model) clampSelection() {
 	}
 }
 
-// follow moves the selection to the card with this id, wherever it is now.
+// follow moves the selection to the card with this id, wherever it is now. A Done
+// task on a folded date opens that date first (the open one folds).
 func (m *model) follow(id string) bool {
+	if date, ok := foldedDoneDate(m.done, m.cols[ColDone], id); ok {
+		m.cols[ColDone], m.openDate = foldDone(m.done, date)
+	}
 	for col, cards := range m.cols {
 		for i, c := range cards {
 			if c.ID == id {

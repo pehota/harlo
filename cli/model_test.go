@@ -997,3 +997,37 @@ func TestDoneOpenDateSurvivesRefresh(t *testing.T) {
 		t.Fatalf("a vanished open date falls back to the newest: %q, want %q", ids(m.cols[ColDone]), want)
 	}
 }
+
+func TestJumpToOpensTheFoldedDoneDateOfItsTarget(t *testing.T) {
+	m := doneModel() // 12-12 open; d sits on the folded 12-10
+	m.col = 0
+	next, cmd := m.jumpTo("d")
+	got := next.(model)
+	if got.actErr != "" || cmd == nil {
+		t.Fatalf("jumpTo a task on a folded date: actErr=%q cmd=%v", got.actErr, cmd)
+	}
+	if c, _ := got.selected(); c.ID != "d" || got.col != int(ColDone) {
+		t.Errorf("selected %q in col %d, want d in Done", c.ID, got.col)
+	}
+	if want := "date:2026-12-12 date:2026-12-11 date:2026-12-10 d"; ids(got.cols[ColDone]) != want {
+		t.Errorf("Done = %q, want %q (the date opens, the open one folds)", ids(got.cols[ColDone]), want)
+	}
+}
+
+func TestBToABlockerOnAFoldedDoneDateOpensTheDate(t *testing.T) {
+	m := newModel(testCfg, "mbp")
+	m.width, m.height = 160, 40
+	blocked := task("blk", "paused", "2026-12-12 14:57")
+	blocked.BlockedBy, blocked.OnUnblock = "d", "ask"
+	m.tasks = append(doneTasks(), blocked)
+	m, _ = m.applyLoad(loadedMsg{cols: buildBoard(BuildInput{Tasks: m.tasks, Now: testNow, Host: "mbp"}, testCfg), at: testNow})
+	m.col, m.sel = int(ColNeeds), [5]int{}
+	if c, _ := m.selected(); c.ID != "blk" {
+		t.Fatalf("setup: selected %q", c.ID)
+	}
+	next, _ := m.Update(keyMsg("b"))
+	got := next.(model)
+	if c, _ := got.selected(); c.ID != "d" || got.col != int(ColDone) {
+		t.Errorf("b selects the blocker on the folded date: %q in col %d", c.ID, got.col)
+	}
+}
