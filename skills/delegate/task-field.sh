@@ -11,8 +11,9 @@
 # rest of the line byte for byte; a value with `|` or a newline is refused (exit 2). `set-line` is for a
 # whole line, e.g. the Status line. Nothing to replace: exit 1, task.md untouched. Writers in parallel
 # wait for the lock (mkdir, bash 3.2 and macOS safe: no flock); a lock held by a dead pid is taken over;
-# one held over TASK_FIELD_WAIT_SEC (10) seconds is an error (exit 1). task.md is swapped by mv, so it
-# is never half-written; a reader that opened the old file keeps the old content.
+# one held over TASK_FIELD_WAIT_SEC (10; tenths allowed, e.g. 0.2; 0 gives up at once) seconds is an
+# error (exit 1). task.md is swapped by mv, so it is never half-written; a reader that opened the old
+# file keeps the old content.
 # Exit 0 written, 1 nothing written, 2 usage.
 
 set -u
@@ -26,15 +27,17 @@ release_lock() {
   LOCK=""
 }
 
-# Args: <task.md>. Takes <task.md>.lock, waiting up to TASK_FIELD_WAIT_SEC.
+# Args: <task.md>. Takes <task.md>.lock, waiting up to TASK_FIELD_WAIT_SEC (polls every 0.05 s, so 20 tries
+# a second; the count is worked out only when the lock is busy).
 take_lock() {
-  local lock="$1.lock" tries=0 max=$((TASK_FIELD_WAIT_SEC * 20)) holder
+  local lock="$1.lock" tries=0 max="" holder
   while ! mkdir "$lock" 2>/dev/null; do
     holder="$(cat "$lock/pid" 2>/dev/null)"
     if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
       rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null   # its writer died
       continue
     fi
+    [ -n "$max" ] || max="$(awk -v s="$TASK_FIELD_WAIT_SEC" 'BEGIN { printf "%d", s * 20 }')"
     tries=$((tries + 1))
     [ "$tries" -le "$max" ] || { echo "task-field: lock $lock held for ${TASK_FIELD_WAIT_SEC}s, nothing written" >&2; return 1; }
     sleep 0.05

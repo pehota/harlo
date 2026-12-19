@@ -7,7 +7,9 @@
 #   - setup: <command>
 # The command runs with cwd = <worktree>, env HARLO_REPO=<repo> and HARLO_WORKTREE=<worktree>, and
 # the repo's Node (node-path.sh) first on PATH, so it can e.g. `cp -n "$HARLO_REPO/<file>" <file>`.
-# Stdin is /dev/null; a time limit of WORKTREE_SETUP_TIMEOUT_SEC (default 540) stops it: `setup: failed (timeout <n>s, <command>)`.
+# Stdin is /dev/null; a time limit of WORKTREE_SETUP_TIMEOUT_SEC (default 540; whole seconds or tenths, e.g. 0.3)
+# stops it: `setup: failed (timeout <n>s, <command>)`. Any other value refuses: `setup: failed (exit 2, <command>)`, exit 1,
+# the setup is not run.
 # A missing worktree: `setup: failed (no worktree <path>)`, reason on stderr.
 # Its full output (stdout and stderr) goes to the log file when one is given.
 # Prints exactly one line on stdout:
@@ -85,11 +87,26 @@ on_signal() {
   exit $((128 + $1))
 }
 
+# The time limit in ticks of 0.1 s: <seconds> is digits with at most one dot and one decimal digit (0.3 is
+# 3 ticks, 08 is 80). Anything else (abc, 1m, 2.55, empty) prints nothing and returns 1. Integer arithmetic
+# only: bash 3.2 has no floats and no EPOCHREALTIME.
+# Args: <seconds>
+timeout_ticks() {
+  local sec="$1" whole frac=0
+  [[ "$sec" =~ ^([0-9]+\.?[0-9]?|\.[0-9])$ ]] || return 1
+  whole="${sec%%.*}"
+  case "$sec" in *.*) frac="${sec#*.}" ;; esac
+  echo $(( 10#${whole:-0} * 10 + 10#${frac:-0} ))
+}
+
 # Args: <repo> <worktree> <output file> <command>. Runs the command with stdin from /dev/null and the
 # time limit WORKTREE_SETUP_TIMEOUT_SEC (default 540); prints nothing, returns its exit code, 124 on a timeout.
 run_setup() {
   local repo="$1" worktree="$2" out="$3" cmd="$4" node_env pid ticks=0 limit
-  limit=$(( ${WORKTREE_SETUP_TIMEOUT_SEC:-540} * 10 ))
+  limit="$(timeout_ticks "${WORKTREE_SETUP_TIMEOUT_SEC:-540}")" || {
+    echo "worktree-setup: invalid WORKTREE_SETUP_TIMEOUT_SEC '${WORKTREE_SETUP_TIMEOUT_SEC}' (seconds, tenths allowed, e.g. 30 or 0.3); the setup was not run" >&2
+    return 2
+  }
   node_env="$(bash "$(dirname "${BASH_SOURCE[0]}")/node-path.sh" "$repo")"
   # Own process group (set -m for the start only), so the group can be signalled as a whole.
   # Job messages are kept off the output.

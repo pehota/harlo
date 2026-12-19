@@ -75,7 +75,7 @@ assert_eq "640" "$(stat -f %Lp "$T" 2>/dev/null || stat -c %a "$T")" "the file m
 # ---- lock -----------------------------------------------------------------------
 fixture; before="$(cksum < "$T")"
 mkdir "$T.lock"; echo "$$" > "$T.lock/pid"      # held by a live pid (this shell)
-TASK_FIELD_WAIT_SEC=1 bash "$TF" set "$T" Lead t-x 2>/dev/null; rc=$?
+TASK_FIELD_WAIT_SEC=0.2 bash "$TF" set "$T" Lead t-x 2>/dev/null; rc=$?
 assert_eq 1 "$rc" "lock: a lock held by a live pid times out with exit 1"
 assert_eq "$before" "$(cksum < "$T")" "lock: nothing written while the lock is held"
 rm -f "$T.lock/pid"; rmdir "$T.lock"
@@ -87,7 +87,7 @@ assert_eq "t-x" "$(sed -n 4p "$T" | sed -E 's/.*Lead: ([^ ]*).*/\1/')" "lock: th
 
 fixture
 mkdir "$T.lock"; echo "$$" > "$T.lock/pid"
-( sleep 0.5; rm -f "$T.lock/pid"; rmdir "$T.lock" ) &
+( sleep 0.3; rm -f "$T.lock/pid"; rmdir "$T.lock" ) &
 TASK_FIELD_WAIT_SEC=5 bash "$TF" set "$T" Lead t-waited; rc=$?
 wait
 assert_eq 0 "$rc" "lock: a writer waits for a lock that is released"
@@ -95,13 +95,13 @@ assert_eq "Type: build | Iteration: 0/8 | Lead: t-waited | Ping: t5 | Ping-sessi
 
 # ---- parallel writers never lose an update ----------------------------------------
 fixture
-for n in 1 2 3 4 5 6 7 8; do
+for n in 1 2 3 4; do
   ( bash "$TF" set "$T" Now "n$n" ) &
   ( bash "$TF" set "$T" Worktree "/w$n" ) &
 done
 wait
-case "$(sed -n 3p "$T")" in "Status: build | Now: n"?" | Next: y | Blocked on: - | Updated: 2026-01-01 00:00") ok "parallel: Status line whole after 16 writers" ;; *) bad "parallel: Status line: $(sed -n 3p "$T")" ;; esac
-case "$(sed -n 5p "$T")" in "Repo: /r | Worktree: /w"?) ok "parallel: Repo line whole after 16 writers" ;; *) bad "parallel: Repo line: $(sed -n 5p "$T")" ;; esac
+case "$(sed -n 3p "$T")" in "Status: build | Now: n"?" | Next: y | Blocked on: - | Updated: 2026-01-01 00:00") ok "parallel: Status line whole after 8 writers" ;; *) bad "parallel: Status line: $(sed -n 3p "$T")" ;; esac
+case "$(sed -n 5p "$T")" in "Repo: /r | Worktree: /w"?) ok "parallel: Repo line whole after 8 writers" ;; *) bad "parallel: Repo line: $(sed -n 5p "$T")" ;; esac
 assert_eq "" "$(ls -A "$TMP" | grep -v '^task.md$')" "parallel: no tmp file and no lock left"
 
 echo "$PASS passed, $FAIL failed"

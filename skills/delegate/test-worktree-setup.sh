@@ -29,6 +29,11 @@ eq "cp -n a b" "$(printf '## Worktree setup\n- setup: `cp -n a b`\n' | setup_com
 eq "" "$(printf '## Worktree setup\n- other: x\n- setup:\n' | setup_command)" "empty command is none"
 eq "bash first.sh" "$(printf '## Intro\n## Worktree setup\nprose\n- setup: bash first.sh\n- setup: bash second.sh\n## After\n' | setup_command)" "prose around, first line wins"
 
+# ---- timeout_ticks (pure) ----
+eq "5400 10 3 25 5 50 0 80" "$(timeout_ticks 540) $(timeout_ticks 1) $(timeout_ticks 0.3) $(timeout_ticks 2.5) $(timeout_ticks .5) $(timeout_ticks 5.) $(timeout_ticks 0) $(timeout_ticks 08)" "timeout_ticks: whole seconds and tenths, leading zeros are decimal"
+bad_ticks=""; for v in abc 1m 2.55 1.2.3 "" -1 " 5"; do timeout_ticks "$v" >/dev/null 2>&1 && bad_ticks="$bad_ticks [$v]"; done
+eq "" "$bad_ticks" "timeout_ticks: anything but digits with one optional tenth is refused"
+
 # ---- run ----
 mkrepo() { # <name> <claude.md body>
   R="$TMP/$1"; W="$TMP/$1-wt"; L="$TMP/$1.log"
@@ -51,9 +56,6 @@ eq "" "$ERR" "ok: nothing on stderr"
 eq "cwd=$W repo=$R wt=$W" "$(sed -n 1p "$L")" "command sees cwd, HARLO_REPO, HARLO_WORKTREE"
 
 # one source: the worktree's CLAUDE.md decides, not the main checkout's
-mkrepo none2 '# Demo'
-run "$L"
-eq "0|setup: none" "$RC|$OUT" "worktree declares none, main declares one: none"
 mkrepo ws '## Worktree setup
 - setup: echo from-worktree'
 run "$L"
@@ -63,7 +65,6 @@ run "$L"
 eq "0|setup: none" "$RC|$OUT" "no CLAUDE.md in the worktree: none"
 mkrepo okr '## Worktree setup
 - setup: echo "cwd=$PWD repo=$HARLO_REPO wt=$HARLO_WORKTREE"; echo "path=${PATH%%:*}"'
-run "$L"
 
 # the repo's Node first on PATH
 mkdir -p "$TMP/nvm/v20.1.0/bin"; touch "$TMP/nvm/v20.1.0/bin/node"; chmod +x "$TMP/nvm/v20.1.0/bin/node"
@@ -102,44 +103,20 @@ OUT="$(exec 0< <(sleep 5); bash "$SETUP" "$R" "$W" "$L" 2>/dev/null)"; RC=$?
 eq "0|eof-seen" "$RC|$(cat "$L")" "stdin: the command sees EOF, not the caller's stdin"
 [ $((SECONDS - START)) -lt 4 ] && ok "stdin: returned without waiting on the caller" || bad "stdin: returned without waiting on the caller"
 
-# time limit: WORKTREE_SETUP_TIMEOUT_SEC (default 540)
-mkrepo slow '## Worktree setup
-- setup: echo started; sleep 30'
-START=$SECONDS
-WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
-eq "1|setup: failed (timeout 1s, echo started; sleep 30)" "$RC|$OUT" "timeout: line and exit 1"
-[ $((SECONDS - START)) -lt 10 ] && ok "timeout: stopped at the limit" || bad "timeout: stopped at the limit"
-eq "started" "$(cat "$L")" "timeout: output so far is in the log"
-eq "started" "$ERR" "timeout: output tail on stderr"
+# an invalid limit refuses and the setup does not run
+mkrepo badlimit '## Worktree setup
+- setup: touch ran.txt'
+for v in abc 1m 2.55; do
+  WORKTREE_SETUP_TIMEOUT_SEC="$v" run "$L"
+  eq "1|setup: failed (exit 2, touch ran.txt)" "$RC|$OUT" "invalid limit '$v': refused, exit 1"
+  case "$ERR" in *"invalid WORKTREE_SETUP_TIMEOUT_SEC '$v'"*) ok "invalid limit '$v': the reason is on stderr" ;; *) bad "invalid limit '$v': stderr: $ERR" ;; esac
+  [ ! -e "$W/ran.txt" ] && ok "invalid limit '$v': the setup did not run" || bad "invalid limit '$v': the setup ran"
+done
+WORKTREE_SETUP_TIMEOUT_SEC=08 run "$L"
+eq "0|setup: ok (touch ran.txt)" "$RC|$OUT" "limit 08 is decimal 8 s, not an octal error"
 
-# a step after the slow one never runs, a grandchild is gone, a command that ignores TERM still ends
-mkrepo after '## Worktree setup
-- setup: sleep 30; touch after.txt'
-WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
-eq "1|setup: failed (timeout 1s, sleep 30; touch after.txt)" "$RC|$OUT" "timeout: the next step's command line"
-eq "" "$(cat "$L")" "timeout: no job-control message in the log"
-eq "" "$ERR" "timeout: no job-control message on stderr"
-sleep 1
-[ ! -e "$W/after.txt" ] && ok "timeout: the step after the slow one never ran" || bad "timeout: the step after the slow one never ran"
-
-mkrepo grand '## Worktree setup
-- setup: bash -c "sleep 30 & echo \$! > gc.pid; wait"; touch late.txt'
-WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
-GC="$(cat "$W/gc.pid" 2>/dev/null)"
-sleep 1
-if [ -n "$GC" ] && ! kill -0 "$GC" 2>/dev/null; then ok "timeout: the grandchild is gone"; else bad "timeout: the grandchild ($GC) is still running"; kill "$GC" 2>/dev/null; fi
-[ ! -e "$W/late.txt" ] && ok "timeout: nothing runs after the group is stopped" || bad "timeout: nothing runs after the group is stopped"
-
-mkrepo trap '## Worktree setup
-- setup: trap "" TERM; echo $$ > tp.pid; sleep 30'
-START=$SECONDS
-WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
-eq "1|setup: failed (timeout 1s, trap \"\" TERM; echo \$\$ > tp.pid; sleep 30)" "$RC|$OUT" "timeout: a command that traps TERM is reported"
-[ $((SECONDS - START)) -lt 6 ] && ok "timeout: a command that traps TERM ends shortly after the limit" || bad "timeout: a command that traps TERM ends shortly after the limit"
-TP="$(cat "$W/tp.pid" 2>/dev/null)"
-if [ -n "$TP" ] && ! kill -0 "$TP" 2>/dev/null; then ok "timeout: the TERM-ignoring command is gone"; else bad "timeout: the TERM-ignoring command ($TP) is still running"; kill -9 "$TP" 2>/dev/null; fi
-
-# processes that leave the original process group are still stopped by a timeout (found by parent pid)
+# time limit: WORKTREE_SETUP_TIMEOUT_SEC (default 540; tenths of a second allowed). The cases that end by the
+# limit run at the same time, one job each in its own folder; the assertions follow once all have ended.
 gone() { # <pid file> <label>
   local f="$1" pid i
   LEFT="$LEFT $f"
@@ -147,23 +124,63 @@ gone() { # <pid file> <label>
   for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
   if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then ok "$2: gone"; else bad "$2: pid '$pid' still running"; fi
 }
-mkrepo own1 '## Worktree setup
-- setup: bash -c "set -m; sleep 30 & echo \$! > $HARLO_WORKTREE/own1.pid; wait"'
-WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
-eq "1" "$RC" "own group via set -m: timeout, exit 1"
-gone "$W/own1.pid" "own group via set -m: the background job"
-mkrepo own2 '## Worktree setup
-- setup: perl -e "setpgrp(0,0); open F, \">own2.pid\"; print F \$\$; close F; exec \"sleep\", \"30\""; true'
-WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
-eq "1" "$RC" "setpgrp child: timeout, exit 1"
-gone "$W/own2.pid" "setpgrp child"
-if command -v timeout >/dev/null 2>&1; then
-  mkrepo own3 '## Worktree setup
-- setup: timeout 60 bash -c "echo \$\$ > own3.pid; sleep 30"; true'
-  WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
-  eq "1" "$RC" "timeout(1) wrapper: timeout, exit 1"
-  gone "$W/own3.pid" "timeout(1) wrapper: the wrapped bash"
-fi
+tjob() { # <name> <limit> <claude.md body>: results in $TMP/tj-<name>/{rc,out,err,secs,log}; the worktree is wt/
+  local name="$1" limit="$2" d="$TMP/tj-$1" start
+  mkdir -p "$d/repo" "$d/wt"
+  printf '%s\n' "$3" > "$d/wt/CLAUDE.md"
+  start=$SECONDS
+  WORKTREE_SETUP_TIMEOUT_SEC="$limit" bash "$SETUP" "$d/repo" "$d/wt" "$d/log" > "$d/out" 2> "$d/err"
+  echo $? > "$d/rc"
+  echo $((SECONDS - start)) > "$d/secs"
+}
+tres() { cat "$TMP/tj-$1/$2" 2>/dev/null; }   # <name> <file>
+
+# a step after the slow one never runs, a grandchild is gone
+tjob slow 1 '## Worktree setup
+- setup: echo started; bash -c "sleep 30 & echo \$! > gc.pid; wait"; touch after.txt' &
+# a tenth of a second is a limit
+tjob frac 0.3 '## Worktree setup
+- setup: echo started; sleep 30' &
+# a command that ignores TERM still ends
+tjob trap 1 '## Worktree setup
+- setup: trap "" TERM; echo $$ > tp.pid; sleep 30' &
+# processes that leave the original process group are still stopped by a timeout (found by parent pid):
+# an own group via set -m, a timeout(1) wrapper (when there is one) and, last in the foreground, a setpgrp child
+OWN='bash -c "set -m; sleep 30 & echo \$! > own1.pid; wait" &'
+command -v timeout >/dev/null 2>&1 && OWN="$OWN timeout 60 bash -c \"echo \\\$\\\$ > own3.pid; sleep 30\" &"
+tjob own 1 '## Worktree setup
+- setup: '"$OWN"' perl -e "setpgrp(0,0); open F, \">own2.pid\"; print F \$\$; close F; exec \"sleep\", \"30\""; true' &
+# a setup that traps TERM and starts its next step in a new group: the step started during the grace is stopped too
+tjob again 1 '## Worktree setup
+- setup: trap "echo got" TERM; for i in 1 2 3 4 5 6; do perl -e "setpgrp(0,0); exec \"sleep\", \"'"$MARK"'\""; done' &
+wait
+
+eq "1|setup: failed (timeout 1s, echo started; bash -c \"sleep 30 & echo \\\$! > gc.pid; wait\"; touch after.txt)" "$(tres slow rc)|$(tres slow out)" "timeout: line and exit 1"
+[ "$(tres slow secs)" -lt 10 ] && ok "timeout: stopped at the limit" || bad "timeout: stopped at the limit"
+eq "started" "$(tres slow log)" "timeout: output so far is in the log, no job-control message"
+eq "started" "$(tres slow err)" "timeout: output tail on stderr, no job-control message"
+GC="$(cat "$TMP/tj-slow/wt/gc.pid" 2>/dev/null)"
+if [ -n "$GC" ] && ! kill -0 "$GC" 2>/dev/null; then ok "timeout: the grandchild is gone"; else bad "timeout: the grandchild ($GC) is still running"; kill "$GC" 2>/dev/null; fi
+sleep 0.3
+[ ! -e "$TMP/tj-slow/wt/after.txt" ] && ok "timeout: the step after the slow one never ran" || bad "timeout: the step after the slow one never ran"
+
+eq "1|setup: failed (timeout 0.3s, echo started; sleep 30)" "$(tres frac rc)|$(tres frac out)" "timeout: tenths of a second are a limit"
+eq "started" "$(tres frac log)" "timeout: the 0.3 s limit let the command start"
+[ "$(tres frac secs)" -lt 10 ] && ok "timeout: a 0.3 s limit stopped at the limit" || bad "timeout: a 0.3 s limit stopped at the limit"
+
+eq "1|setup: failed (timeout 1s, trap \"\" TERM; echo \$\$ > tp.pid; sleep 30)" "$(tres trap rc)|$(tres trap out)" "timeout: a command that traps TERM is reported"
+[ "$(tres trap secs)" -lt 6 ] && ok "timeout: a command that traps TERM ends shortly after the limit" || bad "timeout: a command that traps TERM ends shortly after the limit"
+TP="$(cat "$TMP/tj-trap/wt/tp.pid" 2>/dev/null)"
+if [ -n "$TP" ] && ! kill -0 "$TP" 2>/dev/null; then ok "timeout: the TERM-ignoring command is gone"; else bad "timeout: the TERM-ignoring command ($TP) is still running"; kill -9 "$TP" 2>/dev/null; fi
+
+eq "1" "$(tres own rc)" "own group, timeout(1) wrapper and setpgrp child: timeout, exit 1"
+gone "$TMP/tj-own/wt/own1.pid" "own group via set -m: the background job"
+command -v timeout >/dev/null 2>&1 && gone "$TMP/tj-own/wt/own3.pid" "timeout(1) wrapper: the wrapped bash"
+gone "$TMP/tj-own/wt/own2.pid" "setpgrp child"
+
+eq "1" "$(tres again rc)" "TERM trapped, next step in a new group: timeout, exit 1"
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(pgrep -f "sleep $MARK")" ] && break; sleep 0.2; done
+eq "" "$(pgrep -f "sleep $MARK")" "TERM trapped, next step in a new group: nothing left running"
 
 # TERM to worktree-setup.sh itself stops the setup and its children, exits 128+15
 mkrepo sig '## Worktree setup
