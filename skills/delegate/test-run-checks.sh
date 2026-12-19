@@ -762,6 +762,58 @@ assert_eq 2 "$rc" "full: missing worktree argument -> usage, exit 2"
 bash "$RUNNER" --full "$FT" "$TMP_ROOT/missing" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "full: no worktree -> exit 2"
 
+# ---- --full pid file and --stop-full -------------------------------------------------------------
+
+SW="$TMP_ROOT/stop-wt"; make_repo "$SW"
+ST="$TMP_ROOT/stop-task"; mkdir -p "$ST"
+printf '# Task\n\n## Full check\n\n- `true` — fine\n' > "$ST/task.md"
+bash "$RUNNER" --full "$ST" "$SW" >/dev/null 2>&1
+[ ! -e "$ST/full.pid" ] && ok "full.pid: a finished --full run leaves none" || bad "full.pid: left behind after a normal run"
+
+out="$(bash "$RUNNER" --stop-full "$ST")"; rc=$?
+assert_eq "0|full: not running" "$rc|$out" "stop-full: no pid file -> not running, exit 0"
+echo 999999 > "$ST/full.pid"
+out="$(bash "$RUNNER" --stop-full "$ST")"; rc=$?
+assert_eq "0|full: not running" "$rc|$out" "stop-full: dead pid -> not running, exit 0"
+[ ! -e "$ST/full.pid" ] && ok "stop-full: a stale pid file is removed" || bad "stop-full: stale pid file kept"
+bash "$RUNNER" --stop-full >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "stop-full: no task dir argument -> usage, exit 2"
+bash "$RUNNER" --stop-full "$ST" extra >/dev/null 2>&1; rc=$?
+assert_eq 2 "$rc" "stop-full: extra argument -> usage, exit 2"
+
+# A running --full: the part starts a child script that starts a sleep (a grandchild).
+cat > "$SW/slow.sh" <<'SLOW'
+#!/bin/bash
+echo $$ > "$1/part.pid"
+sleep 300 &
+echo $! > "$1/sleep.pid"
+wait
+SLOW
+printf '# Task\n\n## Full check\n\n- `bash slow.sh %s` — slow part\n' "$ST" > "$ST/task.md"
+printf 'earlier\n' > "$ST/full.md"
+start_slow_full() {
+  rm -f "$ST/part.pid" "$ST/sleep.pid"
+  bash "$RUNNER" --full "$ST" "$SW" >/dev/null 2>&1 &
+  RUNPID=$!
+  for _ in $(seq 1 100); do [ -s "$ST/sleep.pid" ] && break; sleep 0.1; done
+}
+start_slow_full
+assert_eq "$RUNPID" "$(cat "$ST/full.pid" 2>/dev/null)" "full.pid: names the running --full while it runs"
+t0=$SECONDS
+out="$(bash "$RUNNER" --stop-full "$ST")"; rc=$?
+assert_eq "0|full: stopped" "$rc|$out" "stop-full: running --full -> stopped, exit 0"
+[ $((SECONDS - t0)) -lt 8 ] && ok "stop-full: stops at once, not when the part ends" || bad "stop-full: took $((SECONDS - t0))s"
+kill -0 "$RUNPID" 2>/dev/null && bad "stop-full: the --full run is still alive" || ok "stop-full: the --full run is gone"
+kill -0 "$(cat "$ST/part.pid")" 2>/dev/null && bad "stop-full: the part's script is still alive" || ok "stop-full: the part's script is gone"
+if kill -0 "$(cat "$ST/sleep.pid")" 2>/dev/null; then bad "stop-full: the grandchild sleep is still alive"; kill "$(cat "$ST/sleep.pid")" 2>/dev/null; else ok "stop-full: the grandchild sleep is gone"; fi
+[ ! -e "$ST/full.pid" ] && ok "stop-full: full.pid removed" || bad "stop-full: full.pid left"
+assert_eq "earlier" "$(cat "$ST/full.md")" "stop-full: an earlier full.md is untouched"
+rm -f "$ST/full.md"
+start_slow_full
+bash "$RUNNER" --stop-full "$ST" >/dev/null
+[ ! -e "$ST/full.md" ] && ok "stop-full: a stopped run writes no full.md" || bad "stop-full: a stopped run wrote full.md"
+rm -f "$SW/slow.sh"
+
 # ---- reuse of a pass recorded at the same diff hash --------------------------------------------
 
 RW="$TMP_ROOT/reuse-wt"; make_repo "$RW"

@@ -9,6 +9,7 @@
 #                                         after a commit that changed nothing: run only the rows that read git
 #   run-checks.sh --full <task dir> <worktree>
 #                                         the full check, run once after the final rebase
+#   run-checks.sh --stop-full <task dir>  stop a running --full of that task (see below)
 #   run-checks.sh --hash <worktree>       print `diff <hash12>` for the current tree
 #   run-checks.sh --lint <task dir>       lint the Check column of <task dir>/task.md
 #
@@ -61,6 +62,14 @@
 # Exit 0 all parts passed, 1 any failed (either label) or the tree changed during the run,
 # 2 usage or git error.
 #
+# A running --full records its pid in <task dir>/full.pid and removes it when it ends (pass, fail or
+# signal). --stop-full sends that pid TERM, waits until it has exited, prints `full: stopped` and exits 0;
+# with no pid file, or a pid that is gone (a stale file is removed), it prints `full: not running`, exit 0;
+# a usage error exits 2. TERM (and INT, HUP) stops a run at once, not when the current command ends: each
+# command runs in its own process group (run_command), and the signal trap kills that whole group, so
+# nothing started by the command (a script's sleep, a test server) outlives the run. A stopped run
+# writes no full.md or checks.md (an earlier one stays as it was), so a later run never reuses it.
+#
 # --lint prints `fail:` and `warn:` lines on stdout (all problems, not the first
 # only) and runs nothing. Rules: R1 two rows with the same command (warn); R2 a
 # command that rewrites the tree (--fix, --write, -w with a formatter, pnpm
@@ -86,6 +95,7 @@ set -u
 
 BASE_SHA=""         # merge-base of HEAD and local main, set by main
 BASE_NOTES=()       # lines printed before the summary line and written to checks.md
+CMD_PID=""          # the command run_command is waiting on (also its process group id)
 BASE_WT=""          # the temporary base worktree while it exists
 BASE_REPO=""        # the repo the base worktree was added to
 
@@ -382,6 +392,28 @@ print_reused() {
   done
 }
 
+# Run one command with `bash -c` in <worktree>, stdin /dev/null, stdout and stderr to <out file>, in its
+# own process group (set -m, no setsid on macOS), and wait for it with `wait`, which a trapped signal
+# interrupts at once (a foreground command would defer the trap until it ends). Returns its exit code.
+# stop_command kills the group.
+# Args: <worktree> <command> <out file>
+run_command() {
+  set -m
+  (cd "$1" && exec bash -c "$2") < /dev/null > "$3" 2>&1 &
+  CMD_PID=$!
+  set +m
+  wait "$CMD_PID"
+  local rc=$?
+  CMD_PID=""
+  return "$rc"
+}
+
+# Kill the process group of the command run_command is running, if any.
+stop_command() {
+  [ -z "$CMD_PID" ] || kill -TERM -- "-$CMD_PID" 2>/dev/null || true
+  CMD_PID=""
+}
+
 # Run each parsed row; fills R_RESULT/R_EXIT (one entry per row) and counts.
 # Output of row i goes to $RUN_TMP/out.<i>. A row whose command equals an
 # earlier row's reuses that row's result and output instead of running again
@@ -439,7 +471,7 @@ run_rows() {
       N_PASS=$((N_PASS + 1))
       continue
     fi
-    (cd "$wt" && bash -c "$cmd") < /dev/null > "$RUN_TMP/out.$i" 2>&1
+    run_command "$wt" "$cmd" "$RUN_TMP/out.$i"
     rc=$?
     R_EXIT[i]="$rc"
     if [ "$rc" -eq 0 ]; then R_RESULT[i]=pass; N_PASS=$((N_PASS + 1)); else R_RESULT[i]=fail; fi
@@ -554,7 +586,7 @@ run_on_base() {
   install_frozen "$wt" "$BASE_WT"
   [ -f "$cache" ] || printf '# Base results: base sha, workspace, command, result (tab separated)\n' > "$cache"
   while IFS="$(printf '\t')" read -r ws cmd; do
-    (cd "$BASE_WT" && bash -c "$cmd") < /dev/null > /dev/null 2>&1
+    run_command "$BASE_WT" "$cmd" /dev/null
     rc=$?
     result=fail; [ "$rc" -ne 0 ] || result=pass
     printf '%s\t%s\t%s\t%s\n' "$BASE_SHA" "$ws" "$cmd" "$result" >> "$cache"
@@ -563,7 +595,7 @@ run_on_base() {
 }
 
 usage() {
-  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --git-rows <task dir> <worktree> | run-checks.sh --full <task dir> <worktree> | run-checks.sh --hash <worktree> | run-checks.sh --lint <task dir>" >&2
+  echo "usage: run-checks.sh <task dir> <worktree> | run-checks.sh --git-rows <task dir> <worktree> | run-checks.sh --full <task dir> <worktree> | run-checks.sh --stop-full <task dir> | run-checks.sh --hash <worktree> | run-checks.sh --lint <task dir>" >&2
   exit 2
 }
 
@@ -611,13 +643,35 @@ full_result_line() {
   else FULL_RESULT="passed"; fi
 }
 
+# The --stop-full mode: stop the running --full of a task. Args: <task dir>
+main_stop_full() {
+  local pidfile="$1/full.pid" pid i
+  [ -d "$1" ] || { echo "run-checks: no task dir $1" >&2; exit 2; }
+  pid="$(cat "$pidfile" 2>/dev/null)"
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$pidfile"
+    echo "full: not running"
+    exit 0
+  fi
+  kill -TERM "$pid" 2>/dev/null || true
+  for ((i = 0; i < 100; i++)); do   # 10 s for the run to clean up, then KILL
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null || true; sleep 0.1; fi
+  rm -f "$pidfile"
+  echo "full: stopped"
+  exit 0
+}
+
 # The --full mode. Args: <task dir> <worktree>
 main_full() {
   local task_dir="$1" wt="$2" before after changed="" source
   [ -d "$task_dir" ] || { echo "run-checks: no task dir $task_dir" >&2; exit 2; }
   [ -d "$wt" ] || { echo "run-checks: no worktree at $wt" >&2; exit 2; }
   RUN_TMP="$(mktemp -d)" || exit 2
-  trap 'drop_base_worktree; rm -rf "$RUN_TMP"' EXIT
+  echo "$$" > "$task_dir/full.pid"
+  trap 'stop_command; drop_base_worktree; rm -rf "$RUN_TMP"; rm -f "$task_dir/full.pid"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
   BASE_SHA="$(git -C "$wt" merge-base HEAD refs/heads/main)" || exit 2
@@ -662,6 +716,10 @@ main() {
     lint_checks < "$2/task.md"
     exit $?
   fi
+  if [ "${1:-}" = --stop-full ]; then
+    [ $# -eq 2 ] || usage
+    main_stop_full "$2"
+  fi
   if [ "${1:-}" = --full ]; then
     [ $# -eq 3 ] || usage
     main_full "$2" "$3"
@@ -676,7 +734,7 @@ main() {
   [ -d "$wt" ] || { echo "run-checks: no worktree at $wt" >&2; exit 2; }
 
   RUN_TMP="$(mktemp -d)" || exit 2   # global: the EXIT trap runs after locals are gone
-  trap 'drop_base_worktree; rm -rf "$RUN_TMP"' EXIT
+  trap 'stop_command; drop_base_worktree; rm -rf "$RUN_TMP"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
   parse_checks < "$task_dir/task.md" > "$RUN_TMP/parsed" || exit 2
