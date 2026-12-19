@@ -1,6 +1,9 @@
 {
   "autoCompactEnabled": true,
   "outputStyle": "default",
+  "autoMemoryEnabled": false,
+  "disableClaudeAiConnectors": true,
+  "permissions": { "deny": ["mcp__claude-artifacts"] },
   "hooks": {
     "PreToolUse": [
       {
