@@ -342,7 +342,7 @@ Paused exit (also counts as met): a "need you" ping was sent (or refused, refusa
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
 Stop at: the commit. Never push, never touch the main checkout.
-Ping: bash ~/.claude/skills/delegate/ping.sh <id> "<text>".
+Ping: bash "$HARLO_DELEGATE/ping.sh" <id> "<text>".
 ```
 
 The three exits are written out in full, word for word as in the research /goal: the evaluator
@@ -353,8 +353,11 @@ sees only goal.txt. `/delegate` writes this text to goal.txt (SKILL.md step 5).
 `## Restart` line is the same with `t-<id>-1`, plus `CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}"` in `env` (a lowered threshold passes on to every successor; the first launch leaves it out), and it is the one source of a successor's launch
 (lead.md runs it as written):
 ```
-HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+HC_SESSION="$(bash ~/.harlo/delegations/<id>/harness/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_DELEGATE=$HOME/.harlo/delegations/<id>/harness HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$HOME/.harlo/delegations/<id>/harness/git-hooks claude --agent lead --settings $HOME/.harlo/delegations/<id>/harness/lead-settings.json --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
+- `<task dir>/harness`: the task's pinned harness, a copy of `skills/delegate` at one commit made by `pin.sh` before
+  the first launch (`HARLO_DELEGATE` points at it); the lead's settings, hooks, push fence and scripts run from it, and
+  successors reuse it ([long-running.md](long-running.md) §3.2, The pinned harness).
 - `--cwd` the worktree: Claude Code loads project settings (`.claude/settings.json` hooks,
   permissions, env; `settings.local.json`), project skills and agents, CLAUDE.md and `.mcp.json`
   from the cwd, so the lead and every subagent get the repo's own setup. Research leads keep the
@@ -509,6 +512,18 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    does not mark its predecessor.
    `migrate-landed.sh [--apply] <dir>` is the one-time catch-up: a done build whose worktree path is
    gone becomes `landed` (dry run by default).
+
+   **The commit gate on harlo main.** In the harlo repo itself, `.githooks/pre-commit` (active through the
+   tracked `.gitconfig` include, `git config --local include.path ../.gitconfig`, once per clone) runs
+   `run-tests.sh` on the staged tree and refuses the commit when a suite fails. It builds a commit from the
+   index and runs the suites in a temporary detached worktree of it, so the user's index and working tree stay
+   untouched.
+   - Only on branch `main`: commits on `build/<id>` in a lead's worktree, and on any other branch or a detached
+     HEAD, are not gated (the lead's full check, §5.1, covers a build).
+   - A commit that stages only Markdown files is exempt: no suites run.
+   - `land.sh` lands with `git rebase build/<id>`, which never runs pre-commit, so landing is not gated and does
+     not re-run the suite. The gate sits on commits made on main directly.
+   - Bypass: `git commit --no-verify`. Test: `.githooks/test-pre-commit.sh` (run by `run-tests.sh`).
 6. The watcher's spin check and `/delegate`'s earlier-task lookup skip `worktree/`, so repo files
    (`node_modules`, implementor edits) are neither progress nor search hits.
 
@@ -573,7 +588,8 @@ get through; quotes inside a `$(...)` are not parsed, so a
      pushInsteadOf in the repo's config wins (found in review, reproduced).
    - **The fence** is a pre-push hook, set through git config in the launch `env`, next to
      `HARLO_LEAD`:
-     `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks"`.
+     `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<task dir>/harness/git-hooks`
+     (the pinned copy of `skills/delegate/git-hooks`, [long-running.md](long-running.md) §3.2).
      - `skills/delegate/git-hooks/pre-push` prints `push is his: delegated leads never push` and
        exits 1 for every push to a non-local remote (`git@host:repo`, `ssh://`, `https://`, ...).
        git runs it for every push, whatever the remote, URL, pushurl, pushInsteadOf or command form

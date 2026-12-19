@@ -100,7 +100,7 @@ rebase (`## Verify` in its CLAUDE.md when it has one, else the lead's `## Full c
 in task.md, else none) and writes `full.md`.
 
 **Push fence**:
-`skills/delegate/git-hooks/`, set as `core.hooksPath` in a build lead's launch
+`skills/delegate/git-hooks/` (the task's pinned copy, `<task dir>/harness/git-hooks`), set as `core.hooksPath` in a lead's launch
 env. Its `pre-push` refuses every push to a non-local remote (local paths and `file://` are allowed). Stops accidents, not a deliberate bypass.
 
 **Researcher**:

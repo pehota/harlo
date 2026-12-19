@@ -29,13 +29,13 @@ Claude Code + hc only.
      |  write the fixed /goal + task file. Asks only on two readings or a blocker only he can fix
      v
    hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=<type> \
-          env HARLO_LEAD=t-<id> claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "/goal Deliver the research task in <id>/task.md ... | stop at ... | ping: me"
+          env HARLO_DELEGATE=<task dir>/harness HARLO_LEAD=t-<id> claude --agent lead --settings <task dir>/harness/lead-settings.json "/goal Deliver the research task in <id>/task.md ... | stop at ... | ping: me"
      |  every hc call here runs in the leads session (§6 Leads session): HC_SESSION="$(bash .../hc-session.sh)" hc ...
      |  watcher first: hc run --bg --no-parent --name delegation-watch bash .../delegation-watch.sh
      |  --outlive-parent: the lead survives the /delegate session ending. --parent delegation-watch:
      |  hc's blocked/error/exit notes go to the watcher, not his session; his session gets only
      |  done / need-you / blocked / dead / no-progress pings (long-running.md D11). `env HARLO_LEAD=t-<id>`:
-     |  the lead's own name, per process (D13). `--settings .../lead-settings.json`: the lead's hooks (§6 Hooks).
+     |  the lead's own name, per process (D13). `HARLO_DELEGATE`: the task's pinned harness, a copy of `skills/delegate` at the HEAD commit of the checkout, made by `pin.sh` before the first launch (long-running.md §3.2). `--settings <task dir>/harness/lead-settings.json`: the lead's hooks (§6 Hooks).
      |  The watcher only pings dead, hung, stalled or never-started leads and starts queued chained tasks (Several units); hooks close leftover and done leads (D12).
      |  he sees: "Delegated <id>: <title>", Done when, Done means table, how to stop it (info only)
      v
@@ -81,7 +81,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 |---|---|---|
 | 1 | Draft | `/delegate` skill: id `r-1202`, type research. Looks up repo docs and earlier task files (`grep -ril oxfmt ~/.harlo/delegations`). Derives Done when and the Done means table from his words, writes the fixed /goal (template in §6) and creates `~/.harlo/delegations/r-1202/task.md` from the template |
 | 2 | Ask only if needed | His words have one reading and no blocker only he can fix, so no question. (Two readings that lead to different research, or a login, grant or paid source only he can give, would be one AskUserQuestion: brief, question, one rec) |
-| 3 | Start, info | `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_LEAD=t-r-1202 claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
+| 3 | Start, info | `bash ~/.claude/skills/delegate/pin.sh ~/.harlo/delegations/r-1202`, then `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_DELEGATE=$HOME/.harlo/delegations/r-1202/harness HARLO_LEAD=t-r-1202 claude --agent lead --settings $HOME/.harlo/delegations/r-1202/harness/lead-settings.json "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan`, sets `Status: execute` |
 | 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `findings.md` (next to task.md) as one line each, `- [cN] <claim> source: <url> quote: "<verbatim text>"` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
@@ -254,8 +254,8 @@ Steps:
    Build: Type `build`, `Repo: <abs path> | Worktree: <task folder>/worktree`, the Check column, Stop point
    `all changes committed on build/<id>, rebased onto local main (nothing pushed)`, and a Restart
    line with `--label type=build`. Every launch line, research and build, carries
-   `env ... GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<skill dir>/git-hooks`
-   (its pre-push hook refuses every push to a non-local remote; the repo's own other hooks still run)
+   `env ... GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<task dir>/harness/git-hooks`
+   (the pinned `harness/git-hooks`: its pre-push hook refuses every push to a non-local remote; the repo's own other hooks still run)
    (open question 6).
 5. Ask only if step 3 found two readings or a blocker only he can fix. His answer is appended to
    `## Goal (the user's words)`; goal.txt does not change. Declined: `Status: done | Now: declined, never
@@ -266,7 +266,7 @@ Steps:
    delegations folder not trusted, never launched`, and he runs `claude` in that folder once, accepts,
    and delegates again. Without it a build lead stops at the "Adding a new directory" dialog for its
    `--add-dir` task folder: the terminal is live, `.status` stays null and the watcher takes no action.
-7. Start the watcher first if not live (`--no-parent`), then run the `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block (§4: `Delegated <id>: <title>`, Done when, the Done means table (build: with the Check column), `Wrong? Stop it: HC_SESSION=leads hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act); when the lead exited at once, also the `launch-checks.sh started` output with the `hc read` of its screen.
+7. Start the watcher first if not live (`--no-parent`), then pin the harness (`pin.sh <task dir>`, which keeps an existing pin; a failure stops the launch), then run the `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch ...` launch line. On success print the info block (§4: `Delegated <id>: <title>`, Done when, the Done means table (build: with the Check column), `Wrong? Stop it: HC_SESSION=leads hc send t-<id> "stop". I'll ping you when it's done or needs you.`). On a failed launch show the hc error and the exact retry command (context only when he must act); when the lead exited at once, also the `launch-checks.sh started` output with the `hc read` of its screen.
 8. Success means the lead works, not that its terminal is live: `launch-checks.sh started t-<id>` re-reads
    `hc get` on each `hc events` line, for at most 60 s (`START_WAIT_SEC`), until `.status.state` is
    `working` or `done` (exit 0). `blocked`, `error`, an exited terminal or no status in time is a failed
@@ -444,7 +444,7 @@ Need the user
   ping as sent.
 - When his answer arrives: write it under "Decisions" (marked the user's), set Status: execute, and
   re-arm the same fixed /goal, unchanged:
-  `. ~/.claude/skills/delegate/hc-session.sh && hc_leads send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)"` (returns immediately and sets the goal even mid-turn; no need to end the turn first).
+  `. "$HARLO_DELEGATE/hc-session.sh" && hc_leads send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)"` (returns immediately and sets the goal even mid-turn; no need to end the turn first).
 ```
 
 What qualifies as "need you" is PARKED. Only this format is defined.
@@ -480,14 +480,14 @@ stay out: a judge who debates starts agreeing, and its later verdict is no longe
 
 Every check with an event runs from a hook at that event; the watcher only pings dead, hung, stalled or
 never-started leads and starts queued chained tasks. What each script enforces: [long-running.md](long-running.md) §3.6 (checks at their event)
-and §3.5 (the gate). All commands go through `$HOME/.claude/skills/delegate/`, the symlink to
-`skills/delegate/` in this repo.
+and §3.5 (the gate). The lead hooks run from the task's pinned harness (`${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}`; the fallback is the symlink to
+`skills/delegate/` in this repo); his skill hook goes through `$HOME/.claude/skills/delegate/`.
 
 | Session | Wired in | Event | Matcher | Command |
 |---|---|---|---|---|
-| lead | `skills/delegate/lead-settings.json` (`--settings` on every lead launch line) | PreToolUse | `Bash` | `bash "$HOME/.claude/skills/delegate/handoff-gate.sh"` |
-| lead | same | SessionStart | `startup` | `bash "$HOME/.claude/skills/delegate/lead-hooks.sh" start` |
-| lead | same | Notification | `permission_prompt` | `bash "$HOME/.claude/skills/delegate/lead-hooks.sh" blocked` |
+| lead | `lead-settings.json`, the pinned copy in `<task dir>/harness` (`--settings` on every lead launch line) | PreToolUse | `Bash` | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/handoff-gate.sh"` |
+| lead | same | SessionStart | `startup` | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh" start` |
+| lead | same | Notification | `permission_prompt` | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh" blocked` |
 | his (a session that ran /delegate) | the `/delegate` skill's `SKILL.md` frontmatter (`hooks:`) | UserPromptSubmit | none | `bash "$HOME/.claude/skills/delegate/close-done-leads.sh"` |
 
 `lead-settings.json` also holds `autoCompactEnabled: true` (long-running.md D2). No Stop hook:
@@ -546,7 +546,7 @@ Suggested fish alias (not installed by this repo): `alias hcl 'HC_SESSION=leads 
 | Task file current, decisions listed | Folder trust (built-in: untrusted folders run without hooks and /goal); a build checks the repo's trust before launch |
 | Stop at the stop point, ping format | /goal Stop hook (keeps the lead going, checks the transcript only) |
 | Iteration cap and no progress (lead.md exit conditions) | `handoff-gate.sh`, a PreToolUse hook in `lead-settings.json`, blocks the successor launch (exit 2) past the cap or after 2 handoffs without progress ([long-running.md](long-running.md) §3.5) |
-| Push stays his | Steered by his standing rule in his instructions and the auto-mode classifier. Every lead (research and build) also gets a git-level fence: the launch line's env sets `core.hooksPath` to `skills/delegate/git-hooks`, whose pre-push hook refuses every push to a non-local remote (local paths and `file://` are allowed); `--no-verify` or unsetting the env bypasses it, so it stops accidents, not intent (open question 6, [build-tasks.md §11 q1](build-tasks.md)). A `permissions.deny` rule for `git push` and a `pushInsteadOf` rewrite were tried and do not fence it |
+| Push stays his | Steered by his standing rule in his instructions and the auto-mode classifier. Every lead (research and build) also gets a git-level fence: the launch line's env sets `core.hooksPath` to `<task dir>/harness/git-hooks` (the pinned copy of `skills/delegate/git-hooks`), whose pre-push hook refuses every push to a non-local remote (local paths and `file://` are allowed); `--no-verify` or unsetting the env bypasses it, so it stops accidents, not intent (open question 6, [build-tasks.md §11 q1](build-tasks.md)). A `permissions.deny` rule for `git push` and a `pushInsteadOf` rewrite were tried and do not fence it |
 
 **Honest risk.** Prose steering has failed before:
 - rules repeated across sessions ("put the changes on main" in 4 sessions; "reload my-rules")
@@ -600,7 +600,7 @@ Each comes back only on its trigger and with his OK. "2+ tasks" is a proposed th
 | Session hooks (brief re-inject on clear/compact) | A lead loses track after compaction or /clear in 2+ tasks |
 | Lookup-log hook | He answers a question a lookup would have found, in 2+ tasks |
 | `task` CLI + JSON record + versioned contract | Markdown task file proves too loose to measure or resume from |
-| Per-task settings files | A fence must apply only inside delegated tasks. Not this: the lead's launch-line `--settings "$HOME/.claude/skills/delegate/lead-settings.json"` is a launch default for every lead, not a per-task file ([long-running.md](long-running.md) D2) |
+| Per-task settings files | A fence must apply only inside delegated tasks. Not this: the lead's launch-line `--settings "<task dir>/harness/lead-settings.json"` is a launch default for every lead, not a per-task file ([long-running.md](long-running.md) D2) |
 | Slot session with Remote Control | He needs pings on the phone while away from the laptop |
 | Crontab tick + standing profile | First standing task (watcher, recurring check) is delegated |
 | Dependencies, notify-on-done, WIP cap, shared resources | He runs 3+ tasks at once and they collide |

@@ -89,7 +89,7 @@ U9 (1M window) is settled: model-config.md, Opus 4.7+ runs 1M by default. U8 (ca
 | # | Decision | Why |
 |---|---|---|
 | D1 | Context freshness = **Ralph loop by self-handoff at phase boundaries** (plan → research → meeting → report → verify), only when the context is full (D14) | Only a fresh context fixes rot (A2). Phase boundaries are where task.md is complete anyway |
-| D2 | **Auto-compact ON for leads only**, via the launch line `--settings "$HOME/.claude/skills/delegate/lead-settings.json"`; the file holds `autoCompactEnabled: true`, `outputStyle: default` and the lead hooks (3.6), incl. the Agent role-model deny (3.6, "Checks at their event"). `--settings` takes "Path to a settings JSON file or an inline JSON string" ([CLI](https://code.claude.com/docs/en/cli-reference.md)). His sessions keep global off (deliberate). `outputStyle: default` because his global Explanatory style made leads write `★ Insight` blocks (66 across leads in the 34-delegation cost analysis, 2026-12-07/08); nobody reads a lead's output live, so the blocks are pure cost | Safety net for one huge phase; stops the a8a94999 death. One file keeps the lead's settings and hooks together, the same on every launch line |
+| D2 | **Auto-compact ON for leads only**, via the launch line `--settings "<task dir>/harness/lead-settings.json"` (the pinned harness, 3.2); the file holds `autoCompactEnabled: true`, `outputStyle: default` and the lead hooks (3.6), incl. the Agent role-model deny (3.6, "Checks at their event"). `--settings` takes "Path to a settings JSON file or an inline JSON string" ([CLI](https://code.claude.com/docs/en/cli-reference.md)). His sessions keep global off (deliberate). `outputStyle: default` because his global Explanatory style made leads write `★ Insight` blocks (66 across leads in the 34-delegation cost analysis, 2026-12-07/08); nobody reads a lead's output live, so the blocks are pure cost | Safety net for one huge phase; stops the a8a94999 death. One file keeps the lead's settings and hooks together, the same on every launch line |
 | D3 | **`--resume` dropped.** task.md keeps a ready restart line instead | Resuming a full or dead context buys nothing; task.md is the record |
 | D4 | **Time budget dropped** | An arbitrary block, not visibility or control |
 | D5 | Lead **re-reads task.md after any compaction** before continuing | Compaction summary may drop task state |
@@ -115,15 +115,15 @@ Length: hc names are max 32 chars. `t-` (2) + `r-MMDD-` (7) + slug + collision `
 
 **One goal text for every lead.** goal.txt is a fixed text, the same for every task and iteration: it tells the lead to start or continue from task.md and to meet the task's Done when and every Done means row. The first launch, every handoff and every restart use the same file. The /goal evaluator reads only the conversation, never task.md, so every lead quotes Done when and the Done means rows into its conversation right after reading task.md (and again after a compaction re-read); the evaluator judges against those quotes.
 
-**Launch line** (research; first lead, handoff and restart differ only in the name, which appears in `--name` and in `HARLO_LEAD=`; the Restart line and so every handoff line also pass the threshold on, below, the first launch leaves it out; every launch line, research or build, its Restart line and every handoff line also carry the git push fence in `env`: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<skill dir>/git-hooks`, [build-tasks.md §11 q1](build-tasks.md). A build line differs in `type=build`, `--cwd ~/.harlo/delegations/<id>/worktree` and `--add-dir=$HOME/.harlo/delegations/<id>` after the `--settings` argument, [build-tasks.md §7](build-tasks.md)):
+**Launch line** (research; first lead, handoff and restart differ only in the name, which appears in `--name` and in `HARLO_LEAD=`; every line also sets `HARLO_DELEGATE=<task dir>/harness`, the pinned harness below; the Restart line and so every handoff line also pass the threshold on, below, the first launch leaves it out; every launch line, research or build, its Restart line and every handoff line also carry the git push fence in `env`: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<task dir>/harness/git-hooks`, [build-tasks.md §11 q1](build-tasks.md). A build line differs in `type=build`, `--cwd ~/.harlo/delegations/<id>/worktree` and `--add-dir=$HOME/.harlo/delegations/<id>` after the `--settings` argument, [build-tasks.md §7](build-tasks.md)):
 
 ```
-HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch \
+HC_SESSION="$(bash ~/.harlo/delegations/<id>/harness/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch \
   --name <t-<id> | t-<id>-<n>> \
   --label task=<id> --label role=lead --label type=research \
   --cwd ~/.harlo/delegations/<id> \
-  env HARLO_LEAD=<t-<id> | t-<id>-<n>> \
-  claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" \
+  env HARLO_DELEGATE=~/.harlo/delegations/<id>/harness HARLO_LEAD=<t-<id> | t-<id>-<n>> \
+  claude --agent lead --settings ~/.harlo/delegations/<id>/harness/lead-settings.json \
   "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 
@@ -132,11 +132,20 @@ HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outli
 | `--parent delegation-watch` | Without it a successor's parent is the old lead, which exits. hc types blocked/error/exit notes into the parent: parent = his session would put every planned handoff exit (up to 8 per task) into his conversation mid-turn. Parent = watcher: notes go to the watcher terminal and are ignored. Same value for first lead, successor and restart. The watcher must be live before the launch (3.6) |
 | `--outlive-parent` | Children end with their parent unless this is set. Keep it on every lead: it survives his session ending **and a watcher crash** |
 | `--label task=<id>` | Every lead of a task carries it; `hc ls --label task=<id>` lists the chain |
-| `--settings ...` | D2. Leads only. `lead-settings.json`: auto-compact on, `outputStyle: default` and the lead hooks (handoff gate, leftover kill at start, blocked ping; 3.6) |
+| `--settings <task dir>/harness/lead-settings.json` | D2. Leads only. The pinned `lead-settings.json`: auto-compact on, `outputStyle: default` and the lead hooks (handoff gate, leftover kill at start, blocked ping; 3.6) |
 | `CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}"` | Restart line only (so every successor's launch, since the Restart line is its one source), in the same `env`. hc run does not pass the caller's env, so this carries a lowered threshold (D14, scratch tests) from lead to successor; unset, it stays 150000. The first launch leaves it out (default) |
 | `--cwd` | Research: the task folder. Build: the repo's worktree in the task folder, so Claude Code loads the repo's settings, hooks, skills, agents, CLAUDE.md and `.mcp.json` for the lead and its subagents |
 | `--add-dir=$HOME/.harlo/delegations/<id>` | Build only: access to task.md and scratch files outside the cwd. Keep the `=` form: after `--add-dir <dir>` the prompt is swallowed as a second dir |
+| `env HARLO_DELEGATE=<task dir>/harness` | The pinned harness (below). The lead's hook commands (`${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/handoff-gate.sh` and the others in `lead-settings.json`) and `agents/lead.md` call the scripts through it |
 | `env HARLO_LEAD=<name>` | D13. The lead's own name, for its process only (not exported), so parallel leads never mix |
+
+**The pinned harness.** The harness scripts a lead runs are fixed when the task first launches, so a commit to harlo main during a run never changes what that run executes.
+
+- **What is pinned.** `pin.sh <task dir>` (run by `/delegate` before the first lead launch; a failure stops the launch) copies `skills/delegate` at the HEAD commit of the live harlo checkout into `<task dir>/harness` and writes the full sha to `<task dir>/harness/COMMIT`. The checkout is found from the script's own location and only the commit is read, so uncommitted edits in it are not pinned. It prints the path and exits 1 on a missing task dir or a script outside a git checkout.
+- **Reuse.** An existing `<task dir>/harness` is kept: every successor and every restart (their launch lines carry the same `HARLO_DELEGATE`, `--settings` and fence path) runs the commit the task started on. A new task pins the then-current commit. A chained task is started by the watcher and pins when it starts, not at intake.
+- **What runs from it.** The lead's `--settings` file and so its hooks (`handoff-gate.sh`, `lead-hooks.sh`), the push fence (`harness/git-hooks`), and every script `agents/lead.md` calls as `"$HARLO_DELEGATE/<script>"` (`run-checks.sh`, `ping.sh`, `context-used.sh`, `report-coverage.sh`, `launch-checks.sh`, `hc-session.sh`). `HARLO_DELEGATE` empty (a lead launched by hand): the lead uses `~/.claude/skills/delegate`, the live checkout.
+- **Not pinned.** The agent definitions in `~/.claude/agents` and skills such as `ticket` and `delegate`: Claude Code loads them at session start from the live checkout, so a successor, which is a new session, loads the then-current text. Uncommitted edits in the checkout, for the reason above.
+- **Live on purpose.** The watcher (`delegation-watch.sh`, one for all tasks), the board, `land.sh` (the user runs it from the live checkout), `close-done-leads.sh` and the intake's `/delegate` run: none belongs to one task's run, and each must follow the current harness.
 
 His terminal is not the parent of any lead. The ping target (`Ping:` in task.md, `$HC_TERMINAL_ID` of the session that ran /delegate) is only the `hc send` destination for done / need-you / blocked / dead / no-progress pings.
 
@@ -304,7 +313,7 @@ hc get --json                (no I/O; state table above)      hc send / .watch f
 
 Start latency is up to `CHECK_EVERY_MIN` after the predecessor's done ping.
 
-**Checks at their event** (the lead's hooks live in `skills/delegate/lead-settings.json`, passed with `--settings` on every lead launch line; his session's hook lives in the `/delegate` skill's `SKILL.md` frontmatter, nothing to install: [tool-mapping.md](tool-mapping.md), Hooks. Hook commands use `$HOME/.claude/skills/delegate/`, the symlink to this repo):
+**Checks at their event** (the lead's hooks live in `skills/delegate/lead-settings.json`, passed with `--settings` (the pinned copy, `<task dir>/harness/lead-settings.json`) on every lead launch line; his session's hook lives in the `/delegate` skill's `SKILL.md` frontmatter, nothing to install: [tool-mapping.md](tool-mapping.md), Hooks. The lead hooks run `${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/<script>`, the pinned harness; his skill hook runs `$HOME/.claude/skills/delegate/`, the symlink to this repo):
 
 | Event | Hook (where) | Script | What it enforces |
 |---|---|---|---|

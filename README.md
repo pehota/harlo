@@ -50,7 +50,7 @@ Run `/delegate` from inside an hc terminal: the lead pings that terminal.
 bash run-tests.sh
 ```
 
-Runs `skills/delegate/test-*.sh`; exits non-zero if any suite fails.
+Runs `skills/delegate/test-*.sh`, `skills/ticket/test-*.sh`, `hooks/test-*.sh`, `quality/test-*.sh` and `.githooks/test-*.sh`; exits non-zero if any suite fails.
 
 **Run tests on push:** the tracked `.githooks/pre-push` runs `run-tests.sh` in a
 throwaway worktree of the pushed commit and aborts the push on failure. Opt in
@@ -62,6 +62,16 @@ git config --local include.path ../.gitconfig
 
 This trusts any future content of `.githooks/`, so review changes there like
 any other code. Bypass with `git push --no-verify`.
+
+**Run tests on commit to main:** the tracked `.githooks/pre-commit` runs
+`run-tests.sh` on the staged tree in a throwaway worktree and refuses the commit
+on failure. It gates only commits on branch `main`; a commit that stages only
+Markdown files is exempt. Commits on `build/<id>` branches and `land.sh`'s
+`git rebase` run no pre-commit. Bypass with `git commit --no-verify`.
+
+**Pinned harness:** `/delegate` copies `skills/delegate` at the checkout's HEAD
+commit into each task's `harness` folder before the first lead launch, and the
+lead runs from that copy, so a commit to main during a run does not change it.
 
 ## Docs
 
