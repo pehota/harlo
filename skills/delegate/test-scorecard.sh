@@ -148,7 +148,7 @@ cp "$FIX/tasks/b-1210-fix/checks.md" "$TMP/b-gates/checks.md"
 n=0
 lead_bash() {
   n=$((n + 1))
-  jq -nc --arg c "$1" --arg id "toolu_G$n" --arg t "2026-12-10T10:00:0$n.000Z" \
+  jq -nc --arg c "$1" --arg id "toolu_G$n" --arg t "2026-12-10T10:00:$(printf %02d "$n").000Z" \
     '{type:"assistant",timestamp:$t,message:{id:("msg_"+$id),content:[{type:"tool_use",id:$id,name:"Bash",input:{command:$c}}],usage:{input_tokens:1,output_tokens:1}}}' >> "$GW/g.jsonl"
 }
 lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh ~/.harlo/delegations/b-1210-gates /x/w 2>&1 | tail -3'
@@ -156,6 +156,9 @@ lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh ~/.harlo/delegations/b-1
 lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh --full ~/.harlo/delegations/b-1210-gates /x/w 2>&1 | tail -3'
 lead_bash 'bash "$HARLO_DELEGATE/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/b-1210-gates" /x/w 2>&1 | tail -3'
 lead_bash 'bash "$HARLO_DELEGATE/run-checks.sh" --full "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/b-1210-gates" /x/w'
+lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh ~/.harlo/delegations/b-1210-gates /x/w; bash ~/.claude/skills/delegate/run-checks.sh --full ~/.harlo/delegations/b-1210-gates /x/w'
+jq -nc '{type:"user",timestamp:"2026-12-10T10:00:18.000Z",message:{content:[{type:"tool_result",tool_use_id:"toolu_G6",content:"ok"}]}}' >> "$GW/g.jsonl"
+lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh --hash /x/w; bash ~/.claude/skills/delegate/run-checks.sh --lint ~/.harlo/delegations/b-1210-gates; bash ~/.claude/skills/delegate/run-checks.sh --stop-full ~/.harlo/delegations/b-1210-gates'
 lead_bash 'cp -n /r/projects/service/.env /x/w/projects/service/.env'
 lead_bash 'cp -n /r/projects/a/.env /x/w/projects/a/.env && cp -n /r/projects/b/.env /x/w/projects/b/.env'
 lead_bash 'cp /r/projects/service/.env /x/w/projects/service/.env'
@@ -164,7 +167,9 @@ lead_bash 'source projects/service/.env'
 lead_bash 'node --env-file=projects/service/.env server.js'
 CLAUDE_PROJECTS_DIR="$GP" bash "$SCORECARD" "$TMP/b-gates" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
 G2="$TMP/b-gates"
-assert_eq "5 (checks 3, full 2)" "$(card "$G2" gate_runs)" "plain run-checks calls are checks, only --full is full; the pinned form counts like the live one"
+assert_eq "7 (checks 4, full 3)" "$(card "$G2" gate_runs)" "plain calls (live and pinned form) plus one chained call count per invocation (checks + full); --hash, --lint, --stop-full do not"
+assert_eq 2 "$(grep -c 'shared by 2 runs in one call' "$G2/scorecard.md")" "both chained entries are marked as one shared duration"
+assert_eq 12 "$(card "$G2" gate_seconds)" "the chained call's 12 s counts once, not once per entry"
 assert_eq "4 (lead 4)" "$(card "$G2" env_reads)" "the cp -n copies are no env read; plain cp, cat, source, --env-file are"
 
 # ---- scorecard of a research task ---------------------------------------------------

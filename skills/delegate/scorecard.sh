@@ -234,9 +234,9 @@ transcript_events() {
                   else empty end),
                  (if $u.name == "Bash" then
                     ([$cmd | match("run-checks\\.sh\"?\\s+(?:--([a-z-]+)\\s+)?[~/\"$]"; "g") | (.captures[0].string // "checks")]
-                      | map(select(. != "hash" and . != "lint")) | first) as $mode
-                    | select($mode != null)
-                    | {k: "gate", id: $u.id, t: $t, mode: $mode,
+                      | map(select(. != "hash" and . != "lint" and . != "stop-full"))) as $modes
+                    | $modes[] as $mode
+                    | {k: "gate", id: $u.id, t: $t, mode: $mode, calls: ($modes | length),
                        bg: ($u.input.run_in_background == true or $u.input.run_in_background == "true")}
                   else empty end),
                  (if $u.name == "Bash" and ($cmd | test("ping\\.sh[\"'"'"']?\\s+\\S+\\s+[\"'"'"'$]?\\s*need you"; "i"))
@@ -463,7 +463,7 @@ score_task() {
         ["blocking_findings", (if $has_lead then ($blocking | length | tostring) else $no_lead end)],
         ["blocking_overruled", (if $has_lead then ($overruled | length | tostring) else $no_lead end)],
         ["gate_runs", (if $type != "build" then "n/a" elif $has_lead then withroles($gates | length; $gates | map(.mode) | counts) else $no_lead end)],
-        ["gate_seconds", (if $type != "build" then "n/a" elif $has_lead then ($gates | map(.secs // 0) | add // 0 | rnd | tostring) else $no_lead end)],
+        ["gate_seconds", (if $type != "build" then "n/a" elif $has_lead then ($gates | unique_by(.id) | map(.secs // 0) | add // 0 | rnd | tostring) else $no_lead end)],
         ["full_check_source", $fc_source],
         ["full_check_commands", ($fc_lines | length | tostring)],
         ["escapes", ($escapes | length | tostring)],
@@ -496,7 +496,7 @@ score_task() {
         | "- \(.role) \(.t)\(if any($overruled[]; . == $b) then " (overruled)" else "" end): \(.text | trunc)") end),
       "",
       "### Gate runs",
-      (if ($gates | length) == 0 then "- none" else ($gates[] | "- \(.mode) \(.t): \(if .secs then (.secs * 10 | rnd / 10 | tostring) + " s" else "no result" end)\(if .bg then " (background, ended at its notification)" else "" end)") end),
+      (if ($gates | length) == 0 then "- none" else ($gates[] | "- \(.mode) \(.t): \(if .secs then (.secs * 10 | rnd / 10 | tostring) + " s" else "no result" end)\(if .bg then " (background, ended at its notification)" else "" end)\(if .calls > 1 then " (shared by \(.calls) runs in one call)" else "" end)") end),
       "",
       "### Full check commands (chosen, with reason; source \($fc_source))",
       (if ($fc_lines | length) == 0 then "- none" else ($fc_lines[] | .) end),
