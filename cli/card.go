@@ -34,7 +34,9 @@ type CardView struct {
 	Path      string // <machine>/<lead>
 	State     State
 	NoTriage  bool
-	FullState bool // row 1 shows the whole state text: a paused task that names its blocker
+	FullState bool   // row 1 shows the whole state text: a paused task that names its blocker
+	Header    string // a Done date header: its one row, "<date> (<count>)"
+	Open      bool   // a date header whose cards show
 }
 
 func runeLen(s string) int { return utf8.RuneCountInString(s) }
@@ -168,6 +170,13 @@ func cardRowOne(c CardView, width int, plain bool) ([]string, Kind) {
 // text, age), the title, the type and the path, the last three indented. Drawn on a screen a
 // card is exactly 4 rows, each cut; plain (no tty) wraps everything and cuts nothing.
 func cardLines(c CardView, width int, plain bool) []Line {
+	if c.Header != "" {
+		sign := "▸ "
+		if c.Open {
+			sign = "▾ "
+		}
+		return []Line{{Text: cutEllipsis(sign+c.Header, width), Kind: kindTitle}}
+	}
 	var lines []Line
 	rowOne, rank := cardRowOne(c, width, plain)
 	for _, t := range rowOne {

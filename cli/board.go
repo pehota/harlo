@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -39,6 +40,7 @@ const (
 	cardRequest
 	cardIntake
 	cardFailedRequest // a Request dispatch could not start, kept in INTAKE_DIR/failed/
+	cardDateHeader    // a group header of the Done column: one local date
 )
 
 // Card is one card of the board.
@@ -379,7 +381,65 @@ func buildBoard(in BuildInput, cfg Config) [5][]Card {
 			cols[col] = append(cols[col], buckets[col][rank]...)
 		}
 	}
+	cols[ColDone] = groupDone(cols[ColDone])
 	return cols
+}
+
+const (
+	dateHeaderPrefix = "date:"
+	noOpenDate       = "none" // the open date after the user folded it: every date stays folded
+)
+
+// doneDate is the local calendar date (YYYY-MM-DD) of a Done card's Updated stamp.
+func doneDate(c Card) string {
+	t, _ := parseStamp(c.Task.Row.Updated)
+	return t.Format("2006-01-02")
+}
+
+// groupDone puts a date header before the cards of each date, newest date first; the
+// cards keep their order within a date.
+func groupDone(cards []Card) []Card {
+	byDate := map[string][]Card{}
+	var dates []string
+	for _, c := range cards {
+		d := doneDate(c)
+		if byDate[d] == nil {
+			dates = append(dates, d)
+		}
+		byDate[d] = append(byDate[d], c)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(dates)))
+	var out []Card
+	for _, d := range dates {
+		header := fmt.Sprintf("%s (%d)", d, len(byDate[d]))
+		out = append(out, Card{Kind: cardDateHeader, ID: dateHeaderPrefix + d, Col: ColDone, View: CardView{Header: header}})
+		out = append(out, byDate[d]...)
+	}
+	return out
+}
+
+// foldDone shows the cards of the open date only, every header stays. An open date
+// that is not in the column falls back to the newest, unless it is noOpenDate. It returns the date it opened.
+func foldDone(full []Card, open string) ([]Card, string) {
+	has := false
+	for _, c := range full {
+		has = has || c.ID == dateHeaderPrefix+open
+	}
+	if !has && open != noOpenDate && len(full) > 0 {
+		open = strings.TrimPrefix(full[0].ID, dateHeaderPrefix)
+	}
+	var out []Card
+	shown := false
+	for _, c := range full {
+		if c.Kind == cardDateHeader {
+			shown = c.ID == dateHeaderPrefix+open
+			c.View.Open = shown
+		} else if !shown {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, open
 }
 
 // cardViews returns the views of a column's cards.

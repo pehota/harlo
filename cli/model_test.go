@@ -933,3 +933,67 @@ func TestBJumpsFromABlockedCardToItsBlockerAndIsANoOpElsewhere(t *testing.T) {
 		t.Errorf("a blocker without a card leaves the selection: %q", c.ID)
 	}
 }
+
+func doneModel() model {
+	m := newModel(testCfg, "mbp")
+	m.width, m.height = 160, 40
+	m.col = int(ColDone)
+	m, _ = m.applyLoad(loadedMsg{cols: buildBoard(BuildInput{Tasks: doneTasks(), Now: testNow, Host: "mbp"}, testCfg), at: testNow})
+	return m
+}
+
+func TestDoneAccordion(t *testing.T) {
+	m := doneModel()
+	if want := "date:2026-12-12 a b date:2026-12-11 date:2026-12-10"; ids(m.cols[ColDone]) != want {
+		t.Fatalf("default = %q, want %q", ids(m.cols[ColDone]), want)
+	}
+	m, _ = press(m, "j", "j", "j") // the 12-11 header
+	if c, _ := m.selected(); c.ID != "date:2026-12-11" {
+		t.Fatalf("headers are selectable: %q", c.ID)
+	}
+	m, cmd := press(m, "enter")
+	if cmd != nil {
+		t.Errorf("Enter on a header opens no popup and runs nothing")
+	}
+	if want := "date:2026-12-12 date:2026-12-11 c date:2026-12-10"; ids(m.cols[ColDone]) != want {
+		t.Fatalf("expanding 12-11 collapses 12-12: %q, want %q", ids(m.cols[ColDone]), want)
+	}
+	if c, _ := m.selected(); c.ID != "date:2026-12-11" {
+		t.Errorf("the selection stays on the header: %q", c.ID)
+	}
+	m, _ = press(m, "enter")
+	if want := "date:2026-12-12 date:2026-12-11 date:2026-12-10"; ids(m.cols[ColDone]) != want {
+		t.Fatalf("Enter on the open header collapses it: %q, want %q", ids(m.cols[ColDone]), want)
+	}
+}
+
+func TestDoneHeaderIgnoresTaskKeys(t *testing.T) {
+	m := doneModel()
+	if c, _ := m.selected(); c.Kind != cardDateHeader {
+		t.Fatalf("setup: the first Done card is a header, got %q", c.ID)
+	}
+	for _, k := range []string{"i", "L", "b", "o", "x", "r"} {
+		next, cmd := press(m, k)
+		if cmd != nil {
+			t.Errorf("%s on a date header runs a command", k)
+		}
+		if next.popup != nil {
+			t.Errorf("%s on a date header opens a popup", k)
+		}
+	}
+}
+
+func TestDoneOpenDateSurvivesRefresh(t *testing.T) {
+	m := doneModel()
+	m, _ = press(m, "j", "j", "j", "enter")
+	load := loadedMsg{cols: buildBoard(BuildInput{Tasks: doneTasks(), Now: testNow, Host: "mbp"}, testCfg), at: testNow}
+	m, _ = m.applyLoad(load)
+	if want := "date:2026-12-12 date:2026-12-11 c date:2026-12-10"; ids(m.cols[ColDone]) != want {
+		t.Fatalf("the open date survives a refresh: %q, want %q", ids(m.cols[ColDone]), want)
+	}
+	load.cols = buildBoard(BuildInput{Tasks: doneTasks()[:2], Now: testNow, Host: "mbp"}, testCfg)
+	m, _ = m.applyLoad(load)
+	if want := "date:2026-12-12 a b"; ids(m.cols[ColDone]) != want {
+		t.Fatalf("a vanished open date falls back to the newest: %q, want %q", ids(m.cols[ColDone]), want)
+	}
+}

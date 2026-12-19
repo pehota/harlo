@@ -318,3 +318,46 @@ func TestLoadTasksReadsBlockedByOnUnblockAndNext(t *testing.T) {
 		t.Errorf("an old landed blocker is not a visible row; its phase is read from its task.md: %q", got.BlockerPhase)
 	}
 }
+
+func doneTasks() []TaskInfo {
+	return []TaskInfo{
+		task("a", "landed", "2026-12-12 14:00"),
+		task("b", "landed", "2026-12-12 09:00"),
+		task("c", "landed", "2026-12-11 20:00"),
+		task("d", "landed", "2026-12-10 16:00"),
+	}
+}
+
+func TestDoneGroupsByDateNewestFirst(t *testing.T) {
+	cols := buildBoard(BuildInput{Tasks: doneTasks(), Now: testNow, Host: "mbp"}, testCfg)
+	if got, want := ids(cols[ColDone]), "date:2026-12-12 a b date:2026-12-11 c date:2026-12-10 d"; got != want {
+		t.Fatalf("Done = %q, want %q", got, want)
+	}
+	if h := cols[ColDone][0].View.Header; h != "2026-12-12 (2)" {
+		t.Errorf("header shows the date and the card count: %q", h)
+	}
+	if h := cols[ColDone][3].View.Header; h != "2026-12-11 (1)" {
+		t.Errorf("header of the second date: %q", h)
+	}
+}
+
+func TestFoldDoneOpensNewestByDefault(t *testing.T) {
+	full := buildBoard(BuildInput{Tasks: doneTasks(), Now: testNow, Host: "mbp"}, testCfg)[ColDone]
+	folded, open := foldDone(full, "")
+	if want := "date:2026-12-12 a b date:2026-12-11 date:2026-12-10"; ids(folded) != want || open != "2026-12-12" {
+		t.Fatalf("default: %q open %q, want %q", ids(folded), open, want)
+	}
+	if !folded[0].View.Open || folded[3].View.Open {
+		t.Errorf("only the open header is marked open")
+	}
+	folded, open = foldDone(full, "2026-12-11")
+	if want := "date:2026-12-12 date:2026-12-11 c date:2026-12-10"; ids(folded) != want || open != "2026-12-11" {
+		t.Fatalf("open 12-11: %q open %q, want %q", ids(folded), open, want)
+	}
+	if _, open = foldDone(full, "2026-12-01"); open != "2026-12-12" {
+		t.Errorf("a vanished open date falls back to the newest: %q", open)
+	}
+	if folded, _ = foldDone(nil, ""); len(folded) != 0 {
+		t.Errorf("an empty Done stays empty")
+	}
+}

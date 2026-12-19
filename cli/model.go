@@ -91,18 +91,20 @@ type model struct {
 	width  int
 	height int
 
-	cols    [5][]Card
-	tasks   []TaskInfo
-	pings   []Ping // the board's inbox and how much of it was seen
-	seen    int
-	rung    int // lines the bell has rung for
-	col     int
-	sel     [5]int
-	offs    [5]int
-	loadErr string
-	actErr  string
-	updated time.Time
-	popup   *popup
+	cols     [5][]Card
+	done     []Card // the Done column with every date open, cols[ColDone] shows its folded form
+	openDate string // the date of Done whose cards show
+	tasks    []TaskInfo
+	pings    []Ping // the board's inbox and how much of it was seen
+	seen     int
+	rung     int // lines the bell has rung for
+	col      int
+	sel      [5]int
+	offs     [5]int
+	loadErr  string
+	actErr   string
+	updated  time.Time
+	popup    *popup
 
 	loading bool   // a load is running: only one at a time
 	reload  bool   // an action asked for a load while one was running
@@ -471,6 +473,8 @@ func (m model) applyLoad(msg loadedMsg) (model, tea.Cmd) {
 		selID = c.ID
 	}
 	m.cols, m.tasks, m.updated = msg.cols, msg.tasks, msg.at
+	m.done = m.cols[ColDone]
+	m.cols[ColDone], m.openDate = foldDone(m.done, m.openDate)
 	m.pings, m.seen = msg.pings, msg.seen
 	m.loadErr = strings.Join(msg.errs, "; ")
 	m.clampSelection()
@@ -636,6 +640,9 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 		m.popup = &popup{kind: popupNewTask, form: form}
 		return m, form.path.Focus()
 	case "enter":
+		if c, ok := m.selected(); ok && c.Kind == cardDateHeader {
+			return m.toggleDate(c), nil
+		}
 		return m.openSelected(true)
 	case "i":
 		return m.openSelected(false)
@@ -652,6 +659,19 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// toggleDate opens the date of a Done header and folds the open one; on the open
+// header it folds it. At most one date is open.
+func (m model) toggleDate(header Card) model {
+	date := strings.TrimPrefix(header.ID, dateHeaderPrefix)
+	if date == m.openDate {
+		date = noOpenDate
+	}
+	m.cols[ColDone], m.openDate = foldDone(m.done, date)
+	m.follow(header.ID)
+	m.syncScroll()
+	return m
+}
+
 // openSelected acts on the selected card. Enter on a task with a live lead attaches
 // to it; otherwise (and for i) a task opens its Summary popup. A Request card opens its text.
 func (m model) openSelected(attach bool) (tea.Model, tea.Cmd) {
@@ -660,6 +680,8 @@ func (m model) openSelected(attach bool) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch {
+	case c.Kind == cardDateHeader:
+		return m, nil // a date header holds no task: Enter folds it, see boardKey
 	case c.Kind == cardRequest:
 		return m.openRequest(c.Request)
 	case c.Kind == cardFailedRequest:
