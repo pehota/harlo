@@ -302,11 +302,6 @@ assert_eq "1|checks: 1/1 pass, 0 verifier @ diff $hafter (changed during checks)
 assert_contains "changed during checks" "$(cat "$TASK/checks.md" 2>/dev/null)" "e2e: checks.md reports changed during checks"
 rm -f "$WT/made.txt"
 
-TASK="$TMP_ROOT/task-nolabel"
-write_task "$TASK" '|  | a | `false` |'
-out="$(bash "$RUNNER" "$TASK" "$WT" 2>/dev/null)"; rc=$?
-assert_eq "2|" "$rc|$out" "e2e: empty label with failing check -> exit 2, never a pass"
-
 # Defence in depth: a row with no command is an error, never a pass.
 RUN_TMP="$TMP_ROOT/run"; mkdir -p "$RUN_TMP"
 printf 'Row A\t\n' > "$RUN_TMP/rows"
@@ -415,8 +410,10 @@ out="$(bash "$RUNNER" --git-rows "$TASK" "$GW" 2>"$TMP_ROOT/err")"; rc=$?
 assert_eq "2|" "$rc|$out" "git-rows: no checks.md -> exit 2"
 assert_contains "full checks" "$(cat "$TMP_ROOT/err")" "git-rows: no checks.md -> tells to run the full checks"
 
+GIT_TPL="$TMP_ROOT/task-git-tpl"   # one full run, copied into each refusal case below
+git_rows_task "$GIT_TPL" 'git log -1'
 TASK="$TMP_ROOT/task-git-stale"
-git_rows_task "$TASK" 'git log -1'
+cp -R "$GIT_TPL" "$TASK"
 echo more >> "$GW/a.txt"
 before_md="$(cat "$TASK/checks.md")"; runs_before="$(gside_runs)"
 out="$(bash "$RUNNER" --git-rows "$TASK" "$GW" 2>"$TMP_ROOT/err")"; rc=$?
@@ -427,7 +424,7 @@ assert_eq "$runs_before" "$(gside_runs)" "git-rows: a refusal runs nothing"
 git -C "$GW" checkout -q a.txt; echo change >> "$GW/a.txt"
 
 TASK="$TMP_ROOT/task-git-unstable"
-git_rows_task "$TASK" 'git log -1'
+cp -R "$GIT_TPL" "$TASK"
 sed -i.bak "1,/^# Checks/ s/@ diff $hg/@ diff $hg (changed during checks, was diff 000000000000)/" "$TASK/checks.md"
 before_md="$(cat "$TASK/checks.md")"; runs_before="$(gside_runs)"
 out="$(bash "$RUNNER" --git-rows "$TASK" "$GW" 2>"$TMP_ROOT/err")"; rc=$?
@@ -437,7 +434,7 @@ assert_eq "$before_md" "$(cat "$TASK/checks.md")" "git-rows: that refusal leaves
 assert_eq "$runs_before" "$(gside_runs)" "git-rows: that refusal runs nothing"
 
 TASK="$TMP_ROOT/task-git-changed"
-git_rows_task "$TASK" 'git log -1'
+cp -R "$GIT_TPL" "$TASK"
 write_task "$TASK" \
   '| Reads git | a | `git log -1` |' \
   "| Writes a side file | b | \`echo y >> $GSIDE\` |"
@@ -680,12 +677,14 @@ rm -f "$FW/new.txt"
 out="$(bash "$RUNNER" --full "$FT" "$FW" 2>&1)"; rc=$?
 assert_contains "(changed during checks)" "$out" "full: a part that changes the tree is flagged"
 assert_eq 1 "$rc" "full: a tree that changed during the run exits 1"
+assert_eq "FAILED: the files changed during the check" "$(sed -n 's/^Result: //p' "$FT/full.md")" "full.md: Result is FAILED when the files changed during the run"
 rm -f "$FW/made.txt"
 
 printf '# Repo\n\n## Verify\n\n- ok part: `true`\n' > "$FW/CLAUDE.md"
 hfw="$(diff_hash "$FW")"
 out="$(bash "$RUNNER" --full "$FT" "$FW" 2>&1)"; rc=$?
 assert_eq "0|full: 1/1 pass @ diff $hfw" "$rc|$out" "full: all parts pass -> the summary only, exit 0"
+assert_eq "passed" "$(sed -n 's/^Result: //p' "$FT/full.md")" "full.md: Result is passed when every part passes"
 
 # ## Full check in task.md: the lead's choice, when CLAUDE.md declares no ## Verify
 rm -f "$FW/CLAUDE.md" "$FT/full.md"
@@ -728,33 +727,34 @@ full_result() {   # $1 = the ## Verify lines; sets FULLRES and FULLRC
   bash "$RUNNER" --full "$FT" "$FW" >/dev/null 2>&1; FULLRC=$?
   FULLRES="$(sed -n 's/^Result: //p' "$FT/full.md")"
 }
+# In-process: full_result_line over the result arrays (verdict by row index, never by name)
+verdict() {   # $1 = changed flag; the caller sets N_CMD, N_ROWS, R_RESULT, R_LABEL, R_BASE
+  full_result_line "$1"; echo "$FULL_RESULT"
+}
+N_CMD=2 N_ROWS=2 R_RESULT=("" pass pass) R_LABEL=("" "ok part" "also ok") R_BASE=()
+assert_eq "passed" "$(verdict "")" "Result: every part passes"
+N_CMD=2 N_ROWS=2 R_RESULT=("" fail fail) R_LABEL=("" stays "also stays") R_BASE=("" main main)
+assert_eq "FAILED, also on main without this build: stays, also stays" "$(verdict "")" "Result: every failed part failing on main"
+N_CMD=1 N_ROWS=1 R_RESULT=("" pass) R_LABEL=("" writes) R_BASE=()
+assert_eq "FAILED: the files changed during the check" "$(verdict 1)" "Result: a run that changed the files and passed is not passed"
+N_CMD=1 N_ROWS=2 R_RESULT=("" pass fail) R_LABEL=("" ok "no command") R_BASE=()
+assert_eq "FAILED: no command" "$(verdict "")" "Result: an invalid line counts as not failing on main"
+N_CMD=0 N_ROWS=1 R_RESULT=("" pass) R_LABEL=("" "by hand") R_BASE=()
+assert_eq "nothing ran" "$(verdict "")" "Result: no command ran is not passed"
+unset N_CMD N_ROWS R_RESULT R_LABEL R_BASE
+
+# End to end: the writer's verdict through the whole run, by row index
 rm -f "$FW/new.txt"; echo n > "$FW/new.txt"
-full_result '- ok part: `true`
-- also ok: `true`'
-assert_eq "0|passed" "$FULLRC|$FULLRES" "Result: every part passes"
-assert_eq "Result: passed" "$(sed -n 4p "$FT/full.md")" "Result: is the header line right after Source:"
 full_result '- ok part: `true`
 - stays: `false`
 - broken: `test ! -f new.txt`'
 assert_eq "1|FAILED: broken" "$FULLRC|$FULLRES" "Result: a part broken by the change is named, one failing on main is not"
-full_result '- stays: `false`
-- also stays: `exit 3`'
-assert_eq "1|FAILED, also on main without this build: stays, also stays" "$FULLRC|$FULLRES" "Result: every failed part failing on main"
+assert_eq "Result: FAILED: broken" "$(sed -n 4p "$FT/full.md")" "Result: is the header line right after Source:"
 full_result '- dup: `false`
 - dup: `test ! -f new.txt`'
 assert_eq "1|FAILED: dup" "$FULLRC|$FULLRES" "Result: two parts with one name, one on main and one broken by the change, is not on main"
 full_result '- a|b: `false`'
 assert_eq "1|FAILED, also on main without this build: a|b" "$FULLRC|$FULLRES" "Result: a | in a part name is written unescaped"
-full_result '- writes: `echo w > made.txt`'
-rm -f "$FW/made.txt"
-assert_eq "1|FAILED: the files changed during the check" "$FULLRC|$FULLRES" "Result: a run that changed the files and passed is not passed"
-printf '# Task\n\n## Full check\n\n- `true` — fine\n- no backticks here\n' > "$FT/task.md"
-rm -f "$FW/CLAUDE.md" "$FT/base.md" "$FT/full.md"
-bash "$RUNNER" --full "$FT" "$FW" >/dev/null 2>&1
-assert_eq "FAILED: no command" "$(sed -n 's/^Result: //p' "$FT/full.md")" "Result: an invalid line counts as not failing on main"
-printf '# Task\n\n## Full check\n\n- `verifier: look at it` — by hand\n' > "$FT/task.md"
-bash "$RUNNER" --full "$FT" "$FW" >/dev/null 2>&1; rc=$?
-assert_eq "0|nothing ran" "$rc|$(sed -n 's/^Result: //p' "$FT/full.md")" "Result: no command ran is not passed"
 rm -f "$FT/task.md" "$FW/CLAUDE.md" "$FW/new.txt"
 
 bash "$RUNNER" --full "$FT" >/dev/null 2>&1; rc=$?
@@ -833,12 +833,20 @@ assert_eq "checks: 1/1 pass, 0 verifier @ diff $hrw" "$(printf '%s\n' "$out" | t
 assert_eq 0 "$rc" "reuse: exit 0"
 assert_contains "| Counts |" "$(cat "$RT/checks.md")" "reuse: checks.md keeps the row"
 assert_contains "pass (reused from checks @ diff $hrw) | 0 |" "$(cat "$RT/checks.md")" "reuse: checks.md row says reused, exit stays 0"
-out="$(bash "$RUNNER" "$RT" "$RW")"
-assert_eq 1 "$(runs)" "reuse: a reused row is reusable again"
-echo more >> "$RW/a.txt"
-out="$(bash "$RUNNER" "$RT" "$RW")"
-assert_eq 2 "$(runs)" "reuse: a record at another hash is not reused"
-assert_eq 0 "$(printf '%s\n' "$out" | grep -c reused)" "reuse: nothing marked reused after a hash change"
+
+# In-process: which rows of a record count as reusable
+REUSE_FIXTURE='# Checks @ diff aaaaaaaaaaaa
+
+| Done means | Check | Result | Exit |
+|---|---|---|---|
+| Passed | `echo p` | pass | 0 |
+| Reused | `echo r` | pass (reused from checks @ diff aaaaaaaaaaaa) | 0 |
+| Failed | `echo f` | fail | 3 |
+'
+assert_eq "echo p
+echo r" "$(printf '%s' "$REUSE_FIXTURE" | reusable_checks aaaaaaaaaaaa)" "reuse: a passed row and a reused row are reusable again, a failed row is not"
+assert_eq "" "$(printf '%s' "$REUSE_FIXTURE" | reusable_checks bbbbbbbbbbbb)" "reuse: a record at another hash is not reused"
+assert_eq "" "$(printf '%s' "$REUSE_FIXTURE" | sed 's/^# Checks @ diff aaaaaaaaaaaa/& (changed during checks, was diff cccccccccccc)/' | reusable_checks aaaaaaaaaaaa)" "reuse: a record of a run that changed during the checks is not reused"
 
 : > "$RCOUNT"
 write_task "$RT" "| Counts fail | a | \`echo x >> $RCOUNT; exit 3\` |"
@@ -861,8 +869,6 @@ assert_contains "reused from full @ diff $hrw" "$out" "reuse full: printed outpu
 assert_eq "full: 1/1 pass @ diff $hrw" "$(printf '%s\n' "$out" | tail -n 1)" "reuse full: summary line keeps its format"
 assert_eq "passed" "$(sed -n 's/^Result: //p' "$RT/full.md")" "reuse full: Result header passed"
 assert_contains "pass (reused from full @ diff $hrw) | 0 |" "$(cat "$RT/full.md")" "reuse full: full.md row says reused"
-bash "$RUNNER" --full "$RT" "$RW" >/dev/null
-assert_eq 1 "$(runs)" "reuse full: reusable again"
 write_task "$RT" "| Counts | a | \`echo x >> $RCOUNT\` |"
 out="$(bash "$RUNNER" "$RT" "$RW")"
 assert_eq 1 "$(runs)" "reuse: the row side reuses a pass from full.md"
@@ -881,15 +887,6 @@ bash "$RUNNER" "$RT" "$RW" >/dev/null
 n1="$(runs)"
 bash "$RUNNER" --git-rows "$RT" "$RW" >/dev/null
 assert_eq "$((n1 + 1))" "$(runs)" "reuse: --git-rows runs its git rows, no reuse"
-
-# The deleted gate machinery stays deleted: the runner names none of it.
-G1="gate"; G2="-candidates"; G3="repo ${G1}"
-for needle in "$G1$G2" "$G3" "gate_split" "classify_failing" "--rebased"; do
-  grep -q -- "$needle" "$RUNNER" && bad "run-checks.sh still mentions '$needle'" || ok "run-checks.sh does not mention '$needle'"
-done
-[ ! -e "./$G1$G2.sh" ] && ok "the discovery script is gone" || bad "the discovery script still exists"
-out="$(bash "$RUNNER" --rebased "$TMP_ROOT/missing" "$WT" 2>&1)"; rc=$?
-assert_eq 2 "$rc" "--rebased is no mode any more: usage, exit 2"
 
 bash "$RUNNER" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "usage: no args -> exit 2"

@@ -136,12 +136,17 @@ assert_push_lands() {
 F="$TMP_ROOT/push"
 make_fixture "$F"
 
-# One refused-push round per non-local URL form; <url> is the remote URL, <any> a URL of the same
-# form for the repo-level rewrite cases.
+# One refused-push round per non-local URL form; <url> is the remote URL. A third argument `plain` runs
+# the plain push only: the other command forms go through the same fence whatever the transport, and are
+# covered by the git@ and https:// rounds.
 refused_forms() {
-  local form="$1" url="$2"
+  local form="$1" url="$2" plain="${3:-}"
   git -C "$F/clone" remote set-url origin "$url"
   assert_push_blocked "$form plain push" "$F" git push origin main
+  if [ "$plain" = plain ]; then
+    git -C "$F/clone" remote set-url origin "$F/origin.git"
+    return 0
+  fi
   assert_push_blocked "$form git -C push" "$F" git -C "$F/clone" push origin HEAD:refs/heads/c
   assert_push_blocked "$form direct URL push" "$F" git push "$url" HEAD:refs/heads/d
 
@@ -157,7 +162,7 @@ refused_forms() {
 }
 
 refused_forms "git@" "git@example.invalid:team/repo.git"
-refused_forms "ssh://" "ssh://git@example.invalid/team/repo.git"
+refused_forms "ssh://" "ssh://git@example.invalid/team/repo.git" plain
 refused_forms "https://" "https://example.invalid/team/repo.git"
 
 # The fakes really served the remote (so the sent-bytes check is meaningful): an unfenced push over

@@ -20,9 +20,10 @@ func fakeHC(t *testing.T, body string) {
 
 func TestRunHCTimesOut(t *testing.T) {
 	fakeHC(t, "sleep 30")
-	old := cmdTimeout
+	oldTimeout, oldWaitDelay := cmdTimeout, cmdWaitDelay
 	cmdTimeout = 300 * time.Millisecond
-	defer func() { cmdTimeout = old }()
+	cmdWaitDelay = 100 * time.Millisecond
+	defer func() { cmdTimeout, cmdWaitDelay = oldTimeout, oldWaitDelay }()
 	start := time.Now()
 	_, err := runHC("leads", "ls")
 	if err == nil || !strings.Contains(err.Error(), "timed out") {

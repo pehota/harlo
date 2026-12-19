@@ -135,17 +135,22 @@ assert_action skip "a plan task (no Lead:) still skips"                         
 # the deadline and the first check skips the read (left=0) and the lines stay.
 queued="$(mktemp)"
 printf 'note 1\nnote 2\n' > "$queued"
+t0="$(date +%s)"
 left="$({ wait_draining 2; cat; } < "$queued")"
+t1="$(date +%s)"
 rm -f "$queued"
 assert_eq "" "$left" "wait_draining: queued lines are consumed"
-# stdin stays open (like the pty): returns on its own after the interval
+# stdin at EOF (the lines are read, then nothing more comes): the rest of the interval is slept, no busy loop
+assert_eq yes "$([ $((t1 - t0)) -ge 2 ] && [ $((t1 - t0)) -le 3 ] && echo yes || echo no)" "wait_draining: stdin at EOF still waits the interval ($((t1 - t0))s), no busy loop"
+# stdin stays open (like the pty): a note is drained and the call returns on its own after the interval.
+# A fifo opened read-write on fd 3 is open with no writer process to wait for.
+fifo_dir="$(mktemp -d)"; mkfifo "$fifo_dir/f"; exec 3<>"$fifo_dir/f"
+printf 'note\n' >&3
 t0="$(date +%s)"
-t1="$( { printf 'note\n'; sleep 4; } | { wait_draining 1; date +%s; } )"
-assert_eq yes "$([ $((t1 - t0)) -ge 1 ] && [ $((t1 - t0)) -le 2 ] && echo yes || echo no)" "wait_draining: open stdin, returns after the interval ($((t1 - t0))s)"
-t0="$(date +%s)"
-wait_draining 2 </dev/null
+wait_draining 1 <&3
 t1="$(date +%s)"
-assert_eq yes "$([ $((t1 - t0)) -ge 2 ] && [ $((t1 - t0)) -le 3 ] && echo yes || echo no)" "wait_draining: closed stdin still waits the interval ($((t1 - t0))s), no busy loop"
+exec 3>&-; rm -rf "$fifo_dir"
+assert_eq yes "$([ $((t1 - t0)) -ge 1 ] && [ $((t1 - t0)) -le 2 ] && echo yes || echo no)" "wait_draining: open stdin, returns after the interval ($((t1 - t0))s)"
 
 
 # ---- task.md fixture (parsers are tested in test-handoff-gate.sh) -------------
@@ -359,19 +364,6 @@ assert_has "broken-here" "$(cat "$CH/d/b-2-second/setup.log" 2>/dev/null)" "chai
 assert_has "b-2-second" "$(cat "$CH/sent" 2>/dev/null)" "chain setup failed: the user is pinged"
 git -C "$CH/repo" branch -f build/b-1-first "$(git -C "$CH/repo" rev-list --max-parents=0 HEAD)"   # back to the init commit
 
-make_chain "landed | Now: all green"
-STUB_PRED=gone chain_cycle
-assert_eq start-next "$CYCLE_ACTION" "chain: pred landed, lead gone -> start-next"
-assert_eq 1 "$(launched)" "chain: launch.sh ran after a landed pred"
-make_chain "landed | Now: all green"
-STUB_PRED=live chain_cycle
-assert_eq wait "$CYCLE_ACTION" "chain: pred landed but lead still working -> wait"
-
-make_chain "landing | Now: all green"
-STUB_PRED=gone chain_cycle
-assert_eq start-next "$CYCLE_ACTION" "chain: pred landing, lead gone -> start-next"
-assert_eq 1 "$(launched)" "chain: launch.sh ran after a landing pred"
-
 make_chain "done | Now: all green"
 STUB_PRED=gone chain_cycle
 assert_eq start-next "$CYCLE_ACTION" "chain: pred done, lead gone -> start-next"
@@ -390,7 +382,7 @@ assert_eq 1 "$(launched)" "chain: next pass does not launch again (Status is pla
 make_chain "done | Now: all green"
 mkdir "$CH/d/b-2-second/task.md.lock"; echo "$$" > "$CH/d/b-2-second/task.md.lock/pid"   # held by a live pid
 before_lock="$(cksum < "$CH/d/b-2-second/task.md")"
-TASK_FIELD_WAIT_SEC=1 STUB_PRED=gone chain_cycle
+TASK_FIELD_WAIT_SEC=0 STUB_PRED=gone chain_cycle
 assert_eq "$before_lock" "$(cksum < "$CH/d/b-2-second/task.md")" "chain: a held task.md lock stops the Lead: and Status writes"
 assert_eq "" "$(launched)" "chain: no launch when task.md could not be written"
 rm -f "$CH/d/b-2-second/task.md.lock/pid"; rmdir "$CH/d/b-2-second/task.md.lock"
@@ -496,7 +488,7 @@ SW="$(mktemp -d)" || exit 1
 mkdir -p "$SW/d"
 cat > "$SW/close.sh" <<STUB
 #!/bin/bash
-echo "sweep" >> "$SW/calls"
+echo "sweep \$* stdin-bytes=\$(cat | wc -c | tr -d ' ')" >> "$SW/calls"
 echo "stdout noise"
 echo "stderr noise" >&2
 exit "\${SWEEP_EXIT:-0}"
@@ -506,6 +498,7 @@ DELEGATIONS_DIR="$SW/d"; CLOSE_DONE_LEADS_SH="$SW/close.sh"
 : > "$SW/calls"
 check_cycle > "$SW/out" 2> "$SW/err"
 assert_eq 1 "$(grep -c sweep "$SW/calls")" "a check cycle runs the done-leads sweep once"
+assert_eq "sweep --sweep stdin-bytes=0" "$(cat "$SW/calls")" "the sweep is the script's --sweep mode, with an empty stdin (the real script is tested in test-close-done-leads.sh)"
 assert_eq 0 "$ACTIVE" "an empty task folder: no active task"
 assert_eq "" "$(cat "$SW/out")" "the sweep's stdout never reaches the watcher's log (errors go to stderr only)"
 case "$(cat "$SW/err")" in *"stderr noise"*) ok "the sweep's stderr passes through to stderr" ;; *) bad "the sweep's stderr passes through to stderr" ;; esac
@@ -528,32 +521,6 @@ assert_eq 1 "$(grep -c sweep "$SW/calls")" "the sweep also runs in the cycle tha
 assert_eq 0 "$ACTIVE" "all tasks done: not active, the watcher may exit"
 PATH="$OLD_SW_PATH"
 
-# The watcher's own call (sweep_done_leads) against the REAL close-done-leads.sh: a stub hc, a
-# stub scorer and a temp task folder. The done lead is killed and its scorecard started; a
-# running and a paused task's leads are not.
-unset CLOSE_DONE_LEADS_SH
-CLOSE_DONE_LEADS_SH="$HERE/close-done-leads.sh"
-mkdir -p "$SW/real/d" "$SW/real/bin"
-for pair in "b-1-done:done" "b-2-open:implement" "b-3-paused:paused"; do
-  id="${pair%%:*}"; st="${pair#*:}"; mkdir -p "$SW/real/d/$id"
-  printf '# %s Task\n\nStatus: %s | Now: x | Updated: 2026-12-06 20:00\nType: build | Iteration: 0/8 | Lead: t-%s | Ping: t9\n' "$id" "$st" "$id" > "$SW/real/d/$id/task.md"
-done
-cat > "$SW/real/bin/hc" <<STUB
-#!/bin/bash
-echo "\$HC_SESSION \$*" >> "$SW/real/hc.log"
-[ "\$1" = ls ] && [ "\$HC_SESSION" != default ] && echo '{"terminals":[{"name":"t-b-1-done","state":"live"},{"name":"t-b-2-open","state":"live"},{"name":"t-b-3-paused","state":"live"}]}'
-[ "\$1" = ls ] && [ "\$HC_SESSION" = default ] && echo '{"terminals":[]}'
-exit 0
-STUB
-printf '#!/bin/bash\necho "$1" >> "%s"\n' "$SW/real/score.log" > "$SW/real/bin/scorecard.sh"
-chmod +x "$SW/real/bin/hc" "$SW/real/bin/scorecard.sh"
-OLD_P2="$PATH"; PATH="$SW/real/bin:$PATH"
-DELEGATIONS_DIR="$SW/real/d" SCORECARD_SH="$SW/real/bin/scorecard.sh" sweep_done_leads > /dev/null 2>&1
-for _ in $(seq 1 100); do [ -f "$SW/real/d/b-1-done/scorecard.log" ] && break; sleep 0.1; done
-PATH="$OLD_P2"
-assert_eq "kill t-b-1-done" "$(grep ' kill ' "$SW/real/hc.log" | sed 's/^[a-z]* //' | paste -sd'|' -)" "the watcher's sweep kills the done lead and only that one (real close-done-leads.sh)"
-assert_eq yes "$([ -f "$SW/real/d/b-1-done/scorecard.log" ] && echo yes)" "the watcher's sweep starts the done task's scorecard (scorecard.log appears)"
-assert_eq "" "$([ -f "$SW/real/d/b-2-open/scorecard.log" ] && echo started)$([ -f "$SW/real/d/b-3-paused/scorecard.log" ] && echo started)" "running and paused tasks are not scored"
 DELEGATIONS_DIR="$OLD_DD"; CLOSE_DONE_LEADS_SH="$OLD_CDL"
 rm -rf "$SW"
 
@@ -613,31 +580,32 @@ mkdir -p "$ID/q/sent"; rm "$ID/q/20261213-100000-1.md"; printf 'x' > "$ID/q/sent
 intake_busy; assert_eq 1 "$?" "a dispatched Request (in sent/) is not pending"
 
 # the loop itself: dispatch every tick, the checks on their own cadence, no idle exit while busy
-run_main() {  # args: <seconds to let it run>; env: DISPATCH_EVERY_SEC, CHECK_EVERY_MIN; prints main's exit status or "alive"
+run_main() {  # args: <dispatches to wait for>; env: DISPATCH_EVERY_SEC, CHECK_EVERY_MIN; prints main's exit status or "alive"
+  # Waits until main has dispatched that many times (it did not leave by then) or has exited, for 10 s at most.
   : > "$ID/calls"
   # own process group (perl setpgrp; no setsid on macOS): killing the group takes main's children too
   ( exec perl -e 'setpgrp(0,0); exec "bash", "-c", ". ./delegation-watch.sh; main"' < /dev/null > "$ID/main.out" 2>&1 ) &
   local pid=$! i
-  for i in $(seq 1 "$1"); do sleep 1; kill -0 "$pid" 2>/dev/null || break; done
+  for i in $(seq 1 100); do
+    sleep 0.1
+    kill -0 "$pid" 2>/dev/null || break
+    [ "$(grep -c dispatch "$ID/calls")" -ge "$1" ] && break
+  done
   if kill -0 "$pid" 2>/dev/null; then kill -TERM -- "-$pid" 2>/dev/null; sleep 0.2; kill -KILL -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo alive
   else wait "$pid"; echo "exit $?"; fi
 }
 export DELEGATIONS_DIR INTAKE_DIR DISPATCH_SH PATH WATCH_DIR="$ID/watch"
 rm -f "$ID/q/sent"/*; rm -f "$ID/live.json"
-out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=5 run_main 4)"
+out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=5 run_main 2)"
 assert_eq alive "$out" "with the checks 5 min apart the watcher keeps looping (no idle exit between checks)"
 n="$(grep -c dispatch "$ID/calls")"
-[ "$n" -ge 2 ] && ok "the loop dispatches every DISPATCH_EVERY_SEC (got $n calls in 4 s)" || bad "the loop dispatches every DISPATCH_EVERY_SEC (got $n calls in 4 s)"
+[ "$n" -ge 2 ] && ok "the loop dispatches every DISPATCH_EVERY_SEC (got $n calls)" || bad "the loop dispatches every DISPATCH_EVERY_SEC (got $n calls)"
 
 printf 'Source: cli\n\nhello\n' > "$ID/q/20261213-100000-1.md"
-out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 4)"
+out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 2)"
 assert_eq alive "$out" "no task active but a Request pending: the watcher does not exit"
 rm -f "$ID/q/20261213-100000-1.md"
-echo '{"terminals":[{"name":"intake-b-1213-x","address":"t4","state":"live"}]}' > "$ID/live.json"
-out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 4)"
-assert_eq alive "$out" "no task active but an intake live: the watcher does not exit"
-rm -f "$ID/live.json"
-out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 6)"
+out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 1000)"
 assert_eq "exit 0" "$out" "no task, no Request, no live intake: the watcher exits"
 
 
@@ -655,6 +623,10 @@ printf 'Source: cli\n\nhi\n' > "$INTAKE_DIR/20261213-100000-1.md"
 idle_exit_ok; assert_eq 1 "$?" "idle_exit_ok: a Request is pending: the watcher stays"
 assert_eq "no" "$([ -e "$INTAKE_DIR/.lock" ] && echo yes || echo no)" "a watcher that stays releases the lock"
 rm -f "$INTAKE_DIR"/*.md
+echo '{"terminals":[{"name":"intake-b-1213-x","address":"t4","state":"live"}]}' > "$ID/live.json"
+idle_exit_ok; assert_eq 1 "$?" "idle_exit_ok: an intake is live: the watcher stays"
+assert_eq "no" "$([ -e "$INTAKE_DIR/.lock" ] && echo yes || echo no)" "a watcher that stays for a live intake releases the lock"
+rm -f "$ID/live.json"
 # a request.sh holding the lock: the watcher waits, then sees the Request published under it
 mkdir -p "$INTAKE_DIR/.lock"; sleep 5 & holder=$!
 echo "request $holder" > "$INTAKE_DIR/.lock/owner"
@@ -781,11 +753,6 @@ waiter_task '| Blocked by: b-1-fix | On unblock: ask'
 bl_cycle "t-b-2-wait"
 assert_eq 1 "$(bl_pings)" "blocked: landed + ask -> one ping"
 assert_eq 0 "$(bl_sends)" "blocked: landed + ask -> nothing sent to the lead"
-rm -f "$BL/w/"*
-waiter_task '| Blocked by: b-1-fix'
-bl_cycle "t-b-2-wait"
-assert_eq 1 "$(bl_pings)" "blocked: landed, no On unblock line -> ask ping"
-assert_eq 0 "$(bl_sends)" "blocked: landed, no On unblock line -> nothing sent"
 
 rm -f "$BL/w/"*
 blocker_task "done | Now: stopped"

@@ -30,8 +30,8 @@ type hcList struct {
 // cmdTimeout bounds every hc and bash call the board makes; a var so tests can shorten it.
 var cmdTimeout = 20 * time.Second
 
-// cmdWaitDelay is how long after a kill a call waits for its output pipes to close.
-const cmdWaitDelay = 2 * time.Second
+// cmdWaitDelay is how long after a kill a call waits for its output pipes to close; a var so tests can shorten it.
+var cmdWaitDelay = 2 * time.Second
 
 // hcCommand builds an hc call in one hc session.
 func hcCommand(session string, args ...string) *exec.Cmd {

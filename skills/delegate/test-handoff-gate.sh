@@ -173,6 +173,15 @@ run_hook() {
   OUT="$(hook_json "$1" | HC_SESSION="${HOOK_SESSION-leads}" DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"
 }
+# Run one gate function in a subshell (it exits 2 to block), without the hook around it. Sets RC, OUT, ERR.
+# The hook cases keep the session gating and one case of each kind; the variants of a command go here.
+in_process() {   # <function> <command>
+  local errf="$FIX_DIR/err"
+  OUT="$( ( "$1" "$2" ) 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"
+}
+bare_send()  { HC_SESSION="$HARLO_LEADS_SESSION" in_process block_bare_send "$1"; }
+git_stash()  { in_process block_git_stash "$1"; }
 
 run_hook "$(launch "$ID" 9)"
 assert_eq 2 "$RC" "hook: lead launch past the cap -> exit 2"
@@ -204,37 +213,37 @@ run_hook 'hc send t5q "x"'
 assert_eq "2|" "$RC|$OUT" "hook: bare hc send -> exit 2"
 assert_has 'bash "$HARLO_DELEGATE/ping.sh" <task-id> "<text>"' "$ERR" "hook: hc send block names ping.sh"
 assert_has '. "$HARLO_DELEGATE/hc-session.sh" && hc_leads send' "$ERR" "hook: hc send block names hc_leads"
-run_hook 'HC_SESSION=default hc send t5q x'
+bare_send 'HC_SESSION=default hc send t5q x'
 assert_eq 2 "$RC" "hook: hc send with HC_SESSION prefix -> exit 2"
 # a legacy lead runs in the default session (or none): not blocked
 HOOK_SESSION=default run_hook 'hc send t5q "x"'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: bare hc send in the default session -> exit 0"
-HOOK_SESSION= run_hook 'hc send t5q "x"'
+HC_SESSION= in_process block_bare_send 'hc send t5q "x"'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: bare hc send with HC_SESSION empty -> exit 0"
 run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "x"'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: ping.sh call passes"
-run_hook 'bash "$HARLO_DELEGATE/ping.sh" b-1 "x"'
+bare_send 'bash "$HARLO_DELEGATE/ping.sh" b-1 "x"'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: pinned ping.sh call with a quoted variable path passes"
-run_hook 'bash "$(hc send t5q x)/ping.sh" b-1 "t"'
+bare_send 'bash "$(hc send t5q x)/ping.sh" b-1 "t"'
 assert_eq 2 "$RC" "hook: ping.sh path with a substitution -> exit 2"
-run_hook 'bash "$HARLO_DELEGATE/ping.sh" b-1 "x" && hc send t5q y'
+bare_send 'bash "$HARLO_DELEGATE/ping.sh" b-1 "x" && hc send t5q y'
 assert_eq 2 "$RC" "hook: pinned ping.sh then bare send -> exit 2"
-run_hook 'bash "`evil`/ping.sh" b-1 "t" ; hc send t5q y'
+bare_send 'bash "`evil`/ping.sh" b-1 "t" ; hc send t5q y'
 assert_eq 2 "$RC" "hook: backtick path then bare send -> exit 2"
-run_hook '. ~/.claude/skills/delegate/hc-session.sh && hc_leads send t-b-1 x'
+bare_send '. ~/.claude/skills/delegate/hc-session.sh && hc_leads send t-b-1 x'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: hc_leads send passes"
-run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "done: b-1 x. Tracker: CFC-1 mapping needs you: start=In Progress, done=Done | fix: say '"'"'confirm jira:CFC start=In Progress done=Done for CFC-1'"'"' in your main session. Land: x"'
+bare_send 'bash ~/.claude/skills/delegate/ping.sh b-1 "done: b-1 x. Tracker: CFC-1 mapping needs you: start=In Progress, done=Done | fix: say '"'"'confirm jira:CFC start=In Progress done=Done for CFC-1'"'"' in your main session. Land: x"'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: done ping carrying a Tracker line (| and single quotes inside) passes"
-run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "x" && hc send t5q y'
+bare_send 'bash ~/.claude/skills/delegate/ping.sh b-1 "x" && hc send t5q y'
 assert_eq 2 "$RC" "hook: ping.sh mixed with bare hc send -> exit 2"
 
-run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "Q: go? reply: HC_SESSION=leads hc send t-b-1-1 '"'"'yes'"'"'"'
+bare_send 'bash ~/.claude/skills/delegate/ping.sh b-1 "Q: go? reply: HC_SESSION=leads hc send t-b-1-1 '"'"'yes'"'"'"'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: ping.sh with double-quoted reply line naming hc send passes"
-run_hook "bash ~/.claude/skills/delegate/ping.sh b-1 'Q: go? reply: HC_SESSION=leads hc send t-b-1-1 \"yes\"'"
+bare_send "bash ~/.claude/skills/delegate/ping.sh b-1 'Q: go? reply: HC_SESSION=leads hc send t-b-1-1 \"yes\"'"
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: ping.sh with single-quoted reply line naming hc send passes"
-run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "$(hc send t5q x)"'
+bare_send 'bash ~/.claude/skills/delegate/ping.sh b-1 "$(hc send t5q x)"'
 assert_eq 2 "$RC" "hook: ping.sh with substitution hiding hc send -> exit 2"
-run_hook "bash ~/.claude/skills/delegate/ping.sh b-1 'x'; hc send t5q y"
+bare_send "bash ~/.claude/skills/delegate/ping.sh b-1 'x'; hc send t5q y"
 assert_eq 2 "$RC" "hook: ping.sh then ; hc send -> exit 2"
 
 # a need-you text ends with its reply line; written from a heredoc it counts as text
@@ -243,30 +252,30 @@ brief: the gate blocks a quoted reply line
 Q: go?
 rec: yes
 reply: HC_SESSION=leads hc send t-b-1 '"'go'"
-run_hook "python3 - <<'PY'
+bare_send "python3 - <<'PY'
 import os, subprocess
 text = '''$NEED_YOU'''
 subprocess.run(['bash', os.path.expanduser('~/.claude/skills/delegate/ping.sh'), 'b-1', text])
 PY"
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: python heredoc calling ping.sh with a reply line naming hc send passes"
-run_hook "cat >> ~/.harlo/delegations/b-1/task.md <<'EOF'
+bare_send "cat >> ~/.harlo/delegations/b-1/task.md <<'EOF'
 $NEED_YOU
 EOF"
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: cat heredoc writing a reply line naming hc send passes"
-run_hook "echo \"reply: HC_SESSION=leads hc send t 'go'\"; hc send t5q y"
+bare_send "echo \"reply: HC_SESSION=leads hc send t 'go'\"; hc send t5q y"
 assert_eq 2 "$RC" "hook: reply line then ; hc send on the same line -> exit 2"
-run_hook 'echo reply:
+bare_send 'echo reply:
 hc send t5q y'
 assert_eq 2 "$RC" "hook: reply: at end of line, hc send on the next -> exit 2"
-run_hook 'echo "reply: $(hc send t5q x)"'
+bare_send 'echo "reply: $(hc send t5q x)"'
 assert_eq 2 "$RC" "hook: reply: with substitution hiding hc send -> exit 2"
-run_hook 'x=reply: hc send t5q y'
+bare_send 'x=reply: hc send t5q y'
 assert_eq 2 "$RC" "hook: x=reply: hc send (reply: glued to an assignment) -> exit 2"
-run_hook 'HC_SESSION=reply: hc send t5q y'
+bare_send 'HC_SESSION=reply: hc send t5q y'
 assert_eq 2 "$RC" "hook: HC_SESSION=reply: hc send (reply: as the session value) -> exit 2"
-run_hook 'x="reply:" hc send t5q y'
+bare_send 'x="reply:" hc send t5q y'
 assert_eq 2 "$RC" "hook: x=\"reply:\" hc send (double-quoted reply:) -> exit 2"
-run_hook "x='reply:' hc send t5q y"
+bare_send "x='reply:' hc send t5q y"
 assert_eq 2 "$RC" "hook: x='reply:' hc send (single-quoted reply:) -> exit 2"
 
 # Subagent spawns (tool Agent, older name Task): a harlo role with `model` is denied
@@ -379,13 +388,26 @@ stash' 'git commit -F - <<EOF
 x
 EOF
 git stash' "\"git\" stash"; do
-  run_hook "$c"
-  assert_eq "2|" "$RC|$OUT" "hook: '$c' -> exit 2"
-  assert_has "$STASH_MSG" "$ERR" "hook: '$c' deny message"
+  git_stash "$c"
+  assert_eq "2|" "$RC|$OUT" "git stash: '$c' -> exit 2"
+  assert_has "$STASH_MSG" "$ERR" "git stash: '$c' deny message"
 done
-assert_has 'git diff > file' "$ERR" "hook: git stash deny names the alternative"
+assert_has 'git diff > file' "$ERR" "git stash: the deny names the alternative"
+# through the hook: the deny in the leads session and in the default session, a heredoc (jq keeps its newlines), an allow
+run_hook 'git stash pop'
+assert_eq "2|" "$RC|$OUT" "hook: git stash -> exit 2"
+assert_has "$STASH_MSG" "$ERR" "hook: git stash deny message"
 HOOK_SESSION=default run_hook 'git stash pop'
 assert_eq 2 "$RC" "hook: git stash in the default session -> exit 2"
+run_hook 'git commit -F - <<EOF
+x
+EOF
+git stash'
+assert_eq 2 "$RC" "hook: git stash after a heredoc -> exit 2"
+run_hook "cat > f <<'EOF'
+stash pop
+EOF"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: a heredoc body naming git stash -> exit 0, silent"
 for c in 'git status' 'git commit -m "no stash"' 'grep stash file' 'git log --grep=stash' \
   'git log --grep stash' 'echo stash' 'git stashx' "cat > f <<'EOF'
 stash pop
@@ -396,8 +418,8 @@ EOF" 'git commit -m "deny stash (git stash pop, apply)"' "cat <<-EOF > f
 	EOF" 'git commit -m "a
 b; git stash pop"' "echo 'it\$(git stash)'" 'echo "x \"; git stash\""' 'cat <<<"x; git stash"' \
   "git commit -m 'no stash' && git status"; do
-  run_hook "$c"
-  assert_eq "0||" "$RC|$OUT|$ERR" "hook: '$c' -> exit 0, silent"
+  git_stash "$c"
+  assert_eq "0||" "$RC|$OUT|$ERR" "git stash: '$c' -> exit 0, silent"
 done
 # the hc send fence (leads session only) would block this pattern on its own words
 HOOK_SESSION=default run_hook "grep -nE 'hc send|git stash' f"

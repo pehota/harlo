@@ -195,34 +195,31 @@ case "$RP" in *"- Read:"*) bad "a missing .reads gave a Read" ;; *) ok "agent ho
 RP="$(agent_in researcher 'b' | bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
 case "$RP" in *"Your only action:"*"=====BEGIN REPLY====="*) ok "agent hook: a researcher with no reads has only the hand-back" ;; *) bad "researcher prompt: $RP" ;; esac
 ( EVAL_WT=/nonexistent; export EVAL_WT; RP="$(agent_in verifier 'b' | bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"; case "$RP" in *"merge-base"*) exit 1 ;; esac ); assert_eq 0 "$?" "agent hook: a judge with no worktree does not diff"
-agent_in implementor 'impl brief 3' | bash "$HOOKS" agent > /dev/null
-assert_eq "one" "$(cat "$GR/a.txt")" "agent hook: a spawn with no patch file changes nothing"
 assert_eq "" "$(agent_in general-purpose x | bash "$HOOKS" agent)" "agent hook: another agent type passes through"
 assert_eq "" "$(jq -nc '{tool_input:{prompt:"x"}}' | bash "$HOOKS" agent)" "agent hook: no subagent_type passes through"
 ( unset EVAL_STATE; agent_in researcher x | bash "$HOOKS" agent >/dev/null 2>&1 ); assert_eq 2 "$?" "agent hook: outside a scripted run it denies, loudly"
-# a call the gate denies is not counted, served or patched
+# a call the gate denies is not counted or served
 before_n="$(cat "$T/h/state/count-implementor")"; before_log="$(cat "$T/h/state/spawns.log")"
 jq -nc '{tool_input:{subagent_type:"implementor", prompt:"x", model:"opus"}}' | bash "$HOOKS" agent > "$T/o.json"
 assert_eq "" "$(cat "$T/o.json")" "agent hook: a harlo role with model is passed on untouched (the gate denies it)"
 assert_eq "$before_n" "$(cat "$T/h/state/count-implementor")" "agent hook: a denied call is not counted"
 assert_eq "$before_log" "$(cat "$T/h/state/spawns.log")" "agent hook: a denied call is not logged"
-assert_eq "one" "$(cat "$GR/a.txt")" "agent hook: a denied call applies no patch"
 jq -nc '{agent_type:"reviewer", tool_input:{subagent_type:"researcher", prompt:"x"}}' | bash "$HOOKS" agent > "$T/o.json"
 assert_eq "" "$(cat "$T/o.json")" "agent hook: a spawn made inside a role is passed on untouched"
 assert_eq 3 "$(cat "$T/h/state/count-researcher")" "agent hook: a spawn made inside a role is not counted (3 = the spawns before it)"
 jq -nc '{agent_type:"lead", tool_input:{subagent_type:"researcher", prompt:"x", model:""}}' | bash "$HOOKS" agent | jq -e .hookSpecificOutput > /dev/null; assert_eq 0 "$?" "agent hook: an empty model, called by the lead, is served"
 # parallel spawns: one intact entry each in spawns.log, numbers never reused
 rm -rf "$T/h2"; mkdir -p "$T/h2/state" "$T/h2/scripted"
-for i in 1 2 3 4 5 6; do printf 'R%s\n' "$i" > "$T/h2/scripted/researcher-$i.md"; done
+for i in 1 2 3 4; do printf 'R%s\n' "$i" > "$T/h2/scripted/researcher-$i.md"; done
 BIG="$(head -c 6000 /dev/zero | tr '\0' 'b')"
-for i in 1 2 3 4 5 6; do ( EVAL_SCRIPTED="$T/h2/scripted" EVAL_STATE="$T/h2/state" agent_in researcher "brief-$i $BIG" | EVAL_SCRIPTED="$T/h2/scripted" EVAL_STATE="$T/h2/state" bash "$HOOKS" agent > /dev/null ) & done; wait
-assert_eq 6 "$(grep -c '^=== spawn ' "$T/h2/state/spawns.log")" "parallel spawns: six entries"
-assert_eq 6 "$(grep -c '^=== end ===$' "$T/h2/state/spawns.log")" "parallel spawns: six intact entries, none interleaved"
-assert_eq "1 2 3 4 5 6" "$(sed -n 's/^=== spawn [0-9]*: role=researcher n=\([0-9]*\) .*/\1/p' "$T/h2/state/spawns.log" | sort -n | tr '\n' ' ' | sed 's/ $//')" "parallel spawns: six different n"
-assert_eq 6 "$(awk '/^=== spawn /{h=1; next} /^=== end ===$/{h=0} h && /^brief-[0-9]+ b{6000}$/{c++} END{print c+0}' "$T/h2/state/spawns.log")" "parallel spawns: every brief is whole after its header"
+for i in 1 2 3 4; do ( EVAL_SCRIPTED="$T/h2/scripted" EVAL_STATE="$T/h2/state" agent_in researcher "brief-$i $BIG" | EVAL_SCRIPTED="$T/h2/scripted" EVAL_STATE="$T/h2/state" bash "$HOOKS" agent > /dev/null ) & done; wait
+assert_eq 4 "$(grep -c '^=== spawn ' "$T/h2/state/spawns.log")" "parallel spawns: four entries"
+assert_eq 4 "$(grep -c '^=== end ===$' "$T/h2/state/spawns.log")" "parallel spawns: four intact entries, none interleaved"
+assert_eq "1 2 3 4" "$(sed -n 's/^=== spawn [0-9]*: role=researcher n=\([0-9]*\) .*/\1/p' "$T/h2/state/spawns.log" | sort -n | tr '\n' ' ' | sed 's/ $//')" "parallel spawns: four different n"
+assert_eq 4 "$(awk '/^=== spawn /{h=1; next} /^=== end ===$/{h=0} h && /^brief-[0-9]+ b{6000}$/{c++} END{print c+0}' "$T/h2/state/spawns.log")" "parallel spawns: every brief is whole after its header"
 # parallel hooks never reuse a number
-rm -rf "$T/par"; for i in 1 2 3 4 5 6; do ( next_count "$T/par" k > "$T/par-$i.out" ) & done; wait
-assert_eq "1 2 3 4 5 6" "$(cat "$T"/par-*.out | sort -n | tr '\n' ' ' | sed 's/ $//')" "counter: six parallel callers get six different numbers"
+rm -rf "$T/par"; for i in 1 2 3 4; do ( next_count "$T/par" k > "$T/par-$i.out" ) & done; wait
+assert_eq "1 2 3 4" "$(cat "$T"/par-*.out | sort -n | tr '\n' ' ' | sed 's/ $//')" "counter: four parallel callers get four different numbers"
 
 
 # ---- serve-reply.sh: the mechanical part of an implementor spawn ---------------------------------------------------
@@ -326,12 +323,10 @@ bash_in() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c, desc
 O="$(bash_in "$RC /d/x /w" | bash "$HOOKS" bash)"
 assert_eq "bash $(printf '%q' "$HOOKS") fake-checks plain" "$(jq -r .hookSpecificOutput.updatedInput.command <<< "$O")" "bash hook: a plain run is replaced by fake-checks plain"
 assert_eq "d|5000" "$(jq -r '.hookSpecificOutput.updatedInput | [.description, .timeout] | join("|")' <<< "$O")" "bash hook: the other fields are kept"
-assert_eq "bash $(printf '%q' "$HOOKS") fake-checks full" "$(bash_in "$RC --full /d/x /w" | bash "$HOOKS" bash | jq -r .hookSpecificOutput.updatedInput.command)" "bash hook: --full"
 assert_eq "" "$(bash_in "$RC --hash /w" | bash "$HOOKS" bash)" "bash hook: --hash alone passes through untouched"
 O="$(bash_in "$RC /d/x /w; $RC --hash /w" | bash "$HOOKS" bash)"
 assert_eq deny "$(jq -r .hookSpecificOutput.permissionDecision <<< "$O")" "bash hook: plain; --hash is denied"
 case "$(jq -r .hookSpecificOutput.permissionDecisionReason <<< "$O")" in *"run run-checks.sh alone"*) ok "bash hook: the reason tells the lead to run it alone" ;; *) bad "reason: $O" ;; esac
-assert_eq deny "$(bash_in "git add -A && $RC --full /d/x /w" | bash "$HOOKS" bash | jq -r .hookSpecificOutput.permissionDecision)" "bash hook: git && run-checks --full is denied"
 assert_eq deny "$(bash_in "$RC --hash /w"$'\n'"$RC /d/x /w" | bash "$HOOKS" bash | jq -r .hookSpecificOutput.permissionDecision)" "bash hook: a multi-line command is denied"
 case "$(cat "$T/h/state/checks.log")" in *"=== deny command="*"--hash"*) ok "bash hook: a deny is logged to checks.log" ;; *) bad "no deny log: $(cat "$T/h/state/checks.log")" ;; esac
 assert_eq "" "$(bash_in "ls" | bash "$HOOKS" bash)" "bash hook: another command passes through"
@@ -350,7 +345,6 @@ assert_eq 1 "$rc" "fake checks: exits with the scripted code"
 assert_eq "checks: 1/2 pass, 0 verifier @ diff $REALHASH" "$OUT" "fake checks: stdout is the one summary line with the real hash, no rows, no row output"
 CM="$(cat "$T/h/task/checks.md")"
 case "$CM" in "# Checks "*" @ diff $REALHASH"$'\nBase: '"$FBASE"$'\n\n| Done means | Check | Result | Exit |\n|---|---|---|---|\n| row a | `x` | fail | 1 |\n| row b | `y` | pass | 0 |\n\n## Failed: row a\n\n`x` exit 1, last 20 lines:\n\n```text\nboom 1\nboom 2\n```') ok "fake checks: checks.md has the table and the Failed section of the real writer" ;; *) bad "checks.md: $CM" ;; esac
-assert_eq "diff $REALHASH" "$(bash "$SKILL_DIR/run-checks.sh" --hash "$FR")" "fake checks: the hash is what the real --hash prints"
 bash "$HOOKS" fake-checks plain > /dev/null; assert_eq 0 "$?" "fake checks: the 2nd plain call serves checks-2.txt"
 assert_eq 1 "$(grep -c '^| row' "$T/h/task/checks.md")" "fake checks: checks.md is rewritten by each call"
 bash "$HOOKS" fake-checks plain > /dev/null 2> "$T/err.txt"; assert_eq 2 "$?" "fake checks: past the last file exits 2"

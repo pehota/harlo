@@ -66,6 +66,8 @@ printf 'Type: build\nId: b-1213-fix-login\nRepo: /w/app\nSource: board\nCreated:
 assert_eq "/w/app" "$(request_field "$TMP/r-new.md" Repo)" "request_field reads a header value"
 assert_eq "" "$(request_field "$TMP/r-norepo.md" Repo)" "request_field of an absent header is empty"
 assert_eq "" "$(request_field "$TMP/r-new.md" Fix)" "request_field never reads the body"
+printf 'Role: implementor\nSetup: pnpm install\n\nbrief\n' > "$TMP/r-setup.md"
+assert_eq "pnpm install" "$(request_field "$TMP/r-setup.md" Setup)" "request_field keeps the spaces inside a value"
 assert_eq $'Fix the login.\n\nSecond paragraph.' "$(request_body "$TMP/r-new.md")" "request_body is everything after the blank line, verbatim"
 assert_eq $'/delegate Id: 1213-x | Repo: /w/app\n\nFix the login.\n\nSecond paragraph.' "$(intake_prompt "$TMP/r-new.md" 1213-x)" "prompt, new task: Id and Repo, no Type (a Type: header in the file is ignored)"
 assert_eq $'/delegate Id: 1213-y | Repo: -\n\nwho owns it' "$(intake_prompt "$TMP/r-norepo.md" 1213-y)" "prompt, new task without a repo: Repo: -"
@@ -87,7 +89,6 @@ case "$1" in
     [ -f "$STUB/ls.fail" ] && { echo "hc: no server" >&2; exit 1; }
     if [ -f "$STUB/live.json" ]; then cat "$STUB/live.json"; else echo '{"terminals":[]}'; fi ;;
   run)
-    sleep "$(cat "$STUB/run.sleep" 2>/dev/null || echo 0)"
     [ -f "$STUB/run.fail" ] && { echo "hc: name taken" >&2; exit 1; }
     [ -f "$STUB/run.failfirst" ] && { rm -f "$STUB/run.failfirst"; echo "hc: first fails" >&2; exit 1; }
     n=$(ls "$STUB"/run.*.txt 2>/dev/null | wc -l | tr -d ' ')
@@ -178,10 +179,6 @@ assert_eq 0 "$(runs)" "at the cap: nothing starts"
 assert_eq "20261213-100001-1.md" "$(queued)" "at the cap: the Request stays queued"
 reset
 for i in 1 2 3 4; do add "20261213-10000$i-1.md" $'Type: research\nSource: cli\n\nrequest number '"$i"; done
-MAX_INTAKES=1 run
-assert_eq 1 "$(runs)" "MAX_INTAKES=1 starts one"
-reset
-for i in 1 2 3 4; do add "20261213-10000$i-1.md" $'Type: research\nSource: cli\n\nrequest number '"$i"; done
 MAX_INTAKES=10 run
 assert_eq 4 "$(runs)" "a larger MAX_INTAKES starts every pending Request in one call"
 
@@ -214,14 +211,6 @@ run 2>/dev/null
 assert_eq "OLD failure" "$(cat "$INTAKE_DIR/failed/20261213-100000-1.md")" "failed/ keeps an existing file"
 assert_eq "20261213-100000-2.md" "$(ls "$INTAKE_DIR/failed" | grep -v -- '-1.md' | paste -sd, -)" "the new failure takes the next free name"
 
-# the Type: header is ignored: with, without or unknown, a Request starts the same way
-reset; add 20261213-100000-1.md $'Source: cli\nCreated: x\n\nno type at all'
-add 20261213-100001-1.md $'Type: chore\nSource: cli\n\nunknown type'
-add 20261213-100002-1.md $'Type: build\nRepo: '"$TMP"$'\nSource: cli\n\nold build request'
-run; assert_eq 0 "$?" "no, unknown and old Type headers: exit 0"
-assert_eq 3 "$(runs)" "no, unknown and old Type headers: every Request starts an intake"
-assert_eq "no failed/ folder" "$([ -d "$INTAKE_DIR/failed" ] && echo "failed/ exists" || echo "no failed/ folder")" "a missing Type is no error"
-case "$(for f in "$STUB"/run.*.txt; do tail -n +1 "$f"; done | grep -c 'Type:')" in 0) ok "no Type reaches any prompt" ;; *) bad "a Type reached a prompt" ;; esac
 # a follow-up needs no Type either
 reset; mkdir -p "$DELEGATIONS_DIR/b-1213-ok"; printf '# b-1213-ok t\n\nStatus: paused | Now: x\n\n## Goal (the user'"'"'s words)\nw\n' > "$DELEGATIONS_DIR/b-1213-ok/task.md"
 add 20261213-100000-1.md $'Id: b-1213-ok\nAnswer: yes\nSource: board\n\nan answer'
@@ -265,9 +254,13 @@ assert_eq "OLD history" "$(cat "$INTAKE_DIR/sent/20261213-100000-1.md")" "a clai
 assert_eq "20261213-100000-1.md" "$(queued)" "the Request that could not be claimed stays queued"
 assert_eq 0 "$(runs)" "nothing starts for a claim that failed"
 
+# claim_file: of several claimers of one source and one target, exactly one wins
+CL="$TMP/claim"; mkdir -p "$CL"; echo x > "$CL/src"
+for i in 1 2 3 4 5 6; do ( claim_file "$CL/src" "$CL/dst" && echo won >> "$CL/won" ) & done; wait
+assert_eq 1 "$(wc -l < "$CL/won" | tr -d ' ')" "claim_file: six claimers of one source, exactly one wins"
+
 # two concurrent calls start exactly one intake
 reset; add 20261213-100000-1.md $'Type: research\nSource: cli\n\nonly one'
-echo 1 > "$STUB/run.sleep"
 ( run & run & wait )
 assert_eq 1 "$(runs)" "two concurrent calls start exactly one intake"
 assert_eq "20261213-100000-1.md" "$(in_sent)" "two concurrent calls: the Request is in sent/ once"

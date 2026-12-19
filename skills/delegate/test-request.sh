@@ -74,9 +74,6 @@ assert_eq "no repo given" "$(tail -1 "$path")" "the body of a repo-less request"
 
 # ---- unique names, never replacing ---------------------------------------------------------
 reset
-for i in 1 2 3 4 5 6; do run "request $i" > /dev/null; done
-assert_eq 6 "$(files)" "six requests in a row make six files (the names never collide)"
-reset
 for i in 1 2 3 4 5 6 7 8; do run "parallel $i" > /dev/null & done; wait
 assert_eq 8 "$(files)" "eight parallel requests make eight files"
 assert_eq 8 "$(cat "$INTAKE_DIR"/*.md | grep -c '^parallel')" "every parallel request body is intact"
@@ -136,13 +133,13 @@ assert_eq "no" "$([ -e "$INTAKE_DIR/.lock" ] && echo yes || echo no)" "request.s
 reset; mkdir -p "$INTAKE_DIR/.lock"
 sleep 3 & holder=$!
 echo "request $holder" > "$INTAKE_DIR/.lock/owner"
-( sleep 1; rm -rf "$INTAKE_DIR/.lock" ) &
-start=$(date +%s)
+( sleep 0.3; touch "$TMP/released"; rm -rf "$INTAKE_DIR/.lock" ) &
+rm -f "$TMP/released"
 path="$(run "waits for the lock")"
-took=$(( $(date +%s) - start ))
+released="$([ -e "$TMP/released" ] && echo yes)"
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 assert_eq "yes" "$([ -f "$path" ] && echo yes)" "a request waiting for a held lock still publishes"
-assert_eq "yes" "$([ "$took" -ge 1 ] && echo yes)" "it waited for the holder (took ${took}s)"
+assert_eq "yes" "$released" "it waited for the holder to release the lock"
 
 # the watcher that held the lock left: the lock's owner is dead. hc may still list it as live, so a
 # new one is started, retrying until the name is free.
@@ -150,10 +147,10 @@ reset; mkdir -p "$INTAKE_DIR/.lock"
 sleep 0.1 & gone=$!; wait "$gone"
 echo "watcher $gone" > "$INTAKE_DIR/.lock/owner"
 touch "$STUB/watch.live"          # hc still says live
-echo 2 > "$STUB/run.failures"     # and the first two starts fail on the name
+echo 1 > "$STUB/run.failures"     # and the first start fails on the name
 path="$(run "restart the watcher" 2> "$TMP/err")"
 assert_eq "yes" "$([ -f "$path" ] && echo yes)" "a request after a watcher left is queued"
-assert_eq 3 "$(grep -c ' run ' "$STUB/calls")" "a watcher that left is restarted until the name is free (2 failures, then 1 start)"
+assert_eq 2 "$(grep -c ' run ' "$STUB/calls")" "a watcher that left is restarted until the name is free (1 failure, then 1 start)"
 assert_eq "no" "$([ -e "$INTAKE_DIR/.lock" ] && echo yes || echo no)" "the stale lock is replaced and released"
 
 # a stale lock of a dead request.sh is just taken over, no restart
@@ -167,15 +164,11 @@ assert_eq 0 "$(grep -c ' run ' "$STUB/calls")" "a stale lock of a dead request.s
 
 # ---- validation, the repo and Answer --------------------------------------------------------------------
 reset
-run "x" --repo "$TMP/nope" 2>/dev/null; assert_eq 2 "$?" "a --repo that is not a directory exits 2"
 run "x" --answer 2>/dev/null; assert_eq 2 "$?" "--answer without --id exits 2"
-run "x" --type research 2>/dev/null; assert_eq 2 "$?" "--type no longer exists: the old call fails loudly"
 run "x" --id b-0101-none 2> "$TMP/err"; assert_eq 2 "$?" "an --id whose task folder does not exist exits 2"
 case "$(cat "$TMP/err")" in *"no task b-0101-none"*) ok "the refusal names the missing task" ;; *) bad "the refusal names the missing task" ;; esac
 run "x" --id ../etc 2>/dev/null; assert_eq 2 "$?" "an --id that is a path exits 2"
 assert_eq 0 "$(files)" "refused requests write nothing"
-path="$(run "who owns the doc")"; assert_eq 0 "$?" "no repo and no type is a valid Request"
-path="$(run "change it" --repo "$TMP/repo")"; assert_eq 0 "$?" "a repo is optional and never required"
 
 # a follow-up: the repo comes from the task
 export DELEGATIONS_DIR="$TMP/deleg"

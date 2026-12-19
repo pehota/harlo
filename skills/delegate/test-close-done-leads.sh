@@ -92,12 +92,16 @@ printf '# b-8-next Task\n\nStatus: queued | Now: waits for b-1-done | Updated: 2
 # Fake scorer: records each task dir it scores and writes its scorecard.md.
 cat > "$TMP/bin/scorecard.sh" <<'EOF'
 #!/bin/bash
-# the first task scores slowly, so a hook that waits for the scorer is caught
-[ -e "$SCORE_LOG.slow" ] || { : > "$SCORE_LOG.slow"; sleep 3; }
+# With SCORE_GATE set (run_hook sets it) the scorer waits for that file, so a hook that waits for the
+# scorer is caught; the wait has a deadline (10 s), then the scorer goes on.
+if [ -n "${SCORE_GATE:-}" ]; then
+  for _ in $(seq 1 200); do [ -e "$SCORE_GATE" ] && break; sleep 0.05; done
+fi
 echo "$1" >> "$SCORE_LOG"
 echo "# Scorecard" > "$1/scorecard.md"
 EOF
 SCORE_LOG="$TMP/score.log"
+SCORE_GATE="$TMP/score.release"   # absent until the test releases the scorers
 : > "$SCORE_LOG"
 mkdir -p "$TMP/d/b-12-scored" "$TMP/d/b-13-started"
 task_md b-12-scored "done"; echo "# Scorecard" > "$TMP/d/b-12-scored/scorecard.md"
@@ -106,8 +110,8 @@ task_md b-13-started landed; : > "$TMP/d/b-13-started/scorecard.log"
 run_hook() {  # args: <hook JSON>; prints exit code, hc calls go to HC_LOG
   : > "$HC_LOG"; : > "$HC_LOG.sessions"
   printf '%s\n' "$1" | PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$TMP/d" \
-    SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SCORE_LOG" \
-    bash ./close-done-leads.sh 2>/dev/null | cat > "$TMP/out"  # a pipe, as Claude Code reads it
+    SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SCORE_LOG" SCORE_GATE="$SCORE_GATE" \
+    bash ./close-done-leads.sh 2>"$TMP/err" | cat > "$TMP/out"  # a pipe, as Claude Code reads it
   echo "${PIPESTATUS[1]}"
 }
 kills() { grep '^kill' "$HC_LOG" | sort | tr '\n' ' '; }
@@ -115,7 +119,8 @@ kills() { grep '^kill' "$HC_LOG" | sort | tr '\n' ' '; }
 now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }   # milliseconds: bash $SECONDS is whole seconds and flakes across a boundary
 start=$(now_ms)
 assert_eq 0 "$(run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"anything"}')" "prompt exits 0"
-assert_eq yes "$([ $(($(now_ms) - start)) -lt 2000 ] && echo yes)" "prompt returns before the 3 s scorer ends: scoring never blocks the hook"
+assert_eq yes "$([ $(($(now_ms) - start)) -lt 2000 ] && echo yes)" "prompt returns while the scorer is still held: scoring never blocks the hook"
+assert_eq 0 "$(grep -c . "$SCORE_LOG")" "no task is scored yet: the scorer is held"
 assert_eq "kill t-b-1-done kill t-b-10-landed kill t-b-4-done-2 kill t-b-6-legacy " "$(kills)" "sweep kills live leads of done and landed tasks only (not launching), in both sessions"
 assert_eq "leads kill t-b-1-done|leads kill t-b-4-done-2|leads kill t-b-10-landed|default kill t-b-6-legacy" "$(grep ' kill ' "$HC_LOG.sessions" | paste -sd'|' -)" "sweep kills in the session the lead was listed in"
 assert_eq 2 "$(grep -c '^ls' "$HC_LOG")" "sweep lists leads once per session"
@@ -125,8 +130,9 @@ assert_eq "no" "$(DELEGATIONS_DIR="$TMP/d" task_done b-8-next)" "queued task is 
 assert_eq "no" "$(done_kill queued)" "queued -> no kill"
 
 # ---- scorecard trigger: done and landed tasks without a scorecard get one, in the background
-for _ in $(seq 1 200); do [ "$(grep -c . "$SCORE_LOG")" -ge 5 ] && break; sleep 0.1; done
-sleep 0.2
+: > "$SCORE_GATE"
+scored_all() { local d; for d in b-1-done b-10-landed b-4-done-2 b-6-legacy b-7-amb-2; do [ -f "$TMP/d/$d/scorecard.md" ] || return 1; done; }
+for _ in $(seq 1 200); do scored_all && break; sleep 0.05; done   # the scorer's last write is scorecard.md
 assert_eq "b-1-done b-10-landed b-4-done-2 b-6-legacy b-7-amb-2 " "$(xargs -n1 basename < "$SCORE_LOG" | sort | tr '\n' ' ')" "sweep scores each done or landed task without scorecard.md or scorecard.log, once"
 assert_eq yes "$([ -f "$TMP/d/b-1-done/scorecard.log" ] && echo yes)" "a scored task gets a scorecard.log (the started marker)"
 assert_eq yes "$([ -f "$TMP/d/b-1-done/scorecard.md" ] && echo yes)" "the scorer ran detached and wrote scorecard.md"
@@ -134,8 +140,8 @@ assert_eq "" "$([ -f "$TMP/d/b-2-open/scorecard.log" ] && echo started)" "unfini
 assert_eq "" "$([ -f "$TMP/d/b-8-next/scorecard.log" ] && echo started)" "queued task is not scored"
 
 run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"done: b-1-done"}' >/dev/null
-sleep 0.5
-assert_eq 5 "$(grep -c . "$SCORE_LOG")" "next prompt starts no second scoring run"
+assert_eq "" "$(grep scoring "$TMP/err")" "next prompt starts no second scoring run"
+assert_eq 5 "$(grep -c . "$SCORE_LOG")" "next prompt scores nothing again"
 assert_eq 2 "$(grep -c '^ls' "$HC_LOG")" "done ping sweeps with one hc ls per session"
 
 assert_eq 0 "$(run_hook '{"hook_event_name":"SessionEnd","reason":"other"}')" "SessionEnd exits 0"
@@ -160,9 +166,9 @@ PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$SW/d" SCORECARD_SH="$TM
 assert_eq 0 "$?" "--sweep exits 0"
 assert_eq "kill t-b-1-done " "$(kills)" "--sweep kills the done task's lead, not the running or paused task's"
 assert_eq "" "$(cat "$SW/out")" "--sweep prints nothing on stdout"
-# scorecard.log exists before the fork: wait for the line the fake scorer writes after its sleep
-for _ in $(seq 1 100); do [ -f "$SW/d/b-1-done/scorecard.log" ] && break; sleep 0.1; done
-for _ in $(seq 1 100); do [ -s "$SW_SCORE" ] && break; sleep 0.1; done
+# scorecard.log exists before the fork: wait for the fake scorer's last write, scorecard.md, so no scorer
+# is left running when the temp folder goes
+for _ in $(seq 1 100); do [ -f "$SW/d/b-1-done/scorecard.md" ] && break; sleep 0.1; done
 assert_eq yes "$([ -f "$SW/d/b-1-done/scorecard.log" ] && echo yes)" "--sweep starts the done task's scorecard (scorecard.log is the marker)"
 assert_eq "" "$([ -f "$SW/d/b-2-open/scorecard.log" ] && echo started)" "--sweep does not score the running task"
 assert_eq "" "$([ -f "$SW/d/b-3-paused/scorecard.log" ] && echo started)" "--sweep does not score the paused task"

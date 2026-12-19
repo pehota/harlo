@@ -115,7 +115,7 @@ run_started() {  # args: <gets> <event lines> <stream stays open 0|1> [lead name
   local begin
   begin="$(date +%s)"
   OUT="$(PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" HC_GETS="$TMP/gets" HC_EVENTS="$2" HC_EVENTS_OPEN="$3" \
-    DELEGATIONS_DIR="$TMP/deleg" START_WAIT_SEC=2 bash ./launch-checks.sh started "${4:-t-r-1-x}" 2>&1)"
+    DELEGATIONS_DIR="$TMP/deleg" START_WAIT_SEC="${START_WAIT_SEC:-2}" bash ./launch-checks.sh started "${4:-t-r-1-x}" 2>&1)"
   CODE=$?
   SECS=$(( $(date +%s) - begin ))
 }
@@ -132,7 +132,7 @@ run_started 'live -\nlive -\nlive working' 3 1
 assert_eq 0 "$CODE" "working after some events -> exit 0"
 assert_eq 3 "$(grep -c '^get' "$HC_LOG")" "re-checks once per event and stops at working"
 
-run_started 'live -' 1 1
+START_WAIT_SEC=1 run_started 'live -' 1 1
 assert_eq 1 "$CODE" "live terminal that never reports (dialog) -> exit 1"
 if [ "$SECS" -le 3 ]; then ok "wait is bounded by START_WAIT_SEC (=${SECS}s)"; else bad "wait not bounded: ${SECS}s"; fi
 assert_has "not started: t-r-1-x" "$OUT" "says not started"
@@ -141,7 +141,7 @@ assert_eq "read t-r-1-x" "$(grep '^read' "$HC_LOG")" "reads the lead's screen on
 only_reads "dialog"
 assert_eq "leads" "$(sort -u "$HC_LOG.sessions")" "get, events and read all run in the leads session"
 
-run_started 'live -' 1 1 t-r-2-old
+run_started 'live -' 1 0 t-r-2-old
 assert_eq 1 "$CODE" "legacy lead at a dialog -> exit 1"
 assert_eq "default" "$(sort -u "$HC_LOG.sessions")" "legacy task (no Ping-session): get, events and read run in the default session"
 

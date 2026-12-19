@@ -24,15 +24,19 @@ export DELEGATIONS_DIR="$TMP/d"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
+# One template repo on main with file f ("base"), copied for each case.
+TEMPLATE="$TMP/template"
+git init -q -b main "$TEMPLATE"
+echo base > "$TEMPLATE/f"; git -C "$TEMPLATE" add f; git -C "$TEMPLATE" commit -qm base
+
 # Makes a repo on main with file f ("base"), build/<id> in a worktree with one
 # commit ("branch") and a task.md. Args: <id> <type> <phase>
 # Sets REPO, WT, TASK.
 setup() {
   local id="$1" type="$2" phase="$3"
   REPO="$TMP/$id/repo"; WT="$TMP/$id/wt"; TASK="$DELEGATIONS_DIR/$id/task.md"
-  mkdir -p "$REPO" "$DELEGATIONS_DIR/$id"
-  git init -q -b main "$REPO"
-  echo base > "$REPO/f"; git -C "$REPO" add f; git -C "$REPO" commit -qm base
+  mkdir -p "$TMP/$id" "$DELEGATIONS_DIR/$id"
+  cp -R "$TEMPLATE" "$REPO"
   git -C "$REPO" worktree add -q -b "build/$id" "$WT"
   echo branch > "$WT/f"; git -C "$WT" commit -qam branch
   cat > "$TASK" <<TASKMD
@@ -86,7 +90,7 @@ Push with: git -C $REPO push" "$OUT" "success: one sentence per line"
 setup locked-task build done
 mkdir "$TASK.lock"; echo "$$" > "$TASK.lock/pid"   # held by a live pid
 sha="$(shasum "$TASK")"; head_before="$(git -C "$REPO" rev-parse main)"
-TASK_FIELD_WAIT_SEC=1 run_land locked-task
+TASK_FIELD_WAIT_SEC=0 run_land locked-task
 assert_untouched "locked task.md" "$head_before" "$sha"
 rm -f "$TASK.lock/pid"; rmdir "$TASK.lock"
 run_land locked-task
@@ -116,11 +120,28 @@ echo x > "$WT/untracked"
 run_land dirty-wt
 assert_untouched "dirty worktree" "$(git -C "$REPO" rev-parse main)" "$(shasum "$TASK")"
 
+# Status landing is written before the rebase (git shim records it at the rebase call)
+mkdir -p "$TMP/shim"
+REAL_GIT="$(command -v git)"
+cat > "$TMP/shim/git" <<SHIM
+#!/bin/bash
+for a in "\$@"; do
+  [ "\$a" = --abort ] && exec "$REAL_GIT" "\$@"
+done
+for a in "\$@"; do
+  if [ "\$a" = rebase ]; then grep -m1 '^Status:' "\$SHIM_TASK" > "\$SHIM_OUT"; break; fi
+done
+exec "$REAL_GIT" "\$@"
+SHIM
+chmod +x "$TMP/shim/git"
+
+# a conflict from done: the git shim saw landing first, and the Status line is restored byte for byte
 setup conflict build done
 echo main-side > "$REPO/f"; git -C "$REPO" commit -qam mainside
 before="$(git -C "$REPO" rev-parse main)"; sha="$(shasum "$TASK")"
-run_land conflict
+SHIM_TASK="$TASK" SHIM_OUT="$TMP/recorded2" PATH="$TMP/shim:$PATH" run_land conflict
 assert_untouched "conflict" "$before" "$sha"
+case "$(cat "$TMP/recorded2")" in "Status: landing"*) ok "conflict: landing was set before the rebase" ;; *) bad "conflict: landing set before rebase" ;; esac
 assert_eq "" "$(git -C "$REPO" status --porcelain)" "conflict: main checkout clean after abort"
 
 setup research research done
@@ -147,34 +168,11 @@ set_status() {
 }
 phase_of() { sed -n 2p "$TASK" | cut -d' ' -f2; }
 
-# Status landing is written before the rebase (git shim records it at the rebase call)
-mkdir -p "$TMP/shim"
-REAL_GIT="$(command -v git)"
-cat > "$TMP/shim/git" <<SHIM
-#!/bin/bash
-for a in "\$@"; do
-  [ "\$a" = --abort ] && exec "$REAL_GIT" "\$@"
-done
-for a in "\$@"; do
-  if [ "\$a" = rebase ]; then grep -m1 '^Status:' "\$SHIM_TASK" > "\$SHIM_OUT"; break; fi
-done
-exec "$REAL_GIT" "\$@"
-SHIM
-chmod +x "$TMP/shim/git"
-
 setup order build done
 SHIM_TASK="$TASK" SHIM_OUT="$TMP/recorded" PATH="$TMP/shim:$PATH" run_land order
 assert_eq 0 "$RC" "order: exit 0"
 case "$(cat "$TMP/recorded")" in "Status: landing | Now: landing build/order, rerun land to finish"*) ok "order: landing written before the rebase" ;; *) bad "order: landing before rebase, got '$(cat "$TMP/recorded")'" ;; esac
 assert_eq landed "$(phase_of)" "order: landed at the end"
-
-# conflict from done: Status restored byte for byte, and the shim saw landing first
-setup restore build done
-echo main-side > "$REPO/f"; git -C "$REPO" commit -qam mainside
-orig="$(sed -n 2p "$TASK")"
-SHIM_TASK="$TASK" SHIM_OUT="$TMP/recorded2" PATH="$TMP/shim:$PATH" run_land restore
-assert_eq "$orig" "$(sed -n 2p "$TASK")" "conflict: Status line restored byte for byte"
-case "$(cat "$TMP/recorded2")" in "Status: landing"*) ok "conflict: landing was set before the rebase" ;; *) bad "conflict: landing set before rebase" ;; esac
 
 # rerun on landing, rebase already done: skips the rebase, lands, removes (tree checks skipped)
 setup rerun build done
@@ -296,6 +294,9 @@ real_full() {
   printf '\n## Full check\n\n- `%s` — %s\n' "$3" "$2" >> "$DELEGATIONS_DIR/$1/task.md"
   bash "$(dirname "$LAND")/run-checks.sh" --full "$DELEGATIONS_DIR/$1" "$WT" >/dev/null 2>&1
 }
+fixture_full() {   # <id> <Result: text>: a full.md as run-checks.sh --full writes it (its verdicts are tested in test-run-checks.sh)
+  printf '# Full check 2026-12-15 16:39 @ diff 75042bb77000\nSource: ## Full check in task.md\nResult: %s\n\n| Part | Check | Result | Exit |\n' "$2" > "$DELEGATIONS_DIR/$1/full.md"
+}
 landed_ok() {   # exit 0, Status landed, worktree gone
   assert_eq 0 "$RC" "$1: land still exits 0"
   assert_eq landed "$(phase_of)" "$1: Status landed"
@@ -314,13 +315,13 @@ Not pushed.
 Push with: git -C $REPO push" "$OUT" "red (also on main): the warning is the first line"
 
 setup broke build done
-real_full broke B 'test "$(cat f)" = base'
+fixture_full broke 'FAILED: B'
 run_land broke
 landed_ok "red (broken by the change)"
 assert_eq "Full check: FAILED: B." "$(printf '%s\n' "$OUT" | sed -n 1p)" "red (broken by the change): the warning is the first line"
 
 setup green build done
-real_full green A true
+fixture_full green passed
 run_land green
 landed_ok "green"
 assert_eq "Landed build/green on main in $REPO.
@@ -332,7 +333,7 @@ Push with: git -C $REPO push" "$OUT" "green: passed line after the landing lines
 
 # the line is also printed when the removal fails (the build is landed then too)
 setup lockedred build done
-real_full lockedred B false
+fixture_full lockedred 'FAILED, also on main without this build: B'
 git -C "$REPO" worktree lock "$WT"
 run_land lockedred
 assert_eq 1 "$RC" "removal failure with a red full check: exit 1"

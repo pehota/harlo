@@ -34,7 +34,8 @@ if [ "${1:-}" = "--job" ]; then
     suite) bash "$arg" >"$log" 2>&1 ;;
     # The scripts run under /bin/bash (their shebang), bash 3.2 on macOS. The quality suites and
     # test-worktree-setup.sh (it times out and kills process groups, which differ by bash) also run under
-    # /bin/bash, with /bin first on PATH so the scripts' own `bash` is the system one too.
+    # /bin/bash, with /bin first on PATH so the scripts' own `bash` is the system one too; of the quality
+    # suites only test-run-lead.sh also runs under the bash on PATH.
     sysbash) PATH="/bin:/usr/bin:$PATH" /bin/bash "$arg" >"$log" 2>&1 ;;
     go) (cd cli && go test -count=1 ./...) >"$log" 2>&1 ;;
     # $arg is the file holding the shell script list (one per line).
@@ -69,6 +70,9 @@ for t in skills/delegate/test-*.sh skills/ticket/test-*.sh hooks/test-*.sh .gith
   # test-helpers.sh is a sourced library, not a suite — it matches the glob
   # above by name but has no PASS/FAIL of its own to report.
   [ "$(basename "$t")" = "test-helpers.sh" ] && continue
+  # test-run-role.sh and test-run-intake.sh run only under /bin/bash below: their runners start with
+  # #!/bin/bash, so that is the bash they run under, and a second pass would only repeat it.
+  case "$(basename "$t")" in test-run-role.sh|test-run-intake.sh) [ -x /bin/bash ] && continue ;; esac
   add_job suite "$t" "$(basename "$t")"
 done
 

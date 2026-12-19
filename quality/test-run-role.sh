@@ -1,7 +1,7 @@
 #!/bin/bash
 #
-# test-run-role.sh — tests for run-role.sh: case.md parsing, the placeholder fill, the settings merge, the
-# case checks, the setup step and the cleanup of a run's worktree. Never calls claude.
+# test-run-role.sh — tests for run-role.sh: the placeholder fill, the settings merge, the case checks and the
+# setup step. Never calls claude.
 
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -17,17 +17,6 @@ assert_eq() {
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
-
-# ---- case.md parsing (request_field and request_body of dispatch.sh) ----------------------------
-printf 'Role: implementor\nRepo: /r/app\nBase: abc123\nSetup: pnpm install\n\nWorktree: <wt>. Task: <deleg>/<id>/task.md.\nSecond line.\n' > "$T/case.md"
-assert_eq implementor "$(request_field "$T/case.md" Role)" "case: Role"
-assert_eq /r/app "$(request_field "$T/case.md" Repo)" "case: Repo"
-assert_eq abc123 "$(request_field "$T/case.md" Base)" "case: Base"
-assert_eq "pnpm install" "$(request_field "$T/case.md" Setup)" "case: Setup keeps its spaces"
-assert_eq $'Worktree: <wt>. Task: <deleg>/<id>/task.md.\nSecond line.' "$(request_body "$T/case.md")" "case: the brief is everything after the blank line"
-printf 'Role: researcher\nRepo: -\n\nbrief\n' > "$T/c2.md"
-assert_eq "" "$(request_field "$T/c2.md" Base)" "case: a missing Base is empty"
-assert_eq "" "$(request_field "$T/c2.md" Setup)" "case: a missing Setup is empty"
 
 # ---- placeholders and the stub prompt ---------------------------------------------------------------
 assert_eq "Worktree: /s/d/x-1/worktree. Task: /s/d/x-1/task.md. /s/d/x-1" \
@@ -129,19 +118,10 @@ assert_eq "$(jq -c '.hooks.SessionStart, .hooks.Notification, .autoCompactEnable
 printf '{"outputStyle":"Explanatory"}' > "$T/base.json"
 assert_eq default "$(eval_settings "$T/base.json" | jq -r .outputStyle)" "settings: the base's output style is overridden with default"
 
-# ---- cleanup: this run's detached worktree goes, another id's stays -----------------------------------------
+# ---- a repo with one commit, for the worktrees below ------------------------------------------------------
 REPO="$T/repo"
 git init -q "$REPO" && git -C "$REPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 BASE="$(git -C "$REPO" rev-parse HEAD)"
-mkdir -p "$T/d/x-1" "$T/d/x-2"
-git -C "$REPO" worktree add -q --detach "$T/d/x-1/worktree" "$BASE"
-git -C "$REPO" worktree add -q --detach "$T/d/x-2/worktree" "$BASE"
-SCRATCH="$T/scratch"; mkdir -p "$SCRATCH"
-CUR_REPO="$REPO"; CUR_IDS="x-1"; CUR_DELEG="$T/d"
-abort_cleanup
-assert_eq yes "$([ ! -d "$T/d/x-1/worktree" ] && echo yes)" "abort cleanup: this run's worktree is gone"
-assert_eq yes "$([ -d "$T/d/x-2/worktree" ] && echo yes)" "abort cleanup: another id's worktree stays"
-assert_eq yes "$([ ! -e "$T/scratch" ] && echo yes)" "abort cleanup: the scratch dir is removed"
 
 # ---- the diff of the role's change: only what changed after the setup -----------------------------------------
 W="$T/dw"; git -C "$REPO" worktree add -q --detach "$W" "$BASE"

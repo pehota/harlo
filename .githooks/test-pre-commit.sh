@@ -94,7 +94,8 @@ git -C "$r" commit -q -m c >/dev/null 2>&1
 [ "$(cat "$STUB_MARKER" 2>/dev/null)" = staged ] && ok "suite sees staged content" || bad "suite sees staged content"
 [ "$(cat "$r/data.txt")" = unstaged ] && ok "unstaged edit kept" || bad "unstaged edit kept"
 
-# rebase on main (what land.sh does) does not run the suite
+# rebase on main (what land.sh does) does not run the suite. A canary: this tests git's own behaviour (a rebase
+# runs no pre-commit hook), which land.sh relies on, so a git upgrade that changes it fails here.
 r=$(new_repo rebase)
 git -C "$r" checkout -q -b feature
 echo f > "$r/f.txt"; git -C "$r" add -A; git -C "$r" commit -q --no-verify -m f

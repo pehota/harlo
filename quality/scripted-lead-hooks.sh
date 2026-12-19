@@ -21,8 +21,8 @@
 #   command's real output (last 20 lines); the stub hands back that stdout. Other roles: a judge (reviewer, verifier)
 #   with a worktree runs `git diff $(git merge-base HEAD main)`, every role Reads each path of <role>-<n>.reads, then
 #   the scripted reply is handed back verbatim. A call
-#   handoff-gate.sh denies (a role's own spawn, a harlo role with `model`) is passed on: not counted, not served, no patch.
-#   The count, the patch and the log entry (one append) happen under one lock. No n-th file:
+#   handoff-gate.sh denies (a role's own spawn, a harlo role with `model`) is passed on: not counted, not served.
+#   The count and the log entry (one append) happen under one lock. No n-th file:
 #   the reply says the script ran out and the log line says served=ran-out. Another agent type passes through.
 #   The stub prompt starts with `[eval-spawn: <role>-<n>]`. <role>-<n>-followup.md (optional) is recorded as
 #   replies/<role>-<n>-followup.txt: what the handback hook serves for every later handback of that spawn.
