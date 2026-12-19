@@ -44,6 +44,14 @@ One card per task folder under `DELEGATIONS_DIR` that holds a task.md, in the co
 
 A task paused by its intake whose follow-up is on its way (see New task) is shown in Plan.
 
+The Done column is grouped by date: one group per local calendar date of `Updated:`, newest date
+first, the cards of a date in their usual order. Each group starts with a header row, `▾ <date> (<count>)`
+when open or `▸ <date> (<count>)` when folded (`<date>` is `YYYY-MM-DD`, `<count>` the cards of that
+date). At most one date is open: its cards show under its header, every other date shows only its
+header. By default the newest date is open. The open date is kept across refreshes; when it is no
+longer in the column (its cards aged past `DONE_DAYS` or moved) the newest date opens instead, unless
+the user folded the open date, then every date stays folded. A header is selected like a card.
+
 ### Card state: sign, text, colour
 
 A card is exactly 4 rows (see Card rows). The first rule that matches gives its sign and urgency;
@@ -126,12 +134,14 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 ```
  Plan          │ ▶ Doing                │ Checking        │ Needs you            │ Done
 ───────────────┼────────────────────────┼─────────────────┼──────────────────────┼────────────
- · starts aft… │▌▶ implementing step 2  │ ⧗ no progress   │ ⊘ prompt → attach  … │ ✓ landed
-   Add rate l… │▌  Fix the login redir… │   Port scoreca… │   Migrate users ta…  │   Drop leg…
-   build       │▌  build                │   research      │   build              │   build
-   –           │▌  t-b-1212-fix-logi…   │   t-r-1211-sc…  │   t-b-1210-mig…      │   –
+ · starts aft… │▌▶ implementing step 2  │ ⧗ no progress   │ ⊘ prompt → attach  … │ ▾ 2026-12-1…
+   Add rate l… │▌  Fix the login redir… │   Port scoreca… │   Migrate users ta…  │
+   build       │▌  build                │   research      │   build              │ ✓ landed
+   –           │▌  t-b-1212-fix-logi…   │   t-r-1211-sc…  │   t-b-1210-mig…      │   Drop leg…
+               │                        │                 │                      │   build
+               │ ▶ researching sources  │                 │                      │   –
                │                        │                 │                      │
-               │ ▶ researching sources  │                 │                      │
+               │                        │                 │                      │ ▸ 2026-12-1…
 ```
 
 - Solid `│` between columns, a `─┼─` rule under the header, one blank row between
@@ -151,8 +161,9 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 | Key | Board | Summary popup | Text popup (task.md, Request) |
 |---|---|---|---|
 | `h` `l` `←` `→` | select column | | |
-| `j` `k` `↓` `↑` | select card in the column | scroll | scroll |
+| `j` `k` `↓` `↑` | select card in the column (a Done date header counts as a card) | scroll | scroll |
 | `Enter` | live lead: attach to it; otherwise: open the Summary popup | live lead: attach to it | |
+| `Enter` on a Done date header | open that date and fold the open one; on the open date's header: fold it (every date folded) | | |
 | `i` | open the Summary popup of any card | | |
 | `o` | | open task.md in a text popup | |
 | `n` | open the new task popup | | |
