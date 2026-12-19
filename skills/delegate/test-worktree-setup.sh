@@ -14,9 +14,10 @@ ok()  { PASS=$((PASS + 1)); echo "ok   - $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
 eq()  { if [ "$1" = "$2" ]; then ok "$3"; else bad "$3: expected '$1', got '$2'"; fi; }
 
+MARK=$((300000 + $$))   # unique per run: a sleep marker no other run shares
 TMP="$(mktemp -d)"
 LEFT=""   # pid files of processes the tests start; killed on exit whatever happened
-leftovers() { local f; for f in $LEFT; do [ -s "$f" ] && kill -9 "$(cat "$f")" 2>/dev/null; done; pkill -9 -f "sleep 307" 2>/dev/null; rm -rf "$TMP"; }
+leftovers() { local f; for f in $LEFT; do [ -s "$f" ] && kill -9 "$(cat "$f")" 2>/dev/null; done; pkill -9 -f "sleep $MARK" 2>/dev/null; rm -rf "$TMP"; }
 trap leftovers EXIT
 
 # ---- setup_command (pure, stdin = CLAUDE.md) ----
@@ -180,11 +181,11 @@ gone "$W/top.pid" "TERM to the script: the setup itself"
 
 # a setup that traps TERM and starts its next step in a new group: the step started during the grace is stopped too
 mkrepo again '## Worktree setup
-- setup: trap "echo got" TERM; for i in 1 2 3 4 5 6; do perl -e "setpgrp(0,0); exec \"sleep\", \"307\""; done'
+- setup: trap "echo got" TERM; for i in 1 2 3 4 5 6; do perl -e "setpgrp(0,0); exec \"sleep\", \"'"$MARK"'\""; done'
 WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
 eq "1" "$RC" "TERM trapped, next step in a new group: timeout, exit 1"
 sleep 1
-eq "" "$(pgrep -f 'sleep 307')" "TERM trapped, next step in a new group: nothing left running"
+eq "" "$(pgrep -f "sleep $MARK")" "TERM trapped, next step in a new group: nothing left running"
 
 # a signal with no log file removes the temp output file
 mkdir "$TMP/tmpd"

@@ -160,7 +160,9 @@ PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$SW/d" SCORECARD_SH="$TM
 assert_eq 0 "$?" "--sweep exits 0"
 assert_eq "kill t-b-1-done " "$(kills)" "--sweep kills the done task's lead, not the running or paused task's"
 assert_eq "" "$(cat "$SW/out")" "--sweep prints nothing on stdout"
+# scorecard.log exists before the fork: wait for the line the fake scorer writes after its sleep
 for _ in $(seq 1 100); do [ -f "$SW/d/b-1-done/scorecard.log" ] && break; sleep 0.1; done
+for _ in $(seq 1 100); do [ -s "$SW_SCORE" ] && break; sleep 0.1; done
 assert_eq yes "$([ -f "$SW/d/b-1-done/scorecard.log" ] && echo yes)" "--sweep starts the done task's scorecard (scorecard.log is the marker)"
 assert_eq "" "$([ -f "$SW/d/b-2-open/scorecard.log" ] && echo started)" "--sweep does not score the running task"
 assert_eq "" "$([ -f "$SW/d/b-3-paused/scorecard.log" ] && echo started)" "--sweep does not score the paused task"

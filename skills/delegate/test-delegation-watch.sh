@@ -615,10 +615,11 @@ intake_busy; assert_eq 1 "$?" "a dispatched Request (in sent/) is not pending"
 # the loop itself: dispatch every tick, the checks on their own cadence, no idle exit while busy
 run_main() {  # args: <seconds to let it run>; env: DISPATCH_EVERY_SEC, CHECK_EVERY_MIN; prints main's exit status or "alive"
   : > "$ID/calls"
-  ( bash -c '. ./delegation-watch.sh; main' < /dev/null > "$ID/main.out" 2>&1 ) &
+  # own process group (perl setpgrp; no setsid on macOS): killing the group takes main's children too
+  ( exec perl -e 'setpgrp(0,0); exec "bash", "-c", ". ./delegation-watch.sh; main"' < /dev/null > "$ID/main.out" 2>&1 ) &
   local pid=$! i
   for i in $(seq 1 "$1"); do sleep 1; kill -0 "$pid" 2>/dev/null || break; done
-  if kill -0 "$pid" 2>/dev/null; then pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo alive
+  if kill -0 "$pid" 2>/dev/null; then kill -TERM -- "-$pid" 2>/dev/null; sleep 0.2; kill -KILL -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo alive
   else wait "$pid"; echo "exit $?"; fi
 }
 export DELEGATIONS_DIR INTAKE_DIR DISPATCH_SH PATH WATCH_DIR="$ID/watch"
