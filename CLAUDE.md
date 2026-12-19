@@ -11,7 +11,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
 - `skills/project-partner/` — the `/project-partner` skill (manual only): how the main session runs a multi-week project as the owner's chief of staff (plan ledger, boards, gates, build loop, rhythm). Independent of the delegation harness.
 - `skills/delegate/` — the `/delegate` skill, the task file template, `hc-session.sh` (the one home of the
   hc session leads and the watcher run in, `leads`, overridable via `HARLO_LEADS_SESSION`; sourced it gives
-  `hc_leads`, `hc_for_task`, `task_field`, executed it prints the name), `ping.sh` (`<task-id> <text>`: pings
+  `hc_leads`, `hc_for_task`, `task_field`, executed it prints the name), `house-rules.md` (the owner's House rules, read by the implementor and the reviewer before work; the repo's CLAUDE.md wins on a contradiction), `ping.sh` (`<task-id> <text>`: pings
   the user via `hc send`, reading `Ping` and `Ping-session` from task.md; leads never call `hc send` bare,
   the `handoff-gate.sh` hook blocks it, and a test fails on a bare `hc` call in these scripts; a task.md
   without `Ping-session` is a legacy task in the default session), the

@@ -318,6 +318,8 @@ Need the user
     Q: <one question>
     rec: <exactly one recommendation, safe to accept, and why>
     reply: HC_SESSION=leads hc send <your $HARLO_LEAD value> '<answer>'
+- Voice for every ping and Jira text you write: plain and short, no emojis, no em-dashes, no exclamation marks,
+  full URLs (never a bare ticket key or #123).
 - After an attempt cap (implementor, fix, row or review rounds), the rec is to stop, or for the user to fix it by
   hand or change the step, never another attempt of the same kind. Why: the cap exists because more of the same
   did not work, and a rec is what the user accepts.

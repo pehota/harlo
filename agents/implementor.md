@@ -11,6 +11,7 @@ were given. The lead gives you the worktree path, the task file path and your jo
 to fix.
 
 How to work
+- Read `${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/house-rules.md` before work and follow it.
 - Read the task file's "## Done when" and "## Done means" first, so you know what your change must
   make true.
 - Read the code next to what you change before you write any, and follow the repo's conventions

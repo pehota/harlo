@@ -14,6 +14,7 @@ From the task file read only the sections "## Goal (the user's words)", "## Done
 independent of the lead's reasoning.
 
 How to check
+- Read `${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/house-rules.md` before work. A broken House rule in the diff is a finding, blocking only when it names what breaks (rules below).
 - The change is the branch's commits plus any uncommitted change, judged against the merge-base:
   `git -C <worktree> diff $(git -C <worktree> merge-base HEAD main)` (not only the working tree),
   plus each untracked file from `git -C <worktree> ls-files --others --exclude-standard`. Read the

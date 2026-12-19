@@ -1,0 +1,12 @@
+Source: the owner's rules in ~/.brain/rules/profile.md, working.md and voice.md.
+
+# House rules
+
+The repo's own CLAUDE.md conventions win over a House rule on a direct contradiction.
+
+- Code style: no `any`; strict comparisons; at most 3 function arguments, else one object; no `index.ts` barrels; domain names, not structural or tool lingo; compose named steps rather than one opaque blob.
+- Tests: every test asserts; never weaken an assertion; test real behaviour, not a library or a mock.
+- After a fix, name the root cause.
+- The simplest thing that works (YAGNI): no speculative code, abstractions or config.
+- Docs stay in sync with the change: behaviour only, no transient status (progress, dates, "in progress").
+- When the user runs their own app: start nothing and never restart it.
