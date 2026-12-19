@@ -56,21 +56,24 @@ done
 if awk '/^Repo:/{getline; exit !/^\(Ticket: jira <KEY>/}' "$TEMPLATE"; then ok "template: the Ticket note follows the Repo line"; else bad "template: no Ticket note under the Repo line"; fi
 if [ -z "$(task_field "$TEMPLATE" Ticket)" ]; then ok "template: the Ticket note parses as no Ticket field"; else bad "template: the Ticket note parses as a Ticket field"; fi
 
-# the git push fence env is identical on every launch line: each type=research line in SKILL.md and
-# task-template.md carries the same fence env as the build launch line in SKILL.md
+# every launch line (each type=build and type=research line in SKILL.md and task-template.md) runs the task's pinned
+# harness: HARLO_DELEGATE, the push fence and --settings all point into <task dir>/harness, never the live skill folder
 SKILL="$PWD/SKILL.md"
-fence_env="$(grep 'label type=build' "$SKILL" | head -n 1 | grep -o 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="[^"]*git-hooks"')"
-if [ -n "$fence_env" ]; then ok "launch: SKILL.md build line has the fence env"; else bad "launch: SKILL.md build launch line has no git push fence env"; fi
 for f in "$SKILL" "$TEMPLATE"; do
-  research_lines="$(grep 'label type=research' "$f")"
-  if [ -z "$research_lines" ]; then bad "launch: no type=research launch line found in $f"; continue; fi
-  missing=0
-  while IFS= read -r line; do
-    case "$line" in *"$fence_env"*) ;; *) missing=1 ;; esac
-  done <<EOF2
-$research_lines
+  for type in build research; do
+    lines="$(grep "label type=$type" "$f" | grep -e '--agent lead')"
+    if [ -z "$lines" ]; then bad "launch: no type=$type launch line found in $f"; continue; fi
+    while IFS= read -r line; do
+      missing=""
+      for part in 'env HARLO_DELEGATE=' 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=' '/harness/git-hooks' '/harness/lead-settings.json'; do
+        case "$line" in *"$part"*) ;; *) missing="$missing [$part]" ;; esac
+      done
+      case "$line" in *"claude/skills/delegate/lead-settings.json"*|*"claude/skills/delegate/git-hooks"*) missing="$missing [live path]" ;; esac
+      if [ -z "$missing" ]; then ok "launch: $f $type line runs the pinned harness"; else bad "launch: $f $type line:$missing"; fi
+    done <<EOF2
+$lines
 EOF2
-  if [ "$missing" -eq 0 ] && [ -n "$fence_env" ]; then ok "launch: $f research launch line carries the fence env"; else bad "launch: $f research launch line lacks the git push fence env of the build line"; fi
+  done
 done
 
 echo "---"

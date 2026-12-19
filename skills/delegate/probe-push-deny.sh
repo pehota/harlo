@@ -99,6 +99,10 @@ main() {
   local line settings fence
   line="$(build_line)"
   [ -n "$line" ] || die "no build launch line in $SKILL_DIR/SKILL.md"
+  # The launch line runs <task dir>/harness: pin one into a throwaway task dir, as /delegate does before the launch.
+  export DELEGATIONS_DIR; DELEGATIONS_DIR="$(mktemp -d)" || die "mktemp failed"
+  mkdir "$DELEGATIONS_DIR/probe" && bash "$SKILL_DIR/pin.sh" "$DELEGATIONS_DIR/probe" >/dev/null || die "pin failed"
+  line="${line//<id>/probe}"
   eval "settings=$(line_settings <<<"$line")" || die "cannot evaluate the --settings argument"
   [ -n "$settings" ] || die "build launch line has no --settings"
   [ -f "$settings" ] || die "settings file not found: $settings"
@@ -109,7 +113,7 @@ main() {
   case "${fence_vars[*]}" in *GIT_CONFIG_COUNT=*) ;; *) die "fence has no GIT_CONFIG_COUNT: $fence" ;; esac
 
   TMP_ROOT="$(mktemp -d)" || die "mktemp failed"
-  trap 'rm -rf "$TMP_ROOT"' EXIT
+  trap 'rm -rf "$TMP_ROOT" "$DELEGATIONS_DIR"' EXIT
   mkdir "$TMP_ROOT/control" "$TMP_ROOT/fenced"
   make_fixture "$TMP_ROOT/control" || die "control fixture setup failed"
   make_fixture "$TMP_ROOT/fenced" || die "fenced fixture setup failed"

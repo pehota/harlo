@@ -51,11 +51,11 @@ assert_eq "scripted|-" "$CASE_MODE|$CASE_REPO" "load case: Mode defaults to scri
 
 
 # ---- the lead's launch line --------------------------------------------------------------------------
-HK="$(cd "$SKILL_DIR" && pwd -P)/git-hooks"
+HD="$(cd "$SKILL_DIR" && pwd -P)"; HK="$HD/git-hooks"
 LEAD_PATH="/bin1:/bin2"; LEAD_SETTINGS_JSON='{"s":1}'; LEAD_AGENTS='{"a":1}'; LEAD_UUID=U1; LEAD_GOAL="the goal"; LEAD_EXTRA_ENV=(EVAL_X=1)
 lead_command build /t/task x-1
 CMD=" ${LEAD_CMD[*]} "
-case "$CMD" in " env -u HC_SESSION -u HARLO_LEADS_SESSION HARLO_LEAD=t-x-1 PATH=/bin1:/bin2 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$HK EVAL_X=1 claude -p --agent lead --settings {\"s\":1} --agents {\"a\":1} --add-dir=/t/task --session-id U1 the goal ") ok "launch: a build line has HARLO_LEAD, PATH, the push fence, the extra env, the agents and --add-dir=" ;; *) bad "build line: $CMD" ;; esac
+case "$CMD" in " env -u HC_SESSION -u HARLO_LEADS_SESSION HARLO_DELEGATE=$HD HARLO_LEAD=t-x-1 PATH=/bin1:/bin2 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$HK EVAL_X=1 claude -p --agent lead --settings {\"s\":1} --agents {\"a\":1} --add-dir=/t/task --session-id U1 the goal ") ok "launch: a build line has HARLO_LEAD, PATH, the push fence, the extra env, the agents and --add-dir=" ;; *) bad "build line: $CMD" ;; esac
 assert_eq "the goal" "${LEAD_CMD[${#LEAD_CMD[@]}-1]}" "launch: the goal is the last argument, one word"
 LEAD_AGENTS=""; LEAD_EXTRA_ENV=(); lead_command research /t/task x-1
 case " ${LEAD_CMD[*]} " in *core.hooksPath*|*--add-dir*|*--agents*) bad "research line has a fence, add-dir or agents" ;; *) ok "launch: research, real mode: no fence, no add-dir, no --agents" ;; esac
@@ -108,6 +108,9 @@ assert_eq plain "$(checks_form "$RC \"\${DELEGATIONS_DIR:-\$HOME/.harlo/delegati
 assert_eq plain "$(checks_form "$RC /d/x /w 2>&1")" "bash form: a plain run with 2>&1"
 assert_eq full "$(checks_form "$RC --full /d/x /w")" "bash form: --full"
 assert_eq pass "$(checks_form "$RC --hash /w")" "bash form: --hash alone passes through"
+assert_eq plain "$(checks_form 'bash "$HARLO_DELEGATE/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/x" /w')" "bash form: the pinned plain run"
+assert_eq full "$(checks_form 'bash "$HARLO_DELEGATE/run-checks.sh" --full /d/x /w')" "bash form: the pinned --full"
+assert_eq pass "$(checks_form 'bash "$HARLO_DELEGATE/run-checks.sh" --hash /w')" "bash form: the pinned --hash passes through"
 assert_eq pass "$(checks_form "$RC --lint /d/x")" "bash form: --lint alone passes through"
 assert_eq pass "$(checks_form "$RC --git-rows /d/x /w")" "bash form: --git-rows alone passes through"
 assert_eq plain "$(checks_form "/s/run-checks.sh /d/x /w")" "bash form: the script run directly"

@@ -154,6 +154,8 @@ lead_bash() {
 lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh ~/.harlo/delegations/b-1210-gates /x/w 2>&1 | tail -3'
 lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh ~/.harlo/delegations/b-1210-gates /x/w 2>&1 | tail -3'
 lead_bash 'bash ~/.claude/skills/delegate/run-checks.sh --full ~/.harlo/delegations/b-1210-gates /x/w 2>&1 | tail -3'
+lead_bash 'bash "$HARLO_DELEGATE/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/b-1210-gates" /x/w 2>&1 | tail -3'
+lead_bash 'bash "$HARLO_DELEGATE/run-checks.sh" --full "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/b-1210-gates" /x/w'
 lead_bash 'cp -n /r/projects/service/.env /x/w/projects/service/.env'
 lead_bash 'cp -n /r/projects/a/.env /x/w/projects/a/.env && cp -n /r/projects/b/.env /x/w/projects/b/.env'
 lead_bash 'cp /r/projects/service/.env /x/w/projects/service/.env'
@@ -162,7 +164,7 @@ lead_bash 'source projects/service/.env'
 lead_bash 'node --env-file=projects/service/.env server.js'
 CLAUDE_PROJECTS_DIR="$GP" bash "$SCORECARD" "$TMP/b-gates" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
 G2="$TMP/b-gates"
-assert_eq "3 (checks 2, full 1)" "$(card "$G2" gate_runs)" "two plain run-checks calls are checks, only --full is full; total 3"
+assert_eq "5 (checks 3, full 2)" "$(card "$G2" gate_runs)" "plain run-checks calls are checks, only --full is full; the pinned form counts like the live one"
 assert_eq "4 (lead 4)" "$(card "$G2" env_reads)" "the cp -n copies are no env read; plain cp, cat, source, --env-file are"
 
 # ---- scorecard of a research task ---------------------------------------------------

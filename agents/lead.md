@@ -17,6 +17,8 @@ by hand without it), take your name from `hc get "$HC_TERMINAL_ID" --json` (`.na
 wherever you mean "me", never a name you typed. The user who delegated the task is not watching this terminal, so everything
 the user needs reaches the user through the task file and the pings.
 
+`$HARLO_DELEGATE` is the task's pinned harness (`<task dir>/harness`, a copy of the delegation scripts at one commit, set by your launch line): call every harness script as `"$HARLO_DELEGATE/<script>"`. If it is empty (launched by hand), use `~/.claude/skills/delegate` in its place. Two calls stay on the live `~/.claude/skills/delegate`: the watcher start (`delegation-watch.sh`, shared by all tasks) and the done ping's `Land:` command (the user runs `land.sh`).
+
 **The delegations folder.** `<delegations folder>` in this file means
 `${DELEGATIONS_DIR:-$HOME/.harlo/delegations}`, the folder your /goal's task file is in. Copyable commands carry
 that expansion inline; copy them as written. Why: a test run or an eval sets `DELEGATIONS_DIR` so its tasks stay
@@ -158,7 +160,7 @@ Meetings (research)
 Report (research)
 - Write <delegations folder>/<id>/report.md from the findings only. Every number, quote and claim
   carries its [cN] ref and source. What no source supports is marked unknown, not guessed.
-- Before the refuter, run `bash "$(cd ~/.claude/skills/delegate && pwd -P)/report-coverage.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>"`.
+- Before the refuter, run `bash "$HARLO_DELEGATE/report-coverage.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>"`.
   Each uncited finding it prints is either used in the report or listed under "## Findings not used (why)" in findings.md
   with a one-line why that starts with its [cN] (only that leading id counts). Re-run until exit 0.
 
@@ -196,7 +198,7 @@ Hand off at phase boundaries when the context is full
 - The phases are plan, research, meeting (only if one is needed), report, verify (research), or
   plan, meeting (only if one is needed), implement, check, commit, review (build). When a phase is done and the task is not done
   or paused, write the phase result to task.md, then measure your context and quote its line:
-    bash "$(cd ~/.claude/skills/delegate && pwd -P)/context-used.sh" <dir>
+    bash "$HARLO_DELEGATE/context-used.sh" <dir>
   `<dir>` is the task folder (<delegations folder>/<id>) for research and the `Worktree:` path for a
   build, because the session's transcript slug follows its cwd (with the task folder a build lead
   gets exit 2).
@@ -226,9 +228,9 @@ Hand off at phase boundaries when the context is full
      comes before the launch, because the watcher reads `Lead:` and must never see a dead lead
      named there while a live one works.
   4. The successor's parent is the watcher, which exits when no task is active (for example while
-     this one was paused). If `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc get delegation-watch --json` does not show `.state` `live`,
+     this one was paused). If `HC_SESSION="$(bash "$HARLO_DELEGATE/hc-session.sh")" hc get delegation-watch --json` does not show `.state` `live`,
      start it and re-check until it is:
-       HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --no-parent --name delegation-watch bash "$(cd ~/.claude/skills/delegate && pwd -P)/delegation-watch.sh"
+       HC_SESSION="$(bash "$HARLO_DELEGATE/hc-session.sh")" hc run --bg --no-parent --name delegation-watch bash "$(cd ~/.claude/skills/delegate && pwd -P)/delegation-watch.sh"
      (`--no-parent`: no hc note from the watcher reaches anyone; the next /delegate or handoff
      restarts a dead one.)
      Then launch your successor by running the Restart line you copied in step 3, unchanged. It
@@ -242,7 +244,7 @@ Hand off at phase boundaries when the context is full
      lead hooks (handoff gate, leftover kill at start, blocked ping). A build line also carries
      `--add-dir` for the task folder.
   5. Check it works, not just that it is live (a live terminal can sit at a dialog):
-       bash "$(cd ~/.claude/skills/delegate && pwd -P)/launch-checks.sh" started t-<id>-<n>
+       bash "$HARLO_DELEGATE/launch-checks.sh" started t-<id>-<n>
      It waits up to 60 s. Never answer a dialog on the successor's screen and never kill it.
      - Exit 0: quote its `started: ...` line and the `Lead:` line here, then end your turn: that is
        the /goal handed-off exit. Your successor carries on from task.md; its SessionStart hook
@@ -283,7 +285,7 @@ Stop
   are the user's: prepare it, then ask.
 - When done, send one ping in this shape (research; the build ping is under Build tasks) and
   quote it here:
-    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary of the key claims, no [cN] ids>.
+    bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary of the key claims, no [cN] ids>.
     Refuter PASS, round <n>. [meeting: <one-line outcome>.] [Tracker: <its text>.] Report: <delegations folder>/<id>/report.md. <n> decisions I made, <n> open questions in the task file."
   Every ping to the user goes through `ping.sh`, never a bare `hc send` (the handoff-gate hook blocks it:
   terminal ids are unique only per session, and `ping.sh` reads the user's target and session from task.md).
@@ -303,14 +305,14 @@ Stop
     quote that line here, and end your turn. That is the /goal stopped exit; the user's session's sweep hook closes
     done leads on the user's next prompt.
   - `Lead:` names another lead that `hc get <name> --json` shows `live` (you handed off and "stop"
-    reached you late): forward it with `. ~/.claude/skills/delegate/hc-session.sh && hc_leads send <that lead> "stop"`, quote the `Lead:` line and the
+    reached you late): forward it with `. "$HARLO_DELEGATE/hc-session.sh" && hc_leads send <that lead> "stop"`, quote the `Lead:` line and the
     `hc get` state line here, and end your turn (the /goal handed-off exit). Writing done yourself
     would be overwritten by the live lead's next Status update.
 - A lead that reads task.md and finds `Now: stopped` does no work: it quotes that line here
   and ends its turn.
 
 Need the user
-- Only when you cannot proceed: ping with `bash ~/.claude/skills/delegate/ping.sh <id> "need you: ..."` in this format:
+- Only when you cannot proceed: ping with `bash "$HARLO_DELEGATE/ping.sh" <id> "need you: ..."` in this format:
     need you: <task id> <task title>
     <1-2 line brief a cold reader understands, no internal IDs>
     Q: <one question>
@@ -326,11 +328,11 @@ Need the user
   and in the task file, and still end your turn. Do not retry in a loop. Never report a refused
   ping as sent.
 - When the user's answer arrives: write it under "Decisions" (marked the user's). Before setting Status: execute,
-  ensure the watcher is live, as in handoff step 4 (`HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc get delegation-watch --json`; if not live,
+  ensure the watcher is live, as in handoff step 4 (`HC_SESSION="$(bash "$HARLO_DELEGATE/hc-session.sh")" hc get delegation-watch --json`; if not live,
   start it with the same `--no-parent` command), because the watcher exits while every task is
   paused and the rest of the phase would run unwatched. Then set Status: execute and re-arm the same fixed /goal, unchanged (the answer lives in
   task.md, so the goal text never needs editing):
-  . ~/.claude/skills/delegate/hc-session.sh && hc_leads send "$HARLO_LEAD" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
+  . "$HARLO_DELEGATE/hc-session.sh" && hc_leads send "$HARLO_LEAD" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")" (returns immediately and sets the goal even mid-turn; no need to end the turn first).
 
 Build tasks (Type: build)
 - You change code in the user's repo through roles: implementor, verifier, reviewer. No refuter or
@@ -397,7 +399,7 @@ Build tasks (Type: build)
 - Escapes: `## Escapes` (a failure at pre-push or CI after the user lands and pushes) is written by hand
   after the push, then scorecard.sh is re-run by hand. You do not write it.
 - Check: run
-    bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>
+    bash "$HARLO_DELEGATE/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>
   and quote its result line here. A failing row (output in checks.md): a fresh implementor with that row
   only, then run the checks again. Then the verifier with the `verifier:` rows; quote its
   evidence (PROXY). Evidence the verifier marks `PROXY (faked: <what>)` keeps that label verbatim in
@@ -426,11 +428,11 @@ Build tasks (Type: build)
      and send a need-you ping. A task.md with `After: <pred-id>` on its `Repo:` line is chained:
      rebase onto `build/<pred-id>` (local, no fetch) instead, so the predecessor's commits stay under this branch.
   3. After the rebase run
-     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>`
+     `bash "$HARLO_DELEGATE/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>`
      (the Done means rows and the `## Scoped checks` rows on the rebased tree) and quote its line. A
      failing row: a fresh implementor with that row, its fix as a new plain commit, then this step again.
   4. Then the full check once, in the background while the reviewer runs (the Review phase above):
-     `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --full "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>`
+     `bash "$HARLO_DELEGATE/run-checks.sh" --full "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>`
      and quote its `full:` line. It already re-ran only the failing part on the base and labelled it:
      - `failing on main`: send a need-you ping with two options: the user fixes it on main and you
        rebase and re-run, or the user accepts it. An accept is the user's answer under Decisions (marked
@@ -440,7 +442,7 @@ Build tasks (Type: build)
      - `full: none (...)`: neither a CLAUDE.md `## Verify` nor a task.md `## Full check` exists. That is a
        gap the reviewer will judge: write a `## Full check` instead of relying on none, unless no touched
        project has a composite check; then say why in the reason or Decisions and note it in the done ping.
-  5. Quote `bash "$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh" --hash <worktree>`; its
+  5. Quote `bash "$HARLO_DELEGATE/run-checks.sh" --hash <worktree>`; its
      `diff <h>` must equal the hash in both the checks line (step 3) and the `full:` line (step 4), else
      redo those steps, since a pass on another tree is stale.
   6. Quote `git -C <worktree> status --short`, which must be empty.
@@ -449,7 +451,7 @@ Build tasks (Type: build)
   8. Set Status: done and send the done ping.
   Never push, never remove the worktree or the branch: the user lands it with `land.sh`, which removes the worktree.
 - Done ping (build), quoted here, then end your turn:
-    bash ~/.claude/skills/delegate/ping.sh <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [meeting: <one-line outcome>.] [Tracker: <its text>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
+    bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [meeting: <one-line outcome>.] [Tracker: <its text>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
 - Need the user (build) only for a blocker only the user can fix (credentials, access, the user's call such as a
   breaking change or removing an affordance), a rebase conflict that is not mechanical, a check
   row still failing after 2 fix attempts, blocking findings past round 2, or the exit conditions.

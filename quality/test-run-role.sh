@@ -64,8 +64,7 @@ case " ${STUB_CMD[*]} " in *core.hooksPath*|*--add-dir*) bad "a refuter got a fe
 stub_command researcher /t/task PROMPT '{}' U2
 CMD=" ${STUB_CMD[*]} "
 case "$CMD" in *core.hooksPath*|*--add-dir*) bad "a researcher got a fence or add-dir: $CMD" ;; *) ok "stub command: a researcher has no fence and no add-dir" ;; esac
-assert_eq claude "${STUB_CMD[0]}" "stub command: a researcher runs claude directly"
-assert_eq "-p" "${STUB_CMD[1]}" "stub command: -p follows"
+assert_eq "env HARLO_DELEGATE=$(cd "$SKILL_DIR" && pwd -P) claude -p" "${STUB_CMD[*]:0:4}" "stub command: a researcher gets the harness env, then claude -p"
 
 # ---- the repo's Node: one assignment for Setup, the stub and the checks -------------------------------------------
 mkdir -p "$T/nodes/v26.13.1/bin" "$T/nrepo"; printf 'v26.13.1\n' > "$T/nrepo/.nvmrc"; printf '#!/bin/sh\n' > "$T/nodes/v26.13.1/bin/node"; chmod +x "$T/nodes/v26.13.1/bin/node"

@@ -200,7 +200,7 @@ Paused exit (also counts as met): a "need you" ping was sent (or refused, refusa
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
 Stop at: report ready. Do not publish anything; send only the pings to me.
-Ping: bash ~/.claude/skills/delegate/ping.sh <id> "<text>".
+Ping: bash "$HARLO_DELEGATE/ping.sh" <id> "<text>".
 ```
 
 For a build, goal.txt is this fixed text instead (same fill, same rules below). The three exits are
@@ -214,7 +214,7 @@ Paused exit (also counts as met): a "need you" ping was sent (or refused, refusa
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
 Stop at: the commit. Never push, never touch the main checkout.
-Ping: bash ~/.claude/skills/delegate/ping.sh <id> "<text>".
+Ping: bash "$HARLO_DELEGATE/ping.sh" <id> "<text>".
 ```
 
 - The /goal is the same for every task of a type and does not repeat the user's words: those live in task.md, and
@@ -353,13 +353,27 @@ watcher from before the leads session runs old code in the default session and c
 Tell the user once; once no legacy task (task.md without `Ping-session:`) is active, the user can stop it with
 `HC_SESSION=default hc kill delegation-watch`.
 
-Then run exactly this line (the /goal is read from goal.txt, so the launch line stays the same for
-every task):
+Then pin the task's harness, a copy of this folder at the live checkout's HEAD commit that the lead and its roles run
+instead of the live files (a commit to the checkout mid-task never changes a running task). A failure stops the launch:
+tell the user (step 9) and do not run the launch line.
 
 ```
-HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")"
+bash "$HOME/.claude/skills/delegate/pin.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" || exit 1
 ```
 
+It prints `<task dir>/harness` and keeps an existing one, so a restart or a successor reuses the same pin. Then run exactly
+this line (the /goal is read from goal.txt, so the launch line stays the same for every task):
+
+```
+HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=research --cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" env HARLO_DELEGATE="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/harness" HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/harness/git-hooks" claude --agent lead --settings "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/harness/lead-settings.json" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")"
+```
+
+- `env HARLO_DELEGATE="<task dir>/harness"`: the pinned harness; the lead's hooks and agent text call its scripts as
+  `"$HARLO_DELEGATE/<script>"`. `<task dir>/harness` is a copy of `skills/delegate` at the HEAD commit of the live checkout
+  (uncommitted edits are not in it), with a `COMMIT` file holding the sha. Not pinned: the agent definitions in
+  `~/.claude/agents` and the skills, which Claude Code loads from the live checkout at session start; and what stays live
+  on purpose (the watcher, the board, `land.sh`, `close-done-leads.sh`, this intake). A lead started by hand has
+  `HARLO_DELEGATE` empty and falls back to `~/.claude/skills/delegate`. Design: [long-running.md](../../docs/delegation/long-running.md) §3.2.
 - `env HARLO_LEAD=t-<id>`: the lead's own name, set for its process only (never exported), so
   parallel leads never mix. The lead compares it with `Lead:` in task.md.
 - `GIT_CONFIG_*=... core.hooksPath ... git-hooks`: push is the user's. The env points git's hooks at
@@ -374,7 +388,7 @@ HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-par
   (`context-used.sh`, threshold `CONTEXT_HANDOFF_TOKENS`, default 150000), and each planned exit
   would otherwise land in this session. The watcher ignores them and pings dead, hung, stalled or never-started leads itself.
 - `--outlive-parent`: the lead keeps running if the watcher or this session ends.
-- `--settings "$HOME/.claude/skills/delegate/lead-settings.json"`: the lead's own settings
+- `--settings "<task dir>/harness/lead-settings.json"`: the lead's own settings
   ([lead-settings.json](lead-settings.json)). Auto-compact on for the lead only, as a safety net for
   one huge phase; the user's own sessions keep it off. Its hooks: the handoff gate (`handoff-gate.sh`
   blocks a successor launch past the Iteration cap or without progress), the leftover kill at start
@@ -384,7 +398,7 @@ For a build, run this line instead (same as above but `type=build`, `--cwd` the 
 and `--add-dir` the task folder):
 
 ```
-HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" env HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd ~/.claude/skills/delegate && pwd -P)/git-hooks" claude --agent lead --settings "$HOME/.claude/skills/delegate/lead-settings.json" --add-dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")"
+HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" env HARLO_DELEGATE="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/harness" HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/harness/git-hooks" claude --agent lead --settings "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/harness/lead-settings.json" --add-dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" "$(cat "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/goal.txt")"
 ```
 
 - `PATH="..."` after `env`: only when `bash ${CLAUDE_SKILL_DIR}/node-path.sh <repo>` prints a line (the repo has `.nvmrc` or
@@ -510,6 +524,7 @@ lead. Decide how they run; never ask:
   ```
   cd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" || exit 1   # build only: a research task has no worktree and no setup
   <the repo setup step 7 named, if any>
+  bash "$HOME/.claude/skills/delegate/pin.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" || exit 1   # the pin runs when the task starts, not at intake
   <the step 8 launch line for this task>
   ```
 - **Chained goal.** A chained build task's goal.txt is step 5's build goal.txt with `rebased onto local main` replaced by `rebased onto build/<pred-id>`; nothing else changes.

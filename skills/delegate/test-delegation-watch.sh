@@ -463,15 +463,28 @@ DELEG_EXPR='${DELEGATIONS_DIR:-$HOME/.harlo/delegations}'
 LS_WT="$CH/ls-worktree"; LS_REC="$CH/ls-setup-pwd"; mkdir -p "$LS_WT" "$CH/ls-elsewhere"
 LS_CD="$(printf '%s\n' "$LS_TPL" | sed -n '1p')"
 LS_SETUP="$(printf '%s\n' "$LS_TPL" | sed -n '2p')"
-LS_LAUNCH="$(printf '%s\n' "$LS_TPL" | sed -n '3p')"
+LS_PIN="$(printf '%s\n' "$LS_TPL" | sed -n '3p')"
+LS_LAUNCH="$(printf '%s\n' "$LS_TPL" | sed -n '4p')"
 assert_has 'cd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" || exit 1' "$LS_CD" "launch.sh template: first line cds into the worktree"
 assert_has "step 7" "$LS_SETUP" "launch.sh template: second line is the step 7 repo setup"
-assert_has "step 8 launch line" "$LS_LAUNCH" "launch.sh template: third line is the step 8 launch line"
+assert_has 'pin.sh' "$LS_PIN" "launch.sh template: third line pins the harness"
+assert_has '|| exit 1' "$LS_PIN" "launch.sh template: a pin failure stops the launch"
+assert_has "step 8 launch line" "$LS_LAUNCH" "launch.sh template: fourth line is the step 8 launch line"
 assert_has '--cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree"' "$(grep -- '--label type=build' "$SKILL_MD")" "step 8 build launch line: still has --cwd <worktree>"
 printf '%s\n' "${LS_CD%%#*}" | sed "s#\"$DELEG_EXPR/<id>/worktree\"#$LS_WT#" > "$CH/ls-launch.sh"
 printf 'pwd -P > %s\ntrue\n' "$LS_REC" >> "$CH/ls-launch.sh"
 ( cd "$CH/ls-elsewhere" && bash "$CH/ls-launch.sh" )
 assert_eq "$(cd "$LS_WT" && pwd -P)" "$(cat "$LS_REC" 2>/dev/null)" "launch.sh: setup ran in the worktree, started from another cwd"
+
+# the pin runs before the launch line, and a failing pin stops the launch: the template's pin line with a stub pin.sh
+LS_HOME="$CH/ls-home"; mkdir -p "$LS_HOME/.claude/skills/delegate"
+printf '#!/bin/bash\necho pin >> "%s/order"\n[ -z "${PIN_FAIL:-}" ]\n' "$CH" > "$LS_HOME/.claude/skills/delegate/pin.sh"
+printf '%s\n' "${LS_PIN%%#*}" | sed "s#\"$DELEG_EXPR/<id>\"#\"$CH/ls-task\"#" > "$CH/ls-pin.sh"
+printf 'echo launch >> "%s/order"\n' "$CH" >> "$CH/ls-pin.sh"
+rm -f "$CH/order"; HOME="$LS_HOME" bash "$CH/ls-pin.sh"
+assert_eq "pin launch" "$(tr '\n' ' ' < "$CH/order" | sed 's/ $//')" "launch.sh: the pin runs before the launch line"
+rm -f "$CH/order"; PIN_FAIL=1 HOME="$LS_HOME" bash "$CH/ls-pin.sh"
+assert_eq "pin" "$(tr '\n' ' ' < "$CH/order" | sed 's/ $//')" "launch.sh: a failing pin stops the launch"
 
 git -C "$CH/repo" worktree prune
 PATH="$OLD_PATH"; DELEGATIONS_DIR="$OLD_DELEGATIONS_DIR"

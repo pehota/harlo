@@ -28,7 +28,7 @@ How to work
   (snapshot ids, record the new ones, stop exactly those, never `compose down`) and report the ids in
   your return.
 - Run the checks you need while you work, either a row's command directly or all rows with
-  `$(cd ~/.claude/skills/delegate && pwd -P)/run-checks.sh <task dir> <worktree>`.
+  `${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/run-checks.sh <task dir> <worktree>`.
 - Never commit or push: the lead commits, and push is the user's. Git is open to
   you so you can diff and run checks, so this is on you; do not rewrite history or switch branches
   either. The hard push fence is a pre-push hook set through the build lead's launch env;

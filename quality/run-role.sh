@@ -88,6 +88,8 @@ stub_command() {
     STUB_CMD=(env ${6:+"$6"} GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath "GIT_CONFIG_VALUE_0=$(cd "$SKILL_DIR" && pwd -P)/git-hooks" \
       "${STUB_CMD[@]}" "--add-dir=$task")
   fi
+  # the repo's skills/delegate is the harness of an eval (it has no task harness): the lead's hooks and role calls read it
+  STUB_CMD=(env "HARLO_DELEGATE=$(cd "$SKILL_DIR" && pwd -P)" "${STUB_CMD[@]}")
 }
 
 # Print the cwd of the stub lead: the worktree for a build role, else the task folder. Args: <role> <task dir>
