@@ -316,4 +316,4 @@ keeps running and never retries on its own.
 - Go table tests for the column and state rules, the card rows, the board layout (dividers,
   selection, scroll) and the Summary projection, with task.md fixtures in `cli/testdata/` next
   to the tests.
-- `run-tests.sh` also runs `go test ./...` in `cli/`.
+- `run-tests.sh` also runs `go test -count=1 ./...` in `cli/`, as one of its parallel jobs.

@@ -95,7 +95,7 @@ Decisions: [`docs/adr/`](docs/adr/). Terms: [`CONTEXT.md`](CONTEXT.md).
 ## Conventions
 
 - use conventional commits
-- tests: run `bash run-tests.sh` (delegation suites only: `skills/*/test-*.sh`, `hooks/`, `quality/`, `.githooks/test-*.sh`).
+- tests: run `bash run-tests.sh` (delegation suites only: `skills/*/test-*.sh`, `hooks/`, `quality/`, `.githooks/test-*.sh`; runs them 4 at a time with `xargs -P 4`, prints one sorted PASS/FAIL line per suite and the log of each failed suite).
 
 ## Principles
 
