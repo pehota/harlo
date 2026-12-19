@@ -184,6 +184,12 @@ assert_eq "0||" "$RC|$OUT|$ERR" "hook: lead launch within the cap -> exit 0, sil
 
 # a node-path.sh token (a quoted PATH with a space) right after env: same name and task parsing
 node_launch() { launch "$1" "$2" | sed 's| env HARLO_LEAD| env PATH="/x y/node/bin:$PATH" HARLO_LEAD|'; }
+# the pinned launch (task-template.md Restart: HARLO_DELEGATE and the settings in <task dir>/harness) is judged like the live one
+pinned_launch() { launch "$1" "$2" | sed "s|env HARLO_LEAD|env HARLO_DELEGATE=$FIX_DIR/$ID/harness HARLO_LEAD|; s|\"\$HOME/.claude/skills/delegate/lead-settings.json\"|$FIX_DIR/$ID/harness/lead-settings.json|"; }
+run_hook "$(pinned_launch "$ID" 9)"
+assert_eq 2 "$RC" "hook: pinned lead launch past the cap -> exit 2"
+run_hook "$(pinned_launch "$ID" 8)"
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: pinned lead launch within the cap -> exit 0, silent"
 run_hook "$(node_launch "$ID" 9)"
 assert_eq 2 "$RC" "hook: PATH-prefixed launch past the cap -> exit 2"
 assert_has "$CAP_CAUSE" "$ERR" "hook: PATH-prefixed launch past the cap -> cap reason"
@@ -196,8 +202,8 @@ assert_eq "0||" "$RC|$OUT|$ERR" "hook: non-lead hc run -> ignored, exit 0, silen
 # bare `hc send` is blocked, naming ping.sh and hc_leads
 run_hook 'hc send t5q "x"'
 assert_eq "2|" "$RC|$OUT" "hook: bare hc send -> exit 2"
-assert_has 'ping.sh <task-id> "<text>"' "$ERR" "hook: hc send block names ping.sh"
-assert_has "hc_leads send" "$ERR" "hook: hc send block names hc_leads"
+assert_has 'bash "$HARLO_DELEGATE/ping.sh" <task-id> "<text>"' "$ERR" "hook: hc send block names ping.sh"
+assert_has '. "$HARLO_DELEGATE/hc-session.sh" && hc_leads send' "$ERR" "hook: hc send block names hc_leads"
 run_hook 'HC_SESSION=default hc send t5q x'
 assert_eq 2 "$RC" "hook: hc send with HC_SESSION prefix -> exit 2"
 # a legacy lead runs in the default session (or none): not blocked
@@ -207,6 +213,14 @@ HOOK_SESSION= run_hook 'hc send t5q "x"'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: bare hc send with HC_SESSION empty -> exit 0"
 run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "x"'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: ping.sh call passes"
+run_hook 'bash "$HARLO_DELEGATE/ping.sh" b-1 "x"'
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: pinned ping.sh call with a quoted variable path passes"
+run_hook 'bash "$(hc send t5q x)/ping.sh" b-1 "t"'
+assert_eq 2 "$RC" "hook: ping.sh path with a substitution -> exit 2"
+run_hook 'bash "$HARLO_DELEGATE/ping.sh" b-1 "x" && hc send t5q y'
+assert_eq 2 "$RC" "hook: pinned ping.sh then bare send -> exit 2"
+run_hook 'bash "`evil`/ping.sh" b-1 "t" ; hc send t5q y'
+assert_eq 2 "$RC" "hook: backtick path then bare send -> exit 2"
 run_hook '. ~/.claude/skills/delegate/hc-session.sh && hc_leads send t-b-1 x'
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: hc_leads send passes"
 run_hook 'bash ~/.claude/skills/delegate/ping.sh b-1 "done: b-1 x. Tracker: CFC-1 mapping needs you: start=In Progress, done=Done | fix: say '"'"'confirm jira:CFC start=In Progress done=Done for CFC-1'"'"' in your main session. Land: x"'

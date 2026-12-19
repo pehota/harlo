@@ -235,12 +235,12 @@ decide() {
 # Args: <command, newlines kept>
 block_bare_send() {
   [ "${HC_SESSION:-}" = "$HARLO_LEADS_SESSION" ] || return 0
-  local ping_call='^[[:space:]]*(bash[[:space:]]+)?[^[:space:]]*ping\.sh[[:space:]]+[^[:space:]]+[[:space:]]+('"'"'[^'"'"']*'"'"'|"[^"$`]*")[[:space:]]*$'
+  local ping_call='^[[:space:]]*(bash[[:space:]]+)?([^[:space:]]*ping\.sh|"[^"`(]*ping\.sh")[[:space:]]+[^[:space:]]+[[:space:]]+('"'"'[^'"'"']*'"'"'|"[^"$`]*")[[:space:]]*$'
   local one_line
   one_line="$(printf '%s' "$1" | sed 's/\\$//' | tr '\n' ' ')"
   [[ "$one_line" =~ $ping_call ]] && return 0
   printf '%s\n' "$1" | sed -E 's/(^|[[:blank:]])reply:[[:blank:]]*(HC_SESSION=[^[:space:]]+[[:blank:]]+)?hc[[:blank:]]+send/\1/g' | sed 's/\\$//' | tr '\n' ' ' | grep -qE '(^|[^A-Za-z0-9_./-])hc +send\b' || return 0
-  echo 'hc send blocked by handoff-gate.sh: to ping the user run `bash ~/.claude/skills/delegate/ping.sh <task-id> "<text>"`; for a lead-to-lead send (re-arm, stop-forward) run `. ~/.claude/skills/delegate/hc-session.sh && hc_leads send <lead> "<text>"`.' >&2
+  echo 'hc send blocked by handoff-gate.sh: to ping the user run `bash "$HARLO_DELEGATE/ping.sh" <task-id> "<text>"`; for a lead-to-lead send (re-arm, stop-forward) run `. "$HARLO_DELEGATE/hc-session.sh" && hc_leads send <lead> "<text>"`.' >&2
   exit 2
 }
 

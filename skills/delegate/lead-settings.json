@@ -6,13 +6,13 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/handoff-gate.sh\"" }
+          { "type": "command", "command": "bash \"${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/handoff-gate.sh\"" }
         ]
       },
       {
         "matcher": "Agent|Task",
         "hooks": [
-          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/handoff-gate.sh\"" }
+          { "type": "command", "command": "bash \"${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/handoff-gate.sh\"" }
         ]
       }
     ],
@@ -20,7 +20,7 @@
       {
         "matcher": "startup",
         "hooks": [
-          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/lead-hooks.sh\" start" }
+          { "type": "command", "command": "bash \"${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh\" start" }
         ]
       }
     ],
@@ -28,7 +28,7 @@
       {
         "matcher": "permission_prompt",
         "hooks": [
-          { "type": "command", "command": "bash \"$HOME/.claude/skills/delegate/lead-hooks.sh\" blocked" }
+          { "type": "command", "command": "bash \"${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh\" blocked" }
         ]
       }
     ]
