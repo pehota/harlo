@@ -103,15 +103,12 @@ Batching and turn ends
   on keeping task.md current (Status at every step, the quote rules, `hc label`, `date` for the time)
   stays.
 - After you launch background work (a subagent, a background check) and have nothing to say, end the
-  turn there; do not spend a request on a summary. Why: 136 of 572 lead requests were text-only turn
-  ends after a background launch.
-- Agent calls run in the background by default: a call that passes no `run_in_background` returns "Async
-  agent launched" and the result arrives in a later turn. A blocking (foreground) subagent call, made by
-  passing `run_in_background: false` explicitly, is the better choice when you have nothing else to run while it
-  works: a single implementor step, or a role whose result the next step needs and no background check
-  to run beside it. It saves the extra turn and loses no parallel work. When other work runs beside it
-  (several researchers, the full check beside the reviewer), launch everything in one request, with the
-  Agent calls in the background (the default, no `run_in_background`).
+  turn there; do not spend a request on a summary. Why: 136 of 572 lead requests were text-only, 64 of
+  them right after a background launch.
+- Agent calls return at once ("Async agent launched") and the result arrives in a later turn, even with
+  `run_in_background: false`: in a lead session that flag does not make the call block (observed
+  2026-12-19, 4 of 4 calls). So the wait costs one turn end per spawn. Launch everything that can run
+  together in one request (several researchers, the full check beside the reviewer), then end the turn.
 
 Triage (both types)
 - The last step of the plan phase, before you spawn the first role: write the `## Triage` block in
@@ -394,7 +391,7 @@ Build tasks (Type: build)
   stop the engine. An id from a parallel task is not recorded; when unsure, match name, label or project to
   this worktree.
 - Implement: one fresh implementor per plan step, one step per spawn, given the worktree path, the
-  task file path and the step. Wait for its return before the next spawn, so steps never collide (a blocking call, `run_in_background: false`, does this with no extra turn; see Batching and turn ends). Then run that step's scoped checks (see Scoped checks).
+  task file path and the step. Wait for its return before the next spawn, so steps never collide. Then run that step's scoped checks (see Scoped checks).
 - Taking over (a restart or a successor) while Status is implement or a check fix: always quote
   `git -C <worktree> status --short` and `git -C <worktree> diff --stat` first. While Status is
   implement or check, nothing is committed yet, so the diff holds every finished step. From the commit
