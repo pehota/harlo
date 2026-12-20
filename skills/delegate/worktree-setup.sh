@@ -109,16 +109,20 @@ run_setup() {
   }
   node_env="$(bash "$(dirname "${BASH_SOURCE[0]}")/node-path.sh" "$repo")"
   # Own process group (set -m for the start only), so the group can be signalled as a whole.
-  # Job messages are kept off the output.
-  set -m
-  (
-    [ -n "$node_env" ] && eval "export $node_env"
-    export HARLO_REPO="$repo" HARLO_WORKTREE="$worktree"
-    cd "$worktree" && exec bash -c "$cmd" < /dev/null > "$out" 2>&1
-  ) 2>/dev/null &
-  pid=$!
+  # Job messages are kept off the output. The braces send stderr to /dev/null before the fork: under load the
+  # child's own setpgid can fail (EPERM, a bash race, harmless) and bash prints that before any redirection
+  # of the subshell applies, which leaked a stray line into the caller's stderr.
+  {
+    set -m
+    (
+      [ -n "$node_env" ] && eval "export $node_env"
+      export HARLO_REPO="$repo" HARLO_WORKTREE="$worktree"
+      cd "$worktree" && exec bash -c "$cmd" < /dev/null > "$out" 2>&1
+    ) &
+    pid=$!
+    set +m
+  } 2>/dev/null
   SETUP_PID="$pid"
-  set +m
   {
     while kill -0 "$pid" 2>/dev/null; do
       if [ "$ticks" -ge "$limit" ]; then
