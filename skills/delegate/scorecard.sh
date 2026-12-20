@@ -142,7 +142,7 @@ def distinct_blockers($last_t):
         | .key] | first) as $i
     | if $i == null then . + [$b + {last: ($b.t == $last_t)}]
       else .[$i].last = (.[$i].last or $b.t == $last_t) end);
-def content_text: if type == "string" then . else map(.text // "") | join("") end;
+def content_text: if type == "string" then . elif type == "array" then map(.text // "") | join("") else "" end;
 def verdict_of: (capture("(^|\\n)\\s*\\**Verdict\\**:?\\**\\s*(?<v>PASS|FAIL)").v // null);
 def blocking_of: [splits("\n") | select(test("^\\s*- \\[blocking\\]")) | sub("^\\s*- \\[blocking\\]\\s*"; "")];
 # the context of one request: cache read + cache create + input
@@ -559,6 +559,8 @@ score_task() {
     | (if $intake != null then $intake.from else $lead_start end) as $start
     | "n/a (intake transcript not found)" as $no_intake
     | "n/a (no lead transcript)" as $no_lead
+    # a lead transcript jq cannot read (a cut-off last line) yields no request facts
+    | (if ($reqs | length) == 0 then "n/a (lead transcript unreadable)" else null end) as $reqs_na
     | [
         ["task", $id], ["type", $type], ["status", $status],
         ["files_changed", (if $changed_ok then ($files | length | tostring) else $diff_note end)],
@@ -585,11 +587,11 @@ score_task() {
         ["spawns", withroles($spawns | length; $spawns | counts)],
         ["tokens_input", tokens(0)], ["tokens_output", tokens(1)],
         ["tokens_cache_read", tokens(2)], ["tokens_cache_create", tokens(3)],
-        ["lead_requests", (if $has_lead then ($reqs | map(.n) | add | tostring) else $no_lead end)],
-        ["lead_requests_bookkeeping", (if $has_lead then ($reqs | map(.book) | add | tostring) else $no_lead end)],
-        ["lead_requests_text_only", (if $has_lead then ($reqs | map(.text) | add | tostring) else $no_lead end)],
-        ["lead_requests_text_only_after_background", (if $has_lead then ($reqs | map(.textbg) | add | tostring) else $no_lead end)],
-        ["lead_requests_multi_tool", (if $has_lead then ($reqs | map(.multi) | add | tostring) else $no_lead end)],
+        ["lead_requests", (if $has_lead then ($reqs_na // ($reqs | map(.n) | add | tostring)) else $no_lead end)],
+        ["lead_requests_bookkeeping", (if $has_lead then ($reqs_na // ($reqs | map(.book) | add | tostring)) else $no_lead end)],
+        ["lead_requests_text_only", (if $has_lead then ($reqs_na // ($reqs | map(.text) | add | tostring)) else $no_lead end)],
+        ["lead_requests_text_only_after_background", (if $has_lead then ($reqs_na // ($reqs | map(.textbg) | add | tostring)) else $no_lead end)],
+        ["lead_requests_multi_tool", (if $has_lead then ($reqs_na // ($reqs | map(.multi) | add | tostring)) else $no_lead end)],
         ["context_first", contexts("first")], ["context_peak", contexts("peak")]
       ] as $rows
     | "# Scorecard \($id)",
@@ -668,7 +670,7 @@ summary() {
       n = 0
       for (i = 1; i <= t; i++) { c = cell(val[i, "tokens_cache_read"]); if (isnum(c)) cr[++n] = c + 0 }
       for (a = 2; a <= n; a++) { x = cr[a]; for (b = a - 1; b >= 1 && cr[b] > x; b--) cr[b + 1] = cr[b]; cr[b + 1] = x }
-      med = (n % 2) ? cr[(n + 1) / 2] : (cr[n / 2] + cr[n / 2 + 1]) / 2
+      med = sprintf("%d", (n % 2) ? cr[(n + 1) / 2] : (cr[n / 2] + cr[n / 2 + 1]) / 2)
       nun = 0; ulist = ""
       for (i = 1; i <= t; i++) {
         why = ""

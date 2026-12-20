@@ -296,6 +296,19 @@ assert_eq "10110 (lead 10110, implementor 3000, reviewer 4000, verifier 1800)" "
 CLAUDE_PROJECTS_DIR="$TMP/none" bash "$SCORECARD" "$TMP/reqs/b-1220-reqs" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
 assert_eq "n/a (no lead transcript)" "$(card "$Q" lead_requests)" "no transcripts -> n/a"
 assert_eq "n/a (no transcripts)" "$(card "$Q" context_peak)" "no transcripts -> context n/a"
+# a tool_result without content does not lose the counts
+cp -R "$FIX/projects" "$TMP/projects-nocontent"
+NC="$(ls "$TMP"/projects-nocontent/*b-1220-reqs*/aaaaaaaa-lead.jsonl)"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x"}]}}' >> "$NC"
+CLAUDE_PROJECTS_DIR="$TMP/projects-nocontent" bash "$SCORECARD" "$TMP/reqs/b-1220-reqs" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
+assert_eq 13 "$(card "$Q" lead_requests)" "a tool_result without content: requests still counted"
+# a cut-off last line: no readable request -> n/a, never null
+cp -R "$FIX/projects" "$TMP/projects-cut"
+CUT="$(ls "$TMP"/projects-cut/*b-1220-reqs*/aaaaaaaa-lead.jsonl)"
+printf '{"type":"assistant","message":{"id":"cut' >> "$CUT"
+CLAUDE_PROJECTS_DIR="$TMP/projects-cut" bash "$SCORECARD" "$TMP/reqs/b-1220-reqs" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
+assert_eq "n/a (lead transcript unreadable)" "$(card "$Q" lead_requests)" "a cut-off lead transcript: n/a, not null"
+assert_eq "n/a (lead transcript unreadable)" "$(card "$Q" lead_requests_multi_tool)" "a cut-off lead transcript: every class n/a"
 
 # ---- usage errors ----------------------------------------------------------------------
 bash "$SCORECARD" "$TMP/nope" >/dev/null 2>&1
@@ -341,6 +354,12 @@ usum2="$(bash "$SCORECARD" --summary "$TMP/u/ra" "$TMP/u/rd")"
 assert_eq "peak context 150001 > 150000" "$(ucell "$usum2" rd)" "fewer than 3 runs: no cache-read reason, the other reasons stay"
 usum3="$(bash "$SCORECARD" --summary "$TMP/u/ra" "$TMP/u/rc")"
 assert_eq "Unusual runs: none" "$(printf '%s\n' "$usum3" | grep '^Unusual runs:')" "no unusual run: the line says none"
+mkcard re 8054960 "2 (checks 2)" "90000 (lead 90000)"
+mkcard rf 8054961 "2 (checks 2)" "90000 (lead 90000)"
+mkcard rg 1000 "2 (checks 2)" "90000 (lead 90000)"
+mkcard rh 99000000 "2 (checks 2)" "90000 (lead 90000)"
+usum4="$(bash "$SCORECARD" --summary "$TMP/u/re" "$TMP/u/rf" "$TMP/u/rg" "$TMP/u/rh")"
+assert_eq "cache_read 99000000 > 2x median 8054960" "$(ucell "$usum4" rh)" "a large median of an even count prints as a whole number, not 8.05496e+06"
 
 echo "# pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]
