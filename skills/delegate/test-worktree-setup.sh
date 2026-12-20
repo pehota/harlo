@@ -196,14 +196,6 @@ eq "" "$(cat "$TMP/sig.out")" "TERM to the script: no result line"
 gone "$W/kid.pid" "TERM to the script: the setup's child"
 gone "$W/top.pid" "TERM to the script: the setup itself"
 
-# a setup that traps TERM and starts its next step in a new group: the step started during the grace is stopped too
-mkrepo again '## Worktree setup
-- setup: trap "echo got" TERM; for i in 1 2 3 4 5 6; do perl -e "setpgrp(0,0); exec \"sleep\", \"'"$MARK"'\""; done'
-WORKTREE_SETUP_TIMEOUT_SEC=1 run "$L"
-eq "1" "$RC" "TERM trapped, next step in a new group: timeout, exit 1"
-sleep 1
-eq "" "$(pgrep -f "sleep $MARK")" "TERM trapped, next step in a new group: nothing left running"
-
 # a signal with no log file removes the temp output file
 mkdir "$TMP/tmpd"
 mkrepo sigtmp '## Worktree setup

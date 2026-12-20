@@ -133,8 +133,8 @@ assert_eq "no" "$([ -e "$INTAKE_DIR/.lock" ] && echo yes || echo no)" "request.s
 reset; mkdir -p "$INTAKE_DIR/.lock"
 sleep 3 & holder=$!
 echo "request $holder" > "$INTAKE_DIR/.lock/owner"
-( sleep 0.3; touch "$TMP/released"; rm -rf "$INTAKE_DIR/.lock" ) &
 rm -f "$TMP/released"
+( sleep 0.3; touch "$TMP/released"; rm -rf "$INTAKE_DIR/.lock" ) &
 path="$(run "waits for the lock")"
 released="$([ -e "$TMP/released" ] && echo yes)"
 kill "$holder" 2>/dev/null; wait 2>/dev/null
