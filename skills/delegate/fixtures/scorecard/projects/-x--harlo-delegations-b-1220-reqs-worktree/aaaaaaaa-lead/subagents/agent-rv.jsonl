@@ -1,0 +1,2 @@
+{"type":"assistant","isSidechain":true,"timestamp":"2026-12-20T09:10:01.000Z","message":{"id":"rva","content":[{"type":"text","text":"x"}],"usage":{"input_tokens":5,"output_tokens":1,"cache_read_input_tokens":2895,"cache_creation_input_tokens":100}}}
+{"type":"assistant","isSidechain":true,"timestamp":"2026-12-20T09:10:02.000Z","message":{"id":"rvb","content":[{"type":"text","text":"x"}],"usage":{"input_tokens":5,"output_tokens":1,"cache_read_input_tokens":3895,"cache_creation_input_tokens":100}}}

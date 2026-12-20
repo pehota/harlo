@@ -1,0 +1,1 @@
+{"type":"assistant","isSidechain":true,"timestamp":"2026-12-20T09:10:01.000Z","message":{"id":"vfa","content":[{"type":"text","text":"x"}],"usage":{"input_tokens":5,"output_tokens":1,"cache_read_input_tokens":1695,"cache_creation_input_tokens":100}}}

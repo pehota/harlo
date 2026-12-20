@@ -280,6 +280,23 @@ assert_eq 1 "$(grep -c '^| ticket | ' "$TMP/b-ticket/scorecard.md")" "one ticket
 sum3="$(bash "$SCORECARD" --summary "$TMP/b-ticket")"
 assert_eq 1 "$(printf '%s\n' "$sum3" | head -1 | grep -c '| ticket |')" "summary: header has the ticket column"
 
+# ---- lead requests by class and context per role: fixtures/scorecard/reqs ------------------
+# The lead session holds 13 requests over 20 lead lines (one message.id spans several lines: the
+# split text-only m1, the Agent m6, the two-tool m12, the text+tool m13) and one sidechain line.
+cp -R "$FIX/reqs" "$TMP/reqs"
+CLAUDE_PROJECTS_DIR="$FIX/projects" bash "$SCORECARD" "$TMP/reqs/b-1220-reqs" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
+Q="$TMP/reqs/b-1220-reqs"
+assert_eq 13 "$(card "$Q" lead_requests)" "lead requests: one per message.id over several lines, sidechain line excluded"
+assert_eq 2 "$(card "$Q" lead_requests_bookkeeping)" "bookkeeping-only: Edit on task.md, sed -i on task.md with read-only commands; not cat task.md, not sed -i with git commit"
+assert_eq 4 "$(card "$Q" lead_requests_text_only)" "text-only: no tool_use, incl. a message of thinking and text lines; not text then tool_use"
+assert_eq 2 "$(card "$Q" lead_requests_text_only_after_background)" "text-only after a background launch: after an Agent that returned async and after run_in_background true, not after a blocking-returned Agent"
+assert_eq 1 "$(card "$Q" lead_requests_multi_tool)" "more than one tool call: two tool_use lines of one message.id"
+assert_eq "3000 (lead 1510, implementor 2000-2500, reviewer 3000, verifier 1800)" "$(card "$Q" context_first)" "first-request context: max, then per role (range over a role's agents), lead from the main file"
+assert_eq "10110 (lead 10110, implementor 3000, reviewer 4000, verifier 1800)" "$(card "$Q" context_peak)" "peak context: max over a role's agents of one deduplicated request (cache read + create + input)"
+CLAUDE_PROJECTS_DIR="$TMP/none" bash "$SCORECARD" "$TMP/reqs/b-1220-reqs" --diff "$FIX/b-1210-fix.diff" >/dev/null 2>&1
+assert_eq "n/a (no lead transcript)" "$(card "$Q" lead_requests)" "no transcripts -> n/a"
+assert_eq "n/a (no transcripts)" "$(card "$Q" context_peak)" "no transcripts -> context n/a"
+
 # ---- usage errors ----------------------------------------------------------------------
 bash "$SCORECARD" "$TMP/nope" >/dev/null 2>&1
 assert_eq 2 "$?" "no task.md -> exit 2"
@@ -299,6 +316,31 @@ sum2="$(bash "$SCORECARD" --summary "$L" "$V")"
 assert_eq 1 "$(printf '%s\n' "$sum2" | grep -c '^Totals: .*escapes 4')" "summary: escapes summed across tasks"
 assert_eq 1 "$(bash "$SCORECARD" --summary "$TMP/tasks/b-1210-fix" | grep -c '^| b-1210-fix ')" "summary: a task dir works too"
 assert_eq 2 "$(DELEGATIONS_DIR="$TMP/tasks" bash "$SCORECARD" --summary | grep -c '^| [br]-1210-fix ')" "summary: default dir is DELEGATIONS_DIR"
+
+# ---- summary: unusual runs ----------------------------------------------------------------
+# mkcard <dir> <cache read> <gate_runs value> <context_peak value>: a minimal scorecard.md
+mkcard() {
+  mkdir -p "$TMP/u/$1"
+  printf '# Scorecard %s\n\n| key | value |\n|---|---|\n| task | %s |\n| gate_runs | %s |\n| tokens_cache_read | %s (lead %s) |\n| context_peak | %s |\n\n## Evidence\n' \
+    "$1" "$1" "$3" "$2" "$2" "$4" > "$TMP/u/$1/scorecard.md"
+}
+# the unusual cell of a task's row (the last column)
+ucell() { printf '%s\n' "$1" | grep "^| $2 " | sed 's/ |$//; s/.* | //'; }
+mkcard ra 1000 "2 (checks 2)" "90000 (lead 90000)"
+mkcard rb 2000 "5 (checks 5)" "90000 (lead 90000)"
+mkcard rc 3000 "4 (checks 4)" "150000 (lead 150000)"
+mkcard rd 9000 "2 (checks 2)" "150001 (lead 150001, reviewer 40000)"
+usum="$(bash "$SCORECARD" --summary "$TMP/u/ra" "$TMP/u/rb" "$TMP/u/rc" "$TMP/u/rd")"
+assert_eq "unusual" "$(printf '%s\n' "$usum" | head -1 | sed 's/ |$//; s/.* | //')" "summary: the last header column is unusual"
+assert_eq "-" "$(ucell "$usum" ra)" "usual run: no mark"
+assert_eq "gate_runs 5 > 4" "$(ucell "$usum" rb)" "gate_runs over 4 is unusual; cache reads 2000 are not over 2x the median 2500"
+assert_eq "-" "$(ucell "$usum" rc)" "gate_runs 4 and peak context 150000 are not over the limits"
+assert_eq "cache_read 9000 > 2x median 2500; peak context 150001 > 150000" "$(ucell "$usum" rd)" "two reasons: cache reads over 2x the median of the 4 runs, peak context over 150000"
+assert_eq "Unusual runs: rb (gate_runs 5 > 4), rd (cache_read 9000 > 2x median 2500; peak context 150001 > 150000)" "$(printf '%s\n' "$usum" | grep '^Unusual runs:')" "summary: a line lists the unusual runs with their reasons"
+usum2="$(bash "$SCORECARD" --summary "$TMP/u/ra" "$TMP/u/rd")"
+assert_eq "peak context 150001 > 150000" "$(ucell "$usum2" rd)" "fewer than 3 runs: no cache-read reason, the other reasons stay"
+usum3="$(bash "$SCORECARD" --summary "$TMP/u/ra" "$TMP/u/rc")"
+assert_eq "Unusual runs: none" "$(printf '%s\n' "$usum3" | grep '^Unusual runs:')" "no unusual run: the line says none"
 
 echo "# pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

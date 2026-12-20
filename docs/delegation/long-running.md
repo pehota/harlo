@@ -367,6 +367,9 @@ and the diff stay. The first sweep after install scores every old finished task 
   scorecard.md (a dir is a task dir or a parent of task dirs; default `DELEGATIONS_DIR`), each cell the
   value's leading word, then one recurrence line per count (`env_reads > 0: 3 of 6 tasks`, n/a values left
   out of the count), `info_block retyped: x of y tasks`, and a totals line (tokens, gate and total seconds).
+  A last column, `unusual`, marks a run worth a manual look with its reasons: `tokens_cache_read` over 2x the
+  median of the runs in the summary (only with at least 3 runs), `gate_runs` over 4, a `context_peak` over
+  150000; a final `Unusual runs:` line lists them.
   It reads only scorecard.md files, never transcripts.
 
 **Sources.** Everything is resolved from task.md, never from the folder path: the id from the H1
@@ -403,6 +406,8 @@ summary can parse it. `n/a (<reason>)` when a source is missing (research: no di
 | `total_seconds` | `/delegate` turn (else the lead's first message) to the first `Status: done` write |
 | `lead_sessions`, `spawns` | Lead `*.jsonl` files; role meta files by `agentType` |
 | `tokens_input`, `tokens_output`, `tokens_cache_read`, `tokens_cache_create` | Sums of assistant `message.usage`, deduplicated by `message.id` (Claude Code writes one line per content block, each repeating the usage), by role; `intake` covers the intake window from the `/delegate` turn to his next typed turn after the launch |
+| `lead_requests`, `lead_requests_bookkeeping`, `lead_requests_text_only`, `lead_requests_text_only_after_background`, `lead_requests_multi_tool` | Lead requests by class (definitions: [run-cost.md](run-cost.md) Method). A request is one `message.id` (all content-block lines of it gathered); lead main session files only, not subagents, summed over lead sessions. Bookkeeping-only: every tool_use writes only `task.md`, `findings.md` or a `verdict-*.md`. Text-only: no tool_use. After a background launch: the request before had an Agent call whose tool_result says it launched async ("Async agent launched"), or a call with `run_in_background` true. Multi-tool: two or more tool_use blocks |
+| `context_first`, `context_peak` | Context (cache read + cache create + input) of the first and of the highest request per agent: the value starts with the max over all, then `<role> <value>` for the lead, each role and the intake; a role's agents show the range `min-max` for first and the max for peak |
 
 **Baseline.** Runs 1-3 of QT-01, backfilled with the archived diffs. The QT baseline lives outside this
 repo on purpose, so no delegation can read the expected answers.

@@ -11,6 +11,24 @@
 #       prints one markdown row per task with a scorecard.md, plus recurrence and
 #       totals lines. A dir is a task dir or a parent of task dirs; default
 #       ${DELEGATIONS_DIR:-~/.harlo/delegations}. Reads only scorecard.md files.
+#       The last column, `unusual`, is `-` or the reasons, `; `-joined, when any holds:
+#       tokens_cache_read over 2x the median of the runs in the summary (only with at
+#       least 3 runs having one), gate_runs over 4, a context_peak over 150000. A last
+#       line, `Unusual runs: <task> (<reasons>), ...` (or `none`), lists them.
+#
+# Lead requests and context (run cost; method in docs/delegation/run-cost.md): a request
+# is one message.id (Claude Code writes one transcript line per content block, so the
+# lines of an id are gathered first). `lead_requests` counts the lead's main session
+# files only, not subagents, summed over lead sessions; the classes are
+# `lead_requests_bookkeeping` (every tool_use writes only task.md, findings.md or a
+# verdict-*.md; `hc label` alone does not make it bookkeeping), `lead_requests_text_only`
+# (no tool_use), `lead_requests_text_only_after_background` (a text-only request right
+# after one with an Agent call that returned async, i.e. its tool_result says "Async
+# agent launched", or a call with run_in_background true) and
+# `lead_requests_multi_tool` (two or more tool_use blocks). `context_first` and
+# `context_peak` are the context (cache read + cache create + input) of the first and
+# of the highest request: `<max> (<role> <value>, ...)` for the lead, each role and the
+# intake; a role with several agents shows the range min-max for first and the max for peak.
 #
 # Full check and escapes (build): `full_check_source` is verify (full.md `Source:` is
 # `## Verify in CLAUDE.md`), lead (`## Full check in task.md`) or none (no full.md);
@@ -127,6 +145,43 @@ def distinct_blockers($last_t):
 def content_text: if type == "string" then . else map(.text // "") | join("") end;
 def verdict_of: (capture("(^|\\n)\\s*\\**Verdict\\**:?\\**\\s*(?<v>PASS|FAIL)").v // null);
 def blocking_of: [splits("\n") | select(test("^\\s*- \\[blocking\\]")) | sub("^\\s*- \\[blocking\\]\\s*"; "")];
+# the context of one request: cache read + cache create + input
+def ctx_of: (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0);
+# the usages of the assistant lines of a list, one per message.id (the first line of it), in order
+def usages_once:
+  reduce (.[] | select(.type == "assistant" and (.message.id // "") != "")) as $e ({seen: {}, out: []};
+    if .seen[$e.message.id] then . else .seen[$e.message.id] = true | .out += [$e.message.usage // {}] end) | .out;
+# bookkeeping-only requests: every tool_use writes only task.md, findings.md or a verdict-*.md
+def book: "(task\\.md|findings\\.md|verdict-[\\w-]+\\.md)";
+def book_write:
+  test(">>?\\s*\\S*" + book) or test("sed\\s+-i\\S*\\s.*" + book)
+  or test("open\\([^)]*" + book + "[^)]*[\u0027\"][wa]") or test(book + "[\u0027\"]?\\)?\\.write_text")
+  or test("task-field\\.sh\\s+set");
+def read_only_words: ["cd","cat","grep","sed","printf","echo","date","ls","tail","head","wc","set","true","python3","for","do","done","test","["];
+# one statement of a Bash command: read-only, or an hc label, or a read-only git
+def book_stmt_ok:
+  [splits("\\s+") | select(length > 0)]
+  | until(length == 0 or ((.[0] | split("/")[0]) | contains("=") | not); .[1:])
+  | if length == 0 then true
+    else .[0] as $w
+      | if $w == "." or $w == "source" then true
+        elif ($w == "hc" or $w == "hc_leads") and any(.[]; . == "label") then true
+        elif $w == "git" and ((.[1] // "") | IN("status","log","diff","rev-parse","show","branch","merge-base")) then true
+        else $w | IN(read_only_words[]) end
+    end;
+def book_bash:
+  . as $cmd
+  | if ($cmd | book_write | not) then false
+    else
+      ($cmd | gsub("<<-?\\s*\u0027?(\\w+)\u0027?[\\s\\S]*?\\n\\1\\b"; "")
+            | gsub("\u0027[^\u0027]*\u0027|\"[^\"]*\""; "\u0027\u0027")) as $s
+      | all($s | splits("[;&|\n]+"); book_stmt_ok)
+        and ($s | test(">>?\\s*(?!/dev/null|&)(?!\\S*" + book + ")\\S") | not)
+    end;
+def book_only:
+  all(.[]; if .name == "Edit" or .name == "Write" then (.input.file_path // "") | test(book + "\\z")
+           elif .name == "Bash" then (.input.command // "") | book_bash
+           else false end);
 '
 
 # ---- pure ------------------------------------------------------------------------
@@ -263,6 +318,41 @@ transcript_events() {
   ' "$2" 2>/dev/null
 }
 
+# The request classes of one lead session file, as one JSON object: n (requests),
+# book, text, textbg, multi. A request is one message.id: Claude Code writes one line
+# per content block, so all lines of an id are gathered first; sidechain lines are not
+# the lead's. A background launch is an Agent call whose tool_result says it launched
+# async, or any call with run_in_background true. Args: <jsonl>
+lead_requests() {
+  jq -sc "$SC_JQ_LIB"'
+    ([.[] | select(.type == "user") | .message.content | select(type == "array") | .[]
+      | select(.type == "tool_result" and (.content | content_text | test("Async agent launched"; "i")))
+      | .tool_use_id]) as $async
+    | def background: any(.[]; (.name == "Agent" and (.id as $i | $async | index($i) != null))
+                               or .input.run_in_background == true or .input.run_in_background == "true");
+    [.[] | select(.type == "assistant" and .isSidechain != true and (.message.id // "") != "")]
+    | (reduce .[] as $e ({order: [], m: {}};
+        $e.message.id as $id
+        | (if .m[$id] == null then .order += [$id] | .m[$id] = [] else . end)
+        | .m[$id] += [$e.message.content[]? | select(.type == "tool_use")])) as $r
+    | [$r.order[] as $id | $r.m[$id]] as $R
+    | [range(0; $R | length) as $k | $R[$k] as $uses
+       | {text: ($uses | length == 0), multi: ($uses | length > 1),
+          book: (($uses | length > 0) and ($uses | book_only)),
+          after_bg: ($k > 0 and ($R[$k - 1] | background))}]
+    | {n: length, book: (map(select(.book)) | length), text: (map(select(.text)) | length),
+       textbg: (map(select(.text and .after_bg)) | length), multi: (map(select(.multi)) | length)}
+  ' "$1" 2>/dev/null
+}
+
+# The first and peak context of one transcript, as {role, first, peak}, or nothing
+# when it holds no request. Args: <role> <jsonl>
+context_facts() {
+  jq -sc --arg role "$1" "$SC_JQ_LIB"'
+    usages_once | map(ctx_of) | select(length > 0) | {role: $role, first: .[0], peak: max}
+  ' "$2" 2>/dev/null
+}
+
 # The intake facts of one transcript for one task, as JSON, or nothing when the
 # file did not launch that task. Args: <jsonl> <task id>
 intake_facts() {
@@ -306,7 +396,9 @@ intake_facts() {
         | unique_by(.message.id) | map(.message.usage)
         | [map(.input_tokens // 0), map(.output_tokens // 0), map(.cache_read_input_tokens // 0), map(.cache_creation_input_tokens // 0)]
         | map(add // 0)) as $tok
-    | {file: $f, from: $from, launch: $launch, questions: ($asks + $typed), info: $info, tokens: $tok,
+    | ([$L[] | select(.type == "assistant" and .timestamp >= $from and .timestamp < $end)]
+        | usages_once | map(ctx_of) | if length > 0 then {first: .[0], peak: max} else null end) as $ctx
+    | {file: $f, from: $from, launch: $launch, questions: ($asks + $typed), info: $info, tokens: $tok, ctx: $ctx,
        seconds: (($launch | secs) - ($from | secs))}
   ' "$1" 2>/dev/null
 }
@@ -374,6 +466,17 @@ score_task() {
     done
   )"
   for f in "$pdir"/*.jsonl; do [ -f "$f" ] && lead_count=$((lead_count + 1)); done
+  local reqs_json ctx_json
+  reqs_json="$(for f in "$pdir"/*.jsonl; do [ -f "$f" ] && lead_requests "$f"; done | jq -sc .)"
+  ctx_json="$(
+    {
+      for f in "$pdir"/*.jsonl; do [ -f "$f" ] && context_facts lead "$f"; done
+      for f in "$pdir"/*/subagents/agent-*.jsonl; do
+        [ -f "$f" ] || continue
+        role="$(jq -r '.agentType // "unknown"' "${f%.jsonl}.meta.json" 2>/dev/null)"
+        context_facts "${role:-unknown}" "$f"
+      done
+    } | jq -sc .)"
   spawns="$(for f in "$pdir"/*/subagents/agent-*.meta.json; do [ -f "$f" ] && jq -r '.agentType // "unknown"' "$f"; done | jq -R . | jq -sc .)"
 
   # intake
@@ -421,6 +524,13 @@ score_task() {
        + (if $intake != null then [{role: "intake", u: $intake.tokens}] else [] end)) as $tok
     | def tokens($i): ($tok | map(.u[$i] // 0) | add // 0) as $n
         | if $has_lead or $intake != null then "\($n) (\($tok | map("\(.role) \(.u[$i] // 0)") | join(", ")))" else "n/a (no transcripts)" end;
+    ([$ctx[]] + (if $intake != null and $intake.ctx != null then [{role: "intake", first: $intake.ctx.first, peak: $intake.ctx.peak}] else [] end)) as $ctxs
+    | def contexts($f): if ($ctxs | length) == 0 then "n/a (no transcripts)"
+        else ($ctxs | map(.role) | unique | (map(select(. == "lead")) + map(select(. != "lead")))) as $cr
+          | "\($ctxs | map(.[$f]) | max) (\([$cr[] as $r | ([$ctxs[] | select(.role == $r) | .[$f]]) as $v
+              | if $f == "first" then (if ($v | min) == ($v | max) then "\($r) \($v | max)" else "\($r) \($v | min)-\($v | max)" end)
+                else "\($r) \($v | max)" end] | join(", ")))"
+        end;
     ($E | map(select(.k == "env")) | map(. + {denied: ($res[.id].err // false)})) as $env
     | ($E | map(select(.k == "verdict")) | group_by(.f)
         | map(if any(.[]; .src == "handback") then map(select(.src == "handback")) else . end) | add // [] | sort_by(.t)) as $rounds
@@ -474,7 +584,13 @@ score_task() {
         ["lead_sessions", ($lead | tostring)],
         ["spawns", withroles($spawns | length; $spawns | counts)],
         ["tokens_input", tokens(0)], ["tokens_output", tokens(1)],
-        ["tokens_cache_read", tokens(2)], ["tokens_cache_create", tokens(3)]
+        ["tokens_cache_read", tokens(2)], ["tokens_cache_create", tokens(3)],
+        ["lead_requests", (if $has_lead then ($reqs | map(.n) | add | tostring) else $no_lead end)],
+        ["lead_requests_bookkeeping", (if $has_lead then ($reqs | map(.book) | add | tostring) else $no_lead end)],
+        ["lead_requests_text_only", (if $has_lead then ($reqs | map(.text) | add | tostring) else $no_lead end)],
+        ["lead_requests_text_only_after_background", (if $has_lead then ($reqs | map(.textbg) | add | tostring) else $no_lead end)],
+        ["lead_requests_multi_tool", (if $has_lead then ($reqs | map(.multi) | add | tostring) else $no_lead end)],
+        ["context_first", contexts("first")], ["context_peak", contexts("peak")]
       ] as $rows
     | "# Scorecard \($id)",
       "",
@@ -512,6 +628,7 @@ score_task() {
       "- intake: \(if $intake != null then $intake.file else "not found" end)"
   ' --arg id "$id" --arg type "$type" --arg status "$status_w" --arg pdir "$pdir" \
     --argjson lead "$lead_count" --argjson spawns "$spawns" --argjson intake "$intake_json" \
+    --argjson reqs "$reqs_json" --argjson ctx "$ctx_json" \
     --arg fc_source "$fc_source" --argjson fc_lines "$fc_lines" --argjson escapes "$escapes_json" --arg ticket "$ticket" \
     --argjson polish "$polish" --argjson open_needyou "$open_needyou" \
     --argjson changed_ok "$([ "$changed_ok" = yes ] && echo true || echo false)" --arg diff_note "$diff_note" \
@@ -546,13 +663,31 @@ summary() {
     function cell(v) { sub(/ \(.*$/, "", v); return v }
     function isnum(v) { return v ~ /^[0-9]+$/ }
     END {
+      # unusual: cache reads over 2x the median of the runs (3 or more runs with a value),
+      # gate_runs over 4, a peak context over 150000
+      n = 0
+      for (i = 1; i <= t; i++) { c = cell(val[i, "tokens_cache_read"]); if (isnum(c)) cr[++n] = c + 0 }
+      for (a = 2; a <= n; a++) { x = cr[a]; for (b = a - 1; b >= 1 && cr[b] > x; b--) cr[b + 1] = cr[b]; cr[b + 1] = x }
+      med = (n % 2) ? cr[(n + 1) / 2] : (cr[n / 2] + cr[n / 2 + 1]) / 2
+      nun = 0; ulist = ""
+      for (i = 1; i <= t; i++) {
+        why = ""
+        c = cell(val[i, "tokens_cache_read"])
+        if (n >= 3 && isnum(c) && c + 0 > 2 * med) why = why (why == "" ? "" : "; ") "cache_read " c " > 2x median " med
+        c = cell(val[i, "gate_runs"])
+        if (isnum(c) && c + 0 > 4) why = why (why == "" ? "" : "; ") "gate_runs " c " > 4"
+        c = cell(val[i, "context_peak"])
+        if (isnum(c) && c + 0 > 150000) why = why (why == "" ? "" : "; ") "peak context " c " > 150000"
+        if (why != "") { nun++; ulist = ulist (nun > 1 ? ", " : "") val[i, "task"] " (" why ")" }
+        unusual[i] = (why == "" ? "-" : why)
+      }
       hdr = "|"; sep = "|"
       for (j = 1; j <= nk; j++) { if (keys[j] == "phases") continue; hdr = hdr " " keys[j] " |"; sep = sep "---|" }
-      print hdr; print sep
+      print hdr " unusual |"; print sep "---|"
       for (i = 1; i <= t; i++) {
         row = "|"
         for (j = 1; j <= nk; j++) { if (keys[j] == "phases") continue; row = row " " cell(val[i, keys[j]]) " |" }
-        print row
+        print row " " unusual[i] " |"
       }
       print ""
       print "Recurrence (tasks with the signal of tasks with a value; n/a left out):"
@@ -574,6 +709,7 @@ summary() {
         out = out (r > 1 ? "," : "") " " tk[r] " " s
       }
       print out
+      print "Unusual runs: " (nun > 0 ? ulist : "none")
     }' "${cards[@]}"
 }
 
