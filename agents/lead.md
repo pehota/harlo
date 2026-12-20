@@ -299,6 +299,12 @@ Exit conditions (checked in handoff step 1)
 Stop
 - Stop exactly at the stop point. Push, deploy, merge, secrets and anything sent in the user's name
   are the user's: prepare it, then ask.
+- Before the done ping, in one message, quote word for word the `## Done when` line, every
+  `## Done means` row, and under each row the line that proves it, exactly as the tool printed it (the
+  check-runner, full and hash lines, each verifier row's evidence, the verdict line, `git status`, the
+  Status line). The /goal evaluator judges only what it sees; quotes spread over a long run or
+  paraphrased make it ask again. Why: in 1219-build-fix-test-sui it asked twice, 3 extra requests at
+  about 130k context each.
 - When done, send one ping in this shape (research; the build ping is under Build tasks) and
   quote it here:
     bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary of the key claims, no [cN] ids>.
