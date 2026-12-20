@@ -100,10 +100,10 @@ Recount: save the second python block as `lead_requests.py`, or pipe it: `awk '/
 | Q2 | Does one implementor step grow past ~150k context, and what share of tokens does it take? | 1218-build-ship-core-tw: 210k peak, 58% of cache reads. Batch of 2026-12-18: no step past 117k; the largest took 30% (ship-central step 1, 46 requests) | lead.md: split a plan step that touches more than ~15 files |
 | Q3 | How much of every run is the fixed per-agent start context? | 1218-build-ship-core-tw: ~34%. Batch of 2026-12-18: requests × first-request context = 68M of 105M cache reads (65%); the lead alone 572 × ~67k = 38M. That is what every request re-reads, not what can be cut. Measured in one lead (ship-make-la): ~70k characters (~17k tokens) are the user's personal setup (skill listing 30k, global CLAUDE.md and brain rules ~30k, agent listing 9k, a SessionStart plugin hook 4k); lead.md is 38k | **Landed 2026-12-19:** pin.sh renders the personal setup off in the pinned lead-settings.json; roles disallow Skill. Measure and accepted losses: Runs, "Start context before and after" |
 | Q4 | How often does the Full check repeat a Done-means row at the same diff? | 1218-build-ship-core-tw: once, 700 s | **Decided 2026-12-18:** run-checks.sh reuses a pass at the same diff hash (landed with 1218-build-harlo-run-ch) |
-| Q5 | Does a whole-suite Done-means row cost suite runs the Full check would not? | All 12 runs of 2026-12-18 had one. Audit: the Full check also reruns after every rebase and fix round, and since same-diff reuse the row adds at most about one suite run per task; the repo-do and central examples ran before reuse. The reuse fails when the two command strings differ (harlo-push-f). The row also catches a break before review | **Queued 2026-12-19:** the Full check runs exactly the row's command string. harlo's two suite rows (bash on PATH, /bin bash 3.2) cover two bash versions and stay |
+| Q5 | Does a whole-suite Done-means row cost suite runs the Full check would not? | All 12 runs of 2026-12-18 had one. Audit: the Full check also reruns after every rebase and fix round, and since same-diff reuse the row adds at most about one suite run per task; the repo-do and central examples ran before reuse. The reuse fails when the two command strings differ (harlo-push-f). The row also catches a break before review | **Landed 2026-12-19:** the Full check runs exactly the row's command string. harlo's two suite rows (bash on PATH, /bin bash 3.2) cover two bash versions and stay |
 | Q6 | How much of the lead's cost is bookkeeping? | Batch of 2026-12-18: the lead took 48 to 84% of each run's cache reads (61% without intake, 56% with). Audit: 141 lead requests touch task.md, findings.md or a verdict file, but 103 of them also do other work; 38 are bookkeeping only (4.4M, ~4%). 136 lead requests (24%, 16M) are text-only turn ends after a background launch. The lead puts more than one tool call in a request only 27 times of 572. Recount with the Method script: 572, 136, 27 match; bookkeeping-only is 15 (see Runs, "Lead batching before and after") | **Landed 2026-12-19:** lead.md "Batching and turn ends": send a bookkeeping write and independent work (spawn, background check, ping) in one request, and no text-only turn end after a background launch. Before and after: Runs, "Lead batching before and after" |
-| Q7 | Do subagents rerun the whole suite? | Batch of 2026-12-18: implementors and reviewers ran it about 19 times; some waited on `pgrep -f run-tests.sh`, which matches other tasks' suites. A Full check started beside a review that then FAILed (ship-central, 773 s) was thrown away | **Queued 2026-12-19:** subagents read checks.md and full.md; the lead stops the Full check on a FAIL |
-| Q8 | How much waiting comes from the harness itself? | Batch of 2026-12-18: ~762 of 764 waiting minutes. The push fence broke ship's suite (repo-do, repo-gi); its fix went to harlo main untested and broke harlo's suite (board, harden, run-ch). Leads run the live harness, so a commit changes rules mid-run | **Queued 2026-12-19:** run-tests.sh gates commits on harlo main; a run uses the harness as of its start |
+| Q7 | Do subagents rerun the whole suite? | Batch of 2026-12-18: implementors and reviewers ran it about 19 times; some waited on `pgrep -f run-tests.sh`, which matches other tasks' suites. A Full check started beside a review that then FAILed (ship-central, 773 s) was thrown away | **Landed 2026-12-19:** subagents read checks.md and full.md; the lead stops the Full check on a FAIL |
+| Q8 | How much waiting comes from the harness itself? | Batch of 2026-12-18: ~762 of 764 waiting minutes. The push fence broke ship's suite (repo-do, repo-gi); its fix went to harlo main untested and broke harlo's suite (board, harden, run-ch). Leads run the live harness, so a commit changes rules mid-run | **Landed 2026-12-19:** run-tests.sh gates commits on harlo main; a run uses the harness as of its start |
 
 ## Runs
 
@@ -213,3 +213,31 @@ Lead requests counted with the Method script (dedup by `message.id`, main sessio
 - Before set: the 11 runs of the batch, without 1218-build-ship-core-tw. The audit's 572 is exactly this set (with ship-core-tw, 612). A run's requests sum its lead sessions (harlo-paused: 44 + 32); "Lead: 24 to 68 requests per run" above is per session. With ship-core-tw: 612 requests, 20 bookkeeping-only, 146 text-only, 65 after a background launch, 28 with more than one tool call.
 - Audit against recount: 572, 136 text-only and 27 multi-call match. The audit's "136 text-only turn ends after a background launch" is every text-only request; only 64 follow an Agent call or a `run_in_background` call. Bookkeeping-only is 15, not 38: the audit's rule is not recorded and the script's is strict (a request that also commits, runs a script or spawns is not bookkeeping-only), so 38 is not reproduced.
 - In the after run, the bookkeeping write that would have been its own request (task.md Status rewrite) went out in one request with the implementor spawn, so no bookkeeping-only request. Its 3 text-only requests: 2 follow a request that spawned an implementor (one of them thinking-only), 1 follows another text-only request.
+
+### First run after the changes (1219-build-fix-test-sui, 2026-12-19)
+
+One run, 7 files, review PASS in round 1, no waiting. It is the first run started after Q3, Q5, Q6, Q7 and Q8 landed; harlo's run-tests.sh was still serial (~218 s) during it. Numbers from its scorecard and the Method scripts (lead session `~/.claude/projects/-Users-localadmin--harlo-delegations-1219-build-fix-test-sui-worktree/e36a07cb-e0f0-4d88-b0fb-c11058dc9fcd.jsonl`).
+
+| | Batch of 2026-12-18 | This run |
+|---|---|---|
+| Cache reads per run | 5.3M to 17.5M, average 10.4M | 6.0M |
+| Lead share | 48 to 84%, 61% overall | 55% |
+| Lead first request | 64 to 70k | 60k |
+| Subagent first request | 42 to 47k | 31 to 32k |
+| Lead peak context | 119 to 151k | 130k |
+| Largest subagent peak | up to 117k | 65k (reviewer) |
+| Gate runs | 3 to 8 | 2 (checks 1, Full check 1, reused at the same diff) |
+| Gate time | 13 to 106 min | 4 min (250 s) |
+| Lead requests | 24 to 76 per run | 34 |
+| Bookkeeping-only | 2.6% | 0 |
+| Text-only | 23.8% | 29% (10) |
+| Text-only right after a background launch | 11.2% | 12% (4) |
+| More than one tool call | 4.7% | 6% (2) |
+
+- Q3: a real subagent starts at 31 to 32k (the probe's 16.5k plus its brief and the task files it reads); the lead at 60k.
+- Q5, Q7: 2 gate runs is the fewest of any run so far; no subagent suite run is recorded.
+- Q6: bookkeeping-only went to 0, but text-only did not drop. Of the 10 text-only requests:
+  - 5 are waits after an Agent call. The lead passed `run_in_background: false` on 4 of its 5 Agent calls, and every one still returned async ("running in the background; waiting for its return"), so the turn had to end for the result to arrive. lead.md's claim that a blocking call needs no extra turn does not hold in a lead session.
+  - 1 is a progress note while it waited.
+  - 4 come at the end: the done ping, then 3 answers to the `/goal` completion check, which asked again for the evidence and for the Done when and Done means text word for word (about 130k context each).
+
