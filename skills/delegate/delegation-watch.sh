@@ -62,6 +62,7 @@ set -u
 CHECK_EVERY_MIN="${CHECK_EVERY_MIN:-5}"            # interval of the checks on tasks and leads
 DISPATCH_EVERY_SEC="${DISPATCH_EVERY_SEC:-15}"     # interval of the intake dispatch (dispatch.sh)
 SPIN_MIN="${SPIN_MIN:-30}"                         # working or idle, no file changed this long => ping
+MAX_LEADS="${MAX_LEADS:-3}"                        # live role=lead terminals: the watcher starts a ready task only below this
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.pinged, <id>.dead (consecutive dead checks),
                                                    # <id>.nostart (consecutive never-started checks), <id>.started (lead name seen started),
@@ -131,11 +132,16 @@ once_per_episode() {
 #   started yes|no, this lead was seen working, idle or done    nostartc  consecutive never-started checks (from nostart_count)
 #   predexists yes|no, the predecessor's task.md exists (queued only)   predstatus  its phase word
 #   prednow  its Now: text    predworking  yes|no, its lead's terminal is live and working
+#   pred     one per predecessor of a list `After: a, b`: <exists yes|no>|<status>|<working yes|no>|<type research|build>|<now>
+#            (when any pred= is given it replaces the single predecessor facts above; the Now text is last, it may hold `|`)
+#   root     yes when After: is `-` (no predecessor): start-next
 # Output: one word, first matching row of the §3.6 state table:
-#   start-next   queued (chained) task: predecessor done, landing or landed, Now not stopped or never launched,
-#              its lead not working
-#   chain-cancel queued task: no predecessor task.md, or it is done, landing or landed with Now stopped or never launched
-#   wait       queued task, anything else (predecessor not done, landing or landed, or its lead still working)
+#   start-next   queued (chained) task: every predecessor done, landing or landed, Now not stopped or never launched,
+#              its lead not working (a root has none: always)
+#   chain-cancel queued task: any predecessor has no task.md, or is done, landing or landed with Now stopped, cancelled
+#              or never launched (a cancelled task is done with Now cancelled...: the cancel reaches every descendant, one level per pass)
+#   land-wait  queued fan-in task: every other predecessor ready, a build predecessor done or landing but not landed (§4.5)
+#   wait       queued task, anything else (a predecessor not done, landing or landed, or its lead still working)
 #   skip       Status done, landed, landing, launching or paused, or no Lead:
 #              (launching: /delegate has not made the lead's terminal yet)
 #   dead       terminal not live on 2 checks in a row (once per episode);
@@ -147,9 +153,59 @@ once_per_episode() {
 #   clear      working, idle or done, a file changed (ends the episode)
 #   none       anything else: blocked, error, unknown (blocked is pinged
 #              by lead-hooks.sh)
+# One predecessor's verdict for a queued task (spec task-graph.md §4.2): ready, wait, landwait or cancel.
+# Args: <facts: exists|status|working|type|now> <many: yes when the task has 2+ build predecessors>
+# A research predecessor is satisfied when done; a build one when done, landing or landed (landed only
+# when many: a fan-in builds from local main). landwait = a fan-in build predecessor done or landing,
+# not yet landed (classify returns land-wait when nothing else holds the task back).
+# A paused predecessor (also one paused by chain start failed or can't launch) is not done: wait, it holds.
+pred_verdict() {
+  local exists status working type now rest many="$2"
+  exists="${1%%|*}"; rest="${1#*|}"; status="${rest%%|*}"; rest="${rest#*|}"
+  working="${rest%%|*}"; rest="${rest#*|}"; type="${rest%%|*}"; now="${rest#*|}"
+  [ "$exists" = yes ] || { echo cancel; return; }
+  # landing implies done, and build/<pred> exists: land.sh sets it only on a done build
+  case "$status" in
+    landed) [ "$type" != research ] || { echo wait; return; } ;;
+    "done") ;;
+    landing) [ "$type" != research ] || { echo wait; return; } ;;
+    *) echo wait; return ;;
+  esac
+  # stopped, never launched or cancelled (a cancelled task is done with Now cancelled...): the cancel reaches every descendant
+  case "$now" in stopped*|cancelled*|*"never launched"*) echo cancel; return ;; esac
+  if [ "$working" = yes ]; then echo wait; return; fi
+  if [ "$type" != research ] && [ "$many" = yes ] && [ "$status" != landed ]; then echo landwait; return; fi
+  echo ready
+}
+
+# The ref a build task's worktree starts from (spec §4.3). Args: <number of build predecessors> <the build
+# predecessor's id, when there is one> <the ref launch-checks.sh main printed>
+base_ref() {
+  case "$1" in
+    0) echo "$3" ;;
+    1) echo "build/$2" ;;
+    *) echo main ;;
+  esac
+}
+
+# Whether a land wait pings (§4.5): only when the set of not-yet-landed ids differs from the last one pinged.
+# Args: <last set, "" when none> <current set>
+land_wait_decide() {
+  if [ "$1" = "$2" ]; then echo none; else echo ping; fi
+}
+
+# Why a queued task is cancelled. Args: <predecessor exists yes|no> <its Now text>
+cancel_why() {
+  [ "$1" = yes ] || { echo missing; return; }
+  case "$2" in
+    *"never launched"*) echo "never launched" ;;
+    *) echo stopped ;;
+  esac
+}
+
 classify() {
   local status="" lead="" term="" prog="" recent="no" pinged="no" deadc=0 started="no" nostartc=0
-  local predexists="no" predstatus="" prednow="" predworking="no"
+  local predexists="no" predstatus="" prednow="" predworking="no" root="no" npreds=0 nbuild=0 many=no anywait=no lwait=no v rec
   local kv
   for kv in "$@"; do
     case "$kv" in
@@ -160,23 +216,37 @@ classify() {
       nostartc=*) nostartc="${kv#*=}" ;;
       predexists=*) predexists="${kv#*=}" ;;  predstatus=*) predstatus="${kv#*=}" ;;
       prednow=*) prednow="${kv#*=}" ;;        predworking=*) predworking="${kv#*=}" ;;
+      root=*) root="${kv#*=}" ;;
+      pred=*) npreds=$((npreds + 1))
+              case "$kv" in *"|research|"*) ;; *) nbuild=$((nbuild + 1)) ;; esac ;;
     esac
   done
+  [ "$nbuild" -lt 2 ] || many=yes
   case "$deadc" in ''|*[!0-9]*) deadc=0 ;; esac
   case "$nostartc" in ''|*[!0-9]*) nostartc=0 ;; esac
 
   # 0 queued (chained): before skip, so the watcher stays alive while the predecessor is paused
   if [ "$status" = queued ]; then
-    if [ "$predexists" != yes ]; then echo chain-cancel; return; fi
-    # landing implies done, and build/<pred> exists: land.sh sets it only on a done build
-    if [ "$predstatus" = "done" ] || [ "$predstatus" = landed ] || [ "$predstatus" = landing ]; then
-      case "$prednow" in
-        stopped*|*"never launched"*) echo chain-cancel ;;
-        *) if [ "$predworking" = yes ]; then echo wait; else echo start-next; fi ;;
-      esac
-      return
+    if [ "$root" = yes ]; then echo start-next; return; fi
+    if [ "$npreds" -eq 0 ]; then
+      v="$(pred_verdict "$predexists|$predstatus|$predworking|build|$prednow" no)"
+    else
+      v=ready
+      for kv in "$@"; do
+        case "$kv" in
+          pred=*)
+            case "$(pred_verdict "${kv#pred=}" "$many")" in
+              cancel) v=cancel; break ;;
+              wait) anywait=yes ;;
+              landwait) lwait=yes ;;
+            esac ;;
+        esac
+      done
+      [ "$v" = cancel ] || { [ "$anywait" = yes ] && v=wait; }
+      [ "$v" != ready ] || [ "$lwait" != yes ] || v=landwait
     fi
-    echo wait; return
+    case "$v" in cancel) echo chain-cancel ;; wait) echo wait ;; landwait) echo land-wait ;; *) echo start-next ;; esac
+    return
   fi
   # 1 skip: finished, launching or paused task, or no lead to watch
   if [ "$status" = "done" ] || [ "$status" = landed ] || [ "$status" = landing ] || [ "$status" = launching ] || [ "$status" = paused ] || [ -z "$lead" ]; then echo skip; return; fi
@@ -267,8 +337,8 @@ read_task() {
   # the lead's hc session, for the user's attach command: legacy tasks (no Ping-session:) live in default
   T_SESSION="$HARLO_LEADS_SESSION"
   [ -n "$(task_field "$dir/task.md" Ping-session)" ] || T_SESSION=default
-  T_TERM="missing"; T_PROG=""; T_RECENT="no"
-  [ "$T_STATUS" = queued ] && read_pred "$dir"
+  T_TERM="missing"; T_PROG=""; T_RECENT="no"; T_PRED_ARGS=(); T_PRED_ROOT=no
+  [ "$T_STATUS" = queued ] && read_preds "$dir"
   T_BLOCKED=""; T_ONUNBLOCK=""; T_NEXT=""
   if [ "$T_STATUS" = paused ]; then
     T_BLOCKED="$(task_field "$dir/task.md" "Blocked by")"
@@ -290,13 +360,46 @@ read_task() {
   return 0
 }
 
-# Gathers the predecessor facts of a queued task (After: on its Repo line), or the blocker facts of a
+# Gathers the facts of every predecessor of a queued task (After: on its Repo line, a comma-separated list
+# of ids or `-`): T_PRED_ARGS (one classify `pred=` arg each), T_PRED_ROOT (yes for `-`), and the single-pred
+# T_PRED* facts of the first predecessor that cancels the chain, else of the first one. Args: <task dir>
+read_preds() {
+  local list id culprit="" first="" ids="" nbuild=0 facts
+  T_PRED_ARGS=(); T_PRED_ROOT=no; T_LANDWAIT=""
+  list="$(task_field "$1/task.md" After | tr -d ' ')"
+  if [ "$list" = "-" ]; then T_PRED_ROOT=yes; read_pred "$1"; return 0; fi
+  for id in $(printf '%s' "$list" | tr ',' ' '); do
+    [ -n "$first" ] || first="$id"
+    read_pred_id "$id"
+    facts="$T_PRED_EXISTS|$T_PRED_STATUS|$T_PRED_WORKING|$T_PRED_TYPE|$T_PRED_NOW"
+    T_PRED_ARGS+=("pred=$facts")
+    [ "$T_PRED_TYPE" = research ] || nbuild=$((nbuild + 1))
+    ids="$ids$id $facts"$'\n'
+    [ -n "$culprit" ] || [ "$(pred_verdict "$T_PRED_EXISTS|$T_PRED_STATUS|$T_PRED_WORKING|$T_PRED_TYPE|$T_PRED_NOW" no)" != cancel ] || culprit="$id"
+  done
+  # the not-yet-landed build predecessors of a fan-in (what a land wait names)
+  if [ "$nbuild" -ge 2 ]; then
+    while read -r id facts; do
+      [ -n "$id" ] || continue
+      [ "$(pred_verdict "$facts" yes)" != landwait ] || T_LANDWAIT="${T_LANDWAIT:+$T_LANDWAIT, }$id"
+    done < <(printf '%s' "$ids")
+  fi
+  read_pred_id "${culprit:-$first}"
+  return 0
+}
+
+# Gathers the predecessor facts of a queued task with a single After: id, or the blocker facts of a
 # paused one (Blocked by:), into T_PRED T_PRED_EXISTS T_PRED_STATUS T_PRED_NOW T_PRED_WORKING
 # T_PRED_TYPE T_PRED_LEAD T_PRED_TERM (the lead terminal's hc .state, missing when unknown).
 # Args: <task dir> [<header field, default After>]
 read_pred() {
+  read_pred_id "$(task_field "$1/task.md" "${2:-After}")"
+}
+
+# The facts of one predecessor, see read_pred. Args: <task id>
+read_pred_id() {
   local pred_md pred_line pred_lead="" json
-  T_PRED="$(task_field "$1/task.md" "${2:-After}")"
+  T_PRED="$1"
   T_PRED_EXISTS=no; T_PRED_STATUS=""; T_PRED_NOW=""; T_PRED_WORKING=no
   T_PRED_TYPE=""; T_PRED_LEAD=""; T_PRED_TERM=missing
   pred_md="$DELEGATIONS_DIR/$T_PRED/task.md"
@@ -399,14 +502,51 @@ chain_failed() {
   ping "chain start failed: $T_ID after $T_PRED: $err"
 }
 
-# Starts a queued task whose predecessor is done, landing or landed: a build task gets its worktree
-# on build/<pred> and the repo's worktree setup (worktree-setup.sh; a failure pauses the task, no launch), then Lead: and Status are written and launch.sh runs.
+# Adds `- <pred>: <DELEGATIONS_DIR>/<pred>/report.md` to the `## Inputs` section of a task.md (made when
+# missing, a line already there is kept once), copy then mv like task-field.sh. Args: <task.md> <pred id>
+add_input() {
+  local md="$1" line="- $2: $DELEGATIONS_DIR/$2/report.md" tmp
+  grep -qxF -- "$line" "$md" && return 0
+  tmp="$md.tmp.$$"
+  if grep -q '^## Inputs[[:space:]]*$' "$md"; then
+    awk -v line="$line" '
+      function flush() { if (held) { print line; held = 0 } printf "%s", blanks; blanks = "" }
+      /^## / { if (inin) flush(); inin = ($0 ~ /^## Inputs[ \t]*$/); if (inin) held = 1 }
+      inin && !/^## / { if ($0 ~ /^[ \t]*$/) { blanks = blanks $0 "\n"; next } else { printf "%s", blanks; blanks = "" } }
+      { print }
+      END { if (inin) flush() }' "$md" > "$tmp"
+  else
+    { cat "$md"; printf '\n## Inputs\n%s\n' "$line"; } > "$tmp"
+  fi
+  mv "$tmp" "$md"
+}
+
+# The ids of a queued task's predecessors (After: list, `-` gives none), one per line. Args: <task.md>
+pred_ids() {
+  task_field "$1" After | tr -d ' ' | tr ',' '\n' | grep -v -e '^-$' -e '^$'
+}
+
+# Starts a queued task whose predecessors are ready: a research predecessor's report is added to `## Inputs`;
+# a build task gets its worktree from base_ref (§4.3) and the repo's worktree setup (worktree-setup.sh; a
+# failure pauses the task, no launch), then Lead: and Status are written and launch.sh runs.
 start_next() {
-  local type repo worktree out
+  local type repo worktree out base id ptype nbuild=0 only="" origin_ref=""
   type="$(header_field Type < "$T_DIR/task.md")"
+  for id in $(pred_ids "$T_DIR/task.md"); do
+    ptype="$(header_field Type < "$DELEGATIONS_DIR/$id/task.md")"
+    if [ "$ptype" = research ]; then
+      add_input "$T_DIR/task.md" "$id" || { chain_failed "could not write ## Inputs in task.md"; return; }
+    else nbuild=$((nbuild + 1)); only="$id"; fi
+  done
   if [ "$type" = build ]; then
     repo="$(task_field "$T_DIR/task.md" Repo)"; worktree="$(task_field "$T_DIR/task.md" Worktree)"
-    out="$(git -C "$repo" worktree add -b "build/$T_ID" "$worktree" "build/$T_PRED" 2>&1)" \
+    if [ "$nbuild" -eq 0 ]; then
+      out="$(bash "$(dirname "${BASH_SOURCE[0]}")/launch-checks.sh" main "$repo" 2>&1)" \
+        || { chain_failed "fetch main: $out"; return; }
+      origin_ref="$(printf '%s\n' "$out" | sed -n 's/^base: //p' | tail -n 1)"
+    fi
+    base="$(base_ref "$nbuild" "$only" "$origin_ref")"
+    out="$(git -C "$repo" worktree add -b "build/$T_ID" "$worktree" "$base" 2>&1)" \
       || { chain_failed "worktree add: $out"; return; }
     out="$(bash "$(dirname "${BASH_SOURCE[0]}")/worktree-setup.sh" "$repo" "$worktree" "$T_DIR/setup.log" 2>&1)" \
       || { set_status paused "can't launch: worktree setup failed" "fix the repo's setup, then retry"
@@ -420,13 +560,22 @@ start_next() {
   echo "$(date '+%F %T') $T_ID: chain started after $T_PRED"
 }
 
-# Cancels a queued task whose predecessor was stopped, never launched or is gone.
+# Cancels a queued task whose predecessor was stopped, never launched, cancelled or is gone.
 chain_cancel() {
-  local why=stopped
-  [ "$T_PRED_EXISTS" = yes ] || why=missing
-  case "$T_PRED_NOW" in *"never launched"*) why="never launched" ;; esac
+  local why
+  why="$(cancel_why "$T_PRED_EXISTS" "$T_PRED_NOW")"
   set_status done "cancelled, $T_PRED $why, never launched" "-"
   ping "chain cancelled: $T_ID, $T_PRED $why, never launched"
+}
+
+# A fan-in waiting for the user to land its build predecessors (§4.5): Now says which, one ping per set of
+# ids (kept in <id>.landwait, written after the ping went out so a failure retries). Status stays queued.
+land_wait() {
+  local rec="$WATCH_DIR/$T_ID.landwait" last=""
+  [ -f "$rec" ] && last="$(cat "$rec")"
+  [ "$(land_wait_decide "$last" "$T_LANDWAIT")" = ping ] || return 0
+  set_status queued "waits for you to land $T_LANDWAIT" "a land"
+  ping "$T_ID waits for you to land $T_LANDWAIT" && printf '%s\n' "$T_LANDWAIT" > "$rec"
 }
 
 act() {
@@ -435,8 +584,9 @@ act() {
     skip)           rm -f "$base.pinged" "$base.dead" "$base.nostart" "$base.started" ;;
     clear)          rm -f "$base.pinged" "$base.dead" "$base.nostart" ;;
     dead|ping-spin|ping-stalled|not-started) ping "$(ping_text "$action" "$T_ID" "$T_STATUS_LINE" "$T_RESTART" "$T_LEAD" "$T_SESSION")" ;;
-    start-next)     start_next ;;
+    start-next)     rm -f "$base.landwait"; start_next ;;
     chain-cancel)   chain_cancel ;;
+    land-wait)      land_wait ;;
     wait|none)      : ;;
     *)              echo "$(date '+%F %T') $T_ID: unknown action '$action'" >&2 ;;
   esac
@@ -493,9 +643,48 @@ sweep_done_leads() {
 
 # One watcher pass over every task: read, classify, act; then the done-leads sweep. Sets
 # ACTIVE to 1 when any task still needs watching, else 0. Never returns non-zero.
-ACTIVE=0
+# Ready ids in start order: stdin lines `<Created>\t<id>`, oldest Created first, ties by id.
+ready_order() {
+  sort -t "$(printf '\t')" -k1,1 -k2,2 | cut -f2-
+}
+
+# The lead cap (task-graph.md §4.4). Args: <live leads> <cap>; stdin the ready ids, oldest first. Prints
+# `start <id>` while the count is below the cap (each start counts), then `wait <id>`.
+cap_decide() {
+  local count="$1" cap="$2" id
+  while read -r id; do
+    [ -n "$id" ] || continue
+    if [ "$count" -lt "$cap" ]; then echo "start $id"; count=$((count + 1)); else echo "wait $id"; fi
+  done
+}
+
+# Prints the number of live terminals labelled role=lead in the leads session (any starter counts); fails
+# when hc or its answer is unreadable, so the caller starts nothing blind.
+live_lead_count() {
+  local json
+  json="$(hc_leads ls --json --label role=lead 2>/dev/null)" || return 1
+  printf '%s' "$json" | jq -er '[.terminals[] | select(.state == "live")] | length' 2>/dev/null
+}
+
+# Starts the ready tasks (dirs, one per line on stdin, in start order) within MAX_LEADS; a task over the
+# cap stays queued and gets `Now: waiting for a lead slot` once. Leads started elsewhere are only counted.
+start_ready() {
+  local dirs count line verb id dir
+  dirs="$(cat)"
+  [ -n "$dirs" ] || return 0
+  count="$(live_lead_count)" || { echo "$(date '+%F %T') cannot count live leads, starting none" >&2; return 0; }
+  printf '%s\n' "$dirs" | cap_decide "$count" "$MAX_LEADS" | while read -r verb id; do
+    dir="$DELEGATIONS_DIR/$id"
+    read_task "$dir"
+    if [ "$verb" = start ]; then act start-next
+    else
+      case "$T_STATUS_LINE" in *"Now: waiting for a lead slot |"*) ;; *) set_status queued "waiting for a lead slot" "a lead slot" ;; esac
+    fi
+  done
+}
+
 check_cycle() {
-  local dir action pinged deadc started nostartc
+  local dir action pinged deadc started nostartc ready=""
   ACTIVE=0
   for dir in "$DELEGATIONS_DIR"/*/; do
     [ -f "$dir/task.md" ] || continue
@@ -510,11 +699,15 @@ check_cycle() {
     fi
     action="$(classify status="$T_STATUS" lead="$T_LEAD" term="$T_TERM" prog="$T_PROG" \
       recent="$T_RECENT" pinged="$pinged" deadc="$deadc" started="$started" nostartc="$nostartc" \
-      predexists="${T_PRED_EXISTS:-no}" predstatus="${T_PRED_STATUS:-}" prednow="${T_PRED_NOW:-}" predworking="${T_PRED_WORKING:-no}")"
-    act "$action"
+      predexists="${T_PRED_EXISTS:-no}" predstatus="${T_PRED_STATUS:-}" prednow="${T_PRED_NOW:-}" predworking="${T_PRED_WORKING:-no}" root="${T_PRED_ROOT:-no}" \
+      ${T_PRED_ARGS[@]+"${T_PRED_ARGS[@]}"})"
+    if [ "$action" = start-next ]; then
+      ready="$ready$(printf '%s\t%s' "$(header_field Created < "$dir/task.md")" "$T_ID")"$'\n'
+    else act "$action"; fi
     [ "$action" = skip ] || ACTIVE=1
     if [ "$T_STATUS" = paused ] && [ -n "$T_BLOCKED" ]; then blocked_cycle; else forget_blocked_unless_same; fi
   done
+  [ -z "$ready" ] || printf '%s' "$ready" | ready_order | start_ready
   sweep_done_leads
   return 0
 }

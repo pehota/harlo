@@ -129,6 +129,45 @@ assert_action chain-cancel "no pred task.md -> chain-cancel"                    
 assert_action wait "queued with no pred facts yet is not skip"                     status=queued lead= predexists=yes
 assert_action skip "a plan task (no Lead:) still skips"                            status=plan lead=
 
+# ---- After: a list of predecessors, or `-` (a root) ----
+QL="status=queued lead="
+B="build"
+assert_action start-next "list: one build pred done, one research pred done -> start-next" $QL pred="yes|done|no|$B|all-green" pred="yes|done|no|research|report"
+assert_action wait "list: one still implementing -> wait"                  $QL pred="yes|done|no|$B|all-green" pred="yes|implement|yes|$B|working on it"
+assert_action wait "list: one done but its lead working -> wait"           $QL pred="yes|done|yes|research|x" pred="yes|done|no|research|x"
+assert_action chain-cancel "list: one stopped -> chain-cancel"             $QL pred="yes|done|no|$B|all-green" pred="yes|done|no|research|stopped"
+assert_action chain-cancel "list: one missing -> chain-cancel"             $QL pred="yes|done|no|$B|all-green" pred="no||||"
+assert_action chain-cancel "list: one never launched beats a waiting one"  $QL pred="yes|implement|no|$B|x" pred="yes|done|no|$B|cancelled, a stopped, never launched"
+assert_action start-next "list: Now text with | stays whole"               $QL pred="yes|done|no|$B|a | b"
+assert_action start-next "one-element list = single pred, done"            $QL pred="yes|done|no|$B|all-green"
+assert_action wait "one-element list = single pred, implementing"          $QL pred="yes|implement|no|$B|x"
+assert_action chain-cancel "one-element list = single pred, missing"       $QL pred="no||||"
+# ready rule per predecessor type (§4.2)
+assert_action start-next "research pred done -> start-next"                $QL pred="yes|done|no|research|report"
+assert_action wait "research pred implementing -> wait"                    $QL pred="yes|implement|no|research|x"
+assert_action wait "research pred done, lead working -> wait"              $QL pred="yes|done|yes|research|x"
+assert_action start-next "one build pred done -> start-next"               $QL pred="yes|done|no|$B|x"
+assert_action start-next "one build pred landing -> start-next"            $QL pred="yes|landing|no|$B|x"
+assert_action land-wait "two build preds done, not landed -> land-wait"              $QL pred="yes|done|no|$B|x" pred="yes|done|no|$B|x"
+assert_action land-wait "two build preds, one landed one landing -> land-wait"       $QL pred="yes|landed|no|$B|x" pred="yes|landing|no|$B|x"
+assert_action start-next "two build preds both landed -> start-next"       $QL pred="yes|landed|no|$B|x" pred="yes|landed|no|$B|x"
+assert_action start-next "build pred done + research pred done -> start-next (one build pred)" $QL pred="yes|done|no|$B|x" pred="yes|done|no|research|x"
+assert_action land-wait "two build preds done + research pred -> land-wait"          $QL pred="yes|done|no|$B|x" pred="yes|done|no|$B|x" pred="yes|done|no|research|x"
+assert_eq landwait "$(pred_verdict "yes|done|no|build|x" yes)" "verdict: fan-in build pred done -> landwait"
+assert_eq ready "$(pred_verdict "yes|landed|no|build|x" yes)" "verdict: fan-in build pred landed -> ready"
+assert_eq ready "$(pred_verdict "yes|landing|no|build|x" no)" "verdict: single build pred landing -> ready"
+assert_eq ready "$(pred_verdict "yes|done|no|research|x" no)" "verdict: research pred done -> ready"
+assert_eq wait "$(pred_verdict "yes|landed|no|research|x" no)" "verdict: research pred never lands -> wait"
+assert_eq cancel "$(pred_verdict "yes|landed|no|build|stopped" yes)" "verdict: landed but stopped -> cancel"
+
+# base of a ready build task (§4.3)
+assert_eq origin/main "$(base_ref 0 "" origin/main)" "base: no build pred -> the ref launch-checks printed"
+assert_eq main "$(base_ref 0 "" main)" "base: no build pred, no origin -> main"
+assert_eq build/b-9 "$(base_ref 1 b-9 origin/main)" "base: one build pred -> build/<pred>"
+assert_eq main "$(base_ref 2 b-9 origin/main)" "base: two build preds -> local main"
+assert_eq main "$(base_ref 3 b-9 origin/main)" "base: three build preds -> local main"
+assert_action start-next "root (After: -) -> start-next"                   $QL root=yes
+
 # ---- wait_draining: waits the interval, discards hc notes typed into stdin ----
 # Lines are queued in a file before the call. Interval is 2s, not 1s: the loop
 # checks whole seconds, so with 1s a second-boundary crossing between computing
@@ -326,6 +365,7 @@ chain_cycle() {
 }
 nxt_status() { status_line < "$CH/d/b-2-second/task.md"; }
 launched() { wc -l < "$CH/launched" 2>/dev/null | tr -d ' '; }
+launched_s() { launched; }
 assert_has() { case "$2" in *"$1"*) ok "$3" ;; *) bad "$3: '$1' not in '$2'" ;; esac; }
 
 make_chain "implement | Now: x"
@@ -479,6 +519,108 @@ rm -f "$CH/order"; PIN_FAIL=1 HOME="$LS_HOME" bash "$CH/ls-pin.sh"
 assert_eq "pin" "$(tr '\n' ' ' < "$CH/order" | sed 's/ $//')" "launch.sh: a failing pin stops the launch"
 
 git -C "$CH/repo" worktree prune
+# ---- start_next over a task graph: After: as a real list, Inputs, base ref ----
+GR="$CH/gr"
+git init -q -b main "$GR"
+git -C "$GR" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$GR" branch build/b1 && git -C "$GR" checkout -q build/b1 \
+  && git -C "$GR" -c user.email=t@t -c user.name=t commit -q --allow-empty -m b1-work && git -C "$GR" checkout -q main
+git -C "$GR" -c user.email=t@t -c user.name=t commit -q --allow-empty -m main-work
+# mk_task <id> <Status value> <type>
+mk_task() {
+  mkdir -p "$CH/d/$1"
+  printf '# %s\n\nStatus: %s\nType: %s | Iteration: 0/8 | Lead: t-%s | Ping: t5 | Ping-session: mine\n' "$1" "$2" "$3" "$1" > "$CH/d/$1/task.md"
+}
+# mk_succ <After value> [type]: queued task s with the After list
+mk_succ() {
+  git -C "$GR" worktree remove --force "$CH/wt-s" 2>/dev/null; git -C "$GR" branch -D build/s >/dev/null 2>&1
+  rm -rf "$CH/d/s" "$CH/wt-s" "$CH/launched"; mkdir -p "$CH/d/s"
+  printf '# s\n\nStatus: queued | Now: waits | Next: start | Blocked on: - | Updated: 2026-01-01 00:00\nType: %s | Iteration: 0/8 | Lead:  | Ping: t5 | Ping-session: mine\nRepo: %s | Worktree: %s/wt-s | After: %s\n\n## Goal\nx\n' "${2:-build}" "$GR" "$CH" "$1" > "$CH/d/s/task.md"
+  printf '#!/bin/bash\necho ran >> "%s/launched"\n' "$CH" > "$CH/d/s/launch.sh"
+}
+# one watcher pass over s with the facts read_task gathers (what check_cycle does)
+graph_cycle() {
+  read_task "$CH/d/s"
+  CYCLE_ACTION="$(classify status="$T_STATUS" lead="$T_LEAD" term="$T_TERM" prog="$T_PROG" recent="$T_RECENT" \
+    predexists="$T_PRED_EXISTS" predstatus="$T_PRED_STATUS" prednow="$T_PRED_NOW" predworking="$T_PRED_WORKING" root="$T_PRED_ROOT" \
+    ${T_PRED_ARGS[@]+"${T_PRED_ARGS[@]}"})"
+  act "$CYCLE_ACTION" >"$CH/act.out" 2>&1
+}
+head_of() { git -C "$GR" rev-parse "$1" 2>/dev/null; }
+rm -rf "$CH/d"; mkdir -p "$CH/d"
+mk_task r1 "done | Now: report written" research
+mk_task b1 "done | Now: all green" build
+mk_task b2 "landed | Now: all green" build
+mk_task b3 "landed | Now: all green" build
+
+# After: r1, b1 (a research and a build pred): reads both, based on build/b1, report in ## Inputs
+mk_succ "r1, b1"
+STUB_PRED=gone graph_cycle
+assert_eq start-next "$CYCLE_ACTION" "graph: After: r1, b1 both done -> start-next"
+assert_eq "$(head_of build/b1)" "$(head_of build/s)" "graph: research + one build pred -> worktree from build/b1"
+assert_eq "" "$(git -C "$GR" branch --list build/r1)" "graph: no build/<research pred> branch used or made"
+assert_eq 1 "$(launched_s)" "graph: launched"
+assert_eq "- r1: $CH/d/r1/report.md" "$(grep '^- r1:' "$CH/d/s/task.md")" "graph: research pred report path in ## Inputs"
+assert_eq 1 "$(grep -c '^## Inputs' "$CH/d/s/task.md")" "graph: one ## Inputs section"
+assert_eq "s" "$(head -n 1 "$CH/d/s/task.md" | cut -c3-)" "graph: task.md otherwise intact (H1)"
+assert_eq "t-s" "$(task_field "$CH/d/s/task.md" Lead)" "graph: Lead: written"
+
+# a line already in ## Inputs is not duplicated, an existing section gets the line appended
+mk_succ "r1, b1"
+printf '\n## Inputs\n- other: /x/report.md\n\n## Plan\nz\n' >> "$CH/d/s/task.md"
+STUB_PRED=gone graph_cycle
+assert_eq "- other: /x/report.md
+- r1: $CH/d/r1/report.md" "$(grep '^- ' "$CH/d/s/task.md")" "graph: Inputs line appended to the existing section"
+assert_eq "## Plan" "$(grep '^## Plan' "$CH/d/s/task.md")" "graph: the section after ## Inputs is kept"
+mk_succ "r1"
+printf '\n## Inputs\n- r1: %s/d/r1/report.md\n' "$CH" >> "$CH/d/s/task.md"
+STUB_PRED=gone graph_cycle
+assert_eq 1 "$(grep -c '^- r1:' "$CH/d/s/task.md")" "graph: an Inputs line already there is not duplicated"
+
+# research pred only: no build pred -> worktree from main (no origin), report in Inputs
+mk_succ "r1"
+STUB_PRED=gone graph_cycle
+assert_eq "$(head_of main)" "$(head_of build/s)" "graph: only a research pred -> worktree from main (no origin)"
+assert_eq "- r1: $CH/d/r1/report.md" "$(grep '^- r1:' "$CH/d/s/task.md")" "graph: only a research pred: report in Inputs"
+
+# research successor: no worktree, Inputs still written
+mk_succ "r1" research
+STUB_PRED=gone graph_cycle
+assert_eq "" "$([ -d "$CH/wt-s" ] && echo yes)" "graph: research successor gets no worktree"
+assert_eq 1 "$(launched_s)" "graph: research successor launched"
+
+# fan-in of two build preds: both landed -> local main
+mk_succ "b2, b3"
+STUB_PRED=gone graph_cycle
+assert_eq start-next "$CYCLE_ACTION" "graph: After: b2, b3 both landed -> start-next"
+assert_eq "$(head_of main)" "$(head_of build/s)" "graph: two build preds -> worktree from local main"
+
+# fan-in, one only done: wait, nothing started
+mk_task b3 "done | Now: all green" build
+mk_succ "b2, b3"
+STUB_PRED=gone graph_cycle
+assert_eq land-wait "$CYCLE_ACTION" "graph: fan-in with a done, not landed pred -> land-wait"
+assert_eq "" "$(launched_s)" "graph: fan-in wait: no launch"
+assert_eq "" "$(git -C "$GR" branch --list build/s)" "graph: fan-in wait: no branch"
+mk_task b3 "landed | Now: all green" build
+
+# After: - (a root): from main with no origin
+mk_succ "-"
+STUB_PRED=gone graph_cycle
+assert_eq start-next "$CYCLE_ACTION" "graph: After: - -> start-next"
+assert_eq "$(head_of main)" "$(head_of build/s)" "graph: root -> worktree from main when there is no origin"
+git -C "$GR" worktree remove --force "$CH/wt-s" 2>/dev/null
+
+# root with an origin: from origin/main after launch-checks.sh main fetched it
+git clone -q --bare "$GR" "$CH/origin.git"
+git -C "$GR" remote add origin "$CH/origin.git"
+git -C "$GR" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "local-only"
+git -C "$GR" worktree remove --force "$CH/wt-s" 2>/dev/null; git -C "$GR" branch -D build/s >/dev/null 2>&1
+mk_succ "-"
+STUB_PRED=gone graph_cycle
+assert_eq "$(git -C "$GR" rev-parse origin/main)" "$(head_of build/s)" "graph: root with an origin -> worktree from origin/main"
+git -C "$GR" worktree remove --force "$CH/wt-s" 2>/dev/null
+
 PATH="$OLD_PATH"; DELEGATIONS_DIR="$OLD_DELEGATIONS_DIR"
 rm -rf "$CH"
 
@@ -826,6 +968,147 @@ unset -f ping
 PATH="$OLD_BL_PATH"; DELEGATIONS_DIR="$OLD_BL_DD"; WATCH_DIR="$OLD_BL_WD"; CLOSE_DONE_LEADS_SH="$OLD_BL_CDL"
 rm -rf "$BL"
 
+
+# ---- the lead cap (task-graph.md §4.4): pure decision, Created order, then a cycle over real task folders ----
+assert_eq "start a
+start b
+wait c" "$(printf 'a\nb\nc\n' | cap_decide 1 3)" "cap: count 1, cap 3, 3 ready -> the 2 first start, the third waits"
+assert_eq "wait a
+wait b" "$(printf 'a\nb\n' | cap_decide 3 3)" "cap: count at the cap -> none start"
+assert_eq "wait a" "$(printf 'a\n' | cap_decide 5 3)" "cap: count over the cap (leads started elsewhere) -> none start"
+assert_eq "start a
+start b
+start c" "$(printf 'a\nb\nc\n' | cap_decide 0 5)" "cap: MAX_LEADS 5 lets all three start"
+assert_eq "" "$(printf '' | cap_decide 0 3)" "cap: nothing ready -> no output"
+assert_eq "o
+m
+n" "$(printf '2026-12-02 09:00\tm\n2026-12-01 10:00\to\n2026-12-02 09:00\tn\n' | ready_order)" "cap: ready_order sorts by Created, ties by id, prints ids"
+
+CP="$(mktemp -d)" || exit 1
+mkdir -p "$CP/d" "$CP/bin" "$CP/w"
+# stub hc: `ls` lists the STUB_LEADS names as live role=lead terminals (an intake-started one included), calls logged
+cat > "$CP/bin/hc" <<STUB
+#!/bin/bash
+echo "\$HC_SESSION \$*" >> "$CP/hc.log"
+if [ "\$1" = ls ]; then
+  printf '{"terminals":['
+  sep=""; for n in \$STUB_LEADS; do printf '%s{"name":"%s","state":"live","labels":{"role":"lead","started":"intake"}}' "\$sep" "\$n"; sep=","; done
+  printf ']}\n'
+fi
+if [ "\$1" = get ]; then
+  case " \$STUB_LEADS " in *" \$2 "*) echo '{"state":"live","status":{"state":"working"}}' ;; *) echo '{"error":"nf"}' ;; esac
+fi
+STUB
+chmod +x "$CP/bin/hc"
+OLD_CP_PATH="$PATH"; OLD_CP_DD="$DELEGATIONS_DIR"; OLD_CP_WD="$WATCH_DIR"; OLD_CP_CDL="${CLOSE_DONE_LEADS_SH:-}"
+PATH="$CP/bin:$PATH"; DELEGATIONS_DIR="$CP/d"; WATCH_DIR="$CP/w"; CLOSE_DONE_LEADS_SH="$CP/missing.sh"
+ping() { echo "ping $*" >> "$CP/pings"; }
+# cp_task <id> <Created>: a queued research root task whose launch.sh records its start
+cp_task() {
+  mkdir -p "$CP/d/$1"
+  printf '# %s\n\nStatus: queued | Now: waits | Next: start | Blocked on: - | Updated: 2026-01-01 00:00\nType: research | Iteration: 0/8 | Lead:  | Ping: t5 | Ping-session: leads | Created: %s\nRepo: - | After: -\n\n## Goal\nx\n' "$1" "$2" > "$CP/d/$1/task.md"
+  printf '#!/bin/bash\necho %s >> "%s/launched"\n' "$1" "$CP" > "$CP/d/$1/launch.sh"
+}
+cp_task q-new "2026-12-03 09:00"; cp_task q-old "2026-12-01 09:00"; cp_task q-mid "2026-12-02 09:00"
+rm -f "$CP/launched"
+STUB_LEADS="t-x t-y" check_cycle >/dev/null 2>&1
+assert_eq "q-old" "$(cat "$CP/launched" 2>/dev/null)" "cap cycle: 2 live leads, MAX_LEADS 3 -> only the oldest ready task starts"
+assert_eq "waiting for a lead slot" "$(status_line < "$CP/d/q-mid/task.md" | sed -n 's/.*Now: \([^|]*\) |.*/\1/p')" "cap cycle: a ready task over the cap gets Now: waiting for a lead slot"
+assert_eq queued "$(status_word "$(status_line < "$CP/d/q-new/task.md")")" "cap cycle: the waiting task stays queued"
+assert_eq "" "$(task_field "$CP/d/q-new/task.md" Lead)" "cap cycle: the waiting task has no Lead"
+cp "$CP/d/q-new/task.md" "$CP/before.md"
+rm -f "$CP/launched"
+STUB_LEADS="t-x t-y t-q-old" check_cycle >/dev/null 2>&1
+assert_eq "" "$(cat "$CP/launched" 2>/dev/null)" "cap cycle: 3 live leads (one started by an intake) -> nothing starts"
+assert_eq "$(cat "$CP/before.md")" "$(cat "$CP/d/q-new/task.md")" "cap cycle: the Status line is not rewritten when it already says waiting"
+rm -f "$CP/launched"
+MAX_LEADS=4 STUB_LEADS="t-x t-y t-q-old" check_cycle >/dev/null 2>&1
+assert_eq "q-mid" "$(cat "$CP/launched" 2>/dev/null)" "cap cycle: MAX_LEADS=4 with 3 live -> one more starts, the older waiting one first"
+assert_eq "t-q-mid" "$(task_field "$CP/d/q-mid/task.md" Lead)" "cap cycle: the started task has its Lead"
+# ---- land wait, cancel and hold (task-graph.md §4.5, §4.6) ----------------------------
+# pure: classify returns land-wait when only landwait predecessors keep a fan-in queued
+B=build
+assert_action land-wait "fan-in: both build preds done, not landed -> land-wait" $QL pred="yes|done|no|$B|ok" pred="yes|done|no|$B|ok"
+assert_action land-wait "fan-in: one landed, one landing -> land-wait" $QL pred="yes|landed|no|$B|ok" pred="yes|landing|no|$B|ok"
+assert_action land-wait "fan-in: a ready research pred does not hide the land wait" $QL pred="yes|done|no|$B|ok" pred="yes|done|no|$B|ok" pred="yes|done|no|research|r"
+assert_action start-next "fan-in: all build preds landed -> start-next" $QL pred="yes|landed|no|$B|ok" pred="yes|landed|no|$B|ok"
+assert_action wait "fan-in: a pred still implementing beats land-wait" $QL pred="yes|done|no|$B|ok" pred="yes|implement|yes|$B|x"
+assert_action chain-cancel "fan-in: a stopped pred beats land-wait" $QL pred="yes|done|no|$B|ok" pred="yes|done|no|$B|stopped by user"
+assert_action start-next "single build pred done -> no land wait" $QL pred="yes|done|no|$B|ok"
+# land_wait_decide: ping only when the set of not-yet-landed ids changes
+assert_eq ping "$(land_wait_decide "" "a, b")" "land_wait_decide: no record -> ping"
+assert_eq none "$(land_wait_decide "a, b" "a, b")" "land_wait_decide: same set -> none"
+assert_eq ping "$(land_wait_decide "a, b" "b")" "land_wait_decide: set shrank -> ping"
+# cancel_why
+assert_eq stopped "$(cancel_why yes "stopped by user")" "cancel_why: stopped"
+assert_eq "never launched" "$(cancel_why yes "x never launched")" "cancel_why: never launched"
+assert_eq missing "$(cancel_why no "")" "cancel_why: missing"
+assert_eq "never launched" "$(cancel_why yes "cancelled, a stopped, never launched")" "cancel_why: a cancelled pred -> never launched"
+assert_action chain-cancel "a cancelled pred (done, Now cancelled...) cancels the successor" $QL pred="yes|done|no|$B|cancelled, a stopped, never launched"
+assert_action wait "a paused pred holds the successor" $QL pred="yes|paused|no|$B|chain start failed: x"
+assert_action wait "a pred paused on can't launch holds the successor" $QL pred="yes|paused|no|$B|can't launch: worktree setup failed"
+assert_action start-next "done with a failed verdict counts as done" $QL pred="yes|done|no|$B|failed: 2 checks red"
+
+# integration over real task folders
+LW="$CP/lw"; mkdir -p "$LW"
+OLD_LW_DD="$DELEGATIONS_DIR"; DELEGATIONS_DIR="$LW"; : > "$CP/pings"
+g_task() { # <id> <status|Now> <type> <after> [created]
+  mkdir -p "$LW/$1"
+  printf '# %s\n\nStatus: %s | Next: x | Blocked on: - | Updated: 2026-01-01 00:00\nType: %s | Iteration: 0/8 | Lead:  | Ping: t5 | Ping-session: leads | Created: %s\nRepo: - | After: %s\n\n## Goal\nx\n' "$1" "$2" "$3" "${5:-2026-12-01 09:00}" "$4" > "$LW/$1/task.md"
+  printf '#!/bin/bash\necho %s >> "%s/launched"\n' "$1" "$CP" > "$LW/$1/launch.sh"
+}
+g_set() { bash "$HERE/task-field.sh" set-line "$LW/$1/task.md" Status "Status: $2 | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"; }
+g_now() { status_line < "$LW/$1/task.md" | sed -n 's/.*Now: \([^|]*\) |.*/\1/p'; }
+g_pings() { grep -c -- "$1" "$CP/pings"; }
+
+# fan-in land wait: pings once, again only when the set changes (the fan-in is research here: no worktree to make)
+g_task fa "done | Now: ok" build -; g_task fb "done | Now: ok" build -; g_task fc "landed | Now: ok" build -
+g_task fin "queued | Now: starts after fa, fb, fc" research "fa, fb, fc"
+rm -f "$CP/launched"
+STUB_LEADS="" check_cycle >/dev/null 2>&1
+assert_eq "waits for you to land fa, fb" "$(g_now fin)" "land wait: Now names the not-yet-landed preds"
+assert_eq queued "$(status_word "$(status_line < "$LW/fin/task.md")")" "land wait: Status stays queued"
+assert_eq 1 "$(g_pings "fin waits for you to land fa, fb")" "land wait: pinged once"
+assert_eq "" "$(cat "$CP/launched" 2>/dev/null)" "land wait: nothing starts"
+cp "$LW/fin/task.md" "$CP/fin.before"
+STUB_LEADS="" check_cycle >/dev/null 2>&1
+assert_eq 1 "$(g_pings "fin waits for you to land")" "land wait: second cycle, same set -> no second ping"
+assert_eq "$(cat "$CP/fin.before")" "$(cat "$LW/fin/task.md")" "land wait: Status line not rewritten when the set is unchanged"
+g_set fa "landed | Now: ok"
+STUB_LEADS="" check_cycle >/dev/null 2>&1
+assert_eq "waits for you to land fb" "$(g_now fin)" "land wait: set changed -> Now updated"
+assert_eq 1 "$(g_pings "fin waits for you to land fb\$")" "land wait: set changed -> pinged again"
+g_set fb "landed | Now: ok"
+STUB_LEADS="" check_cycle >/dev/null 2>&1
+assert_eq fin "$(cat "$CP/launched" 2>/dev/null)" "land wait: all landed -> the fan-in starts"
+
+# a stopped root a -> b -> c: the cancel reaches every descendant, one level per pass
+rm -rf "$LW"; mkdir -p "$LW"; : > "$CP/pings"
+g_task a "done | Now: stopped by user" build -
+g_task b "queued | Now: starts after a" build a
+g_task c "queued | Now: starts after b" build b
+STUB_LEADS="" check_cycle >/dev/null 2>&1; STUB_LEADS="" check_cycle >/dev/null 2>&1
+assert_eq done "$(status_word "$(status_line < "$LW/b/task.md")")" "cancel chain: b done"
+assert_eq "cancelled, a stopped, never launched" "$(g_now b)" "cancel chain: b cancelled because a was stopped"
+assert_eq done "$(status_word "$(status_line < "$LW/c/task.md")")" "cancel chain: c done"
+assert_eq "cancelled, b never launched, never launched" "$(g_now c)" "cancel chain: c cancelled because b was cancelled"
+STUB_LEADS="" check_cycle >/dev/null 2>&1
+assert_eq 1 "$(g_pings "chain cancelled: b,")" "cancel chain: b pinged once"
+assert_eq 1 "$(g_pings "chain cancelled: c,")" "cancel chain: c pinged once"
+
+# a paused pred holds its successor while an unrelated root starts
+rm -rf "$LW"; mkdir -p "$LW"; : > "$CP/pings"; rm -f "$CP/launched"
+g_task p "paused | Now: chain start failed: x" build -
+g_task h "queued | Now: starts after p" build p
+g_task u "queued | Now: waits" research - "2026-12-02 09:00"
+STUB_LEADS="" check_cycle >/dev/null 2>&1
+assert_eq u "$(cat "$CP/launched" 2>/dev/null)" "hold: the unrelated root starts"
+assert_eq queued "$(status_word "$(status_line < "$LW/h/task.md")")" "hold: the successor of a paused pred stays queued"
+assert_eq 0 "$(g_pings "chain cancelled")" "hold: no cancel ping"
+DELEGATIONS_DIR="$OLD_LW_DD"
+unset -f ping
+PATH="$OLD_CP_PATH"; DELEGATIONS_DIR="$OLD_CP_DD"; WATCH_DIR="$OLD_CP_WD"; CLOSE_DONE_LEADS_SH="$OLD_CP_CDL"
+rm -rf "$CP"
 DELEGATIONS_DIR="$OLD_ENV_DD"; INTAKE_DIR="$OLD_ENV_INTAKE"; DISPATCH_SH="$OLD_ENV_DISPATCH"; PATH="$OLD_ENV_PATH"
 rm -rf "$ID"
 
