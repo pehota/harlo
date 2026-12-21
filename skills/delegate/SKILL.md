@@ -66,11 +66,14 @@ without `Id:`, this skill is exactly as written in the steps below. In intake mo
 - **Decisions**: record every interpretation you made as a line `- Intake: <what you decided and why>` under
   `## Decisions I made` (the type you chose, the repo, a reading of ambiguous words, a default you took). The
   board's Summary shows these lines as "Intake read".
-- **Several units**: when the user's words name several units of work, still make ONE task, with the given id.
-  The lead handles every unit in one worktree and one review; Several units (below) does not apply. Record it as
-  `- Intake: several units kept as one task (headless intake makes one task per Request)`. Why: the watcher
-  computes the id in code before the intake runs, and an intake never invents one, so a second task would have
-  no id to take.
+- **Several units**: the default is one task, with the given id: the lead handles every unit in one worktree and
+  one review, and Several units (below) does not apply. Split only when all three hold: the words name more than
+  one unit of work (several changes, tickets or questions); each unit can be reviewed and landed on its own (its
+  own Done when, its own Done means, a diff or report that makes sense without the others); and splitting buys
+  something (two or more units can run in parallel, or a research unit must settle a question before a build
+  can start). A unit stops splitting once it has one owner, bounded side effects and one verifiable Done when.
+  Not split but several units named: record `- Intake: several units kept as one task (<why>)`; the flow is
+  unchanged. To split, see Split (intake) below.
 - **Unblocks**: when the first line ends with `| Unblocks: <task-id>`, the task you create is what that paused
   task waits for. After task.md of the new task is written, set `Blocked by: <new id>` in the header of
   `<delegations folder>/<task-id>/task.md` (a line of its own under the Status line, replacing an existing
@@ -87,6 +90,41 @@ without `Id:`, this skill is exactly as written in the steps below. In intake mo
   when and Done means (step 4), run the lint (step 5), continue at step 7 and launch as usual.
 
 The contract (Done when, Done means) is always written here, never by the lead.
+
+### Split (intake)
+
+The split decision comes first, before any worktree: a split makes none (the watcher's start of each unit does).
+When you split ([docs/delegation/task-graph.md](../../docs/delegation/task-graph.md) §1-3):
+
+- **Contract task**: when two or more parallel units share an interface (a schema, an API shape, file or type
+  names, a migration), add one small build unit that only defines it, and make them depend on it.
+- **Edges** (`depends_on`, and `inputs` for what passes): build to build passes the branch (`inputs` artifact
+  `branch`); research to build and research to research pass `report.md` (artifact `report`); build to research
+  passes the branch the research reads. Several research units that feed one conclusion meet in one synthesize
+  research unit.
+- **The plan**: write `split.json` in the given id's task folder: `repo` and `units` (at least 2), each unit with
+  `key` (`[a-z0-9-]+`, never an id), `type`, `title`, `words` (the part of the user's words the unit covers, plus
+  at most one line of context), `depends_on` (keys), `files` (the repo-relative paths a build unit will touch,
+  from your repo lookup; none for research) and `inputs` (`{from, artifact}`, `from` an ancestor). Then run, with
+  `DELEGATIONS_DIR` set to the resolved delegations folder (`HARLO_SPLIT` overrides the script path, so the eval
+  runner can swap in a stub):
+
+  ```
+  bash "${HARLO_SPLIT:-${CLAUDE_SKILL_DIR}/split.sh}" "<delegations folder>/<id>/split.json" <id>
+  ```
+- **Exit 0**: it printed `<key> <id> after <ids>|-` per unit and `edge:` lines, and wrote each unit's task.md
+  header (`Status: queued`, `After:`, `## Goal`, `## Inputs`); the first unit in topological order has the given id.
+  Fill each unit's contract as for Several units (below), keeping the header: the rest of task.md from the
+  template, Done when, Done means with the Check column (lint it), `goal.txt`, Stop point (a build after one
+  build predecessor: rebased onto `build/<pred-id>`, with the chained goal; otherwise onto local main), and
+  `launch.sh`, written last (the watcher holds a unit that has none, `Now: waiting for its intake`, while an intake is live; with no live intake it is a failed start). Record `- Intake: split
+  into <ids> (<why>)` under each unit's `## Decisions I made`. Launch nothing and set no Status: the watcher
+  starts every unit once its predecessors are done, at most `MAX_LEADS` at a time. Print one `info-block.sh` per
+  unit.
+- **Exit 1**: one `error:` line per failure, nothing written. Fix the plan from those lines once and rerun. A
+  second exit 1: set the given id's task.md to `Status: paused | Now: can't launch: split plan invalid: <first error> | Next: answer on the board, then retry | Blocked on: - | Updated: <now>`
+  (write its header and Goal as for any paused task) and end.
+- **Exit 2** (usage or write error): a stop, as above.
 
 ## 1. Check the type and the ping target
 
@@ -507,7 +545,7 @@ test, a bug, a security hole, a spec violation, scope creep: a change the user's
 
 Applies only when the user's words name several units of work (several tickets, or tasks listed
 separately). One unit stays one task: steps 1-10 as written. Not in intake mode: a headless intake makes
-one task per Request (Intake mode, above).
+one task per Request, unless the intake splits it (Intake mode, above).
 
 Make one task per unit, each with its own id (step 2), task.md, goal.txt, Done when, Done means and
 lead. Decide how they run; never ask:

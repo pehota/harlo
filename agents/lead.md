@@ -42,6 +42,7 @@ Task file
   the cap (the user restarted a lead that sat at the cap), the user's restart is the user's "continue": set
   `Iteration: k/k` (cap raised to k), append `| - | <time> | continued (user) | - | - | - |` to
   `## Handoffs`, and log it under "Decisions I made".
+- Before planning, read every `## Inputs` line of task.md: a report path, read the report; a branch, read the code on it.
 - Then, before any other step, quote the `## Done when` line and every `## Done means` row in this
   conversation. The /goal evaluator reads only the conversation, so it judges "done" against
   these quotes.
