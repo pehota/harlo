@@ -42,7 +42,17 @@ func runBoard(cfg Config) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return printBoard(cfg)
 	}
-	_, err := tea.NewProgram(newModel(cfg, hostName())).Run()
+	model := newModel(cfg, hostName())
+	if w, err := startWatch(cfg); err == nil {
+		defer w.Close()
+		model.events = w.events
+		sessions := []string{cfg.LeadsSession}
+		if cfg.LeadsSession != "default" {
+			sessions = append(sessions, "default")
+		}
+		defer startHCEvents(sessions, w.signal)()
+	}
+	_, err := tea.NewProgram(model).Run()
 	return err
 }
 

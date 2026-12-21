@@ -171,8 +171,8 @@ func TestEnvOverrides(t *testing.T) {
 func TestRefreshSecBelowOneIsRejected(t *testing.T) {
 	for _, v := range []string{"0", "-3", "junk"} {
 		t.Setenv("REFRESH_SEC", v)
-		if got := mustConfig(t).RefreshSec; got != 10 {
-			t.Errorf("REFRESH_SEC=%s: got %d, want the default 10", v, got)
+		if got := mustConfig(t).RefreshSec; got != 60 {
+			t.Errorf("REFRESH_SEC=%s: got %d, want the default 60", v, got)
 		}
 	}
 }

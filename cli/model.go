@@ -110,6 +110,9 @@ type model struct {
 	reload  bool   // an action asked for a load while one was running
 	sending bool   // request.sh is running for the open popup
 	landing string // id of the task land.sh is running for
+
+	events     <-chan struct{} // change signals from the watchers; nil: the tick is the only refresh
+	debouncing bool            // a debounce wait is running: more events join its reload
 }
 
 // newModel starts with its first load in flight (Init starts it).
@@ -118,7 +121,11 @@ func newModel(cfg Config, host string) model {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(loadCmd(m.cfg, m.host), tickCmd(m.cfg))
+	cmds := []tea.Cmd{loadCmd(m.cfg, m.host), tickCmd(m.cfg)}
+	if m.events != nil {
+		cmds = append(cmds, waitForEvent(m.events))
+	}
+	return tea.Batch(cmds...)
 }
 
 // startLoad starts a load unless one is running. An action (queue) leaves one reload
@@ -345,6 +352,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m, load := m.startLoad(false)
 		return m, tea.Batch(load, tickCmd(m.cfg))
+	case eventMsg:
+		if m.debouncing {
+			return m, waitForEvent(m.events)
+		}
+		m.debouncing = true
+		return m, tea.Batch(debounceCmd(), waitForEvent(m.events))
+	case debounceMsg:
+		m.debouncing = false
+		return m.startLoad(true)
 	case loadedMsg:
 		m, ring := m.applyLoad(msg)
 		m.loading = false

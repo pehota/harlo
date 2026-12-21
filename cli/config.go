@@ -63,7 +63,7 @@ func loadConfig() (Config, error) {
 		DelegationsDir: delegations,
 		LeadsSession:   session,
 		IntakeDir:      intake,
-		RefreshSec:     envInt("REFRESH_SEC", 10, 1),
+		RefreshSec:     envInt("REFRESH_SEC", 60, 1),
 		DoneDays:       envInt("DONE_DAYS", 3, 0),
 		StaleMin:       envInt("STALE_MIN", 30, 0),
 		LaunchStaleMin: envInt("LAUNCH_STALE_MIN", 15, 0),

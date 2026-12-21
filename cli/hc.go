@@ -77,13 +77,20 @@ func runHC(session string, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
-// statusText is the hc status of a listed terminal ("" when hc gives none or not a string).
+// statusText is the hc status of a listed terminal: a JSON string, or an object
+// {app, state, msg} whose state counts ("" when hc gives none).
 func statusText(raw json.RawMessage) string {
 	var s string
-	if json.Unmarshal(raw, &s) != nil {
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var obj struct {
+		State string `json:"state"`
+	}
+	if json.Unmarshal(raw, &obj) != nil {
 		return ""
 	}
-	return s
+	return obj.State
 }
 
 func parseHCList(out string) ([]hcTerminal, error) {
