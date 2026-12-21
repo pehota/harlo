@@ -1,0 +1,6 @@
+{"repo":"@REPO@","units":[
+{"key":"a","type":"build","title":"t","words":"w","depends_on":[],"files":["src/x.ts","src/y.ts"],"inputs":[]},
+{"key":"b","type":"build","title":"t","words":"w","depends_on":[],"files":["src/y.ts"],"inputs":[]},
+{"key":"c","type":"build","title":"t","words":"w","depends_on":[],"files":["docs/z.md"],"inputs":[]},
+{"key":"r","type":"research","title":"t","words":"w","depends_on":[],"files":[],"inputs":[]}
+]}

@@ -1,0 +1,6 @@
+{"repo":"@REPO@","units":[
+{"key":"auth-api","type":"build","title":"token refresh contract","words":"Define the refresh types.","depends_on":[],"files":["src/api/auth.ts"],"inputs":[]},
+{"key":"client","type":"build","title":"client refresh","words":"Refresh on 401.","depends_on":["auth-api"],"files":["web/http.ts"],"inputs":[]},
+{"key":"rotation","type":"research","title":"rotation practice","words":"Should tokens rotate?","depends_on":[],"files":[],"inputs":[]},
+{"key":"rotate","type":"build","title":"rotate tokens","words":"Apply the report.","depends_on":["client","rotation"],"files":["src/routes/auth.ts"],"inputs":[{"from":"rotation","artifact":"report"},{"from":"auth-api","artifact":"branch"}]}
+]}

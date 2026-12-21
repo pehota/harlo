@@ -125,33 +125,55 @@ and runs `split.sh` on it. The intake names units by **key**; it never writes an
 | `files` | array of repo-relative paths | Build units: the files the intake expects the unit to touch (a prediction, from its repo lookup). Research units: empty |
 | `inputs` | array of `{from, artifact}` | `from` is an ancestor (reachable through `depends_on`); `artifact` is `report` when `from` is research, `branch` when it is build |
 
+Every unit field is required except `repo`; a unit that is not an object is an error. A
+plan with a non-string `repo` is an error. `title` and `words` count as empty when they
+are only whitespace. `inputs[].artifact` is one of `report`, `branch` (a closed set,
+checked here; check 4 matches it to the type of `from`). A `repo` (plan or unit) must be
+an existing directory.
+
 ## 3. split.sh
 
-`skills/delegate/split.sh <plan.json> <given id>`. Env: `DELEGATIONS_DIR`, `SPLIT_MMDD`
-(tests; default today's `MMDD`). Sources `dispatch.sh` for `slug_of`, `free_id` and
-`name_fits`; one id rule for the whole harness.
+`skills/delegate/split.sh <plan.json> <given id>`. Env: `DELEGATIONS_DIR` (required, an
+existing directory), `SPLIT_MMDD` (tests; default today's `MMDD`), `HARLO_PING` (default
+`board`) and `HARLO_PING_SESSION` (default `default`) for the `Ping` and `Ping-session`
+header fields. Sources `dispatch.sh` for `slug_of`, `free_id` and `name_fits`; one id rule
+for the whole harness. Needs `jq` and `tsort`. Sourcing the file only defines its functions.
 
 ### Checks (pure, in this order; every failure is reported, not only the first)
 
-1. The file parses as JSON and matches §2's field table.
-2. Keys are unique; every `depends_on` and `inputs.from` names a key.
-3. The graph has no cycle (`tsort`, which reports a cycle on stderr).
-4. Every input comes from an ancestor, with the artifact matching its type.
+1. The file parses as JSON and matches §2's field table (types, patterns, `repo`
+   directories, no files on a research unit). JSON that does not parse is one line,
+   `error: <plan.json> is not valid JSON`, and stops the checks.
+2. Keys are unique; every `depends_on` and `inputs.from` names a key (a unit that
+   depends on itself is its own line).
+3. The graph has no cycle (`tsort`): `error: depends_on has a cycle`. BSD `tsort`
+   reports a cycle on stderr and exits 0, GNU `tsort` exits 1; either counts.
+4. Every input comes from an ancestor, with the artifact matching its type
+   (`report` from research, `branch` from build).
 5. **File-overlap edge.** Two build units with the same repo, a shared path in `files`
    and no path between them in the graph get an edge from the one listed first to the
-   one listed later. Recomputed after each added edge. Never fails; printed as
-   `edge: <from-key> -> <to-key> (shared: <path>)`.
+   one listed later. The repo is the unit's, else the plan's, compared as the strings
+   are written (no path resolution). Recomputed after each added edge. Never fails;
+   printed as `edge: <from-key> -> <to-key> (shared: <path>)` (the first shared path).
+
+Checks 3 and 4 run over the references that are valid (an unknown key, a self reference
+or a non-string entry is left out), so one bad reference does not hide the other
+errors. Check 5 and the ids run only on a plan that passed 1-4.
 
 ### Ids
 
-Units are ordered topologically (ties: plan order). The first unit takes `<given id>`:
-its folder already exists, it holds the intake's run. Every other unit takes
-`free_id "<MMDD>-$(slug_of "<title>")"`. An id for which `name_fits` fails is a check failure.
+Units are ordered topologically over `depends_on` plus the overlap edges (Kahn's
+algorithm; ties: plan order). The first unit takes `<given id>`: its folder already
+exists, it holds the intake's run. Every other unit takes
+`free_id "<MMDD>-$(slug_of "<title>")"`, ids given earlier in the same run counting as
+taken. An id for which `name_fits` fails is one more error line, listed with the others:
+`error: unit <key>: no id fits (intake-<id> is over <NAME_MAX> characters)`.
 
 ### What it writes
 
-For each unit, `DELEGATIONS_DIR/<id>/task.md` with the header only, through
-`task-field.sh` semantics (write a copy, `mv` it over):
+Only when every check passed. For each unit, `DELEGATIONS_DIR/<id>/task.md` with the
+header only, through a temp file in the folder and `mv` (the given id's task.md is
+replaced the same way):
 
 ```
 # <id> <title>
@@ -168,16 +190,25 @@ Repo: <repo or -> | Worktree: <DELEGATIONS_DIR>/<id>/worktree or - | After: <id>
 - <pred id>: build/<pred id>                             (artifact branch)
 ```
 
-and `split.json` in the given id's folder with a `ids` map (`key → id`) added. It
-writes nothing when any check fails.
+| Field | Value |
+|---|---|
+| preds | the unit's `depends_on` ids, then the ids of its overlap-edge sources, no duplicates, in that order |
+| `Repo:` | the unit's `repo`, else the plan's, else `-`; for a research unit too |
+| `Worktree:` | a path for a build unit, `-` for research |
+| `Updated:`, `Created:` | the run time, `YYYY-MM-DD HH:MM` |
+| `## Inputs` | the heading is always written, with no lines when `inputs` is empty |
+
+and `split.json` in the given id's folder: the plan with an `ids` map (`key → id`) added.
+Units are written one after the other in topological order, `split.json` last. A write
+failure is exit 2 and may leave the earlier units written.
 
 ### Output and exit codes
 
 | Exit | Meaning | Stdout |
 |---|---|---|
-| 0 | Plan valid, folders written | one line per unit `<key> <id> after <id>,<id>\|-`, then the `edge:` lines |
+| 0 | Plan valid, folders written | one line per unit in topological order `<key> <id> after <id>,<id>\|-`, then the `edge:` lines |
 | 1 | Plan invalid, nothing written | one `error: <what>` line per failed check |
-| 2 | Usage or IO error (no file, no `DELEGATIONS_DIR`, a write failing) | message on stderr |
+| 2 | Usage or IO error (wrong argument count, no plan file, `DELEGATIONS_DIR` not an existing directory, no `jq` or `tsort`, a write failing) | message on stderr |
 
 ### After split.sh: the intake
 

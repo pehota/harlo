@@ -1,0 +1,5 @@
+{"repo":"@REPO@","units":[
+{"key":"a","type":"build","title":"t","words":"w","depends_on":["c"],"files":[],"inputs":[]},
+{"key":"b","type":"build","title":"t","words":"w","depends_on":["a"],"files":[],"inputs":[]},
+{"key":"c","type":"build","title":"t","words":"w","depends_on":["b"],"files":[],"inputs":[]}
+]}
