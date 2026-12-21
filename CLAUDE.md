@@ -89,6 +89,8 @@ All in [`docs/delegation/`](docs/delegation/):
   board.
 - [`intake-queue.md`](docs/delegation/intake-queue.md) — Requests, `request.sh`,
   `dispatch.sh`, the headless intake per task and the ping inbox.
+- [`task-graph.md`](docs/delegation/task-graph.md) — spec: the intake splits a
+  Request into a task graph (split plan, `split.sh`, fan-in, the watcher's lead cap).
 
 Decisions: [`docs/adr/`](docs/adr/). Terms: [`CONTEXT.md`](CONTEXT.md).
 

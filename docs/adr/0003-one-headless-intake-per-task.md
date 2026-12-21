@@ -1,5 +1,5 @@
 ---
-Status: accepted (supersedes ADR 0002)
+Status: accepted (supersedes ADR 0002); partly superseded by ADR 0004
 ---
 
 # One headless intake per task; questions become task state

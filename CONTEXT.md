@@ -64,6 +64,24 @@ instead.
 An ask for a task that does not exist yet: the user's words and an optional repo (no type:
 the Intake decides), as one file in the intake queue. It becomes a task when its Intake runs. Not a queued task (a chained task waiting for the one before it).
 
+**Split plan**:
+The JSON an Intake writes (`split.json`) when it splits one Request into several tasks:
+units by key, each with its type, `depends_on`, the files it expects to touch and its
+inputs. `split.sh` checks it and computes the ids; see
+[task-graph.md](docs/delegation/task-graph.md).
+
+**Task graph**:
+The tasks of one split plan and their `After:` edges. A task starts when every task in
+its `After:` list is done; a stop cancels its descendants, a pause only holds them back.
+
+**Fan-in**:
+A task with several predecessors in its `After:` list. With two or more build
+predecessors it waits until all of them are landed and branches from local main.
+
+**Contract task**:
+A small build task the Intake puts before parallel units that share an interface
+(schema, API, names), so they start from the same definition.
+
 **Intake queue**:
 The folder of pending Requests, `~/.harlo/intake/`, oldest first. Anything adds to
 it through `request.sh`; only the watcher takes from it.
