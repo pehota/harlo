@@ -211,7 +211,7 @@ Nothing is cached on disk; every frame reads the files again.
 
 ## Summary
 
-The view of one task, computed from its task.md (and checks.md) when opened,
+The view of one task, computed from its task.md, checks.md, full.md and the ping inbox when opened,
 never stored:
 
 ```
@@ -246,6 +246,11 @@ never stored:
 | Status, Now, Next, Blocked | the `Status:` line |
 | Lead, live or gone, iteration | `Lead:` and `Iteration:` fields, liveness from `hc ls` |
 | Repo, branch (build only) | `Repo:`, `build/<id>` |
+| Lead said (`done`, `landing`, `landed` only) | the text of the last `done: ` ping of the task in `DELEGATIONS_DIR/.pings`, without `done: <id> ` |
+| Full (build, `done`, `landing`, `landed` only) | `Result:` of `full.md` and the diff of its first line: `<result> @ diff <hash>` |
+| Report (`done`, `landing`, `landed` only) | the absolute path of the task's `report.md`, when it exists |
+| Polish skipped (`done`, `landing`, `landed` only) | `## Polish skipped` |
+| Follow-ups (`done`, `landing`, `landed` only) | `## Follow-ups` |
 | Your words | `## Goal (the user's words)`, first 3 lines, `…` when longer |
 | Done when | `## Done when` |
 | Open questions | `## Open questions (need you)`, in full |

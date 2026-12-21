@@ -26,15 +26,18 @@ type Summary struct {
 
 // SummaryInput is what projectSummary reads.
 type SummaryInput struct {
-	Card     Card
-	TaskMD   string
-	ChecksMD string
-	Next     string // Next: of the Status line
-	Blocked  string // Blocked on:
-	Iter     string // Iteration:
-	Lead     string // Lead:
-	Repo     string // Repo:
-	Home     string // replaced by ~ in the Repo
+	Card       Card
+	TaskMD     string
+	ChecksMD   string
+	FullMD     string // full.md, the last full check
+	DonePing   string // text of the last `done:` ping of the task, without `done: <id> `
+	ReportPath string // report.md of the task when it exists
+	Next       string // Next: of the Status line
+	Blocked    string // Blocked on:
+	Iter       string // Iteration:
+	Lead       string // Lead:
+	Repo       string // Repo:
+	Home       string // replaced by ~ in the Repo
 }
 
 // section is one `## ` section of a task.md: its heading (after "## ") and body lines.
@@ -171,6 +174,41 @@ func checksSummary(md string) string {
 	return s
 }
 
+var fullHeader = regexp.MustCompile(`^# Full check .*@ diff (\S+)`)
+
+// fullSummary is "<Result> @ diff <hash>" from full.md: the Result: line and the diff of its first
+// line. "" when there is no Result: line.
+func fullSummary(md string) string {
+	diff, result := "", ""
+	for _, line := range strings.Split(md, "\n") {
+		if m := fullHeader.FindStringSubmatch(line); m != nil && diff == "" {
+			diff = m[1]
+		}
+		if r, ok := strings.CutPrefix(line, "Result:"); ok && result == "" {
+			result = strings.TrimSpace(r)
+		}
+	}
+	if result != "" && diff != "" {
+		result += " @ diff " + diff
+	}
+	return result
+}
+
+// donePing is the text of the last `done: ` ping of the task, without `done: <id> `. "" when none.
+func donePing(pings []Ping, id string) string {
+	for i := len(pings) - 1; i >= 0; i-- {
+		if text, ok := strings.CutPrefix(pings[i].Text, "done: "); ok && pings[i].ID == id {
+			return strings.TrimPrefix(text, id+" ")
+		}
+	}
+	return ""
+}
+
+// finished is whether the task's delivery is there to judge: its phase is done, landing or landed.
+func finished(phase string) bool {
+	return phase == "done" || phase == "landing" || phase == "landed"
+}
+
 func tildeHome(path, home string) string {
 	if home != "" && (path == home || strings.HasPrefix(path, home+"/")) {
 		return "~" + strings.TrimPrefix(path, home)
@@ -242,6 +280,16 @@ func projectSummary(in SummaryInput) Summary {
 		field("Repo", repo)
 	}
 
+	// The delivery leads for a finished task: what to judge before landing, without scrolling.
+	if finished(c.Task.Row.Phase) {
+		field("Lead said", in.DonePing)
+		if isBuild {
+			field("Full", fullSummary(in.FullMD))
+		}
+		field("Report", in.ReportPath)
+		section("Polish skipped", "Polish skipped", func(b []string) []string { return contentLines(b, false) })
+		section("Follow-ups", "Follow-ups", func(b []string) []string { return contentLines(b, false) })
+	}
 	s.Items = append(s.Items, SummaryItem{})
 	section("Your words", "Goal (the user's words)", func(b []string) []string { return goalLines(contentLines(b, false)) })
 	section("Done when", "Done when", func(b []string) []string { return contentLines(b, true) })
@@ -402,6 +450,17 @@ func loadSummaryInput(cfg Config, c Card) (SummaryInput, error) {
 	if checks, err := os.ReadFile(filepath.Join(dir, "checks.md")); err == nil {
 		in.ChecksMD = string(checks)
 	}
+	if full, err := os.ReadFile(filepath.Join(dir, "full.md")); err == nil {
+		in.FullMD = string(full)
+	}
+	if report := filepath.Join(dir, "report.md"); fileExists(report) {
+		in.ReportPath = report
+	}
+	pings, _, err := readPings(cfg.DelegationsDir)
+	if err != nil {
+		return in, err
+	}
+	in.DonePing = donePing(pings, c.ID)
 	fields, err := readHeaderFields(cfg, []string{c.ID}, []string{"Next", "Blocked on", "Iteration", "Lead", "Repo"})
 	if err != nil {
 		return in, err
@@ -410,4 +469,9 @@ func loadSummaryInput(cfg Config, c Card) (SummaryInput, error) {
 	in.Next, in.Blocked, in.Iter, in.Lead, in.Repo = f["Next"], f["Blocked on"], f["Iteration"], f["Lead"], f["Repo"]
 	in.Home, _ = os.UserHomeDir()
 	return in, nil
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

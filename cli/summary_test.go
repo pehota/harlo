@@ -251,3 +251,100 @@ func TestSummaryShowsWhatTheIntakeRead(t *testing.T) {
 		t.Error("no Decisions section: the row is hidden")
 	}
 }
+
+const deliveryTaskMD = `# b-1221-x Per-customer metrics
+
+## Polish skipped (why)
+- rename the helper
+- drop the extra log
+
+## Follow-ups
+- ticket for the dashboard alert
+`
+
+const deliveryFullMD = `# Full check 2026-12-21 12:32 @ diff 630f5a3bc2f1
+Base: 2d7a
+Source: ## Full check in task.md
+Result: passed
+`
+
+func deliveryInput(t *testing.T, phase string) SummaryInput {
+	in := loginInput(t)
+	in.Card.Task.Row.Phase = phase
+	in.TaskMD += "\n" + deliveryTaskMD
+	in.FullMD = deliveryFullMD
+	in.DonePing = "Per-customer metrics. Land: bash land.sh b-1212-fix-login"
+	return in
+}
+
+func TestSummaryShowsDeliveryForFinishedBuild(t *testing.T) {
+	for _, phase := range []string{"done", "landing", "landed"} {
+		s := projectSummary(deliveryInput(t, phase))
+		fields := map[string]string{
+			"Lead said": "Per-customer metrics. Land: bash land.sh b-1212-fix-login",
+			"Full":      "passed @ diff 630f5a3bc2f1",
+		}
+		for label, want := range fields {
+			if it, ok := item(s, label); !ok || it.Value != want {
+				t.Errorf("%s %s: %q (%v), want %q", phase, label, it.Value, ok, want)
+			}
+		}
+		if _, ok := item(s, "Report"); ok {
+			t.Errorf("%s: Report shown without a report", phase)
+		}
+		if it, _ := item(s, "Polish skipped"); strings.Join(it.Lines, "|") != "- rename the helper|- drop the extra log" {
+			t.Errorf("%s Polish skipped: %v", phase, it.Lines)
+		}
+		if it, _ := item(s, "Follow-ups"); strings.Join(it.Lines, "|") != "- ticket for the dashboard alert" {
+			t.Errorf("%s Follow-ups: %v", phase, it.Lines)
+		}
+	}
+}
+
+func TestSummaryShowsReportForResearchNotFull(t *testing.T) {
+	in := deliveryInput(t, "done")
+	in.Card.Task.Row.Type = "research"
+	in.ReportPath = "/d/r-1/report.md"
+	s := projectSummary(in)
+	if it, ok := item(s, "Report"); !ok || it.Value != "/d/r-1/report.md" {
+		t.Errorf("Report: %q (%v)", it.Value, ok)
+	}
+	if _, ok := item(s, "Full"); ok {
+		t.Error("Full shown for research")
+	}
+}
+
+func TestSummaryHidesDeliveryBeforeDone(t *testing.T) {
+	in := deliveryInput(t, "check")
+	in.ReportPath = "/d/x/report.md"
+	s := projectSummary(in)
+	for _, label := range []string{"Lead said", "Full", "Report", "Polish skipped", "Follow-ups"} {
+		if _, ok := item(s, label); ok {
+			t.Errorf("%s shown in phase check", label)
+		}
+	}
+}
+
+func TestDonePing(t *testing.T) {
+	pings := []Ping{
+		{ID: "t-1", Text: "done: t-1 first"},
+		{ID: "t-2", Text: "done: t-2 other"},
+		{ID: "t-1", Text: "done: t-1 second. Land: x"},
+		{ID: "t-1", Text: "need you: t-1 question"},
+	}
+	if got := donePing(pings, "t-1"); got != "second. Land: x" {
+		t.Errorf("got %q", got)
+	}
+	if got := donePing(pings, "t-9"); got != "" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestFullSummary(t *testing.T) {
+	if got := fullSummary(deliveryFullMD); got != "passed @ diff 630f5a3bc2f1" {
+		t.Errorf("got %q", got)
+	}
+	if got := fullSummary("# Full check 2026-12-21 12:32 @ diff abc\nBase: x\n"); got != "" {
+		t.Errorf("no Result: got %q", got)
+	}
+}
