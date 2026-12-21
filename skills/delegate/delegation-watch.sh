@@ -426,6 +426,8 @@ read_pred_id() {
 
 # ---- impure: carry out one action ---------------------------------------------------
 # Args: <action> (from classify). Uses the T_* facts of the task just read.
+# Returns 0 when the ping went out, 1 when there is no Ping: or ping.sh refused, so a caller that records
+# "pinged" (`ping ... && echo > rec`) retries on the next cycle.
 ping() {
   local text="$1"
   if [ -z "$T_PING" ]; then
@@ -437,6 +439,7 @@ ping() {
     echo "$(date '+%F %T') $T_ID: pinged $T_PING: $text"
   else
     echo "$(date '+%F %T') $T_ID: ping.sh to $T_PING refused: $text" >&2
+    return 1
   fi
 }
 

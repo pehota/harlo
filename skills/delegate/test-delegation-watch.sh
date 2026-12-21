@@ -324,6 +324,15 @@ rm -f "$WATCH_DIR/t-old.pinged"
 HC_FAIL=1 ping "stalled: t-old" >/dev/null 2>"$SESS_DIR/err"
 assert_eq "yes" "$(grep -q 'ping.sh to t5 refused' "$SESS_DIR/err" && echo yes)" "ping: refusal is logged"
 assert_eq "" "$([ -f "$WATCH_DIR/t-old.pinged" ] && echo yes)" "ping: refusal does not mark the episode pinged"
+ping "ok" >/dev/null; assert_eq 0 "$?" "ping: exit 0 when ping.sh accepts"
+HC_FAIL=1 ping "no" >/dev/null 2>&1; assert_eq 1 "$?" "ping: non-zero when ping.sh refuses"
+# land_wait writes its record only after the ping went out; a refused ping retries
+mkdir -p "$SESS_DIR/t-lw"; cp "$SESS_DIR/t-old/task.md" "$SESS_DIR/t-lw/task.md"
+T_ID=t-lw; T_DIR="$SESS_DIR/t-lw"; T_PING=t5; T_LANDWAIT="a, b"
+HC_FAIL=1 land_wait >/dev/null 2>&1
+assert_eq "" "$([ -f "$WATCH_DIR/t-lw.landwait" ] && echo yes)" "land_wait: refused ping writes no record"
+land_wait >/dev/null 2>&1
+assert_eq "a, b" "$(cat "$WATCH_DIR/t-lw.landwait" 2>/dev/null)" "land_wait: retry with ping working writes the record"
 PATH="$OLD_PATH"; DELEGATIONS_DIR="$OLD_DELEGATIONS_DIR"
 rm -rf "$SESS_DIR"
 
