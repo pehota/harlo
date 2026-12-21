@@ -213,6 +213,18 @@ rescue_leak() {
   return 0
 }
 
+# Print the ids of a run: <given id> first, then every other task folder in the run's delegations dir (a split
+# writes one per unit), once each. Args: <delegations dir> <given id>
+run_ids() {
+  local d
+  printf '%s\n' "$2"
+  for d in "$1"/*/; do
+    [ -d "$d" ] || continue
+    d="$(basename "$d")"
+    [ "$d" = "$2" ] || printf '%s\n' "$d"
+  done
+}
+
 # Copy the task folders of <ids> from the scratch DELEGATIONS_DIR, minus worktree/, into <dest>.
 copy_tasks() {
   local dest="$1" ids="$2" id src e

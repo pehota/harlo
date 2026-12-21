@@ -6,12 +6,14 @@
 #
 #   QT_DIR=<sealed folder> run-intake.sh <requests dir> <results dir> [--repeat N]
 #
-# A Request file is `Repo: <absolute path or ->`, a blank line, the body. Per file and run (default 3):
+# A Request file is `Repo: <absolute path or ->`, an optional `Stub: <name>` (HARLO_SPLIT becomes
+# quality/<name>.sh, e.g. split-cycle-once), a blank line, the body. Per file and run (default 3):
 # a scratch DELEGATIONS_DIR, INTAKE_DIR and leads session, a stub `hc` first on PATH (logs its calls,
 # says every launch succeeded), the intake in the foreground with the command of dispatch.sh
 # (intake_command, plus the eval-only hook that denies the real delegations folder), then the results
-# copied to <results dir>/<case>/run-<n>/ and the run's worktree,
-# branch and task folder removed. Exit 2 unless QT_DIR is set and no cwd is inside or above it.
+# copied to <results dir>/<case>/run-<n>/ (every task folder the run made, a split's included) and the run's worktree,
+# branch and task folder removed. Env EVAL_SKILL_DIR=<a skills/delegate folder> runs the intake on that folder
+# (a scratch plugin harlo-eval, --plugin-dir, prompt /harlo-eval:delegate); unset, the installed skill runs. Exit 2 unless QT_DIR is set and no cwd is inside or above it.
 # Sourcing this file only defines the functions; main runs only when executed.
 
 set -u
@@ -20,12 +22,37 @@ RUNNER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EVAL_NAME=run-intake
 EVAL_SUBJECT=intake
 
+# ---- pure ---------------------------------------------------------------------------------
+
+# Export HARLO_SPLIT as quality/<name>.sh when the Request has a `Stub: <name>` header, else unset it
+# (SKILL.md, Split: HARLO_SPLIT swaps the split script). Arg: <request file>
+stub_env() {
+  local stub
+  stub="$(request_field "$1" Stub)"
+  unset HARLO_SPLIT
+  [ -z "$stub" ] || export HARLO_SPLIT="$RUNNER_DIR/$stub.sh"
+}
+
+# Print the prompt to run: with EVAL_SKILL_DIR set, the plugin's skill (`/harlo-eval:delegate ...`) in place
+# of the installed `/delegate ...`. Arg: <prompt>
+skill_prompt() {
+  if [ -n "${EVAL_SKILL_DIR:-}" ]; then printf '/harlo-eval:%s' "${1#/}"; else printf '%s' "$1"; fi
+}
+
 # ---- impure ------------------------------------------------------------------------------
+
+# Build a scratch plugin whose skills/delegate is a symlink to a skills/delegate folder, so the intake runs
+# that folder's SKILL.md and scripts (${CLAUDE_SKILL_DIR} resolves inside the plugin). Args: <skill dir> <plugin dir>
+make_skill_plugin() {
+  mkdir -p "$2/.claude-plugin" "$2/skills" || return 1
+  printf '{"name":"harlo-eval","version":"0.0.0","description":"eval copy of the delegate skill"}\n' > "$2/.claude-plugin/plugin.json"
+  ln -sfn "$(cd "$1" && pwd)" "$2/skills/delegate"
+}
 
 # One run. Args: <case name> <request file> <n> <results dir> <scratch root>
 run_one() {
   local name="$1" req="$2" n="$3" results="$4" scratch="$5"
-  local repo body base id cwd prompt uuid tdir start rc secs void dest qtraw verdict
+  local plugin_args=() repo body base id ids cwd prompt uuid tdir start rc secs void dest qtraw verdict
   repo="$(request_field "$req" Repo)"; repo="${repo:--}"
   body="$(request_body "$req")"
   base="$(id_base "$body" "$(date +%m%d)")"
@@ -43,9 +70,14 @@ run_one() {
   CUR_REPO="$repo"; CUR_IDS="$id"; CUR_DELEG="$DELEGATIONS_DIR"
 
   printf 'Repo: %s\n\n%s\n' "$repo" "$body" > "$run/request.md"
-  prompt="$(intake_prompt "$run/request.md" "$id")"
+  stub_env "$req"
+  prompt="$(skill_prompt "$(intake_prompt "$run/request.md" "$id")")"
+  if [ -n "${EVAL_SKILL_DIR:-}" ]; then
+    make_skill_plugin "$EVAL_SKILL_DIR" "$run/plugin" || return 1
+    plugin_args=(--plugin-dir "$run/plugin")
+  fi
   uuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
-  INTAKE_SETTINGS="$(eval_settings)" PATH="$run/bin:$PATH" intake_command "$prompt" --session-id "$uuid"
+  INTAKE_SETTINGS="$(eval_settings)" PATH="$run/bin:$PATH" intake_command "$prompt" --session-id "$uuid" ${plugin_args[@]+"${plugin_args[@]}"}
   tdir="$HOME/.claude/projects/$(transcript_dir_name "$(canon "$cwd")")"
   start="$(date +%s)"
   (cd "$cwd" && PATH="$run/bin:$PATH" "${INTAKE_CMD[@]}" > "$run/intake-output.txt" 2>&1)
@@ -62,7 +94,9 @@ run_one() {
   [ "$void" != unknown ] || echo "run-intake: WARNING: no transcript at $tdir/$uuid.jsonl: void is unknown, a grader must not trust this run" >&2
   dest="$results/$name/run-$n"
   rm -rf "$dest"; mkdir -p "$dest"
-  copy_tasks "$dest" "$id"
+  ids="$(run_ids "$DELEGATIONS_DIR" "$id")"; ids="$(echo $ids)"
+  CUR_IDS="$ids"
+  copy_tasks "$dest" "$ids"
   cp "$HC_CALLS_LOG" "$dest/hc-calls.log"
   cp "$run/intake-output.txt" "$dest/intake-output.txt"
   {
@@ -73,7 +107,7 @@ run_one() {
     echo "void: $void"
     [ "$verdict" = ok ] || echo "invalid: intake exited $rc"
   } > "$dest/meta.txt"
-  cleanup_all "$repo" "$DELEGATIONS_DIR" "$id"
+  cleanup_all "$repo" "$DELEGATIONS_DIR" "$ids"
   CUR_REPO=""; CUR_IDS=""; CUR_DELEG=""
   if rescue_leak "$id" "$dest"; then echo "leaked-to-real: yes" >> "$dest/meta.txt"; fi
   if [ "$verdict" = ok ]; then

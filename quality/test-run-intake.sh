@@ -152,6 +152,48 @@ rm -rf "$T/d/1214-y-2"
 cleanup_all "$REPO2" "$T/deleg" 1214-y-2
 assert_eq "" "$(git -C "$REPO2" for-each-ref --format='%(refname:short)' refs/heads/build)" "cleanup_all: a worktree folder already gone does not keep its branch"
 
+# ---- a split run: every task folder is copied and cleaned, the Stub header swaps split.sh ----------------
+REPO3="$T/repo3"
+git init -q "$REPO3" && git -C "$REPO3" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+mkdir -p "$T/sd/1214-s-1" "$T/sd/1214-s-2" "$T/sd/1214-s-3" "$T/sd/.watch"
+git -C "$REPO3" worktree add -q -b build/1214-s-2 "$T/sd/1214-s-2/worktree"
+git -C "$REPO3" worktree add -q -b build/1214-s-3 "$T/sd/1214-s-3/worktree"
+printf '{"ids":{}}\n' > "$T/sd/1214-s-1/split.json"
+printf '# 1214-s-2 t\n' > "$T/sd/1214-s-2/task.md"; printf '# 1214-s-3 t\n' > "$T/sd/1214-s-3/task.md"
+: > "$T/sd/.split-cycle-once"
+assert_eq $'1214-s-1\n1214-s-2\n1214-s-3' "$(run_ids "$T/sd" 1214-s-1)" "run ids: the given id first, then every other task folder, no dotted entry"
+assert_eq "1214-s-1" "$(run_ids "$T/nosuchdir" 1214-s-1)" "run ids: an intake that wrote nothing leaves the given id"
+DELEGATIONS_DIR="$T/sd" copy_tasks "$T/res" "$(run_ids "$T/sd" 1214-s-1 | paste -sd' ' -)"
+assert_eq yes "$([ -f "$T/res/1214-s-1/split.json" ] && [ -f "$T/res/1214-s-2/task.md" ] && [ -f "$T/res/1214-s-3/task.md" ] && echo yes)" "copy_tasks: every unit's folder and split.json are copied"
+assert_eq yes "$([ ! -e "$T/res/1214-s-2/worktree" ] && echo yes)" "copy_tasks: a worktree is not copied"
+cleanup_all "$REPO3" "$T/sd" "$(run_ids "$T/sd" 1214-s-1 | paste -sd' ' -)"
+assert_eq "" "$(git -C "$REPO3" for-each-ref --format='%(refname:short)' refs/heads/build)" "cleanup of all ids: every unit's branch is gone"
+assert_eq yes "$([ ! -d "$T/sd/1214-s-2/worktree" ] && [ ! -d "$T/sd/1214-s-3/worktree" ] && echo yes)" "cleanup of all ids: every unit's worktree is gone"
+
+# the stub: first call is a cyclic-plan error and writes nothing, later calls are the real split.sh
+mkdir -p "$T/sp"
+out="$(DELEGATIONS_DIR="$T/sp" bash ./split-cycle-once.sh "$T/none.json" 1214-x 2>&1)"; rc=$?
+assert_eq "1 error: depends_on has a cycle" "$rc $out" "stub: the first call exits 1 with the cycle error"
+assert_eq "" "$(ls "$T/sp")" "stub: the first call writes nothing"
+out="$(DELEGATIONS_DIR="$T/sp" bash ./split-cycle-once.sh "$T/none.json" 1214-x 2>&1)"; rc=$?
+case "$out" in *"error: depends_on has a cycle"*) bad "stub: the second call still reports the cycle" ;; *) ok "stub: the second call is the real split.sh ($rc: ${out%%$'\n'*})" ;; esac
+assert_eq 2 "$rc" "stub: the second call exits as split.sh does for a missing plan"
+
+# the Request headers: Stub sets HARLO_SPLIT for the run, no Stub leaves it unset
+printf 'Repo: -\nStub: split-cycle-once\n\nbody\n' > "$T/req-stub.md"
+assert_eq "split-cycle-once" "$(request_field "$T/req-stub.md" Stub)" "request: the Stub header is read"
+assert_eq "$PWD/split-cycle-once.sh" "$(HARLO_SPLIT=x; stub_env "$T/req-stub.md"; printf '%s' "${HARLO_SPLIT-}")" "stub_env: HARLO_SPLIT is the stub script"
+assert_eq "" "$(HARLO_SPLIT=x; printf 'Repo: -\n\nbody\n' > "$T/req-plain.md"; stub_env "$T/req-plain.md"; printf '%s' "${HARLO_SPLIT-}")" "stub_env: no Stub header leaves HARLO_SPLIT unset"
+
+# ---- the intake-split cases ----------------------------------------------------------------------------
+for c in no-split independent contract research-first synthesize overlap invalid-repair; do
+  f="cases/intake-split/requests/$c.md"
+  assert_eq yes "$([ -n "$(request_field "$f" Repo)" ] && [ -n "$(request_body "$f")" ] && echo yes)" "case $c: a Repo header and a body"
+  grep -q "^## $c\$\|^| $c |" cases/intake-split/expected.md && ok "case $c: listed in expected.md" || bad "case $c: missing from expected.md"
+done
+assert_eq "split-cycle-once" "$(request_field cases/intake-split/requests/invalid-repair.md Stub)" "case invalid-repair: asks for the cycle stub"
+assert_eq 7 "$(ls cases/intake-split/requests | wc -l | tr -d ' ')" "cases: exactly the seven of task-graph.md section 6"
+
 # ---- the runner's noun in the messages ----------------------------------------------------------------------
 mkdir -p "$T/home/.claude"; printf '{"outputStyle":"Explanatory"}' > "$T/home/.claude/settings.json"
 case "$(HOME="$T/home" EVAL_SUBJECT=intake warn_output_style 2>&1)" in *"(the intake overrides it)"*) ok "messages: the intake's own wording" ;; *) bad "output style warning: $(HOME="$T/home" EVAL_SUBJECT=intake warn_output_style 2>&1)" ;; esac
@@ -162,6 +204,17 @@ assert_eq ok "$(run_verdict 0 "$T/out-ok")" "verdict: exit 0 is ok"
 assert_eq invalid "$(run_verdict 1 "$T/out-ok")" "verdict: a non-zero exit is invalid"
 assert_eq limit "$(run_verdict 1 "$T/out-limit")" "verdict: a usage-limit message stops the runner"
 assert_eq limit "$(run_verdict 0 "$T/out-limit")" "verdict: the limit message counts at any exit code"
+
+# ---- EVAL_SKILL_DIR: the intake runs on the given skill folder through a scratch plugin ----------------
+mkdir -p "$T/skill-src"; : > "$T/skill-src/SKILL.md"
+assert_eq "/delegate Id: a | Repo: -" "$(unset EVAL_SKILL_DIR; skill_prompt "/delegate Id: a | Repo: -")" "skill: unset keeps the installed skill's prompt"
+assert_eq "/harlo-eval:delegate Id: a | Repo: -" "$(EVAL_SKILL_DIR="$T/skill-src" skill_prompt "/delegate Id: a | Repo: -")" "skill: set calls the plugin's skill"
+assert_eq "/harlo-eval:delegate resume Id: a" "$(EVAL_SKILL_DIR="$T/skill-src" skill_prompt "/delegate resume Id: a")" "skill: a resume prompt too"
+make_skill_plugin "$T/skill-src" "$T/plug"
+assert_eq "harlo-eval" "$(jq -r .name "$T/plug/.claude-plugin/plugin.json")" "plugin: manifest name"
+assert_eq "$T/skill-src/SKILL.md" "$(readlink "$T/plug/skills/delegate")/SKILL.md" "plugin: skills/delegate points at EVAL_SKILL_DIR"
+INTAKE_SETTINGS="$(eval_settings)" intake_command "$(EVAL_SKILL_DIR="$T/skill-src" skill_prompt "/delegate Id: a")" --plugin-dir "$T/plug"
+case " ${INTAKE_CMD[*]} " in *" -p /harlo-eval:delegate Id: a --plugin-dir $T/plug "*) ok "command: prompt and --plugin-dir are in the intake command" ;; *) bad "command: ${INTAKE_CMD[*]}" ;; esac
 
 echo
 echo "test-run-intake: $PASS passed, $FAIL failed"
