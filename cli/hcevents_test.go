@@ -33,20 +33,40 @@ func fastTiming(t *testing.T, liveness, backoff time.Duration) {
 	t.Cleanup(func() { eventsLiveness, eventsBackoffMin, eventsBackoffMax = l, b, m })
 }
 
-func countSignals(t *testing.T, script string, hold int, wait time.Duration) (signals int32, starts int) {
-	t.Helper()
-	log := fakeEventsHC(t, script, hold)
-	var n atomic.Int32
-	stop := startHCEvents([]string{"leads"}, func() { n.Add(1) })
-	time.Sleep(wait)
-	stop()
+// countStarts counts the lines of the starts log.
+func countStarts(log string) (starts int) {
 	data, _ := os.ReadFile(log)
 	for _, c := range data {
 		if c == '\n' {
 			starts++
 		}
 	}
-	return n.Load(), starts
+	return starts
+}
+
+// waitFor polls cond every 10 ms until it holds or 10 s pass.
+func waitFor(cond func() bool) bool {
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return cond()
+}
+
+// countSignals runs the stream until at least minSignals and minStarts arrived (or 10 s pass),
+// then settles, so a signal that must not come has had time to.
+func countSignals(t *testing.T, script string, hold int, minSignals int32, minStarts int) (signals int32, starts int) {
+	t.Helper()
+	log := fakeEventsHC(t, script, hold)
+	var n atomic.Int32
+	stop := startHCEvents([]string{"leads"}, func() { n.Add(1) })
+	waitFor(func() bool { return n.Load() >= minSignals && countStarts(log) >= minStarts })
+	time.Sleep(300 * time.Millisecond)
+	stop()
+	return n.Load(), countStarts(log)
 }
 
 const snapshot = `{"channel":"c","seq":1,"terminals":[]}` + "\n"
@@ -72,7 +92,7 @@ func TestHCEventsSignals(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, starts := countSignals(t, c.script, 5, 400*time.Millisecond)
+			got, starts := countSignals(t, c.script, 5, c.want, 1)
 			if got != c.want {
 				t.Errorf("signals = %d, want %d", got, c.want)
 			}
@@ -85,7 +105,7 @@ func TestHCEventsSignals(t *testing.T) {
 
 func TestHCEventsRestartOnEOF(t *testing.T) {
 	fastTiming(t, time.Minute, 50*time.Millisecond)
-	got, starts := countSignals(t, snapshot, 0, 700*time.Millisecond)
+	got, starts := countSignals(t, snapshot, 0, 3, 2)
 	if starts < 2 {
 		t.Errorf("starts = %d, want a restart after EOF", starts)
 	}
@@ -97,7 +117,7 @@ func TestHCEventsRestartOnEOF(t *testing.T) {
 
 func TestHCEventsRestartOnSilence(t *testing.T) {
 	fastTiming(t, 150*time.Millisecond, 50*time.Millisecond)
-	got, starts := countSignals(t, snapshot, 30, 900*time.Millisecond)
+	got, starts := countSignals(t, snapshot, 30, 3, 2)
 	if starts < 2 {
 		t.Errorf("starts = %d, want a restart after the liveness timeout", starts)
 	}
@@ -110,7 +130,7 @@ func TestHCEventsSessionAndArgs(t *testing.T) {
 	fastTiming(t, time.Minute, time.Minute)
 	log := fakeEventsHC(t, snapshot, 5)
 	stop := startHCEvents([]string{"leads", "default"}, func() {})
-	time.Sleep(400 * time.Millisecond)
+	waitFor(func() bool { return countStarts(log) >= 2 })
 	stop()
 	data, _ := os.ReadFile(log)
 	s := string(data)

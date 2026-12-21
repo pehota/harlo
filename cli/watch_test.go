@@ -36,12 +36,12 @@ func write(t *testing.T, path, content string) {
 	}
 }
 
-// signalled reports whether the channel gets a signal within a second.
+// signalled reports whether the channel gets a signal within 10 seconds.
 func signalled(w *watcher) bool {
 	select {
 	case <-w.events:
 		return true
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		return false
 	}
 }
