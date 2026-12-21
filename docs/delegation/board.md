@@ -13,11 +13,11 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
 - This machine only, through `hc` only. No herdr app calls, so no workspace or tab
   placement.
 - Parked, not in v1: tasks on other machines (see
-  [ADR 0001](../adr/0001-task-state-lives-with-its-lead.md)), refresh on `hc events` instead of a tick.
+  [ADR 0001](../adr/0001-task-state-lives-with-its-lead.md)).
 
 ## Stack and layout
 
-- Go with Bubble Tea and Lip Gloss, code in `cli/` at the repo root, binary `harlo`.
+- Go with Bubble Tea and Lip Gloss, code in `cli/` at the repo root, binary `harlo`. One dependency beyond the UI: `fsnotify`, for the folder watch (see State).
 - The board always stays on screen. Every other view (Summary, task.md, Request
   text, new task) is a popup drawn over the board, centred, with the board dimmed
   behind it; `esc` closes the popup. The board keeps refreshing under it.
@@ -127,7 +127,7 @@ Request cards (oldest first), follow the tasks of their urgency.
 
 ### Thresholds
 
-`STALE_MIN` 30, `LAUNCH_STALE_MIN` 15, `DONE_DAYS` 3, `REFRESH_SEC` 10 (at least 1), each overridable by
+`STALE_MIN` 30, `LAUNCH_STALE_MIN` 15, `DONE_DAYS` 3, `REFRESH_SEC` 60 (at least 1; the fallback tick, see State), each overridable by
 an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAKE_DIR` too.
 
 ### Frame
@@ -199,7 +199,8 @@ landed) opens its Summary popup instead. A Request card (see New task) opens its
 
 ## State
 
-Every 10 s, and at once after an attach returns or a Request is written:
+A load runs when something changed (see Refresh), every `REFRESH_SEC` (60 s) as a fallback, and at
+once after an attach returns or a Request is written:
 
 1. Rows: the existing awk `task_rows` from `skills/delegate/handoff-gate.sh`, run
    through bash over `DELEGATIONS_DIR` (default `~/.harlo/delegations`). It stays the
@@ -208,7 +209,32 @@ Every 10 s, and at once after an attach returns or a Request is written:
    `hc-session.sh`, plus `default` for legacy leads).
 3. Column and card state: the rules of the Screen section, in Go.
 
-Nothing is cached on disk; every frame reads the files again.
+Nothing is cached on disk; every load reads the files again.
+
+### Refresh
+
+The board reloads on change, not on a short tick. Two sources feed one signal:
+
+- Folders (`fsnotify`): `DELEGATIONS_DIR` and each task folder directly in it, `INTAKE_DIR` and its
+  `failed/` and `sent/`. The watches are not recursive: a folder that appears later is added on its
+  create event. A missing folder is left to the tick. Changes that count: a `task.md` in a task
+  folder, `.pings`, a task folder created or removed, a `.md` Request file in `INTAKE_DIR`, `failed/`
+  or `sent/`, and `failed/` or `sent/` created or removed. Ignored: chmod events, temp names
+  (`.tmp` prefix or `.tmp.` inside: the half-written files before an atomic `mv`),
+  `.pings.seen`, every other file. A watcher error (an overflow may have dropped events) counts as
+  one change.
+- `hc events --json`, one stream per hc session (the leads session, plus `default` when it differs).
+  The first line is the snapshot and counts as a change. After it: `created`, `finished`, `removed`,
+  `lost`, `restarted`, `labels`, `status` and `missed` count; `heartbeat` only proves the stream is
+  alive. A line whose terminal is on another machine (name with a `/`, `machine/t7`) is dropped.
+  A stream is restarted when it ends (EOF, `hc` exit) or sends no line for 45 s (three missed
+  heartbeats), after a wait of 1 s that doubles with each restart that got no snapshot, up to 30 s.
+  Each restart signals one change, since changes during the gap were not seen.
+
+Signals merge, and the first one of a burst starts a 100 ms wait; when it ends, one load runs (a
+`task.md` replace is about five events in 50 ms). A signal during a load joins the reload that
+follows it, as any action does. If the folder watch cannot start, the board runs on the tick alone,
+and without `hc events` the folder watch still works.
 
 ## Summary
 
@@ -310,7 +336,7 @@ intake and the ping inbox are specified in [`intake-queue.md`](intake-queue.md).
      this one is processed, as `request.sh` refuses it. Once the intake has changed the Status,
      the task's own card takes over as usual.
 
-Pings: every refresh the board reads `DELEGATIONS_DIR/.pings`. Lines past the last one
+Pings: every load the board reads `DELEGATIONS_DIR/.pings`. Lines past the last one
 seen (`DELEGATIONS_DIR/.pings.seen` holds that line count) ring the terminal bell once and
 open a pings popup listing only the unseen lines, newest first (`<id> · <text>`); a seen count
 above the inbox's line count means it was truncated and counts as 0; Enter on one jumps to that task
