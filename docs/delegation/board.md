@@ -78,7 +78,7 @@ finished.
 | `paused`, Blocked on set (not `-`, not empty) | `? <Now> → <Next>` (`? <Now>` when Next is empty) | magenta |
 | `paused`, Blocked on `-` or empty | `? → answer the ping` | magenta |
 | `queued`, `Now:` is `waiting for a lead slot`, `waiting for its intake` or `waits for you to land <ids>` | `· <Now>` | dim |
-| `queued` | `· <Now>`, or `· starts after <ids>` when Now is empty: the `After:` ids that are not yet done, landing or landed (a predecessor with no card counts as finished) | dim |
+| `queued` | `· queued → <Now>` when Now is one of the watcher's reasons (`waiting for a lead slot`, `waiting for its intake`, `waits for you to land …`); otherwise, whatever Now says, `· queued → starts after <ids>`: the `After:` ids that are not yet done, landing or landed (a predecessor with no card counts as finished), or `starts after its predecessor` when none are unfinished | dim |
 | any other phase, no live lead | `✖ → restart from task.md` | red |
 | live lead, hc status `error` | `! → read screen, restart` | red |
 | live lead, hc status `blocked` | `⊘ → attach, answer it` | magenta |
