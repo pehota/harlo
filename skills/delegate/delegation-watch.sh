@@ -44,7 +44,9 @@
 # watcher makes its worktree on top of the predecessor's branch (build tasks),
 # writes the lead name and runs the task folder's launch.sh (see start_next). A
 # predecessor that was stopped, never launched or is gone cancels the chain.
-# A queued task never skips: the watcher stays alive while the predecessor is paused.
+# A ready queued task whose folder has no launch.sh yet is held while an intake is live (split units: the intake
+# is still writing the contract): it stays queued with `Now: waiting for its intake`, off the lead cap; with no live
+# intake it fails as a chain failure. A queued task never skips: the watcher stays alive while the predecessor is paused.
 #
 # A paused task with `Blocked by: <task-id>` (its lead paused it on another task) is watched too: once
 # the blocker has landed (a done research blocker counts as landed), `On unblock: resume "<msg>"` sends
@@ -683,9 +685,19 @@ start_ready() {
   done
 }
 
+# Succeeds while a role=intake terminal is live; asks hc once per check cycle (INTAKE_LIVE caches it).
+intake_live() {
+  if [ -z "${INTAKE_LIVE:-}" ]; then
+    local n
+    n="$(hc_leads ls --json --label role=intake 2>/dev/null | jq -r '[.terminals[] | select(.state == "live")] | length' 2>/dev/null)"
+    [ "${n:-0}" -gt 0 ] && INTAKE_LIVE=yes || INTAKE_LIVE=no
+  fi
+  [ "$INTAKE_LIVE" = yes ]
+}
+
 check_cycle() {
   local dir action pinged deadc started nostartc ready=""
-  ACTIVE=0
+  ACTIVE=0; INTAKE_LIVE=""
   for dir in "$DELEGATIONS_DIR"/*/; do
     [ -f "$dir/task.md" ] || continue
     read_task "$dir"
@@ -701,7 +713,10 @@ check_cycle() {
       recent="$T_RECENT" pinged="$pinged" deadc="$deadc" started="$started" nostartc="$nostartc" \
       predexists="${T_PRED_EXISTS:-no}" predstatus="${T_PRED_STATUS:-}" prednow="${T_PRED_NOW:-}" predworking="${T_PRED_WORKING:-no}" root="${T_PRED_ROOT:-no}" \
       ${T_PRED_ARGS[@]+"${T_PRED_ARGS[@]}"})"
-    if [ "$action" = start-next ]; then
+    if [ "$action" = start-next ] && [ ! -f "$dir/launch.sh" ] && intake_live; then
+      # the intake is still writing this task's contract and launch.sh: hold it, off the lead cap
+      case "$T_STATUS_LINE" in *"Now: waiting for its intake |"*) ;; *) set_status queued "waiting for its intake" "its launch.sh" ;; esac
+    elif [ "$action" = start-next ]; then
       ready="$ready$(printf '%s\t%s' "$(header_field Created < "$dir/task.md")" "$T_ID")"$'\n'
     else act "$action"; fi
     [ "$action" = skip ] || ACTIVE=1

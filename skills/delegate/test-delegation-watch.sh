@@ -992,6 +992,7 @@ cat > "$CP/bin/hc" <<STUB
 echo "\$HC_SESSION \$*" >> "$CP/hc.log"
 if [ "\$1" = ls ]; then
   printf '{"terminals":['
+  case "\$*" in *role=intake*) [ -z "\$STUB_INTAKE" ] || printf '{"name":"intake-x","state":"live","labels":{"role":"intake"}}'; printf ']}\\n'; exit 0 ;; esac
   sep=""; for n in \$STUB_LEADS; do printf '%s{"name":"%s","state":"live","labels":{"role":"lead","started":"intake"}}' "\$sep" "\$n"; sep=","; done
   printf ']}\n'
 fi
@@ -1025,6 +1026,25 @@ rm -f "$CP/launched"
 MAX_LEADS=4 STUB_LEADS="t-x t-y t-q-old" check_cycle >/dev/null 2>&1
 assert_eq "q-mid" "$(cat "$CP/launched" 2>/dev/null)" "cap cycle: MAX_LEADS=4 with 3 live -> one more starts, the older waiting one first"
 assert_eq "t-q-mid" "$(task_field "$CP/d/q-mid/task.md" Lead)" "cap cycle: the started task has its Lead"
+# a ready task with no launch.sh yet: held while an intake is live, failed as today without one
+rm -rf "$CP/d"/*; rm -f "$CP/launched"
+cp_task h-one "2026-12-01 09:00"; cp_task h-two "2026-12-02 09:00"; rm "$CP/d/h-one/launch.sh"
+STUB_INTAKE=1 STUB_LEADS="t-x t-y" check_cycle >/dev/null 2>&1
+assert_eq "waiting for its intake" "$(status_line < "$CP/d/h-one/task.md" | sed -n 's/.*Now: \([^|]*\) |.*/\1/p')" "hold: no launch.sh and a live intake -> Now: waiting for its intake"
+assert_eq queued "$(status_word "$(status_line < "$CP/d/h-one/task.md")")" "hold: the held task stays queued"
+assert_eq "h-two" "$(cat "$CP/launched" 2>/dev/null)" "hold: the held task takes no lead slot (the other one starts with 2 live leads)"
+cp "$CP/d/h-one/task.md" "$CP/before.md"
+STUB_INTAKE=1 check_cycle >/dev/null 2>&1
+assert_eq "$(cat "$CP/before.md")" "$(cat "$CP/d/h-one/task.md")" "hold: the Status line is written once"
+rm -f "$CP/launched"
+printf '#!/bin/bash\necho h-one >> "%s/launched"\n' "$CP" > "$CP/d/h-one/launch.sh"
+STUB_INTAKE=1 check_cycle >/dev/null 2>&1
+assert_eq "h-one" "$(cat "$CP/launched" 2>/dev/null)" "hold: once launch.sh exists the task starts"
+rm "$CP/d/h-one/launch.sh"
+bash "$HERE/task-field.sh" set-line "$CP/d/h-one/task.md" Status "Status: queued | Now: waits | Next: start | Blocked on: - | Updated: 2026-01-01 00:00"; bash "$HERE/task-field.sh" set "$CP/d/h-one/task.md" Lead ""
+check_cycle >/dev/null 2>&1
+assert_eq paused "$(status_word "$(status_line < "$CP/d/h-one/task.md")")" "hold: no launch.sh and no live intake -> chain_failed pauses it"
+
 # ---- land wait, cancel and hold (task-graph.md §4.5, §4.6) ----------------------------
 # pure: classify returns land-wait when only landwait predecessors keep a fan-in queued
 B=build
