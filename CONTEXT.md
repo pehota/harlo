@@ -74,6 +74,10 @@ inputs. `split.sh` checks it and computes the ids; see
 The tasks of one split plan and their `After:` edges. A task starts when every task in
 its `After:` list is done; a stop cancels its descendants, a pause only holds them back.
 
+**Unit**:
+One piece of a split plan, which becomes one task. A unit's `## Inputs` lists what it
+reads from the tasks before it: a predecessor's branch or its research report.
+
 **Fan-in**:
 A task with several predecessors in its `After:` list. With two or more build
 predecessors it waits until all of them are landed and branches from local main.

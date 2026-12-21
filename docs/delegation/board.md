@@ -77,7 +77,8 @@ finished.
 | `paused`, `Blocked by:` a task that stopped or failed (either mode) | `✖ blocker <slug> stopped → <Next>` | magenta |
 | `paused`, Blocked on set (not `-`, not empty) | `? <Now> → <Next>` (`? <Now>` when Next is empty) | magenta |
 | `paused`, Blocked on `-` or empty | `? → answer the ping` | magenta |
-| `queued` | `· <Now>`, or `· starts after <After:>` when Now is empty | dim |
+| `queued`, `Now:` is `waiting for a lead slot`, `waiting for its intake` or `waits for you to land <ids>` | `· <Now>` | dim |
+| `queued` | `· <Now>`, or `· starts after <ids>` when Now is empty: the `After:` ids that are not yet done, landing or landed (a predecessor with no card counts as finished) | dim |
 | any other phase, no live lead | `✖ → restart from task.md` | red |
 | live lead, hc status `error` | `! → read screen, restart` | red |
 | live lead, hc status `blocked` | `⊘ → attach, answer it` | magenta |
@@ -167,7 +168,7 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 | `i` | open the Summary popup of any card | | |
 | `o` | | open task.md in a text popup | |
 | `n` | open the new task popup | | |
-| `b` | on a card with `Blocked by:` select its blocker's card (nothing otherwise, or when the blocker has no card) | | |
+| `b` | on a queued card with an unfinished `After:` predecessor select that predecessor's card; else on a card with `Blocked by:` select its blocker's card (nothing otherwise, or when the card is missing) | | |
 | `L` | land the selected build (`done`, `landing` or `landed`) | land this build (same rule) | |
 | `x` | | | Request popup: delete it; failed intake: remove it; failed Request: delete it |
 | `r` | | | can't-launch popup: retry the task; failed Request: re-queue it |
@@ -225,6 +226,8 @@ never stored:
 │                                                                         │
 │ Your words                                                              │
 │   login redirects back to /login after SSO on Safari, fix it…           │
+│ Inputs                                                                  │
+│   - b-1210-schema: build/b-1210-schema                                  │
 │ Done when                                                               │
 │   It's done when you can log in via SSO on Safari without a loop.       │
 │ Open questions (need you)                                               │
@@ -252,6 +255,7 @@ never stored:
 | Polish skipped (`done`, `landing`, `landed` only) | `## Polish skipped` |
 | Follow-ups (`done`, `landing`, `landed` only) | `## Follow-ups` |
 | Your words | `## Goal (the user's words)`, first 3 lines, `…` when longer |
+| Inputs | `## Inputs`, in full (a chained task's predecessor branches and report paths) |
 | Done when | `## Done when` |
 | Open questions | `## Open questions (need you)`, in full |
 | Intake read | the lines of `## Decisions I made` starting `- Intake:`, without the prefix (what the intake read from the user's words: the type, the repo, defaults it took); hidden when there are none |

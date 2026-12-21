@@ -137,11 +137,21 @@ Unchanged when the user runs it in his own session. When its prompt starts with
   into that paused task's task.md once the new task exists, leave its `On unblock:` line as it is
   (none: unset, which the watcher and board treat as `ask`), and log it under the new task's
   `## Decisions I made`.
-- **Several units**: when the words name several units of work, it still makes one task, with
-  the given id, and records `- Intake: several units kept as one task`. The watcher computes
-  the id in code before the intake runs and an intake never invents one; the lead handles every
-  unit in one worktree and one review. (The Several units section of the skill is for a
-  hand-run `/delegate` only.)
+- **Several units**: by default it still makes one task, with the given id, and records
+  `- Intake: several units kept as one task (<why>)`; the lead handles every unit in one worktree
+  and one review. It splits only when the words name several units that are separable, each with
+  its own Done when and Done means, and splitting buys something (a unit can start sooner or run in
+  parallel). The watcher computes the id in code before the intake runs and an intake never invents
+  one. (The Several units section of the skill is for a hand-run `/delegate` only.)
+- **Split**: the intake writes `split.json` (the split plan, [task-graph.md](task-graph.md) §2) in the
+  given id's folder and runs `split.sh` on it (`HARLO_SPLIT` swaps the script, for evals), which
+  writes one queued task folder per unit with its `After:` list and `## Inputs`. On exit 1 it
+  repairs the plan once and runs `split.sh` again; a second exit 1 pauses the given id with
+  `Now: can't launch: split plan invalid: <first error>`, and exit 2 is a stop. On exit 0 it fills
+  each unit's contract, writes each unit's `launch.sh` last and records
+  `- Intake: split into <ids> (<why>)`. It launches no lead and makes no worktree: the watcher
+  starts the units. Until a unit's `launch.sh` exists the watcher holds it while an intake is live
+  (`Now: waiting for its intake`, off the lead cap).
 - **Step 6 question** (two readings, a blocker only the user can fix, a lint fix that
   changes what a row proves): asks nothing. Writes task.md as usual, puts the one
   question (brief, question, recommended option) under `## Open questions (need you)`,
@@ -166,8 +176,11 @@ headless intake on each Request file exactly as `dispatch.sh` does (same prompt 
 command line, from `intake_command`), and stops before any lead starts: a stub `hc` first on
 `PATH` logs its calls and answers that every launch succeeded.
 
-- Request file: the format above, with a `Repo:` header (absolute path or `-`), a blank line, the
-  body. The case name is the file name.
+- Request file: the format above, with a `Repo:` header (absolute path or `-`), an optional
+  `Stub: <name>` header (the run sets `HARLO_SPLIT` to `quality/<name>.sh`; `split-cycle-once` fails
+  its first call with a cycle error, then runs the real `split.sh`, to test the repair), a blank
+  line, the body. The case name is the file name.
+- Env `EVAL_SKILL_DIR=<a skills/delegate folder>` runs the intake on that folder instead of the installed skill (the runner builds a scratch plugin `harlo-eval` with `--plugin-dir`, so `${CLAUDE_SKILL_DIR}` and its scripts come from that folder, and calls `/harlo-eval:delegate`); unset, the installed skill runs.
 - `QT_DIR` must be set to the folder of the sealed answers. The runner refuses (exit 2) when its
   cwd or an intake's cwd is that folder, inside it or above it. It never reads it.
 - Each run gets a scratch `DELEGATIONS_DIR`, `INTAKE_DIR` and `HARLO_LEADS_SESSION`, and a task id
@@ -178,7 +191,11 @@ command line, from `intake_command`), and stops before any lead starts: a stub `
   removes exactly those of this run's id, in the Request's Repo and in every repo named by the
   `Repo:` of a task.md in the run's scratch folder (a `Repo: -` Request whose intake finds the
   repo from the words), then runs `git worktree prune` there so a worktree whose folder is gone
-  does not keep its branch checked out.
+  does not keep its branch checked out. A split writes more task folders than the given id: the
+  runner copies every task folder of the run (and `split.json`) and cleans every id.
+- Cases: `quality/cases/intake-split/` holds the seven split cases of
+  [task-graph.md](task-graph.md) §6 (`requests/<case>.md`, run with `run-intake.sh
+  quality/cases/intake-split/requests <results dir>`) and `expected.md`, what a grader looks for in each.
 - Leak guard: the id is checked free in the real `~/.harlo/delegations` and in the Repo before the
   run. If the folder exists there afterwards, the intake ignored the rule: the runner warns on
   stderr, copies it to `<run>/leaked/<id>/`, writes `leaked-to-real: yes` in `meta.txt`, and removes

@@ -260,7 +260,9 @@ count is below `MAX_LEADS` (default 3) it starts ready tasks, oldest `Created:` 
 through `start_next` (worktree, setup, `Lead:`, Status `plan`, `launch.sh`). A ready task
 over the cap stays queued with `Now: waiting for a lead slot`. Leads started outside the
 watcher (a hand-run `/delegate`, a single-task intake) count toward the cap but are not
-held back by it.
+held back by it. A ready task whose folder has no `launch.sh` yet is held while an
+intake is live (`Now: waiting for its intake`, off the cap): the intake is still writing
+its contract.
 
 ### 4.5 Waiting for a land
 
