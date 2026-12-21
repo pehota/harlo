@@ -1031,3 +1031,22 @@ func TestBToABlockerOnAFoldedDoneDateOpensTheDate(t *testing.T) {
 		t.Errorf("b selects the blocker on the folded date: %q in col %d", c.ID, got.col)
 	}
 }
+
+func TestBOnAQueuedCardSelectsItsFirstUnfinishedPredecessor(t *testing.T) {
+	m := boardModel()
+	done := task("d", "done", "2026-12-12 14:00")
+	q := task("q", "queued", "2026-12-12 14:00")
+	q.Row.Now = "queued"
+	q.After = "d, b, a"
+	tasks := append(m.tasks, done, q)
+	m.tasks = tasks
+	m.cols = buildBoard(BuildInput{Tasks: tasks, Live: []LiveLead{{Name: "t-a", HCStatus: "working"}}, Now: testNow, Host: "mbp"}, testCfg)
+	m.col, m.sel = int(ColPlan), [5]int{}
+	if c, _ := m.selected(); c.ID != "q" {
+		t.Fatalf("setup: selected %q", c.ID)
+	}
+	next, _ := m.Update(keyMsg("b"))
+	if c, ok := next.(model).selected(); !ok || c.ID != "b" {
+		t.Errorf("b selects the first unfinished predecessor (d is done): %q", c.ID)
+	}
+}

@@ -292,6 +292,7 @@ func projectSummary(in SummaryInput) Summary {
 	}
 	s.Items = append(s.Items, SummaryItem{})
 	section("Your words", "Goal (the user's words)", func(b []string) []string { return goalLines(contentLines(b, false)) })
+	section("Inputs", "Inputs", func(b []string) []string { return contentLines(b, false) })
 	section("Done when", "Done when", func(b []string) []string { return contentLines(b, true) })
 	section("Open questions (need you)", "Open questions", func(b []string) []string { return contentLines(b, false) })
 	section("Intake read", "Decisions I made", intakeDecisions)

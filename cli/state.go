@@ -169,6 +169,8 @@ func stateOf(in StateInput, cfg Config) State {
 		return State{1, "?", in.Now + " → " + in.Next}
 	case in.Phase == "paused":
 		return State{1, "?", "needs you → answer the ping"}
+	case in.Phase == "queued" && queuedReason(in.Now):
+		return State{4, "·", "queued → " + in.Now}
 	case in.Phase == "queued":
 		pred := in.Pred
 		if pred == "" {
@@ -190,6 +192,12 @@ func stateOf(in StateInput, cfg Config) State {
 		return State{2, "⧗", fmt.Sprintf("no progress %dm → read screen", cfg.StaleMin)}
 	}
 	return State{3, "▶", "working"}
+}
+
+// queuedReason: the Now: texts the watcher writes on a queued task that is not waiting for a
+// predecessor to finish (lead cap, fan-in land wait, intake still writing).
+func queuedReason(now string) bool {
+	return now == "waiting for a lead slot" || now == "waiting for its intake" || strings.HasPrefix(now, "waits for you to land ")
 }
 
 // blocked reports whether a Blocked on value names something (not "-", not empty).

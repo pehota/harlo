@@ -277,3 +277,22 @@ func TestBlockerSlugDropsTheDatePrefixAndType(t *testing.T) {
 		}
 	}
 }
+
+func TestStateOfQueuedShowsWhyItWaits(t *testing.T) {
+	tests := []struct {
+		name string
+		in   StateInput
+		want string
+	}{
+		{"predecessors", StateInput{Phase: "queued", Pred: "a, b"}, "queued → starts after a, b"},
+		{"lead slot", StateInput{Phase: "queued", Now: "waiting for a lead slot"}, "queued → waiting for a lead slot"},
+		{"land wait", StateInput{Phase: "queued", Now: "waits for you to land a, b"}, "queued → waits for you to land a, b"},
+		{"intake", StateInput{Phase: "queued", Now: "waiting for its intake", Pred: "a"}, "queued → waiting for its intake"},
+		{"other Now with predecessors", StateInput{Phase: "queued", Now: "queued", Pred: "a"}, "queued → starts after a"},
+	}
+	for _, tt := range tests {
+		if got := stateOf(tt.in, testCfg); got.Text != tt.want || got.Sign != "·" {
+			t.Errorf("%s: got %+v, want %q", tt.name, got, tt.want)
+		}
+	}
+}

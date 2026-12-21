@@ -198,13 +198,34 @@ func blockerStateOf(t TaskInfo, in BuildInput) string {
 	return "running"
 }
 
+// unfinishedPreds are the ids of the After: list (comma separated, `-` is a root) whose task is
+// still to finish, in list order. One board rule for every predecessor type: a task is finished
+// when its row is done, landing or landed, or has no row (hidden: done or landed long ago). A
+// fan-in whose build predecessors are done but not landed shows the watcher's `Now:` instead.
+func unfinishedPreds(after string, tasks []TaskInfo) []string {
+	phase := map[string]string{}
+	for _, t := range tasks {
+		phase[t.Row.ID] = t.Row.Phase
+	}
+	var out []string
+	for _, id := range strings.Split(after, ",") {
+		id = strings.TrimSpace(id)
+		p, onBoard := phase[id]
+		if id == "" || id == "-" || !onBoard || p == "done" || p == "landing" || p == "landed" {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
 func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 	row := t.Row
 	age := minutesSince(row.Updated, in.Now)
 	lead, live := findLead(in.Live, row.Lead)
 	si := StateInput{
 		Phase: row.Phase, LeadLive: live, HCStatus: lead.HCStatus,
-		AgeMin: age, Type: row.Type, Pred: t.After, Now: row.Now, Next: row.Next, BlockedOn: row.BlockedOn,
+		AgeMin: age, Type: row.Type, Pred: strings.Join(unfinishedPreds(t.After, in.Tasks), ", "), Now: row.Now, Next: row.Next, BlockedOn: row.BlockedOn,
 	}
 	if t.BlockedBy != "" {
 		si.BlockedBy, si.BlockerState = blockerSlug(t.BlockedBy), blockerStateOf(t, in)

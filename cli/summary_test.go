@@ -348,3 +348,15 @@ func TestFullSummary(t *testing.T) {
 		t.Errorf("no Result: got %q", got)
 	}
 }
+
+func TestProjectSummaryShowsTheInputsLines(t *testing.T) {
+	md := "# b-1\n\nType: build\n\n## Goal (the user's words)\n\nx\n\n## Inputs\n\n- report: ~/.harlo/delegations/r-1/report.md\n- contract: b-0 (the API)\n\n## Done when\n\ndone\n"
+	s := projectSummary(SummaryInput{Card: Card{ID: "b-1", Task: TaskInfo{Row: TaskRow{Type: "build", Phase: "queued"}}}, TaskMD: md})
+	it, ok := item(s, "Inputs")
+	if !ok || strings.Join(it.Lines, "|") != "- report: ~/.harlo/delegations/r-1/report.md|- contract: b-0 (the API)" {
+		t.Errorf("Inputs = %q (present %v)", it.Lines, ok)
+	}
+	if _, ok := item(projectSummary(SummaryInput{Card: Card{ID: "b-1"}, TaskMD: "# b-1\n\n## Goal (the user's words)\n\nx\n"}), "Inputs"); ok {
+		t.Error("no ## Inputs section: no Inputs row")
+	}
+}

@@ -655,8 +655,12 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 			return m.startLand(c)
 		}
 	case "b":
-		if c, ok := m.selected(); ok && c.Kind == cardTask && c.Task.BlockedBy != "" {
-			m.follow(c.Task.BlockedBy)
+		if c, ok := m.selected(); ok && c.Kind == cardTask {
+			if preds := unfinishedPreds(c.Task.After, m.tasks); c.Task.Row.Phase == "queued" && len(preds) > 0 {
+				m.follow(preds[0])
+			} else if c.Task.BlockedBy != "" {
+				m.follow(c.Task.BlockedBy)
+			}
 		}
 	}
 	m.syncScroll()

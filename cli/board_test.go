@@ -361,3 +361,22 @@ func TestFoldDoneOpensNewestByDefault(t *testing.T) {
 		t.Errorf("an empty Done stays empty")
 	}
 }
+
+func TestQueuedCardListsOnlyUnfinishedPredecessors(t *testing.T) {
+	done := task("d", "done", "2026-12-12 14:00")
+	landed := task("l", "landed", "2026-12-12 14:00")
+	run := task("r", "implement", "2026-12-12 14:50")
+	q := task("q", "queued", "2026-12-12 14:00")
+	q.Row.Now = "queued"
+	q.After = "d, l, r, gone"
+	cols := buildBoard(BuildInput{Tasks: []TaskInfo{done, landed, run, q}, Now: testNow, Host: "mbp"}, testCfg)
+	var got string
+	for _, c := range cols[ColPlan] {
+		if c.ID == "q" {
+			got = c.View.State.Text
+		}
+	}
+	if got != "queued → starts after r" {
+		t.Errorf("state = %q, want only the unfinished predecessor (done, landed and one without a row are finished)", got)
+	}
+}
