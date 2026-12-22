@@ -74,6 +74,11 @@ inputs. `split.sh` checks it and computes the ids; see
 The tasks of one split plan and their `After:` edges. A task starts when every task in
 its `After:` list is done; a stop cancels its descendants, a pause only holds them back.
 
+**PR round**:
+One pass of a fresh lead over an open pull request: it judges the new comments and CI
+failures, has fixes made, and drafts the replies a script then publishes. See
+[pull-requests.md](docs/delegation/pull-requests.md).
+
 **Unit**:
 One piece of a split plan, which becomes one task. A unit's `## Inputs` lists what it
 reads from the tasks before it: a predecessor's branch or its research report.

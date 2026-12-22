@@ -92,6 +92,8 @@ All in [`docs/delegation/`](docs/delegation/):
   `dispatch.sh`, the headless intake per task and the ping inbox.
 - [`task-graph.md`](docs/delegation/task-graph.md) — spec: the intake splits a
   Request into a task graph (split plan, `split.sh`, fan-in, the watcher's lead cap).
+- [`pull-requests.md`](docs/delegation/pull-requests.md) — spec: delivering a build as a
+  pull request (open, review and CI rounds, merge, shared cleanup).
 
 Decisions: [`docs/adr/`](docs/adr/). Terms: [`CONTEXT.md`](CONTEXT.md).
 
