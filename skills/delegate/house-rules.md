@@ -10,3 +10,4 @@ The repo's own CLAUDE.md conventions win over a House rule on a direct contradic
 - The simplest thing that works (YAGNI): no speculative code, abstractions or config.
 - Docs stay in sync with the change: behaviour only, no transient status (progress, dates, "in progress").
 - When the user runs their own app: start nothing and never restart it.
+- Performance: know the cost of every read and write at production size. State how many records it touches, how often it runs and what backs it (index, limit, batch). Fetch only what is needed, when it is needed. Measure when unsure. An unbounded or unindexed operation on a growing collection is a blocking finding.
