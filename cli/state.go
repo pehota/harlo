@@ -241,7 +241,7 @@ func prState(now string) State {
 	case prApproved:
 		return State{1, "✓", "approved → M merge"}
 	case prMergeable:
-		return State{1, "✓", "mergeable → M merge"}
+		return State{1, "·", "no approval yet → M merge"}
 	case prMerged:
 		return State{1, "✓", "merged → update local main"}
 	case prUnreadable:

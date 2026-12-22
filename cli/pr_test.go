@@ -33,7 +33,7 @@ func TestPRCardsColumnRowOneAndUrgency(t *testing.T) {
 		{name: "publishing", task: prTask("a", "pr", "publishing round 1", ""), col: ColChecking, rank: 4, row: "… publishing round 1"},
 		{name: "waiting", task: prTask("a", "pr", "waiting for review", ""), col: ColChecking, rank: 4, row: "· PR → waiting for review"},
 		{name: "approved", task: prTask("a", "pr", "approved, ready to merge", ""), col: ColNeeds, rank: 1, row: "✓ approved → M merge"},
-		{name: "mergeable", task: prTask("a", "pr", "mergeable, ready to merge", ""), col: ColNeeds, rank: 1, row: "✓ mergeable → M merge"},
+		{name: "mergeable", task: prTask("a", "pr", "mergeable, ready to merge", ""), col: ColNeeds, rank: 1, row: "· no approval yet → M merge"},
 		{name: "merged", task: prTask("a", "pr", "merged, update main", ""), col: ColNeeds, rank: 1, row: "✓ merged → update local main"},
 		{name: "unreadable", task: prTask("a", "pr", "can't read PR", ""), col: ColChecking, rank: 2, row: "⧗ can't read PR → gh auth status"},
 		{name: "round implementing", task: prTask("a", "implement", "fixing a comment", "1"), col: ColDoing, rank: 3, row: "▶ PR: fixing a comment", alive: true},

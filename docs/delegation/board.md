@@ -67,7 +67,7 @@ finished.
 | `pr`, Now `publish round <n>` or `publishing round <n>` | `… publishing round <n>` | dim |
 | `pr`, Now `waiting for review` | `· PR → waiting for review` | dim |
 | `pr`, Now `approved, ready to merge` | `✓ approved → M merge` | magenta |
-| `pr`, Now `mergeable, ready to merge` | `✓ mergeable → M merge` | magenta |
+| `pr`, Now `mergeable, ready to merge` | `· no approval yet → M merge` | magenta |
 | `pr`, Now `merged, update main` | `✓ merged → update local main` | magenta |
 | `pr`, Now `can't read PR` | `⧗ can't read PR → gh auth status` | yellow |
 | `pr`, any other Now | `· PR → <Now>` | dim |

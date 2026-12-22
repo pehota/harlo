@@ -353,7 +353,7 @@ A PR closed without a merge returns the task to `done`; `L` and `P` both work ag
 | stopped with a PR | Done | `✗ stopped → P resume the PR` | dim |
 | paused by a cap on the rounds | Needs you | `? PR rounds stopped → P resume the PR` | magenta |
 | held reply or escalation | Needs you | `? <Now> → <Next>` | magenta |
-| mergeable | Needs you | `✓ approved → M merge` (`✓ mergeable → M merge` when no approval was given or needed) | magenta |
+| mergeable | Needs you | `✓ approved → M merge` (`· no approval yet → M merge` when GitHub allows the merge but nobody approved) | magenta |
 | merged, main not updated | Needs you | `✓ merged → update local main` | magenta |
 | polls failing | Checking | `⧗ can't read PR → gh auth status` | yellow |
 | landed | Done | `✓ landed` | dim |
