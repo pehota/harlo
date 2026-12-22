@@ -54,6 +54,36 @@ func TestCanLandOnlyForDoneLandingLandedBuilds(t *testing.T) {
 	}
 }
 
+func TestCanOpenPR(t *testing.T) {
+	withPR := func(phase, now string) TaskInfo { return prTask("a", phase, now, "") }
+	noPR := withPR("done", "stopped")
+	noPR.PR = ""
+	cappedNoPR := withPR("paused", "PR rounds stopped")
+	cappedNoPR.PR = ""
+	tests := []struct {
+		name string
+		task TaskInfo
+		want bool
+	}{
+		{"done build", withPR("done", "committed"), true},
+		{"stopped with a pull request", withPR("done", "stopped by him"), true},
+		{"stopped without one", noPR, false},
+		{"never launched", withPR("done", "cancelled, b-1 never launched"), false},
+		{"waiting", withPR("pr", "waiting for review"), false},
+		{"paused by a round cap", withPR("paused", "PR rounds stopped"), true},
+		{"paused by a round cap without one", cappedNoPR, false},
+		{"paused on a held reply", withPR("paused", "reply held"), false},
+		{"paused on a failed publish", withPR("paused", "PR publish failed"), false},
+		{"paused on an intake question", withPR("paused", "intake question"), false},
+		{"paused, can't launch", withPR("paused", "can't launch: x"), false},
+	}
+	for _, tt := range tests {
+		if got := canOpenPR(Card{Kind: cardTask, ID: "a", Task: tt.task}); got != tt.want {
+			t.Errorf("%s: canOpenPR = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 func cardByID(m model, id string) (Card, bool) {
 	for _, col := range m.cols {
 		for _, c := range col {
@@ -74,10 +104,10 @@ echo "push with: git push"`)
 	if m.actErr != "" {
 		t.Errorf("an eligible land clears the old error, got %q", m.actErr)
 	}
-	if cmd == nil || m.landing != "d" {
-		t.Fatalf("L on a done build starts land.sh: cmd=%v landing=%q", cmd != nil, m.landing)
+	if cmd == nil || m.running.id != "d" {
+		t.Fatalf("L on a done build starts land.sh: cmd=%v running=%q", cmd != nil, m.running.id)
 	}
-	done := cmd().(landDoneMsg)
+	done := cmd().(actionDoneMsg)
 	if done.err != nil || done.id != "d" || !strings.Contains(done.out, "landed d in "+testCfg.DelegationsDir) {
 		t.Errorf("land.sh runs with the task id and the board's DELEGATIONS_DIR: %+v", done)
 	}
@@ -96,8 +126,8 @@ echo "push with: git push"`)
 func TestLandKeyRefusesWithAHintOnAnyOtherCard(t *testing.T) {
 	for _, id := range []string{"w", "r"} {
 		m, cmd := press(landBoard(id), "L")
-		if cmd != nil || m.landing != "" || m.popup != nil {
-			t.Errorf("L on %s must do nothing: cmd=%v landing=%q popup=%v", id, cmd != nil, m.landing, m.popup)
+		if cmd != nil || m.running.id != "" || m.popup != nil {
+			t.Errorf("L on %s must do nothing: cmd=%v running=%q popup=%v", id, cmd != nil, m.running.id, m.popup)
 		}
 		if !strings.Contains(m.actErr, "not a done build") {
 			t.Errorf("L on %s leaves a footer hint, got %q", id, m.actErr)
@@ -110,10 +140,10 @@ func TestLandKeyInTheSummaryPopupRunsLandShForItsTask(t *testing.T) {
 	c, _ := m.selected()
 	m.popup = &popup{kind: popupSummary, card: c, summary: Summary{Title: "t"}}
 	m, cmd := press(m, "L")
-	if cmd == nil || m.landing != "g" {
-		t.Fatalf("L in the Summary popup of a landing build starts land.sh: cmd=%v landing=%q", cmd != nil, m.landing)
+	if cmd == nil || m.running.id != "g" {
+		t.Fatalf("L in the Summary popup of a landing build starts land.sh: cmd=%v running=%q", cmd != nil, m.running.id)
 	}
-	if done := cmd().(landDoneMsg); done.id != "g" {
+	if done := cmd().(actionDoneMsg); done.id != "g" {
 		t.Errorf("land.sh runs for the popup's task, got %q", done.id)
 	}
 
@@ -137,17 +167,17 @@ func TestSummaryPopupOffersLandOnlyForAnEligibleCard(t *testing.T) {
 }
 
 func TestLandResultPopupShowsTheOutputOrTheError(t *testing.T) {
-	ok, _ := landBoard("d").Update(landDoneMsg{id: "d", out: "landed d\npush with: git push"})
+	ok, _ := landBoard("d").Update(actionDoneMsg{action: landAction, id: "d", out: "landed d\npush with: git push"})
 	m := ok.(model)
 	if m.popup == nil || m.popup.kind != popupText || !strings.Contains(m.popup.title, "landed") ||
 		!strings.Contains(m.popup.text, "push with: git push") {
 		t.Errorf("exit 0 shows land.sh's output with the push command: %+v", m.popup)
 	}
-	if m.landing != "" || strings.Contains(m.footer(), "landing") {
+	if m.running.id != "" || strings.Contains(m.footer(), "landing") {
 		t.Error("land is over: the footer line is cleared")
 	}
 
-	bad, _ := landBoard("d").Update(landDoneMsg{id: "d", out: "land: refused: main is dirty", err: os.ErrInvalid})
+	bad, _ := landBoard("d").Update(actionDoneMsg{action: landAction, id: "d", out: "land: refused: main is dirty", err: os.ErrInvalid})
 	m = bad.(model)
 	if m.popup == nil || !strings.Contains(m.popup.title, "failed") || !strings.Contains(m.popup.text, "land: refused: main is dirty") {
 		t.Errorf("a non-zero exit shows the output as an error: %+v", m.popup)
@@ -158,7 +188,7 @@ func TestLandCombinesStdoutAndStderrAndKeepsTheExitError(t *testing.T) {
 	fakeLandScript(t, `echo "out line"
 echo "land: refused: dirty" >&2
 exit 1`)
-	done := landCmd(testCfg, "d")().(landDoneMsg)
+	done := actionCmd(testCfg, landAction, "d")().(actionDoneMsg)
 	if done.err == nil || !strings.Contains(done.out, "out line") || !strings.Contains(done.out, "land: refused: dirty") {
 		t.Errorf("a failing land.sh gives both streams and an error: %+v", done)
 	}

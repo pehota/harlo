@@ -103,9 +103,9 @@ func TestCardRows(t *testing.T) {
 		},
 		{
 			name:  "done build waits for landing shows the next action",
-			card:  CardView{Title: "T", Type: "build", AgeText: "2d", Now: "finished the work", Path: "p", State: State{1, "✓", "done → L land"}},
+			card:  CardView{Title: "T", Type: "build", AgeText: "2d", Now: "finished the work", Path: "p", State: State{1, "✓", "done → L land · P open PR"}},
 			width: 40,
-			want:  []string{aligned("✓ → L land", "2d", 40), "  T", "  build", "  p"},
+			want:  []string{aligned("✓ → L land · P open PR", "2d", 40), "  T", "  build", "  p"},
 			rank:  1,
 		},
 		{

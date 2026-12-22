@@ -22,6 +22,9 @@ type TaskInfo struct {
 	GoalMod  time.Time // goal.txt mtime, the start of a legacy task with no Created; zero when unknown
 	NoTriage bool
 
+	PR      string // PR: the pull request's URL
+	PRRound string // PR round: set while a round of the pull request runs
+
 	BlockedBy    string // Blocked by: the task a paused task waits on
 	OnUnblock    string // On unblock: `resume "<message>"` or `ask`
 	BlockerPhase string // Status and Now of the blocker, read from its task.md when its row is not on the board
@@ -187,7 +190,7 @@ func blockerStateOf(t TaskInfo, in BuildInput) string {
 			return "landed"
 		}
 		return "done"
-	case "landing":
+	case "landing", "pr":
 		return "done"
 	case "queued", "paused", "launching":
 		return "running"
@@ -200,7 +203,7 @@ func blockerStateOf(t TaskInfo, in BuildInput) string {
 
 // unfinishedPreds are the ids of the After: list (comma separated, `-` is a root) whose task is
 // still to finish, in list order. One board rule for every predecessor type: a task is finished
-// when its row is done, landing or landed, or has no row (hidden: done or landed long ago). A
+// when its row is done, pr, landing or landed, or has no row (hidden: done or landed long ago). A
 // fan-in whose build predecessors are done but not landed shows the watcher's `Now:` instead.
 func unfinishedPreds(after string, tasks []TaskInfo) []string {
 	phase := map[string]string{}
@@ -211,7 +214,7 @@ func unfinishedPreds(after string, tasks []TaskInfo) []string {
 	for _, id := range strings.Split(after, ",") {
 		id = strings.TrimSpace(id)
 		p, onBoard := phase[id]
-		if id == "" || id == "-" || !onBoard || p == "done" || p == "landing" || p == "landed" {
+		if id == "" || id == "-" || !onBoard || p == "done" || p == "pr" || p == "landing" || p == "landed" {
 			continue
 		}
 		out = append(out, id)
@@ -225,17 +228,17 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 	lead, live := findLead(in.Live, row.Lead)
 	si := StateInput{
 		Phase: row.Phase, LeadLive: live, HCStatus: lead.HCStatus,
-		AgeMin: age, Type: row.Type, Pred: strings.Join(unfinishedPreds(t.After, in.Tasks), ", "), Now: row.Now, Next: row.Next, BlockedOn: row.BlockedOn,
+		AgeMin: age, Type: row.Type, Pred: strings.Join(unfinishedPreds(t.After, in.Tasks), ", "), Now: row.Now, Next: row.Next, BlockedOn: row.BlockedOn, HasPR: t.PR != "",
 	}
 	if t.BlockedBy != "" {
 		si.BlockedBy, si.BlockerState = blockerSlug(t.BlockedBy), blockerStateOf(t, in)
 		si.OnUnblock, _, _ = strings.Cut(t.OnUnblock, " ")
 	}
 	st := stateOf(si, cfg)
-	// The flag shows once the task is past plan (plan, queued, launching and no Status never flag).
+	// The flag shows once the task is past plan (plan, queued, launching and no Status never flag, nor does pr).
 	noTriage := t.NoTriage
 	switch row.Phase {
-	case "", "plan", "queued", "launching":
+	case "", "plan", "queued", "launching", "pr":
 		noTriage = false
 	}
 	ageText, total := timeText(t, in.Now, age)
@@ -256,7 +259,8 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 		Col: columnOf(ColumnInput{Phase: row.Phase, AgeMin: age, Type: row.Type, Now: row.Now}, cfg),
 		View: CardView{
 			Title: title, Type: row.Type, AgeText: ageText, Now: row.Now,
-			Path: machine + "/" + leadName, State: st, NoTriage: noTriage, FullState: pausedOnBlocker(si),
+			Path: machine + "/" + leadName, State: st, NoTriage: noTriage,
+			FullState: pausedOnBlocker(si) || row.Phase == "pr", PRRound: t.PRRound != "",
 		},
 	}
 	return markFollowUp(c, in)

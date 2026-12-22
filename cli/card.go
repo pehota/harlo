@@ -34,7 +34,8 @@ type CardView struct {
 	Path      string // <machine>/<lead>
 	State     State
 	NoTriage  bool
-	FullState bool   // row 1 shows the whole state text: a paused task that names its blocker
+	FullState bool   // row 1 shows the whole state text: a paused task that names its blocker, a task in pr
+	PRRound   bool   // a PR round runs: PR: goes before the Now
 	Header    string // a Done date header: its one row, "<date> (<count>)"
 	Open      bool   // a date header whose cards show
 }
@@ -120,19 +121,27 @@ func rowOneText(c CardView) string {
 	case "✗", "…":
 	case "·":
 		if c.Now != "" {
-			return c.Now
+			return leadNow(c)
 		}
 		return afterArrow(text)
 	case "⧗":
 		if !strings.HasPrefix(text, "setup stuck") && c.Now != "" {
-			return c.Now
+			return leadNow(c)
 		}
 	default:
 		if c.Now != "" {
-			return c.Now
+			return leadNow(c)
 		}
 	}
 	return text
+}
+
+// leadNow is the card's Now, marked while a PR round runs.
+func leadNow(c CardView) string {
+	if c.PRRound {
+		return "PR: " + c.Now
+	}
+	return c.Now
 }
 
 // cardRowOne builds row 1: "<sign> <text>" with the age right-aligned. In plain

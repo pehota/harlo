@@ -42,11 +42,21 @@ func waitsForLanding(phase, taskType, now string) bool {
 	return !strings.HasPrefix(now, "stopped") && !strings.Contains(now, "never launched")
 }
 
+// resumesPR: a build stopped during a round of its pull request, or paused by a cap on the rounds.
+func resumesPR(phase, now string, hasPR bool) bool {
+	return hasPR && (phase == "done" && strings.HasPrefix(now, "stopped") || phase == "paused" && now == prCapped)
+}
+
 func columnOf(in ColumnInput, cfg Config) Column {
 	if waitsForLanding(in.Phase, in.Type, in.Now) {
 		return ColNeeds
 	}
 	switch in.Phase {
+	case "pr":
+		if readyToMerge(in.Now) || in.Now == prMerged {
+			return ColNeeds
+		}
+		return ColChecking
 	case "landing", "paused":
 		return ColNeeds
 	case "plan", "queued", "launching":
@@ -81,6 +91,8 @@ type StateInput struct {
 	Now       string
 	Next      string // Next: of the Status line
 	BlockedOn string // Blocked on: of the Status line; "-" or empty when nothing blocks
+
+	HasPR bool // a PR: line in the header
 
 	BlockedBy    string // slug of the task a paused task waits on (Blocked by:)
 	BlockerState string // running, done, landed or stopped
@@ -141,7 +153,7 @@ func stateOf(in StateInput, cfg Config) State {
 	}
 	switch {
 	case waitsForLanding(in.Phase, in.Type, in.Now):
-		return State{1, "✓", "done → L land"}
+		return State{1, "✓", "done → L land · P open PR"}
 	case in.Phase == "landing":
 		return State{1, "✓", "landing → land: rerun to finish"}
 	case in.Phase == "done":
@@ -149,7 +161,12 @@ func stateOf(in StateInput, cfg Config) State {
 			return State{4, "✓", "done → read the report"}
 		}
 		short, _, _ := strings.Cut(in.Now, ",")
+		if resumesPR(in.Phase, in.Now, in.HasPR) {
+			short += resumeHint
+		}
 		return State{4, "✗", short}
+	case in.Phase == "pr":
+		return prState(in.Now)
 	case in.Phase == "landed":
 		return State{4, "✓", "landed"}
 	case in.Phase == "launching":
@@ -162,6 +179,8 @@ func stateOf(in StateInput, cfg Config) State {
 	case in.Phase == "paused" && strings.HasPrefix(in.Now, cantLaunch):
 		reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(in.Now, cantLaunch), ":"))
 		return State{1, "✖", cantLaunch + " → " + reason}
+	case in.Phase == "paused" && resumesPR(in.Phase, in.Now, in.HasPR):
+		return State{1, "?", prCapped + resumeHint}
 	case pausedOnBlocker(in):
 		if in.Next == "" {
 			return State{1, "?", in.Now}
@@ -192,6 +211,49 @@ func stateOf(in StateInput, cfg Config) State {
 		return State{2, "⧗", fmt.Sprintf("no progress %dm → read screen", cfg.StaleMin)}
 	}
 	return State{3, "▶", "working"}
+}
+
+// The Now: texts of a task waiting in Status pr (docs/delegation/pull-requests.md).
+const (
+	prOpening    = "opening PR"
+	prWaiting    = "waiting for review"
+	prApproved   = "approved, ready to merge"
+	prMergeable  = "mergeable, ready to merge"
+	prMerged     = "merged, update main"
+	prUnreadable = "can't read PR"
+)
+
+// prCapped is the Now: text of a task the watcher paused at a cap on its rounds.
+const prCapped = "PR rounds stopped"
+
+const resumeHint = " → P resume the PR"
+
+// readyToMerge: the two Now texts on which M applies.
+func readyToMerge(now string) bool { return now == prApproved || now == prMergeable }
+
+// prState is the card of a task in Status pr. No lead runs there, so it is never judged by one.
+func prState(now string) State {
+	switch now {
+	case prOpening:
+		return State{4, "…", prOpening}
+	case prWaiting:
+		return State{4, "·", "PR → " + prWaiting}
+	case prApproved:
+		return State{1, "✓", "approved → M merge"}
+	case prMergeable:
+		return State{1, "✓", "mergeable → M merge"}
+	case prMerged:
+		return State{1, "✓", "merged → update local main"}
+	case prUnreadable:
+		return State{2, "⧗", prUnreadable + " → gh auth status"}
+	}
+	// the lead writes `publish round <n>`, publish itself `publishing round <n>`
+	for _, p := range []string{"publish round ", "publishing round "} {
+		if n, ok := strings.CutPrefix(now, p); ok {
+			return State{4, "…", "publishing round " + n}
+		}
+	}
+	return State{4, "·", "PR → " + now}
 }
 
 // queuedReason: the Now: texts the watcher writes on a queued task that is not waiting for a

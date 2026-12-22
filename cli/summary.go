@@ -38,6 +38,9 @@ type SummaryInput struct {
 	Lead       string // Lead:
 	Repo       string // Repo:
 	Home       string // replaced by ~ in the Repo
+
+	PRStateJSON string    // <task dir>/pr/state.json
+	Rounds      []PRRound // <task dir>/pr/round-<n>.json, oldest first
 }
 
 // section is one `## ` section of a task.md: its heading (after "## ") and body lines.
@@ -204,9 +207,9 @@ func donePing(pings []Ping, id string) string {
 	return ""
 }
 
-// finished is whether the task's delivery is there to judge: its phase is done, landing or landed.
+// finished is whether the task's delivery is there to judge: its phase is done, pr, landing or landed.
 func finished(phase string) bool {
-	return phase == "done" || phase == "landing" || phase == "landed"
+	return phase == "done" || phase == "pr" || phase == "landing" || phase == "landed"
 }
 
 func tildeHome(path, home string) string {
@@ -290,6 +293,7 @@ func projectSummary(in SummaryInput) Summary {
 		section("Polish skipped", "Polish skipped", func(b []string) []string { return contentLines(b, false) })
 		section("Follow-ups", "Follow-ups", func(b []string) []string { return contentLines(b, false) })
 	}
+	s.Items = append(s.Items, prItems(in)...)
 	s.Items = append(s.Items, SummaryItem{})
 	section("Your words", "Goal (the user's words)", func(b []string) []string { return goalLines(contentLines(b, false)) })
 	section("Inputs", "Inputs", func(b []string) []string { return contentLines(b, false) })
@@ -417,6 +421,9 @@ func summaryBox(s Summary, footer string, width int) box {
 		case len(it.Lines) > 0:
 			body = append(body, it.Label)
 			for _, l := range it.Lines {
+				if l == "" { // a paragraph break of a held draft
+					body = append(body, "")
+				}
 				for _, w := range wrapText(l, inner-2) {
 					body = append(body, "  "+w)
 				}
@@ -457,6 +464,10 @@ func loadSummaryInput(cfg Config, c Card) (SummaryInput, error) {
 	if report := filepath.Join(dir, "report.md"); fileExists(report) {
 		in.ReportPath = report
 	}
+	if state, err := os.ReadFile(filepath.Join(dir, "pr", "state.json")); err == nil {
+		in.PRStateJSON = string(state)
+	}
+	in.Rounds = readRounds(filepath.Join(dir, "pr"))
 	pings, _, err := readPings(cfg.DelegationsDir)
 	if err != nil {
 		return in, err

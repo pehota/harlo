@@ -38,6 +38,8 @@ One card per task folder under `DELEGATIONS_DIR` that holds a task.md, in the co
 | `plan`, `queued`, `launching` | Plan |
 | `verify`, `check`, `review` | Checking |
 | `paused`, `landing` | Needs you |
+| `pr` with Now `approved, ready to merge`, `mergeable, ready to merge` or `merged, update main` | Needs you |
+| `pr`, any other Now | Checking |
 | `done` of a build that waits for landing (type not research, Now not `stopped…` and not `…never launched…`) | Needs you, whatever its age |
 | `done` (research, or a build that was stopped or never launched), `landed` | Done while `Updated:` is within `DONE_DAYS` (3 days); older, or no usable `Updated:`, is not shown |
 | anything else (`implement`, an unknown word, no Status) | Doing |
@@ -60,10 +62,19 @@ finished.
 
 | When | Row 1 | Urgency |
 |---|---|---|
-| done build that waits for landing | `✓ → L land` | magenta |
+| done build that waits for landing | `✓ → L land · P open PR` | magenta |
+| `pr`, Now `opening PR` | `… opening PR` | dim |
+| `pr`, Now `publish round <n>` or `publishing round <n>` | `… publishing round <n>` | dim |
+| `pr`, Now `waiting for review` | `· PR → waiting for review` | dim |
+| `pr`, Now `approved, ready to merge` | `✓ approved → M merge` | magenta |
+| `pr`, Now `mergeable, ready to merge` | `✓ mergeable → M merge` | magenta |
+| `pr`, Now `merged, update main` | `✓ merged → update local main` | magenta |
+| `pr`, Now `can't read PR` | `⧗ can't read PR → gh auth status` | yellow |
+| `pr`, any other Now | `· PR → <Now>` | dim |
 | `landing` (land.sh was interrupted) | `✓ → land: rerun to finish` | magenta |
 | `done` research | `✓ → read the report` | dim |
-| `done` build that was stopped or never launched | `✗ <Now up to its first comma>` (`✗ stopped`, `✗ declined`) | dim |
+| `done` build that was stopped and has a `PR:` line | `✗ stopped → P resume the PR` | dim |
+| `done` build that was stopped or never launched, no `PR:` line | `✗ <Now up to its first comma>` (`✗ stopped`, `✗ declined`) | dim |
 | `landed` | `✓ landed` | dim |
 | `launching`, `Updated:` over `LAUNCH_STALE_MIN` (15 min) ago | `⧗ setup stuck → check /delegate` | yellow |
 | `launching` | `… setting up` | dim |
@@ -75,10 +86,11 @@ finished.
 | `paused`, `Blocked by:` a landed task, `On unblock: ask` | `? <slug> landed → <Next>` | magenta |
 | `paused`, `Blocked by:` a landed task, `On unblock: resume …` | the card of the working lead (`▶ <Now>`, or the rows below for its hc status): the watcher is resuming it | by hc status |
 | `paused`, `Blocked by:` a task that stopped or failed (either mode) | `✖ blocker <slug> stopped → <Next>` | magenta |
+| `paused` build with a `PR:` line, `Now:` is `PR rounds stopped` | `? PR rounds stopped → P resume the PR` (the reason is in the Summary) | magenta |
 | `paused`, Blocked on set (not `-`, not empty) | `? <Now> → <Next>` (`? <Now>` when Next is empty) | magenta |
 | `paused`, Blocked on `-` or empty | `? → answer the ping` | magenta |
 | `queued`, `Now:` is `waiting for a lead slot`, `waiting for its intake` or `waits for you to land <ids>` | `· <Now>` | dim |
-| `queued` | `· queued → <Now>` when Now is one of the watcher's reasons (`waiting for a lead slot`, `waiting for its intake`, `waits for you to land …`); otherwise, whatever Now says, `· queued → starts after <ids>`: the `After:` ids that are not yet done, landing or landed (a predecessor with no card counts as finished), or `starts after its predecessor` when none are unfinished | dim |
+| `queued` | `· queued → <Now>` when Now is one of the watcher's reasons (`waiting for a lead slot`, `waiting for its intake`, `waits for you to land …`); otherwise, whatever Now says, `· queued → starts after <ids>`: the `After:` ids that are not yet done, in `pr`, landing or landed (a predecessor with no card counts as finished), or `starts after its predecessor` when none are unfinished | dim |
 | any other phase, no live lead | `✖ → restart from task.md` | red |
 | live lead, hc status `error` | `! → read screen, restart` | red |
 | live lead, hc status `blocked` | `⊘ → attach, answer it` | magenta |
@@ -89,15 +101,19 @@ finished.
 `<slug>` is the blocker's id without its `MMDD-type-` prefix (`1218-build-harlo-board` is `harlo-board`),
 so the line fits 40 columns; `<Next>` is the `Next:` of the paused task (`answer the ping` when empty or `-`).
 The blocker's state comes from its own row: landed is `Status: landed` (a landed task whose row the board
-no longer shows is read from its task.md); done is `Status: done` or `landing`; stopped is a blocker whose
+no longer shows is read from its task.md); done is `Status: done`, `pr` or `landing`; stopped is a blocker whose
 task.md is missing, whose `Now:` starts with `stopped` or `cancelled` or says `never launched`, or whose lead
 is not live (the cases the watcher's chain-cancel treats as a dead predecessor); anything else is running.
 `On unblock:` is `resume "<message>"` (the first word counts) or `ask`; unset, or any other first word, counts as `ask`.
 
-A done, landed or landing task and a launching task are never judged by their lead. A lead is live
+A task in `pr` waits with no lead ([pull-requests.md](pull-requests.md)). While a round runs (header line
+`PR round: <n>`, round 0 included) the task has a normal phase and the rules of that phase apply, with
+`PR: ` before the Now on the `▶`, `■`, `⧗` and `·` rows (`▶ PR: <Now>`).
+
+A done, landed or landing task, a task in `pr` and a launching task are never judged by their lead. A lead is live
 when an hc terminal of that name is live in the leads session (or `default`, for legacy leads).
 `⚠ no triage` (yellow) replaces row 1 when the card's urgency is yellow, green or dim, for a task past
-plan (not `plan`, `queued`, `launching`, no Status) whose `## Triage` block has no `Verdict:` line;
+plan (not `plan`, `queued`, `launching`, `pr`, no Status) whose `## Triage` block has no `Verdict:` line;
 a task without the block is exempt, and a dead, crashed, paused or prompt card keeps its own row 1.
 
 Row 1 of a paused card with Blocked on set shows its full `? <Now> → <Next>` text: it is the lead's
@@ -170,6 +186,8 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 | `n` | open the new task popup | | |
 | `b` | on a queued card with an unfinished `After:` predecessor select that predecessor's card; else on a card with `Blocked by:` select its blocker's card (nothing otherwise, or when the card is missing) | | |
 | `L` | land the selected build (`done`, `landing` or `landed`) | land this build (same rule) | |
+| `P` | open a pull request for the selected done build | the same for this build | |
+| `M` | merge the selected PR that is ready, on the second press | the same for this PR | |
 | `x` | | | Request popup: delete it; failed intake: remove it; failed Request: delete it |
 | `r` | | | can't-launch popup: retry the task; failed Request: re-queue it |
 | `esc` | | close the popup | back to the previous popup, or the board |
@@ -177,13 +195,26 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 
 `L` runs `skills/delegate/land.sh <id>` in the background and, when it ends, opens a text popup
 with its combined output: `<id> · landed` on exit 0 (the output includes the last full check's result, a first-line warning when it failed, and the push command), `<id> · land
-failed` with the error and the output otherwise. The Summary popup of an eligible card shows `L land`.
+failed` with the error and the output otherwise. The Summary popup of an eligible card shows `L land`, `P open PR` or `M merge`.
 On any other card (not a build, or a Status other than `done`, `landing`, `landed`) `L` only puts a hint
 on the footer. The board adds no landing logic and never pushes: `land.sh` decides, refuses safely
-(dirty main, conflict, wrong state) and changes the Status, and the next refresh moves the card. One
-land runs at a time (the footer shows `landing <id>…` meanwhile, and a second `L` says it is already
-running); there is no confirmation step. The result popup replaces any popup open when `land.sh` ends;
-a new task or answer form keeps its text and gets the result as a footer line.
+(dirty main, conflict, wrong state, open PR) and changes the Status, and the next refresh moves the card.
+`L` has no confirmation step.
+
+`P` runs `skills/delegate/pr.sh open <id>` for a done build that waits for landing (not stopped, not
+never launched), and for one with a `PR:` line that was stopped or is paused with `PR rounds stopped`, whose pull request it resumes. `M` runs `pr.sh merge <id>` for a task in `pr` whose Now is `approved, ready to merge`
+or `mergeable, ready to merge`. A merge deploys, so the first `M` only shows
+`press M again to merge <id> (this deploys)` on the footer (in the Summary popup: on its footer); `M`
+again on the same card merges. Any other key cancels, and so does a refresh after which the card is not
+ready any more. On any other card `P` and `M` only put a hint on the footer. `pr.sh` decides and refuses;
+the result popup is as for `L`: `<id> · opening PR` or `<id> · merged` on exit 0, `<id> · open PR failed`
+or `<id> · merge failed` otherwise. A land is cut off after 2 minutes, opening a PR after 5, a merge
+after 10.
+
+`L`, `P` and `M` share one guard: one of them runs at a time (the footer shows `landing <id>…`,
+`opening PR for <id>…` or `merging <id>…` meanwhile, and another press says it is already running). The
+result popup replaces any popup open when the script ends; a new task or answer form keeps its text and
+gets the result as a footer line.
 
 A popup fits inside the terminal (at most 80 % of its width and height) and scrolls
 when its content is longer. It is as wide as its longest row needs (the whole body, so
@@ -238,8 +269,8 @@ and without `hc events` the folder watch still works.
 
 ## Summary
 
-The view of one task, computed from its task.md, checks.md, full.md and the ping inbox when opened,
-never stored:
+The view of one task, computed from its task.md, checks.md, full.md, `pr/` folder and the ping inbox
+when opened, never stored:
 
 ```
 ┌ b-1212-fix-login · build · ⊘ prompt → attach, answer it      12m (2h05) ┐
@@ -275,11 +306,16 @@ never stored:
 | Status, Now, Next, Blocked | the `Status:` line |
 | Lead, live or gone, iteration | `Lead:` and `Iteration:` fields, liveness from `hc ls` |
 | Repo, branch (build only) | `Repo:`, `build/<id>` |
-| Lead said (`done`, `landing`, `landed` only) | the text of the last `done: ` ping of the task in `DELEGATIONS_DIR/.pings`, without `done: <id> ` |
-| Full (build, `done`, `landing`, `landed` only) | `Result:` of `full.md` and the diff of its first line: `<result> @ diff <hash>` |
-| Report (`done`, `landing`, `landed` only) | the absolute path of the task's `report.md`, when it exists |
-| Polish skipped (`done`, `landing`, `landed` only) | `## Polish skipped` |
-| Follow-ups (`done`, `landing`, `landed` only) | `## Follow-ups` |
+| Lead said (`done`, `pr`, `landing`, `landed` only) | the text of the last `done: ` ping of the task in `DELEGATIONS_DIR/.pings`, without `done: <id> ` |
+| Full (build, `done`, `pr`, `landing`, `landed` only) | `Result:` of `full.md` and the diff of its first line: `<result> @ diff <hash>` |
+| Report (`done`, `pr`, `landing`, `landed` only) | the absolute path of the task's `report.md`, when it exists |
+| Polish skipped (`done`, `pr`, `landing`, `landed` only) | `## Polish skipped` |
+| Follow-ups (`done`, `pr`, `landing`, `landed` only) | `## Follow-ups` |
+| PR | the `PR:` header line (else `url` of `pr/state.json`) |
+| CI, Review | `checks` and `review` of `pr/state.json` |
+| Held replies | the `hold: true` replies of the latest `pr/round-<n>.json`, in full |
+| Comments not acted on | `ignored` of `pr/state.json`: author and URL |
+| Rounds | one line per `pr/round-<n>.json`: replies counted by class (`fixed`, `nit`, `answered`, `disagreed`, `asked`, `held`), then the number of CI reruns: `round 1: 2 fixed, 1 nit, 1 CI rerun`; `no replies` when empty |
 | Your words | `## Goal (the user's words)`, first 3 lines, `…` when longer |
 | Inputs | `## Inputs`, in full (a chained task's predecessor branches and report paths) |
 | Done when | `## Done when` |
@@ -289,7 +325,7 @@ never stored:
 | Checks (build only) | the summary line of `checks.md` |
 
 Sections are split on `## ` headings by Go. An empty or template-only section is
-hidden. Left out on purpose: Done means, Plan, the other Decisions, Handoffs, Restart
+hidden. A missing or broken `pr/` file hides the rows it feeds. Left out on purpose: Done means, Plan, the other Decisions, Handoffs, Restart
 (`o` shows them).
 
 ## New task (`n`), intake cards and pings
@@ -342,6 +378,10 @@ open a pings popup listing only the unseen lines, newest first (`<id> · <text>`
 above the inbox's line count means it was truncated and counts as 0; Enter on one jumps to that task
 (attach when its lead is live, else its Summary), `esc` closes it and marks all seen. On
 start, unseen pings open the popup the same way.
+
+A task in `pr` needs the watcher, which alone polls the PR: when a load finds one and no
+`delegation-watch` terminal is live in the leads session, the board starts it through `request.sh`'s
+`ensure_watcher`. The print-once mode (no tty) starts nothing.
 
 A failed `hc` or `request.sh` call shows its error quoted on the bottom line; the board
 keeps running and never retries on its own.

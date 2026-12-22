@@ -24,7 +24,12 @@ type loadedMsg struct {
 	seen  int    // how many of its lines were seen
 	errs  []string
 	at    time.Time
+	// unwatched: a task is in pr and no watcher is live
+	unwatched bool
 }
+
+// watcherDoneMsg is the end of starting the watcher.
+type watcherDoneMsg struct{ err error }
 
 // summaryMsg carries a task's task.md for a popup. intent says which: "" the Summary, "question" the
 // answer popup of a task paused on an intake question, "cantlaunch" the reason-and-fix popup.
@@ -106,10 +111,12 @@ type model struct {
 	updated  time.Time
 	popup    *popup
 
-	loading bool   // a load is running: only one at a time
-	reload  bool   // an action asked for a load while one was running
-	sending bool   // request.sh is running for the open popup
-	landing string // id of the task land.sh is running for
+	loading      bool          // a load is running: only one at a time
+	reload       bool          // an action asked for a load while one was running
+	sending      bool          // request.sh is running for the open popup
+	running      runningAction // the land, open PR or merge in flight: one at a time
+	confirmMerge string        // id of the card a first M armed; the next key decides
+	watching     bool          // the watcher is being started
 
 	events     <-chan struct{} // change signals from the watchers; nil: the tick is the only refresh
 	debouncing bool            // a debounce wait is running: more events join its reload
@@ -177,7 +184,27 @@ func loadBoard(cfg Config, host string) loadedMsg {
 		errs = append(errs, err.Error())
 	}
 	cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Requests: requests, Failed: failed, Intakes: intakes, Now: now, Host: host}, cfg)
-	return loadedMsg{cols: cols, tasks: tasks, pings: pings, seen: seen, errs: errs, at: now}
+	return loadedMsg{cols: cols, tasks: tasks, pings: pings, seen: seen, errs: errs, at: now,
+		unwatched: needsWatcher(cfg, tasks, live) && len(liveErrs) == 0}
+}
+
+// needsWatcher: a task waits in pr, which only the watcher polls, and no watcher is live.
+func needsWatcher(cfg Config, tasks []TaskInfo, live []LiveLead) bool {
+	for _, l := range live {
+		if l.Name == watcherName && l.Session == cfg.LeadsSession {
+			return false
+		}
+	}
+	for _, t := range tasks {
+		if t.Row.Phase == "pr" {
+			return true
+		}
+	}
+	return false
+}
+
+func watcherCmd(cfg Config) tea.Cmd {
+	return func() tea.Msg { return watcherDoneMsg{err: ensureWatcher(cfg)} }
 }
 
 func summaryCmd(cfg Config, c Card, intent string) tea.Cmd {
@@ -291,11 +318,24 @@ func (m model) popupBox(p *popup) box {
 		return newBox(body, boxSpec{Left: "pings", Footer: "j/k choose · Enter jump to the task · esc close, all seen", Width: min(w, 100)})
 	case popupSummary:
 		footer := "o task.md · j/k scroll · esc close"
+		if canMerge(p.card) {
+			footer = "M merge · " + footer
+		}
+		if canOpenPR(p.card) {
+			key := "P open PR · "
+			if t := p.card.Task; resumesPR(t.Row.Phase, t.Row.Now, t.PR != "") {
+				key = "P resume the PR · "
+			}
+			footer = key + footer
+		}
 		if canLand(p.card) {
 			footer = "L land · " + footer
 		}
 		if p.card.LeadLive {
 			footer = "Enter attach · " + footer
+		}
+		if m.confirmMerge == p.card.ID {
+			footer = confirmText(p.card.ID)
 		}
 		return summaryBox(p.summary, footer, min(w, 100))
 	default:
@@ -364,6 +404,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case loadedMsg:
 		m, ring := m.applyLoad(msg)
 		m.loading = false
+		if msg.unwatched && !m.watching {
+			m.watching = true
+			ring = tea.Batch(ring, watcherCmd(m.cfg))
+		}
 		if m.reload {
 			m.reload = false
 			var load tea.Cmd
@@ -400,12 +444,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.actErr = msg.err.Error()
 		}
 		return m.startLoad(true)
-	case landDoneMsg:
-		m.landing = ""
+	case actionDoneMsg:
+		m.running = runningAction{}
 		if m.formOpen() { // typed text is never replaced: the result goes to the footer
-			m.actErr = "land " + msg.id + ": " + strings.Join(strings.Fields(msg.out), " ")
+			m.actErr = msg.action.name + " " + msg.id + ": " + strings.Join(strings.Fields(msg.out), " ")
 		} else {
-			m.popup = landResult(msg)
+			m.popup = actionResult(msg)
+		}
+		return m.startLoad(true)
+	case watcherDoneMsg:
+		m.watching = false
+		if msg.err != nil {
+			m.actErr = msg.err.Error()
+			return m, nil
 		}
 		return m.startLoad(true)
 	case requestDoneMsg:
@@ -425,6 +476,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if k, ok := msg.(tea.KeyPressMsg); ok {
 		m.actErr = ""
+		if k.String() != "M" { // any other key cancels an armed merge
+			m.confirmMerge = ""
+		}
 		if m.popup != nil {
 			return m.popupKey(k.String())
 		}
@@ -500,6 +554,9 @@ func (m model) applyLoad(msg loadedMsg) (model, tea.Cmd) {
 	m.clampSelection()
 	if selID != "" {
 		m.follow(selID)
+	}
+	if m.confirmMerge != "" && !m.stillMergeable(m.confirmMerge) {
+		m.confirmMerge = ""
 	}
 	m.syncScroll()
 	var ring tea.Cmd
@@ -627,6 +684,10 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "L":
 		return m.startLand(p.card)
+	case "P":
+		return m.startOpenPR(p.card)
+	case "M":
+		return m.startMerge(p.card)
 	case "o":
 		body, err := os.ReadFile(filepath.Join(m.cfg.DelegationsDir, p.card.ID, "task.md"))
 		if err != nil {
@@ -669,6 +730,14 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 	case "L":
 		if c, ok := m.selected(); ok {
 			return m.startLand(c)
+		}
+	case "P":
+		if c, ok := m.selected(); ok {
+			return m.startOpenPR(c)
+		}
+	case "M":
+		if c, ok := m.selected(); ok {
+			return m.startMerge(c)
 		}
 	case "b":
 		if c, ok := m.selected(); ok && c.Kind == cardTask {
@@ -787,14 +856,16 @@ func (m model) boardView() string {
 
 func (m model) footer() string {
 	switch {
+	case m.confirmMerge != "":
+		return errStyle.Render(cutRunes(confirmText(m.confirmMerge), m.width))
 	case m.actErr != "":
 		return errStyle.Render(quoteLine(m.actErr, m.width))
-	case m.landing != "":
-		return dimStyle.Render(cutRunes("landing "+m.landing+"…", m.width))
+	case m.running.id != "":
+		return dimStyle.Render(cutRunes(m.running.action.running+" "+m.running.id+"…", m.width))
 	case m.loadErr != "":
 		return errStyle.Render(quoteLine(m.loadErr, m.width))
 	}
-	hint := "h/l column · j/k card · Enter open · i summary · n new task · L land · b blocker · q quit"
+	hint := "h/l column · j/k card · Enter open · i summary · n new task · L land · P open PR · M merge · b blocker · q quit"
 	if unseen := len(m.pings) - m.seen; unseen > 0 {
 		hint += fmt.Sprintf(" · %d unseen pings", unseen)
 	}

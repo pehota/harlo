@@ -72,7 +72,7 @@ func runSkillScript(cfg Config, script string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", append([]string{filepath.Join(dir, script)}, args...)...)
-	cmd.Env = append(os.Environ(), "DELEGATIONS_DIR="+cfg.DelegationsDir, "INTAKE_DIR="+cfg.IntakeDir, "HARLO_LEADS_SESSION="+cfg.LeadsSession)
+	cmd.Env = skillEnv(cfg)
 	cmd.WaitDelay = cmdWaitDelay
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -102,6 +102,34 @@ func requestArgs(r newRequest) []string {
 		args = append(args, "--repo", r.Cwd)
 	}
 	return append(args, "--source", "board")
+}
+
+// watcherName is the terminal name of delegation-watch.sh in the leads session.
+const watcherName = "delegation-watch"
+
+// ensureWatcher starts the watcher through request.sh's ensure_watcher, the one home of its start line.
+func ensureWatcher(cfg Config) error {
+	dir, err := skillsDir()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "-c", `. "$1/request.sh" && ensure_watcher no`, "board", dir)
+	cmd.Env = skillEnv(cfg)
+	cmd.WaitDelay = cmdWaitDelay
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return failure(ctx, failedCall{Err: err, Stderr: stderr.String(), Command: "start " + watcherName})
+	}
+	return nil
+}
+
+// skillEnv is the env of a skills script: the board's own directories and session, so it acts on
+// what the board shows.
+func skillEnv(cfg Config) []string {
+	return append(os.Environ(), "DELEGATIONS_DIR="+cfg.DelegationsDir, "INTAKE_DIR="+cfg.IntakeDir, "HARLO_LEADS_SESSION="+cfg.LeadsSession)
 }
 
 // writeRequest hands the request to request.sh, which queues it (and starts the watcher when needed).
@@ -210,7 +238,7 @@ func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
 			ids = append(ids, r.ID)
 		}
 	}
-	fields, err := readHeaderFields(cfg, ids, []string{"After", "Created", "Repo", "Blocked by", "On unblock"})
+	fields, err := readHeaderFields(cfg, ids, []string{"After", "Created", "Repo", "Blocked by", "On unblock", "PR", "PR round"})
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +263,7 @@ func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
 			continue
 		}
 		f := fields[r.ID]
-		t := TaskInfo{Row: r, After: f["After"], Created: f["Created"], Repo: f["Repo"], BlockedBy: f["Blocked by"], OnUnblock: f["On unblock"]}
+		t := TaskInfo{Row: r, After: f["After"], Created: f["Created"], Repo: f["Repo"], BlockedBy: f["Blocked by"], OnUnblock: f["On unblock"], PR: f["PR"], PRRound: f["PR round"]}
 		t.BlockerPhase, t.BlockerNow = blockers[t.BlockedBy]["Status"], blockers[t.BlockedBy]["Now"]
 		dir := filepath.Join(cfg.DelegationsDir, r.ID)
 		if body, err := os.ReadFile(filepath.Join(dir, "task.md")); err == nil {
