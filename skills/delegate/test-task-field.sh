@@ -66,6 +66,26 @@ assert_eq "Status: done | Now: ok | Next: - | Blocked on: - | Updated: 2026-02-0
 assert_eq "Status: not a header line" "$(sed -n 8p "$T")" "set-line: a Status line under a ## heading is never touched"
 assert_eq "Type: build | Iteration: 0/8 | Lead:  | Ping: t5 | Ping-session: mine" "$(sed -n 4p "$T")" "set-line: other lines intact"
 
+# ---- put-line, drop-line --------------------------------------------------------
+fixture; before="$(cksum < "$T")"
+bash "$TF" put-line "$T" "PR round" "PR round: 0"
+bash "$TF" put-line "$T" PR "PR: https://x/pull/1"; rc=$?
+assert_eq 0 "$rc" "put-line: exit 0"
+assert_eq "PR: https://x/pull/1
+PR round: 0" "$(sed -n 4,5p "$T")" "put-line: inserted under the Status line, PR is not PR round"
+bash "$TF" put-line "$T" PR "PR: https://x/pull/2"
+assert_eq "PR: https://x/pull/2
+PR round: 0" "$(sed -n 4,5p "$T")" "put-line: replaced where it is"
+bash "$TF" put-line "$T" Lead "Lead: x"
+assert_eq "Lead: nor this | one" "$(tail -n 1 "$T")" "put-line: a line under a ## heading is never touched"
+bash "$TF" drop-line "$T" Lead; bash "$TF" drop-line "$T" PR
+assert_eq "PR round: 0" "$(sed -n 4p "$T")" "drop-line: only that line goes"
+bash "$TF" drop-line "$T" "PR round"
+assert_eq "$before" "$(cksum < "$T")" "drop-line: the file is back to what it was"
+bash "$TF" drop-line "$T" PR; rc=$?
+assert_eq 0 "$rc" "drop-line: no such line is fine"
+assert_eq "$before" "$(cksum < "$T")" "drop-line: no such line changes nothing"
+
 # ---- file hygiene ---------------------------------------------------------------
 fixture; chmod 640 "$T"
 bash "$TF" set "$T" Lead t-x

@@ -10,7 +10,7 @@
 # done -> landing -> landed, and the worktree is removed last.
 # From `done`: refuses loudly (stderr, exit 1) and changes nothing when the
 # task.md is missing, the task is not a build, its Status is not done, landing
-# or landed, the repo's main checkout is dirty or not on `main`, the task
+# or landed, a pull request delivers it (Status pr, or a `PR:` header line; see pr.sh), the repo's main checkout is dirty or not on `main`, the task
 # worktree is dirty, or the rebase conflicts (the rebase is aborted, main ends
 # where it was and the Status line is restored byte for byte).
 # Otherwise: sets `Status: landing`, runs `git rebase build/<id>` in the main
@@ -36,22 +36,30 @@ set -u
 
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 
-. "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 1
-. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
+DELIVER_CMD=land
+. "$(dirname "${BASH_SOURCE[0]}")/deliver-lib.sh" || exit 1
 
-refuse() {
-  echo "land: refused: $*" >&2
-  exit 1
-}
-
-# Refuses unless the task is a build task in Status done, landing or landed;
-# prints the phase. Args: <task.md>
+# Refuses unless the task is a build task in Status done, landing or landed, and is not delivered by a
+# pull request; prints the phase. Args: <task.md>
 check_task() {
-  local task_md="$1" type phase
+  local task_md="$1" type phase url finish
   [ -f "$task_md" ] || refuse "no task.md at $task_md"
   type="$(header_field Type < "$task_md")"
   [ "$type" = build ] || refuse "not a build task (Type: ${type:-none})"
   phase="$(status_word "$(status_line < "$task_md")")"
+  url="$(own_line "$task_md" PR)"
+  finish="bash $(dirname "${BASH_SOURCE[0]}")/pr.sh finish $(basename "$(dirname "$task_md")")"
+  [ "$phase" != pr ] || refuse "a pull request delivers it: ${url:-not open yet}.
+land: merge it (M on the board), or close it on GitHub: the task goes back to done and L works again."
+  if [ -n "$url" ]; then
+    case "$phase" in
+      landed) refuse "it was merged as $url.
+land: finish its cleanup with: $finish" ;;
+      done) refuse "a pull request delivers it: $url.
+land: go on with it (P on the board), or close it on GitHub and run: $finish" ;;
+      *) refuse "a pull request delivers it and a round is running (Status $phase): $url" ;;
+    esac
+  fi
   case "$phase" in
     done|landing|landed) echo "$phase" ;;
     *) refuse "Status is '${phase:-none}', not done" ;;
@@ -61,13 +69,9 @@ check_task() {
 # Refuses unless the repo's main checkout is clean and on main, and the task
 # worktree is clean. Args: <repo> <worktree>
 check_trees() {
-  local repo="$1" worktree="$2" branch
-  [ -d "$repo" ] || refuse "repo not found: $repo"
-  [ -d "$worktree" ] || refuse "worktree not found: $worktree"
-  branch="$(git -C "$repo" symbolic-ref --short HEAD 2>/dev/null)"
-  [ "$branch" = main ] || refuse "$repo is on '${branch:-no branch}', not main"
-  [ -z "$(git -C "$repo" status --porcelain)" ] || refuse "main checkout $repo is dirty"
-  [ -z "$(git -C "$worktree" status --porcelain)" ] || refuse "worktree $worktree is dirty"
+  check_dirs "$1" "$2"
+  check_main_checkout "$1"
+  check_clean_worktree "$2"
 }
 
 # Rebases main onto build/<id>; on a conflict aborts and returns 1. Args: <repo> <id>
@@ -96,55 +100,12 @@ rebase_running() {
   return 1
 }
 
-# Replaces the first Status: line with the given full line, through task-field.sh (lock, tmp, mv).
-# Args: <task.md> <line>
-set_status_line() {
-  bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" set-line "$1" Status "$2"
-}
-
 set_landing() {
-  set_status_line "$1" "Status: landing | Now: landing build/$2, rerun land to finish | Next: bash skills/delegate/land.sh $2 | Blocked on: - | Updated: $(date '+%Y-%m-%d %H:%M')"
+  set_status "$1" landing "landing build/$2, rerun land to finish" "bash skills/delegate/land.sh $2"
 }
 
 set_landed() {
-  set_status_line "$1" "Status: landed | Now: landed on main, not pushed | Next: git -C $2 push | Blocked on: - | Updated: $(date '+%Y-%m-%d %H:%M')"
-}
-
-# True when git still lists the worktree. Args: <repo> <worktree>
-worktree_registered() {
-  local repo="$1" worktree="$2" physical
-  physical="$(cd "$(dirname "$worktree")" 2>/dev/null && pwd -P)/$(basename "$worktree")"
-  git -C "$repo" worktree list --porcelain | grep -qxF -e "worktree $worktree" -e "worktree $physical"
-}
-
-# Removes a half-deleted worktree directory that has lost its .git file (git
-# refuses to remove it then). Only the exact registered worktree path, never
-# the repo itself or a parent of it. Args: <repo> <worktree>
-remove_gitless_dir() {
-  local repo="$1" worktree="$2" physical_repo physical_wt
-  [ -n "$worktree" ] || return 1
-  physical_repo="$(cd "$repo" && pwd -P)" || return 1
-  physical_wt="$(cd "$worktree" && pwd -P)" || return 1
-  [ "$physical_wt" != / ] || return 1
-  case "$physical_repo/" in "$physical_wt/"*) return 1 ;; esac
-  worktree_registered "$repo" "$worktree" || return 1
-  rm -rf "$worktree"
-}
-
-# Removes the worktree and whatever is left of it. Plain remove first; --force
-# only when build/<id> is in main (no committed work is lost); a directory
-# without its .git file is deleted and pruned, also only when build/<id> is in
-# main. Missing dir: prune. Returns 1 when it is still there.
-# Args: <repo> <worktree> <id>
-remove_worktree() {
-  local repo="$1" worktree="$2" id="$3"
-  if [ -d "$worktree" ]; then
-    git -C "$repo" worktree remove "$worktree" 2>/dev/null \
-      || { in_main "$repo" "$id" && git -C "$repo" worktree remove --force "$worktree"; } \
-      || { [ ! -e "$worktree/.git" ] && in_main "$repo" "$id" && remove_gitless_dir "$repo" "$worktree"; }
-  fi
-  [ -d "$worktree" ] || git -C "$repo" worktree prune
-  [ ! -d "$worktree" ] && ! worktree_registered "$repo" "$worktree"
+  set_status "$1" landed "landed on main, not pushed" "git -C $2 push"
 }
 
 # Prints the last full check's result line from <task dir>/full.md. The `Result:` header is written by
@@ -163,7 +124,7 @@ finish_removal() {
   local repo="$1" worktree="$2" id="$3"
   local full passed="Full check: passed."
   full="$(full_check_line "$DELEGATIONS_DIR/$id/full.md")"
-  remove_worktree "$repo" "$worktree" "$id" || {
+  remove_worktree "$repo" "$worktree" in_main "$repo" "$id" || {
     echo "$full"   # the build is landed already
     echo "land: build/$id is landed on main and Status is landed." >&2
     echo "land: removing $worktree failed." >&2

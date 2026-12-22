@@ -73,6 +73,7 @@ assert_eq no  "$(handoffs "3 - -" "3 - m1" | handoffs_noprog)" "handoffs: meetin
 assert_eq no  "$(handoffs "3 abc m1" "3 abc m2" | handoffs_noprog)" "handoffs: meeting hash changed, rest equal -> no"
 assert_eq yes "$(handoffs "1 - -" "5 abc m1" "5 abc m1" | handoffs_noprog)" "handoffs: only the last 2 rows count"
 assert_eq no  "$(handoffs "3 abc m1" "3 abc m1" continued | handoffs_noprog)" "handoffs: his continue resets -> no"
+assert_eq no  "$(handoffs "3 abc m1" "3 abc m1" | sed 's/^$/| - | t | PR round 2 | - | - | - |\n/' | handoffs_noprog)" "handoffs: a new PR round resets -> no"
 assert_eq no  "$(handoffs "3 abc m1" "3 abc m1" continued "3 abc m1" | handoffs_noprog)" "handoffs: 1 equal row after continue -> no"
 assert_eq yes "$(handoffs "3 abc m1" "3 abc m1" continued "3 abc m1" "3 abc m1" | handoffs_noprog)" "handoffs: 2 equal rows after continue -> yes"
 assert_eq no  "$(handoffs "3 abc m1" "3 abc m1" continued "3 abc m1" "4 abc m1" | handoffs_noprog)" "handoffs: progress after continue -> no"
@@ -347,6 +348,14 @@ assert_eq "0||" "$RC|$OUT|$ERR" "hook: implementor spawn after the review cap ->
 AGENT_LEAD=t-$CAP_ID run_agent Task reviewer ""
 assert_eq 2 "$RC" "hook: Task reviewer past the cap -> exit 2"
 assert_eq "reviewer reviewer refuter refuter" "$(awk '{print $1}' "$FIX_DIR/$CAP_ID/spawn-counts.log" | tr '\n' ' ' | sed 's/ $//')" "spawn-counts.log lists only the allowed reviewer and refuter spawns"
+# a round of a pull request has its own 2 spawns; the build's do not count
+printf 'Status: review | Now: x\nType: build | Lead: t-%s\nPR round: 1\n\n## Goal\nPR round: 9\n' "$CAP_ID" > "$FIX_DIR/$CAP_ID/task.md"
+AGENT_LEAD=t-$CAP_ID run_agent Agent reviewer ""; assert_eq 0 "$RC" "hook: PR round 1, first reviewer after the build's two -> exit 0"
+AGENT_LEAD=t-$CAP_ID run_agent Agent reviewer ""; assert_eq 0 "$RC" "hook: PR round 1, second reviewer -> exit 0"
+AGENT_LEAD=t-$CAP_ID run_agent Agent reviewer ""; assert_eq 2 "$RC" "hook: PR round 1, third reviewer -> exit 2"
+assert_eq 1 "$(printf '%s' "$ERR" | grep -c 'in PR round 1')" "hook: the deny names the round"
+sed -i.bak 's/^PR round: 1$/PR round: 11/' "$FIX_DIR/$CAP_ID/task.md"
+AGENT_LEAD=t-$CAP_ID run_agent Agent reviewer ""; assert_eq 0 "$RC" "hook: PR round 11 does not count round 1's -> exit 0"
 # a denied spawn is not counted: a model override on a first reviewer leaves the count at 0
 mkdir -p "$FIX_DIR/b-1218-deny"
 printf '# b T\n\nStatus: implement | Now: x | Updated: 2026-12-18 10:00\nType: build | Iteration: 0/8 | Lead: t-b-1218-deny\n' > "$FIX_DIR/b-1218-deny/task.md"
@@ -424,6 +433,91 @@ done
 # the hc send fence (leads session only) would block this pattern on its own words
 HOOK_SESSION=default run_hook "grep -nE 'hc send|git stash' f"
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: grep pattern naming git stash -> not a stash (default session)"
+
+# gh: leads read GitHub, pr.sh writes to it
+gh_fence() { in_process block_gh_write "$1"; }
+for c in 'gh pr merge 5' 'gh pr merge 5 --admin' 'gh pr comment 5 -b x' 'gh pr review 5 --approve' 'gh pr' 'gh' 'gh auth token' \
+  'gh auth status --show-token' 'gh auth status -t' 'gh auth status -at' 'gh alias set v x' 'gh release create v1' 'gh run rerun 5' \
+  'gh -R o/r pr merge 5' 'gh --repo=o/r pr merge 5' 'gh pr -R o/r merge 5' '/opt/homebrew/bin/gh pr merge 5' 'rtk gh pr merge 5' \
+  'rtk proxy gh pr merge 5' 'env X=1 gh pr merge 5' 'timeout 5 gh pr merge 5' 'GH_TOKEN=x gh pr merge 5' 'cd /w && gh pr merge 5' \
+  'echo "$(gh pr merge 5)"' 'x=$(gh pr merge 5)' 'x=`gh pr merge 5`' '\gh pr merge 5' '"gh" pr merge 5' 'g"h" pr merge 5' 'gh p\r merge 5' \
+  "# don't
+gh pr merge 5" 'gh pr view 5; gh pr merge 5' 'gh pr view 5 && gh pr merge 5' 'gh pr $X 5' 'gh $(echo pr merge) 5' 'echo 5 | xargs gh pr merge' \
+  'gh api -X PUT repos/o/r/pulls/5/merge' 'gh api -XPUT x' 'gh api --method=DELETE x' 'gh api --method DELETE x' 'gh api x -f body=y' \
+  'gh api x -fbody=y' 'gh api x -F a=1' 'gh api x --field a=1' 'gh api x --raw-field=a=1' 'gh api x --input f' 'gh api x --input=f' 'gh api -iX PUT x' \
+  'gh api "repos/$(cat r)/pulls/5" -X PUT' 'gh api repos/$(cat r)/pulls/5 -X PUT' 'gh api repos/`cat r`/x -X PUT' 'gh api x 2>&1 -X PUT' \
+  'gh api x <(echo) -X PUT' 'gh api $ARGS' 'gh api "$ARGS"' 'gh api x -H "X-HTTP-Method-Override: DELETE"' 'echo "-X PUT" | xargs gh api x' \
+  "gh api graphql -f query='mutation { a }'" "gh api graphql -f query='query { a } mutation b { c }'" 'gh api graphql -F query=@q' 'gh api graphql --field query=@q' \
+  'gh api graphql -f query="$Q"' 'gh api graphql -f query="$(cat q)"' 'gh api graphql -f query=$Q' 'gh api graphql -f query=mut\ation' 'gh api graphql --input q' \
+  "gh api repos/o/r/x -f query='{ a }'" 'gh api graphql -X DELETE -f query=x' 'if gh pr merge 5; then :; fi' \
+  'time -p gh pr merge 5' 'sudo -n gh pr merge 5' 'command gh pr merge 5' '{ gh pr merge 5; }' 'for i in 1 2; do gh pr comment $i -b x; done' 'gh \
+  pr merge 5' 'gh pr view 5 | xargs -I{} gh pr merge {}' 'echo "$(echo "$(gh pr merge 5)")"'; do
+  gh_fence "$c"
+  assert_eq "2|" "$RC|$OUT" "gh: '$c' -> exit 2"
+done
+assert_has "outbox" "$ERR" "gh: the deny points to the outbox"
+for c in 'gh pr view 5 --json title,body' 'gh pr view 5 -R o/r' 'gh -R o/r pr view 5' 'gh --repo o/r pr diff 5' 'gh pr -R o/r checks 5' 'gh pr list' 'gh pr status' \
+  'gh run view 5 --log-failed' 'gh run list' 'gh run watch 5' 'gh run download 5 -D "/tmp/a b"' 'gh issue view 5' 'gh issue list' 'gh repo view' 'gh search prs "merge x"' \
+  'gh auth status' 'gh auth status --active' 'rtk gh pr view 5' '/opt/homebrew/bin/gh pr view 5' 'timeout 20 gh pr checks 5 2>&1 | tail -5' \
+  'gh api user --jq .login' 'gh api --paginate "repos/$GH/pulls/5/comments?per_page=100" -q ".[] | {id, body}"' 'gh api repos/$R/pulls/5' 'gh api -X GET x' 'gh api --method=get x' \
+  'gh api -H "Accept: application/vnd.github.raw+json" repos/o/r/contents/f' 'gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/pulls/5"' \
+  "gh api graphql -F n=5 -f query='query(\$n: Int!) { repository(owner: \"o\", name: \"r\") { pullRequest(number: \$n) { id } } }' --jq .data" \
+  "gh api graphql --paginate -f query='
+query { viewer { login } }
+'" 'git commit -m "gh pr merge 5"' 'echo "run gh pr merge"' 'grep -n "gh pr comment" f' 'which gh' "cat > f <<'EOF'
+gh pr merge 5
+EOF" 'echo ghost' 'git log # gh pr merge' \
+  'gh pr view 5 > out.json' 'gh api x > out.json' 'gh api x 2>/dev/null' 'gh api x >f 2>&1' 'gh api x --jq ".[] | select(.a > 1)"' 'gh pr list | while read -r n; do gh pr view "$n"; done' \
+  'x="$(gh api user --jq .login)"' '[ "$(gh pr view 5 --json state -q .state)" = OPEN ] && echo y' 'gh pr view 5 || true'; do
+  gh_fence "$c"
+  assert_eq "0||" "$RC|$OUT|$ERR" "gh: '$c' -> exit 0, silent"
+done
+# wrappers and redirects in front of the command, for each fence
+DELIVERY='bash "$HARLO_DELEGATE/pr.sh" merge x'
+fence_of() { case "$1" in gh*) echo gh_fence ;; git*) echo git_stash ;; *) echo delivery ;; esac; }
+delivery() { in_process block_delivery "$1"; }
+for c in 'gh pr merge 5' 'git stash pop' "$DELIVERY"; do
+  for before in 'gtimeout 30' 'timeout --signal KILL 30' 'nice' 'nice -n 10' 'caffeinate -t 60' 'caffeinate -i' 'stdbuf -oL' 'stdbuf -o L' '/usr/bin/env' '/usr/bin/nice -10' \
+    '2>/dev/null' '2> /dev/null' '</dev/null' '>out 2>&1' '2>&1' '>&2' '&>/dev/null' '>| out' '<<<x' '{fd}>out' 'env 2>/dev/null' 'timeout 2>/dev/null 5' 'X=1 >out nice'; do
+    "$(fence_of "$c")" "$before $c"; assert_eq "2|" "$RC|$OUT" "fence: '$before $c' -> exit 2"
+  done
+done
+gh_fence 'gh 2>/dev/null pr merge 5'; assert_eq 2 "$RC" "gh: a redirect inside the command -> exit 2"
+gh_fence 'gh>out pr merge 5'; assert_eq 2 "$RC" "gh: a redirect glued to the command -> exit 2"
+git_stash 'git 2>/dev/null stash'; assert_eq 2 "$RC" "git stash: a redirect inside the command -> exit 2"
+for c in '2>/dev/null gh pr view 5' 'nice gh pr list' 'gtimeout 30 gh pr checks 5' 'caffeinate -i gh run watch 5' 'gh 2>/dev/null pr view 5' 'gh pr view 5 >gh 2>&1' \
+  'echo hi > gh' 'nice make'; do
+  gh_fence "$c"; assert_eq "0||" "$RC|$OUT|$ERR" "gh: '$c' -> exit 0, silent"
+done
+for c in '2>/dev/null git status' 'nice git diff' 'git log > stash' 'git diff >stash'; do
+  git_stash "$c"; assert_eq "0||" "$RC|$OUT|$ERR" "git stash: '$c' -> exit 0, silent"
+done
+
+# pr.sh and land.sh are the user's, the board's and the watcher's: a merge deploys
+for c in '"$HARLO_DELEGATE/pr.sh" merge x' '~/.claude/skills/delegate/pr.sh open x' 'bash ~/.claude/skills/delegate/land.sh x' './pr.sh merge x' 'cd /h && bash pr.sh merge x' \
+  'sh /h/harness/pr.sh publish x' '/bin/bash -x /h/pr.sh merge x' 'bash -o pipefail /h/pr.sh merge x' 'bash -- /h/pr.sh merge x' 'bash "/a b/pr.sh" merge x' "bash '/h/land.sh' x" \
+  'DELEGATIONS_DIR=/d bash /h/pr.sh merge x' 'env X=1 bash /h/pr.sh merge x' 'rtk proxy bash /h/pr.sh merge x' 'nohup /h/pr.sh merge x &' 'echo x | xargs bash /h/pr.sh merge' \
+  'echo "$(bash /h/pr.sh poll x)"' '. /h/pr.sh' 'source "$HARLO_DELEGATE/pr.sh"' 'if bash /h/land.sh x; then :; fi' 'bash \
+  /h/pr.sh merge x' 'cat /h/pr.sh; bash /h/pr.sh merge x' 'bash </dev/null /h/pr.sh merge x' 'zsh /h/pr.sh merge x'; do
+  delivery "$c"; assert_eq "2|" "$RC|$OUT" "delivery: '$c' -> exit 2"
+done
+assert_has "outbox" "$ERR" "delivery: the deny names the way out"
+for c in 'cat /h/pr.sh' 'grep -n merge skills/delegate/pr.sh skills/delegate/land.sh' 'sed -n 1,20p pr.sh' 'git diff -- skills/delegate/pr.sh' 'git add skills/delegate/pr.sh' 'shellcheck skills/delegate/pr.sh' \
+  'bash -n skills/delegate/pr.sh' 'bash skills/delegate/test-pr.sh' 'bash test-land.sh' 'bash run-tests.sh' 'bash "$HARLO_DELEGATE/run-checks.sh" --full /t /w' 'echo pr.sh' 'git commit -m "fix; bash pr.sh merge"' \
+  'bash "$HARLO_DELEGATE/ping.sh" x "done: x. Land: bash ~/.claude/skills/delegate/land.sh x"' "cat > f <<'EOF'
+bash pr.sh merge x
+EOF" 'ls -l pr.sh > land.sh' 'bash x.sh pr.sh' '. "$HARLO_DELEGATE/hc-session.sh"'; do
+  delivery "$c"; assert_eq "0||" "$RC|$OUT|$ERR" "delivery: '$c' -> exit 0, silent"
+done
+run_hook 'bash "$HARLO_DELEGATE/pr.sh" merge x'; assert_eq "2|" "$RC|$OUT" "hook: pr.sh merge -> exit 2"
+RC="$(jq -n '{tool_name:"Bash",agent_type:"implementor",tool_input:{command:"bash /h/land.sh x"}}' | DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" >/dev/null 2>&1; echo $?)"
+assert_eq 2 "$RC" "hook: land.sh in a role -> exit 2"
+run_hook 'cat "$HARLO_DELEGATE/pr.sh"'; assert_eq "0||" "$RC|$OUT|$ERR" "hook: reading pr.sh -> exit 0, silent"
+
+run_hook 'gh pr merge 5 --admin'; assert_eq "2|" "$RC|$OUT" "hook: gh pr merge -> exit 2"
+RC="$(jq -n '{tool_name:"Bash",agent_type:"implementor",tool_input:{command:"gh pr comment 5 -b x"}}' | DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" >/dev/null 2>&1; echo $?)"
+assert_eq 2 "$RC" "hook: gh in a role -> exit 2"
+run_hook 'gh pr view 5'; assert_eq "0||" "$RC|$OUT|$ERR" "hook: gh pr view -> exit 0, silent"
 
 run_hook "$(launch b-1206-none 9)"
 assert_eq "0|" "$RC|$OUT" "hook: missing task.md -> fail open, exit 0"

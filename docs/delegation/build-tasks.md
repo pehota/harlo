@@ -99,9 +99,9 @@ Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the tr
 
 How the lead runs its steps (lead.md, "Batching and turn ends"): every request re-reads the whole context (about 115k tokens), so steps that do not depend on each other's results go out as parallel tool calls in one request (the Status or findings write, the subagent spawn, the background check and a ping; a write the next step must read, such as the Status line, may go first). Every bookkeeping rule stays; only the batching changes. After launching background work with nothing to say, the lead ends the turn without a summary request. Agent calls run in the background by default (no `run_in_background`: "Async agent launched", the result comes in a later turn). A blocking subagent call, made by passing `run_in_background: false` explicitly, is used when nothing else runs beside it (a single implementor step, a role whose result the next step needs); when other work runs beside it (several researchers, the full check beside the reviewer), everything launches in one request, with the Agent calls in the background (the default). Evidence: run-cost.md Q6.
 
-Status phases of a build task: `launching` (task.md written, the lead's terminal not up yet: the board shows `… setting up` in Plan, `⧗ setup stuck → check /delegate` after 15 min; the watcher skips it), then `plan` and the phases above, then `done` (the lead's commit is ready; a build waits in Needs you as `✓ → L land`, never hidden), then `landing` (written only by `land.sh` before its rebase; an interrupted land waits in Needs you as magenta `✓ → land: rerun to finish`, never hidden), then `landed` (written only by `land.sh`; Done column, hidden after 3 days). `done`, `landing` and `landed` all count as finished for the watcher, the chain and the done-lead sweep. A task that never launched, was declined or was stopped is `done` with that in Now and stays in Done as dim `✗ <Now up to its first comma>` (e.g. `✗ declined`): there is nothing to land.
+Status phases of a build task: `launching` (task.md written, the lead's terminal not up yet: the board shows `… setting up` in Plan, `⧗ setup stuck → check /delegate` after 15 min; the watcher skips it), then `plan` and the phases above, then `done` (the lead's commit is ready; a build waits in Needs you as `✓ → L land`, never hidden), then `landing` (written only by `land.sh` before its rebase; an interrupted land waits in Needs you as magenta `✓ → land: rerun to finish`, never hidden), then `landed` (written by `land.sh`, or by `pr.sh` after a merge; Done column, hidden after 3 days). A build delivered by a pull request goes `done`, `pr`, `landed` instead ([pull-requests.md](pull-requests.md)). `done`, `landing` and `landed` all count as finished for the watcher, the chain and the done-lead sweep. A task that never launched, was declined or was stopped is `done` with that in Now and stays in Done as dim `✗ <Now up to its first comma>` (e.g. `✗ declined`): there is nothing to land.
 
-**Who writes task.md.** The `/delegate` intake writes it once, the lead edits it with the Edit tool (by absolute path), and two scripts rewrite fields: the watcher (the Status line of a chained task, and `Lead:` when it starts one) and `land.sh` (Status `landing`, `landed`, and the restore after a conflict). Both go through the one helper `skills/delegate/task-field.sh` (`set <task.md> <field> <value>`, `set-line <task.md> <field> <line>`): it takes `task.md.lock` (a `mkdir` lock; a dead holder's lock is taken over; after `TASK_FIELD_WAIT_SEC`, default 10, tenths of a second allowed, it exits 1 and writes nothing), copies task.md in the same folder, edits the copy and `mv`s it over task.md, so a reader sees the old or the new file, never half of one, and two scripts never overwrite each other's change. A writer that cannot write stops loudly: `land.sh` refuses before its rebase, the watcher pings instead of launching a chained lead. The lock only holds the scripts against each other: the Edit tool does not take it. **Why `mv`, not the watcher's earlier `cat tmp > task.md`:** that in-place write was not deliberate. Its commit (`6a1eff9`, the chained-task start) and the docs give no reason, and nothing relies on task.md keeping its inode: the board (`cli/`) and every script open task.md by path on each read, nothing tails or watches it (no `tail -f`, no fswatch), `hc` never opens it, and the Edit tool's change check goes by path and content. The in-place write only made the watcher the one writer that truncated the file before refilling it.
+**Who writes task.md.** The `/delegate` intake writes it once, the lead edits it with the Edit tool (by absolute path), and three scripts rewrite fields: the watcher (the Status line of a chained task, and `Lead:` when it starts one), `land.sh` (Status `landing`, `landed`, and the restore after a conflict) and `pr.sh` (Status `pr`, `landed`, back to `done`, `Lead:`, and the lines `PR:` and `PR round:`, see [pull-requests.md](pull-requests.md)). All go through the one helper `skills/delegate/task-field.sh` (`set <task.md> <field> <value>`, `set-line <task.md> <field> <line>`, `put-line` to replace or insert a line, `drop-line`): it takes `task.md.lock` (a `mkdir` lock; a dead holder's lock is taken over; after `TASK_FIELD_WAIT_SEC`, default 10, tenths of a second allowed, it exits 1 and writes nothing), copies task.md in the same folder, edits the copy and `mv`s it over task.md, so a reader sees the old or the new file, never half of one, and two scripts never overwrite each other's change. A writer that cannot write stops loudly: `land.sh` refuses before its rebase, the watcher pings instead of launching a chained lead. The lock only holds the scripts against each other: the Edit tool does not take it. **Why `mv`, not the watcher's earlier `cat tmp > task.md`:** that in-place write was not deliberate. Its commit (`6a1eff9`, the chained-task start) and the docs give no reason, and nothing relies on task.md keeping its inode: the board (`cli/`) and every script open task.md by path on each read, nothing tails or watches it (no `tail -f`, no fswatch), `hc` never opens it, and the Edit tool's change check goes by path and content. The in-place write only made the watcher the one writer that truncated the file before refilling it.
 
 ### 4.1 Triage (both task types)
 
@@ -541,7 +541,7 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
 Parallel safety: one worktree and one branch per task; task ids are unique; two leads on one repo
 never share a checkout.
 
-**Review cap.** The max of 2 review rounds is enforced by `handoff-gate.sh` (PreToolUse, matcher `Agent|Task`): it appends a line `<role> <time>` to `spawn-counts.log` next to task.md for every allowed `reviewer` or `refuter` spawn and denies the third spawn of a role (exit 2, "review cap reached": send a need-you ping with what is blocking and your safe rec, as `agents/lead.md` says). The task folder comes from the lead's `HARLO_LEAD` under `DELEGATIONS_DIR`; none found: allowed, not counted. Proof: `test-handoff-gate.sh`.
+**Review cap.** The max of 2 review rounds is enforced by `handoff-gate.sh` (PreToolUse, matcher `Agent|Task`): it appends a line `<role> <time>` to `spawn-counts.log` next to task.md for every allowed `reviewer` or `refuter` spawn and denies the third spawn of a role (exit 2, "review cap reached": send a need-you ping with what is blocking and your safe rec, as `agents/lead.md` says). The task folder comes from the lead's `HARLO_LEAD` under `DELEGATIONS_DIR`; none found: allowed, not counted. In a pull request round (a `PR round: <n>` line in task.md) the line ends in ` round <n>` and the cap counts that round only. When the user goes on with a stopped or capped pull request, `pr.sh open` adds a line `resumed <time>` and the round's count starts again after it; a lead cannot run `pr.sh` (delivery fence, §9). Known limit: the log is a plain file in the task folder, so a lead that means to can edit or delete it. Proof: `test-handoff-gate.sh`.
 
 **Stash fence.** `refs/stash` is shared by all worktrees of a repo: a `git stash pop` in a task
 worktree applied his own unrelated stash (seen). So `handoff-gate.sh` (lead PreToolUse, matcher
@@ -550,9 +550,11 @@ apply, drop, list. The `--settings` hooks fire for the lead's role subagents too
 role spawn deny reads their `agent_type`), so the roles are fenced as well. The check first
 cleans the command: heredoc bodies are dropped; quote marks go and quoted text loses its
 separators (`$(...)` and backticks inside double quotes are kept: they run); a backslash and its
-char become blanks. Then it splits on newline `;` `&` `|` `(` `)` backtick and `$(`, skips leading
+char become blanks. Then it splits on newline `;` `&` `|` `(` `)` backtick and `$(`, leaves out
+redirects wherever they stand, skips leading
 `VAR=x` and wrappers (`if then do else elif while until ! {`, `sudo`, `rtk`, `rtk proxy`, `env`,
-`command`, `exec`, `time`, `nohup`, `timeout <dur>`, `xargs`, with their `-x` options), then git's
+`command`, `builtin`, `exec`, `time`, `nohup`, `timeout <dur>`, `nice`, `stdbuf` and their `g` names, `caffeinate`,
+`setsid`, `xargs`, by any path and with their `-x` options), then git's
 global options (`-C`, `-c`, `--git-dir`, `--no-pager`, ...), and denies when the subcommand is
 `stash`. So `git -C <path> stash`, `rtk git stash`, `cd x && git stash`, `{ git stash; }`,
 `if ...; then git stash; fi` and `echo "$(git stash)"` block, while `git commit -m "no stash"`,
@@ -561,8 +563,27 @@ global options (`-C`, `-c`, `--git-dir`, `--no-pager`, ...), and denies when the
 on the task branch, or `git diff > file` and `git apply file`. Known limits (it stops accidents,
 like the push fence, §11 q1): `bash -c '...'`, `sh -c`, `eval`, a script file, a shell alias or
 function, a git alias for stash and a global option value with a space (`git -C "/a b" stash`)
-get through; quotes inside a `$(...)` are not parsed, so a
-`;` quoted there splits (safe side). Proof: `test-handoff-gate.sh`.
+get through. Proof: `test-handoff-gate.sh`.
+
+**GitHub fence.** A lead and its roles read comments written by strangers while `gh` is logged in as the user, often
+an admin. So the same hook, with the same parser, allows only the `gh` commands that read: `pr view|list|diff|checks|status`,
+`run view|list|watch|download`, `issue view|list`, `repo view`, `search`, `auth status` without the token, `api` with GET
+and no fields, and `api graphql` with inline `-f`/`-F` values that hold no `mutation`, no `$` expansion and no `@file`.
+Everything else, unknown commands and options included, is denied (exit 2) with a pointer to the outbox of a pull
+request round, which `pr.sh` publishes ([pull-requests.md](pull-requests.md) §4). It applies to every lead, not only in
+a round. Known limits, as for the push fence (§11 q1): `bash -c '...'`, `sh -c`, `eval`, a script file, a command name in
+a variable (`$X pr merge`), a wrapper the parser does not know (`unbuffer gh`), a substitution inside a heredoc body, and other
+clients such as `curl` with a token. It stops accidents and simple injections, not a lead that means to write.
+Proof: `test-handoff-gate.sh`.
+
+**Delivery fence.** `pr.sh` and `land.sh` deliver a build with the user's login, and a merge deploys. So the same hook, with
+the same parser, denies a lead and its roles every run of a script with one of these names (exit 2): by its path (pinned,
+live or relative), through `bash`, `sh`, `zsh`, `dash` or `ksh` with options, sourced, behind a wrapper, a `VAR=x` or a
+redirect. No lead needs them: the user, the board and the watcher run them, and those are not behind the hook. Reading
+them passes (`cat`, `grep`, `git diff`, `shellcheck`, `bash -n`), and so do their tests (`test-pr.sh`). It goes by the
+file name, so a script of the repo that is called `pr.sh` or `land.sh` is denied too. Known limits: those of the GitHub
+fence, a copy under another name, and the script fed to a shell on stdin (`bash < pr.sh`).
+Proof: `test-handoff-gate.sh`.
 
 **Accepted risks of the repo cwd** (he accepted them 2026-12-06):
 
@@ -614,7 +635,7 @@ get through; quotes inside a `$(...)` are not parsed, so a
        commits. No hook there: exit 0.
      - The lead's Bash and its subagents inherit the env; successors get it from the handoff line
        in lead.md, since hc run does not pass env.
-     - Known bypasses: `git push --no-verify` and unsetting the env. It stops accidents, not a lead
+     - Known bypasses: `git push --no-verify` and unsetting the env (those of the GitHub fence: §9). It stops accidents, not a lead
        that means to push.
      - No pushInsteadOf second layer: it would only add a bypassable rule and more env for the
        dispatcher to strip.

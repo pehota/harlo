@@ -22,7 +22,8 @@
 # no status or blocked on 2 checks in a row and the watcher never saw that lead
 # working, idle or done: likely stopped at a trust dialog, where the lead's hooks
 # are not loaded). It never kills a
-# terminal. It exits when no task is active (Lead: set, Status not done/landed/landing/launching/paused)
+# terminal. It exits when no task is active (Lead: set, Status not done/landed/landing/launching/paused; or Status pr,
+# or paused inside a pull request round)
 # and nothing is queued: a pending Request in the intake queue, or a live intake (a headless
 # `claude -p "/delegate ..."` terminal, role=intake), keeps it alive.
 #
@@ -54,6 +55,9 @@
 # never launched, is gone or has a dead lead always pings. One action per (task, blocker, blocker state)
 # (see blocked_cycle).
 #
+# A build delivered by a pull request (Status pr) keeps the watcher alive: every DISPATCH_EVERY_SEC it starts
+# what is due for it (a round's lead, publish, poll, finish) in the background, see pr-watch.sh.
+#
 # Shape: read_task (impure) -> classify (pure, one action word) -> act (impure).
 # Sourcing this file only defines the functions; main runs only when executed,
 # so test-delegation-watch.sh can drive classify with fixture values.
@@ -76,14 +80,6 @@ WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.pinged, <id>.dead (con
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || { echo "cannot source handoff-gate.sh" >&2; exit 1; }
 # hc_for_task, task_field, HARLO_LEADS_SESSION live in hc-session.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || { echo "cannot source hc-session.sh" >&2; exit 1; }
-
-# Print the first command line of the `## Restart` section (the `(...)` hint
-# line and blank lines are skipped). Prints nothing if there is none.
-restart_line() {
-  awk '
-    /^## / { in_sec = ($0 ~ /^## Restart/); next }
-    in_sec && NF && !/^\(/ { print; exit }'
-}
 
 # Print the ping text for a ping action: he gets the context to act on.
 # Args: <action> <id> <status line> <restart command or ""> <lead> <lead's hc session, default the leads session>
@@ -124,6 +120,9 @@ once_per_episode() {
   if [ "$1" = yes ]; then echo none; else echo "$2"; fi
 }
 
+# pr_tick and the rest of the pull request handling live in pr-watch.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/pr-watch.sh" || { echo "cannot source pr-watch.sh" >&2; exit 1; }
+
 # ---- classify (pure) -------------------------------------------------------------
 # Input: key=value args (later keys win, so callers can override a base set):
 #   status  phase word from Status:          lead    Lead: name ("" = none)
@@ -144,6 +143,7 @@ once_per_episode() {
 #              or never launched (a cancelled task is done with Now cancelled...: the cancel reaches every descendant, one level per pass)
 #   land-wait  queued fan-in task: every other predecessor ready, a build predecessor done or landing but not landed (§4.5)
 #   wait       queued task, anything else (a predecessor not done, landing or landed, or its lead still working)
+#   pr         Status pr: keeps the watcher alive, pr-watch.sh does the work on the dispatch tick
 #   skip       Status done, landed, landing, launching or paused, or no Lead:
 #              (launching: /delegate has not made the lead's terminal yet)
 #   dead       terminal not live on 2 checks in a row (once per episode);
@@ -157,7 +157,7 @@ once_per_episode() {
 #              by lead-hooks.sh)
 # One predecessor's verdict for a queued task (spec task-graph.md §4.2): ready, wait, landwait or cancel.
 # Args: <facts: exists|status|working|type|now> <many: yes when the task has 2+ build predecessors>
-# A research predecessor is satisfied when done; a build one when done, landing or landed (landed only
+# A research predecessor is satisfied when done; a build one when done, in pr, landing or landed (landed only
 # when many: a fan-in builds from local main). landwait = a fan-in build predecessor done or landing,
 # not yet landed (classify returns land-wait when nothing else holds the task back).
 # A paused predecessor (also one paused by chain start failed or can't launch) is not done: wait, it holds.
@@ -170,6 +170,7 @@ pred_verdict() {
   case "$status" in
     landed) [ "$type" != research ] || { echo wait; return; } ;;
     "done") ;;
+    pr) ;;             # delivered as a pull request, not merged yet: as done
     landing) [ "$type" != research ] || { echo wait; return; } ;;
     *) echo wait; return ;;
   esac
@@ -250,6 +251,8 @@ classify() {
     case "$v" in cancel) echo chain-cancel ;; wait) echo wait ;; landwait) echo land-wait ;; *) echo start-next ;; esac
     return
   fi
+  # a waiting pull request has no lead to watch; its rounds have normal phases
+  if [ "$status" = pr ]; then echo pr; return; fi
   # 1 skip: finished, launching or paused task, or no lead to watch
   if [ "$status" = "done" ] || [ "$status" = landed ] || [ "$status" = landing ] || [ "$status" = launching ] || [ "$status" = paused ] || [ -z "$lead" ]; then echo skip; return; fi
   # 2 dead: the lead's terminal is gone on 2 checks in a row; on the first, wait
@@ -285,7 +288,7 @@ classify() {
 # lead whose terminal has been gone for 2 consecutive checks while the task is still at work (a handoff
 # bumps Lead: before the successor is live, so one dead check is not stopped).
 #   landed   Status landed, or done research (research never lands)
-#   done     Status done or landing: waiting to land
+#   done     Status done, pr or landing: waiting to land
 #   stopped  see above         running  anything else (queued, launching and paused included)
 blocker_state() {
   local predexists="no" predstatus="" prednow="" predlead="" predterm="" predtype="" deadc=0
@@ -300,7 +303,7 @@ blocker_state() {
   done
   if [ "$predexists" != yes ]; then echo stopped; return; fi
   case "$predstatus" in
-    done|landed|landing)
+    done|pr|landed|landing)
       case "$prednow" in stopped*|*"never launched"*) echo stopped; return ;; esac
       if [ "$predstatus" = landed ] || { [ "$predstatus" = done ] && [ "$predtype" = research ]; }; then echo landed; else echo done; fi ;;
     queued|launching|paused) echo running ;;
@@ -493,9 +496,9 @@ forget_blocked_unless_same() {
   rm -f "$rec" "$WATCH_DIR/$T_ID.blockdead"
 }
 
-# Replaces the Status: line of the task just read, through task-field.sh (lock, tmp, mv). Args: <phase> <Now text> <Next text>
+# Replaces the Status: line of the task just read, through task-field.sh (lock, tmp, mv). Args: <phase> <Now text> <Next text> [<Blocked on>]
 set_status() {
-  local line="Status: $1 | Now: $2 | Next: $3 | Blocked on: - | Updated: $(date '+%Y-%m-%d %H:%M')"
+  local line="Status: $1 | Now: $2 | Next: $3 | Blocked on: ${4:--} | Updated: $(date '+%Y-%m-%d %H:%M')"
   bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" set-line "$T_DIR/task.md" Status "$line"
 }
 
@@ -586,7 +589,7 @@ land_wait() {
 act() {
   local action="$1" base="$WATCH_DIR/$T_ID"
   case "$action" in
-    skip)           rm -f "$base.pinged" "$base.dead" "$base.nostart" "$base.started" ;;
+    skip|pr)        rm -f "$base.pinged" "$base.dead" "$base.nostart" "$base.started" ;;
     clear)          rm -f "$base.pinged" "$base.dead" "$base.nostart" ;;
     dead|ping-spin|ping-stalled|not-started) ping "$(ping_text "$action" "$T_ID" "$T_STATUS_LINE" "$T_RESTART" "$T_LEAD" "$T_SESSION")" ;;
     start-next)     rm -f "$base.landwait"; start_next ;;
@@ -706,7 +709,7 @@ check_cycle() {
     read_task "$dir"
     pinged="no"; deadc=0; started="no"; nostartc=0
     if [ -n "$T_LEAD" ] && [ "$T_STATUS" != "done" ] && [ "$T_STATUS" != landed ] \
-      && [ "$T_STATUS" != landing ] && [ "$T_STATUS" != launching ] && [ "$T_STATUS" != paused ]; then
+      && [ "$T_STATUS" != landing ] && [ "$T_STATUS" != launching ] && [ "$T_STATUS" != paused ] && [ "$T_STATUS" != pr ]; then
       deadc="$(count_dead)"
       started="$(lead_started)"
       nostartc="$(count_nostart "$started")"
@@ -723,9 +726,12 @@ check_cycle() {
       ready="$ready$(printf '%s\t%s' "$(header_field Created < "$dir/task.md")" "$T_ID")"$'\n'
     else act "$action"; fi
     [ "$action" = skip ] || ACTIVE=1
+    # a paused round of a pull request goes on with a publish, which only the watcher starts
+    if [ "$T_STATUS" = paused ] && [ -n "$(own_line "$T_DIR/task.md" "PR round")" ]; then ACTIVE=1; fi
     if [ "$T_STATUS" = paused ] && [ -n "$T_BLOCKED" ]; then blocked_cycle; else forget_blocked_unless_same; fi
   done
   [ -z "$ready" ] || printf '%s' "$ready" | ready_order | start_ready
+  pr_jobs_open && ACTIVE=1
   sweep_done_leads
   return 0
 }
@@ -799,6 +805,7 @@ main() {
     wait_draining "$DISPATCH_EVERY_SEC"
     run_dispatch
     reap_intakes
+    pr_tick
     now="$(date +%s)"
     check_due "$last" "$now" || continue
     last="$now"

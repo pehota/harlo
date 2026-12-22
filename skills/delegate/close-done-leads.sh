@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# close-done-leads.sh — closes the lead terminals of done, landed or landing tasks and
+# close-done-leads.sh — closes the lead terminals of done, landed, landing or waiting `pr` tasks and
 # starts their scorecards. Design: docs/delegation/long-running.md §3.6.
 # Runs two ways. As the `delegate` skill's UserPromptSubmit hook (skill frontmatter),
 # live in his session once /delegate has been used in it: it reads the hook JSON on stdin
@@ -39,10 +39,16 @@ SCORECARD_SH="${SCORECARD_SH:-$(dirname "${BASH_SOURCE[0]}")/scorecard.sh}"
 
 # ---- pure ------------------------------------------------------------------------
 
-# Print yes when a task with this status word may lose its leads, else no.
-# Args: <status word>
+# Print yes when a task may lose its leads, else no. A task in `pr` has no round running, so its leads are
+# finished, except while a round's publish is not through: a held reply, a failed pre-push hook or an invalid
+# outbox goes back to that lead. Publish ends in another Now (or another phase), so no lead stays behind.
+# Args: <status word> [<Now text>]
 done_kill() {
-  case "$1" in done|landed|landing) echo yes ;; *) echo no ;; esac
+  case "$1" in
+    done|landed|landing) echo yes ;;
+    pr) case "${2:-}" in "publish round "*|"publishing round "*) echo no ;; *) echo yes ;; esac ;;
+    *) echo no ;;
+  esac
 }
 
 # Print the task id a lead terminal name belongs to, or nothing. A name is
@@ -74,12 +80,13 @@ lead_task() {
 
 # ---- impure ----------------------------------------------------------------------
 
-# Print yes when <dir>/<id>/task.md exists and its Status: is done, landed or landing, else no.
+# Print yes when <dir>/<id>/task.md exists and its Status lets its leads go (done_kill), else no.
 # Args: <task id>
 task_done() {
-  local file="$DELEGATIONS_DIR/$1/task.md"
+  local file="$DELEGATIONS_DIR/$1/task.md" line
   [ -f "$file" ] || { echo no; return; }
-  done_kill "$(status_word "$(status_line < "$file")")"
+  line="$(status_line < "$file")"
+  done_kill "$(status_word "$line")" "$(status_now "$line")"
 }
 
 # Close the live lead terminals of done, landed or landing tasks in one hc session: one `hc ls`,

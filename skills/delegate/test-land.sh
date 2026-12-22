@@ -157,6 +157,23 @@ git -C "$REPO" switch -q -c other
 run_land off-main
 assert_untouched "main checkout not on main" "$(git -C "$REPO" rev-parse main)" "$(shasum "$TASK")"
 
+# a build a pull request delivers is not landed too
+setup pr-waiting build pr
+sed -i.bak '2a\
+PR: https://github.com/o/r/pull/7
+' "$TASK"; rm "$TASK.bak"
+run_land pr-waiting
+assert_untouched "PR open" "$(git -C "$REPO" rev-parse main)" "$(shasum "$TASK")"
+case "$ERR" in *"a pull request delivers it: https://github.com/o/r/pull/7"*"M on the board"*) ok "PR open: names it and the way on" ;; *) bad "PR open: message, got '$ERR'" ;; esac
+for phase in implement done; do
+  sed -i.bak "2s/^Status: [a-z]*/Status: $phase/" "$TASK"; rm "$TASK.bak"
+  run_land pr-waiting
+  assert_untouched "PR open, Status $phase" "$(git -C "$REPO" rev-parse main)" "$(shasum "$TASK")"
+done
+setup pr-opening build pr
+run_land pr-opening
+assert_untouched "PR not open yet" "$(git -C "$REPO" rev-parse main)" "$(shasum "$TASK")"
+
 run_land missing-task
 [ "$RC" -ne 0 ] && ok "missing task.md: exit non-zero" || bad "missing task.md: exit non-zero"
 case "$ERR" in *"no task.md"*) ok "missing task.md: stderr says so" ;; *) bad "missing task.md: stderr, got '$ERR'" ;; esac

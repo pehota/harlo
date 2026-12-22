@@ -5,6 +5,8 @@
 #
 #   task-field.sh set <task.md> <field> <value>       replace the value of `<field>: ` in the header
 #   task-field.sh set-line <task.md> <field> <line>   replace the first header line that starts `<field>:`
+#   task-field.sh put-line <task.md> <field> <line>   the same, or insert it under the Status line when there is none
+#   task-field.sh drop-line <task.md> <field>         delete that line (none there: exit 0)
 #
 # The header is every line before the first `## ` heading. `set` finds the first `|`-separated
 # `<field>: <value>` segment (Lead on the Type line, the phase word of the Status line) and keeps the
@@ -88,20 +90,46 @@ header && !found && index($0, field ":") == 1 { print value; found = 1; next }
 { print }
 END { if (!found) exit 3 }'
 
+# Two passes over the file: the first finds the line to replace, the second writes; no Status line: exit 3.
+PUT_LINE_PROG='
+BEGIN { field = ENVIRON["TF_FIELD"]; value = ENVIRON["TF_VALUE"]; at = 0; status = 0
+  while ((getline line < ARGV[1]) > 0) {
+    n++
+    if (line ~ /^## /) break
+    if (!at && index(line, field ":") == 1) at = n
+    if (!status && index(line, "Status:") == 1) status = n
+  }
+}
+NR == at { print value; next }
+{ print }
+!at && NR == status { print value }
+END { if (!at && !status) exit 3 }'
+
+DROP_LINE_PROG='
+BEGIN { field = ENVIRON["TF_FIELD"]; header = 1; found = 0 }
+header && /^## / { header = 0 }
+header && !found && index($0, field ":") == 1 { found = 1; next }
+{ print }'
+
 main() {
   local cmd="${1:-}" task_md="${2:-}" field="${3:-}" value="${4:-}" prog
   case "$cmd" in
-    set|set-line) [ "$#" -eq 4 ] || cmd="" ;;
+    set|set-line|put-line) [ "$#" -eq 4 ] || cmd="" ;;
+    drop-line) [ "$#" -eq 3 ] || cmd="" ;;
     *) cmd="" ;;
   esac
-  [ -n "$cmd" ] && [ -n "$field" ] || { echo "usage: task-field.sh set|set-line <task.md> <field> <value>" >&2; return 2; }
+  [ -n "$cmd" ] && [ -n "$field" ] || { echo "usage: task-field.sh set|set-line|put-line <task.md> <field> <value>, or drop-line <task.md> <field>" >&2; return 2; }
   [ -f "$task_md" ] || { echo "task-field: no task.md at $task_md" >&2; return 1; }
   case "$value" in *$'\n'*) echo "task-field: a value must be one line" >&2; return 2 ;; esac
   if [ "$cmd" = set ]; then
     case "$value" in *"|"*) echo "task-field: a value cannot contain |" >&2; return 2 ;; esac
     prog="$SET_PROG"
   else
-    prog="$SET_LINE_PROG"
+    case "$cmd" in
+      set-line) prog="$SET_LINE_PROG" ;;
+      put-line) prog="$PUT_LINE_PROG" ;;
+      drop-line) prog="$DROP_LINE_PROG" ;;
+    esac
   fi
   trap release_lock EXIT
   TF_FIELD="$field" TF_VALUE="$value" rewrite "$task_md" "$prog"

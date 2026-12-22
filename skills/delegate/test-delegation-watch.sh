@@ -48,6 +48,9 @@ assert_action skip "landing wins over dead"  $HEALTHY status=landing term=missin
 assert_action skip "status launching -> skip (terminal not there yet)" $HEALTHY status=launching term=missing deadc=2
 assert_action skip "launching wins over not-started" $HEALTHY status=launching prog= started=no nostartc=2
 
+assert_action pr "status pr -> pr (keeps the watcher alive)" $HEALTHY status=pr lead=
+assert_action pr "pr wins over dead (its lead may be closed)" $HEALTHY status=pr term=missing deadc=2
+
 # ---- dead (only on 2 consecutive dead checks) -------------------------------
 assert_action dead "terminal finished, 2nd dead check -> dead"  $HEALTHY term=finished deadc=2
 assert_action dead "terminal missing, 2nd dead check -> dead"   $HEALTHY term=missing prog= deadc=2
@@ -156,6 +159,8 @@ assert_action land-wait "two build preds done + research pred -> land-wait"     
 assert_eq landwait "$(pred_verdict "yes|done|no|build|x" yes)" "verdict: fan-in build pred done -> landwait"
 assert_eq ready "$(pred_verdict "yes|landed|no|build|x" yes)" "verdict: fan-in build pred landed -> ready"
 assert_eq ready "$(pred_verdict "yes|landing|no|build|x" no)" "verdict: single build pred landing -> ready"
+assert_eq ready "$(pred_verdict "yes|pr|no|build|waiting for review" no)" "verdict: single build pred in pr -> ready"
+assert_eq landwait "$(pred_verdict "yes|pr|no|build|waiting for review" yes)" "verdict: fan-in build pred in pr -> landwait"
 assert_eq ready "$(pred_verdict "yes|done|no|research|x" no)" "verdict: research pred done -> ready"
 assert_eq wait "$(pred_verdict "yes|landed|no|research|x" no)" "verdict: research pred never lands -> wait"
 assert_eq cancel "$(pred_verdict "yes|landed|no|build|stopped" yes)" "verdict: landed but stopped -> cancel"
@@ -829,6 +834,7 @@ B="predexists=yes predstatus=implement prednow=x predlead=t-b-1 predterm=live pr
 assert_eq running "$(blocker_state $B)"                                   "blocker_state: implementing, lead live -> running"
 assert_eq running "$(blocker_state $B predstatus=queued predlead= predterm=missing)" "blocker_state: queued (no lead yet) -> running"
 assert_eq running "$(blocker_state $B predstatus=paused predterm=missing)" "blocker_state: paused -> running (not a dead lead)"
+assert_eq "done" "$(blocker_state $B predstatus=pr predlead= predterm=missing)" "blocker_state: pr -> done (not merged yet)"
 assert_eq running "$(blocker_state $B predstatus=launching predterm=missing)" "blocker_state: launching -> running"
 assert_eq running "$(blocker_state $B predterm=missing)"                  "blocker_state: lead terminal gone, first check -> running"
 assert_eq running "$(blocker_state $B predterm=missing deadc=1)"          "blocker_state: lead terminal gone, 1 dead check -> running"

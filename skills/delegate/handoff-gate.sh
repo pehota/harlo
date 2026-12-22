@@ -18,7 +18,8 @@
 # Agent/Task tool (hook mode): also denies any spawn made inside a harlo role
 # (hook input `agent_type` is a role: roles never spawn subagents), a per-call
 # `model` on a harlo role. Bash tool (hook mode, lead and roles alike): denies
-# any `git stash` (refs/stash is shared across worktrees; see block_git_stash)
+# any `git stash` (refs/stash is shared across worktrees; see block_git_stash), every
+# `gh` command that is not a known read (see block_gh_write), every run of pr.sh or land.sh (see block_delivery)
 # and, in the leads session, a bare `hc send` (see block_bare_send).
 #
 # Also the one home of the task.md parsers; delegation-watch.sh sources it.
@@ -43,6 +44,11 @@ status_word() {
   printf '%s\n' "${line%%[ |]*}"
 }
 
+# Print the text of `Now:` in a status line, nothing when there is none. Args: <status line>
+status_now() {
+  case "$1" in *"| Now: "*) printf '%s\n' "$1" | sed 's/^.*| Now: //; s/ | .*$//' ;; esac
+}
+
 # Print the value of one `<name>: <value>` field from the `Type:` header line
 # only (the Restart section and Status `Now:` text mention lead names too).
 # Args: <field name>, e.g. Lead, Ping, Iteration. Prints nothing if absent.
@@ -54,6 +60,20 @@ header_field() {
         if (index(part[i], k ": ") == 1) { print substr(part[i], length(k) + 3); break }
       exit
     }'
+}
+
+# Print the first command line of the `## Restart` section (the `(...)` hint
+# line and blank lines are skipped). Prints nothing if there is none.
+restart_line() {
+  awk '
+    /^## / { in_sec = ($0 ~ /^## Restart/); next }
+    in_sec && NF && !/^\(/ { print; exit }'
+}
+
+# Prints the value of a header line `<field>: <value>` that has a line of its own (PR, PR round), never one
+# from the user's words below the first `## `. Args: <task.md> <field>
+own_line() {
+  awk -v k="$2: " '/^## / { exit } index($0, k) == 1 { print substr($0, length(k) + 1); exit }' "$1"
 }
 
 # Print one row per task.md given, fields separated by \x1f (not tab: `read`
@@ -137,14 +157,15 @@ findings_count() {
 # count from findings_count; when non-empty it replaces the last row's findings
 # column, so the count comes from findings.md, not from what the lead typed; the
 # previous row's typed value is then read as a number too (non-numeric = 0).
-# A `continued (user)` row is his "continue" answer to a no-progress ping: it resets the count.
+# A `continued (user)` row is his "continue" answer to a no-progress ping: it resets the count,
+# and so does the `PR round <n>` row pr.sh appends when a round of a pull request starts.
 # Columns: | n | time | phase | findings | report hash | meeting hash |
 handoffs_noprog() {
   awk -v count="${1:-}" '
     /^## / { in_table = ($0 ~ /^## Handoffs/); next }
     in_table && /^\|/ {
       if ($0 ~ /^\|[-| :]*$/) next                 # |---|---| separator
-      if ($0 ~ /continued \(user\)/) { prev = ""; cur = ""; rows = 0; next }
+      if ($0 ~ /continued \(user\)|\| *PR round [0-9]+ *\|/) { prev = ""; cur = ""; rows = 0; next }
       split($0, col, / *\| */)
       if (col[2] == "n") next                       # header row
       prevf = curf; prevrest = rest; prev = cur
@@ -249,78 +270,179 @@ block_bare_send() {
 # session (the hook runs only under lead-settings.json). First the command text
 # is cleaned: heredoc bodies are dropped; quote marks go and, inside quotes, the
 # separators below and `<` become blanks (so a commit message or grep pattern
-# naming `git stash` passes), except a `$(...)` or backtick inside double quotes,
-# which runs and is kept; a backslash and the char after it become blanks. Then
+# naming `git stash` passes) and comments are dropped; a `$(...)`, `<(...)` or backtick
+# is a command of its own, read the same way; a backslash and the char after it become blanks. Then
 # it is split on newline ; & | ( ) ` and `$(`, and a segment is a stash when,
-# after leading VAR=x and wrappers (if then do else elif while until ! { sudo
-# rtk proxy env command exec time nohup timeout xargs, with their -x options;
-# timeout also its duration), the word is git (any path) and, past git's global
+# after its redirects are taken out, leading VAR=x and wrappers (see wrapper(), any
+# path, with their -x options; timeout also its duration), the word is git (any path) and, past git's global
 # options (-C -c --git-dir --work-tree --namespace --exec-path --config-env take
 # a value), the subcommand is stash. Exits 2 on a stash.
 # Args: <command, newlines kept>
-GIT_STASH_AWK='
-function emit(x) { out = out x; line = line x }
-function blank(c) { emit(c ~ /[;&|()`<$\n]/ ? " " : c) }
-function heredoc_word(   s) {
-  if (!match(line, /(^|[^<])<<-?[[:space:]]*[A-Za-z_][A-Za-z0-9_]*/)) return ""
-  s = substr(line, RSTART, RLENGTH); sub(/^.*<<-?[[:space:]]*/, "", s); return s
+SEGMENT_AWK='
+function emit(x) { buf[lv] = buf[lv] x; line[lv] = line[lv] x }
+function quoted(c) {
+  if (gh) emit(c ~ /[[:space:];&|()`<>$]/ ? "\002" : c)
+  else emit(c ~ /[;&|()`<$\n]/ ? " " : c)
 }
-function wrapper(w) { return w ~ /^(if|then|do|else|elif|while|until|!|\{|sudo|rtk|proxy|env|command|exec|time|nohup|timeout|xargs)$/ }
-function is_stash(s,   w, k, m, prev) {
-  m = split(s, w, /[[:space:]]+/); k = 1
-  while (k <= m) {
-    if (w[k] == "" || w[k] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { k++; continue }
-    if (!wrapper(w[k])) break
-    prev = w[k]; k++
-    for (; k <= m && w[k] ~ /^-/; k++) if (w[k] ~ /^-[ugpCDUskILPnsdEaS]$/) k++
-    if (prev == "timeout") k++
+function escaped(c) { if (!gh) emit("  "); else if (c != "\n") quoted(c) }
+function open_sub(t) { emit(gh ? "$" : "\n"); lv++; buf[lv] = line[lv] = ""; st[lv] = depth[lv] = 0; tick[lv] = t }
+function close_sub() { done = done buf[lv] "\n"; lv--; if (!gh) emit("\n") }
+function heredoc_word(   s) {
+  if (!match(line[lv], /(^|[^<])<<-?[[:space:]]*[A-Za-z_][A-Za-z0-9_]*/)) return ""
+  s = substr(line[lv], RSTART, RLENGTH); sub(/^.*<<-?[[:space:]]*/, "", s); return s
+}
+function base(x) { sub(/^.*\//, "", x); return x }
+function wrapper(x) { return base(x) ~ /^(if|then|do|else|elif|while|until|!|\{|sudo|rtk|proxy|env|command|builtin|exec|time|nohup|g?timeout|xargs|g?nice|caffeinate|g?stdbuf|setsid)$/ }
+# Splits a segment into its words W[1..m], redirects left out; a "\002" after < or > is the & or | of >& and >|.
+function words(s,   raw, n, k, x, head) {
+  n = split(s, raw, /[[:space:]]+/); m = 0
+  for (k = 1; k <= n; k++) {
+    x = raw[k]
+    if (!match(x, /[<>]/)) { W[++m] = x; continue }
+    head = substr(x, 1, RSTART - 1); x = substr(x, RSTART)
+    if (head != "" && head !~ /^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\}|\002)$/) W[++m] = head
+    sub(/^[<>]+\002?/, "", x)
+    if (x == "") while (k < n && raw[++k] == "") continue   # its target is the next word
   }
-  if (k > m || w[k] !~ /^([^[:space:]]*\/)?git$/) return 0
-  for (k++; k <= m && w[k] ~ /^-/; k++)
-    if (w[k] ~ /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/) k++
-  return w[k] == "stash"
+}
+# The index in W of the command word of a segment, 0 for none; sets xargs.
+function command_at(s,   k, prev) {
+  words(s); xargs = 0
+  for (k = 1; k <= m; ) {
+    if (W[k] == "" || W[k] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { k++; continue }
+    if (!wrapper(W[k])) return k
+    prev = base(W[k]); k++
+    if (prev == "xargs") xargs = 1
+    for (; k <= m && W[k] ~ /^-/; k++)
+      if ((W[k] ~ /^(-[ugpCDUskILPnsdEaS]|--signal|--kill-after|--adjustment)$/ || (prev == "caffeinate" && W[k] ~ /^-[tw]$/) || (prev ~ /stdbuf$/ && W[k] ~ /^-[ioe]$/)) \
+        && W[k + 1] !~ /^([^[:space:]]*\/)?(git|gh)$/ && !wrapper(W[k + 1])) k++
+    if (prev ~ /timeout$/) k++
+  }
+  return 0
+}
+function is_stash(s,   k) {
+  k = command_at(s)
+  if (!k || W[k] !~ /^([^[:space:]]*\/)?git$/) return 0
+  for (k++; k <= m && W[k] ~ /^-/; k++)
+    if (W[k] ~ /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/) k++
+  return W[k] == "stash"
+}
+# The next word of gh that is not -R/--repo; "" for any other option or none. Moves K past it.
+function gh_word() {
+  for (; K <= m; K++) {
+    if (W[K] == "" || W[K] ~ /^(-R.|--repo=)/) continue
+    if (W[K] ~ /^(-R|--repo)$/) { K++; continue }
+    return W[K] ~ /^-/ ? "" : W[K++]
+  }
+  return ""
+}
+function bad_field(v) {
+  if (!sub(/^[^=]*=/, "", v)) return 1
+  return v == "" || v ~ /^@/ || v ~ /\$/ || tolower(v) ~ /mutation/
+}
+function bad_header(v) { return tolower(v) !~ /^(accept|x-github-api-version):/ }
+function api_writes(   x, path, fields, bad) {
+  if (xargs) return 1
+  while (K <= m) {
+    x = W[K++]
+    if (x == "") continue
+    if (x ~ /^(-X|--method)$/) { if (tolower(W[K++]) != "get") return 1 }
+    else if (x ~ /^(-X.|--method=)/) { sub(/^(-X|--method=)/, "", x); if (tolower(x) != "get") return 1 }
+    else if (x ~ /^(-f|-F|--field|--raw-field)$/) { fields = 1; if (bad_field(W[K++])) bad = 1 }
+    else if (x ~ /^(-[fF].|--(raw-)?field=)/) { fields = 1; sub(/^(-[fF]|--(raw-)?field=)/, "", x); if (bad_field(x)) bad = 1 }
+    else if (x ~ /^(-H|--header)$/) { if (bad_header(W[K++])) return 1 }
+    else if (x ~ /^(-H.|--header=)/) { sub(/^(-H|--header=)/, "", x); if (bad_header(x)) return 1 }
+    else if (x ~ /^(-[qtp]|--(jq|template|cache|preview))$/) K++
+    else if (x ~ /^(-[qtp].|--(jq|template|cache|preview)=|(-i|--include|--paginate|--slurp|--silent|--verbose)$)/) continue
+    else if (x ~ /^[-$]/ || path != "") return 1
+    else path = x
+  }
+  return bad || path == "" || (fields && path != "graphql")
+}
+# Everything but the reads named here is a write, unknown commands and options in front of them included.
+function gh_writes(s,   group, sub_) {
+  K = command_at(s)
+  if (!K || W[K] !~ /^([^[:space:]]*\/)?gh$/) return 0
+  K++; group = gh_word()
+  if (group == "search") return 0
+  if (group == "api") return api_writes()
+  sub_ = gh_word()
+  if (group == "auth" && sub_ == "status") {
+    for (; K <= m; K++) if (W[K] ~ /^-/ && W[K] !~ /^(-a|--active|--hostname(=.*)?)$/) return 1
+    return 0
+  }
+  return group " " sub_ !~ /^(pr (view|list|diff|checks|status)|run (view|list|watch|download)|issue (view|list)|repo view)$/
+}
+# pr.sh or land.sh, run by its path, by a shell (not bash -n, which only reads it) or sourced.
+function runs_delivery(s,   k) {
+  k = command_at(s)
+  if (!k) return 0
+  if (base(W[k]) ~ /^(bash|sh|zsh|dash|ksh)$/) {
+    if (W[++k] == "-n") return 0
+    for (; k <= m && W[k] ~ /^[-+]/; k++) if (W[k] ~ /^([-+][A-Za-z]*[oO]|--rcfile|--init-file)$/) k++
+  } else if (W[k] ~ /^(\.|source)$/) k++
+  return base(W[k]) ~ /^(pr|land)\.sh$/
 }
 { text = text $0 "\n" }
 END {
-  n = length(text); i = 1; st = 0   # st: 0 plain, 1 single, 2 double, 3 $( in double, 4 backtick in double
+  n = length(text); i = 1; lv = 0; buf[0] = line[0] = ""; st[0] = depth[0] = tick[0] = 0   # st: 0 plain, 1 single, 2 double quotes
   while (i <= n) {
-    c = substr(text, i, 1); two = substr(text, i, 2)
-    if (st == 0) {
-      if (c == "\\") { emit("  "); i += 2; continue }
-      if (c == "\047") st = 1
-      else if (c == "\"") st = 2
-      else if (c == "\n") {
-        emit("\n"); d = heredoc_word(); line = ""
+    c = substr(text, i, 1); two = substr(text, i, 2); before = i > 1 ? substr(text, i - 1, 1) : "\n"
+    if (st[lv] != 1 && c == "\\") { escaped(substr(text, i + 1, 1)); i += 2; continue }
+    if (st[lv] == 1) { if (c == "\047") st[lv] = 0; else quoted(c) }
+    else if (two == "$(" || (st[lv] == 0 && (two == "<(" || two == ">("))) { open_sub(0); i += 2; continue }
+    else if (c == "`") { if (tick[lv] && st[lv] == 0) close_sub(); else open_sub(1) }
+    else if (st[lv] == 2) { if (c == "\"") st[lv] = 0; else if (gh && c == "$") emit(c); else quoted(c) }
+    else if (c == "\047") st[lv] = 1
+    else if (c == "\"") st[lv] = 2
+    else if (c == "#" && before ~ /[[:space:];&|()]/) { while (i < n && substr(text, i + 1, 1) != "\n") i++ }
+    else if (c == ")" && lv && !tick[lv] && !depth[lv]) close_sub()
+    else if ((c == "&" && (before ~ /[<>]/ || two == "&>")) || (c == "|" && before == ">")) emit("\002")
+    else {
+      if (c == "(") depth[lv]++
+      if (c == ")" && depth[lv]) depth[lv]--
+      emit(c)
+      if (c == "\n") {
+        d = heredoc_word(); line[lv] = ""
         if (d != "") while (i < n) {
           j = index(substr(text, i + 1), "\n"); if (j == 0) { i = n; break }
           l = substr(text, i + 1, j - 1); i += j
           gsub(/^[[:space:]]+|[[:space:]]+$/, "", l); if (l == d) break
         }
       }
-      else emit(c)
-    } else if (st == 1) {
-      if (c == "\047") st = 0; else blank(c)
-    } else if (st == 2) {
-      if (c == "\\") { emit("  "); i += 2; continue }
-      if (c == "\"") st = 0
-      else if (two == "$(") { emit("\n"); st = 3; depth = 1; i += 2; continue }
-      else if (c == "`") { emit("\n"); st = 4 }
-      else blank(c)
-    } else if (st == 3) {
-      if (c == "(") depth++
-      if (c == ")" && --depth == 0) { emit("\n"); st = 2 } else emit(c)
-    } else {
-      if (c == "`") { emit("\n"); st = 2 } else emit(c)
     }
     i++
   }
-  gsub(/\$\(|[;&|()`]/, "\n", out); k = split(out, segs, "\n")
-  for (i = 1; i <= k; i++) if (is_stash(segs[i])) exit 0
+  for (; lv >= 0; lv--) done = done buf[lv] "\n"
+  gsub(/[;&|()`]/, "\n", done); k = split(done, segs, "\n")
+  for (i = 1; i <= k; i++) if (delivery ? runs_delivery(segs[i]) : gh ? gh_writes(segs[i]) : is_stash(segs[i])) exit 0
   exit 1
 }'
 block_git_stash() {
-  printf '%s\n' "$1" | awk "$GIT_STASH_AWK" || return 0
+  printf '%s\n' "$1" | awk -v gh=0 "$SEGMENT_AWK" || return 0
   echo 'git stash blocked by handoff-gate.sh: refs/stash is shared by all worktrees of the repo, so a stash pop or apply here can apply the user'"'"'s own stash. To park changes, commit them on the task branch, or save a patch with `git diff > file` (re-apply with `git apply file`).' >&2
+  exit 2
+}
+
+# GitHub is read-only for a lead and its roles: they read comments written by strangers with the user's own login, so
+# only the gh commands named in SEGMENT_AWK pass. Allowed: pr view|list|diff|checks|status, run
+# view|list|watch|download, issue view|list, repo view, search, auth status without the token, `api` with GET and no
+# fields, `api graphql` with inline fields that hold no mutation. The command text goes through the same parser as
+# above, but words stay whole here: a blank or separator inside quotes becomes \002, a substitution leaves a `$`
+# behind and is checked on its own. What the parser cannot read is denied. Exits 2 on anything else.
+# Args: <command, newlines kept>
+block_gh_write() {
+  printf '%s\n' "$1" | awk -v gh=1 "$SEGMENT_AWK" || return 0
+  echo 'gh blocked by handoff-gate.sh: leads and roles only read GitHub. A reply, a CI rerun or a push of a pull request round goes into its outbox, pr/round-<n>.json in the task folder, and pr.sh publishes it; anything else on GitHub is the user'"'"'s. Allowed: gh pr view|list|diff|checks|status, gh run view|list|watch|download, gh issue view|list, gh repo view, gh search, gh auth status, gh api <path> (GET, no fields), gh api graphql with inline -f/-F values and no mutation.' >&2
+  exit 2
+}
+
+# pr.sh and land.sh deliver a build, and a merge deploys: only the user, the board and the watcher run them, none of
+# which is behind this hook. A lead needs neither: it writes the outbox, the watcher publishes. Reading them is fine.
+# The parser of the gh fence (words stay whole). Exits 2 on a run. Args: <command, newlines kept>
+block_delivery() {
+  printf '%s\n' "$1" | awk -v gh=1 -v delivery=1 "$SEGMENT_AWK" || return 0
+  echo 'pr.sh and land.sh blocked by handoff-gate.sh: landing, publishing and merging are the user'"'"'s, the board'"'"'s and the watcher'"'"'s, and a merge deploys. A pull request round ends with its outbox, pr/round-<n>.json, and Status: pr | Now: publish round <n>; the watcher publishes it. Reading the scripts is fine.' >&2
   exit 2
 }
 
@@ -355,9 +477,12 @@ block_role_model() {
 # "<role> <time>" per allowed spawn; call this after the other denies so only an
 # allowed spawn is counted. The task folder comes from the lead's env: HARLO_LEAD
 # (t-<id> or t-<id>-<n>) under DELEGATIONS_DIR. No task folder: allowed, nothing counted.
+# In a round of a pull request (`PR round: <n>` in the header) the cap is per round: its lines end in
+# ` round <n>` and only those count, from the last `resumed` line on: pr.sh open writes it when the user goes on
+# with a stopped pull request, whose round then starts again under its old number.
 # Args: <hook JSON>
 count_review_spawn() {
-  local role lead id dir log n
+  local role lead id dir log n round
   role="$(printf '%s' "$1" | jq -r 'select((.tool_input.subagent_type // "") | test("^(reviewer|refuter)$")) | .tool_input.subagent_type')"
   [ -n "$role" ] || return 0
   lead="${HARLO_LEAD:-}"
@@ -367,12 +492,14 @@ count_review_spawn() {
   [ -f "$dir/$id/task.md" ] || id="${id%-[0-9]*}"
   [ -f "$dir/$id/task.md" ] || return 0
   log="$dir/$id/spawn-counts.log"
-  n="$(grep -c "^$role " "$log" 2>/dev/null)"
+  round="$(own_line "$dir/$id/task.md" "PR round")"
+  if [ -n "$round" ]; then n="$(awk -v role="$role" -v end=" round $round\$" '$1 == "resumed" { n = 0 } $1 == role && $0 ~ end { n++ } END { print n + 0 }' "$log" 2>/dev/null)"
+  else n="$(grep "^$role " "$log" 2>/dev/null | grep -vc ' round [0-9]*$')"; fi
   if [ "${n:-0}" -ge 2 ]; then
-    echo "subagent spawn blocked by handoff-gate.sh (review cap reached): $n $role spawns already ran for $id, the cap is 2 rounds. Do not spawn a third $role. Send a need-you ping with what is still blocking and your safe rec, as agents/lead.md says, and end your turn." >&2
+    echo "subagent spawn blocked by handoff-gate.sh (review cap reached): $n $role spawns already ran for $id${round:+ in PR round $round}, the cap is 2 rounds. Do not spawn a third $role. Send a need-you ping with what is still blocking and your safe rec, as agents/lead.md says, and end your turn." >&2
     exit 2
   fi
-  printf '%s %s\n' "$role" "$(date '+%Y-%m-%d %H:%M:%S')" >> "$log"
+  printf '%s %s%s\n' "$role" "$(date '+%Y-%m-%d %H:%M:%S')" "${round:+ round $round}" >> "$log"
 }
 
 # Hook mode: stdin is the PreToolUse JSON; acts on a spawn from inside a role and a role-model override
@@ -388,6 +515,8 @@ hook() {
   # one line: a launch may be split with `\` continuations
   raw_cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty')"
   block_git_stash "$raw_cmd"
+  block_gh_write "$raw_cmd"
+  block_delivery "$raw_cmd"
   block_bare_send "$raw_cmd"
   cmd="$(printf '%s' "$raw_cmd" | sed 's/\\$//' | tr '\n' ' ')"
   case "$cmd" in *"hc run"*) ;; *) exit 0 ;; esac
