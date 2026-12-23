@@ -398,10 +398,12 @@ print_reused() {
 # stop_command kills the group.
 # Args: <worktree> <command> <out file>
 run_command() {
-  set -m
-  (cd "$1" && exec bash -c "$2") < /dev/null > "$3" 2>&1 &
-  CMD_PID=$!
-  set +m
+  {   # bash 3.2 on macOS now and then prints a harmless "child setpgid" error for a command that ends at once
+    set -m
+    (cd "$1" && exec bash -c "$2") < /dev/null > "$3" 2>&1 &
+    CMD_PID=$!
+    set +m
+  } 2>/dev/null
   wait "$CMD_PID"
   local rc=$?
   CMD_PID=""
