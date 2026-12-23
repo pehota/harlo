@@ -463,6 +463,38 @@ STUB_PRED=gone chain_cycle
 assert_eq paused "$(status_word "$(nxt_status)")" "chain: branch of a pred that is not landed is missing -> still a failed start"
 git -C "$CH/repo" branch build/b-1-first
 
+# a build predecessor in another repo orders the task but does not decide its worktree's base
+full_cycle() {   # as the watcher's own classify call
+  read_task "$CH/d/b-2-second"
+  CYCLE_ACTION="$(classify status="$T_STATUS" lead="$T_LEAD" root="$T_PRED_ROOT" ${T_PRED_ARGS[@]+"${T_PRED_ARGS[@]}"})"
+  act "$CYCLE_ACTION" >/dev/null 2>&1
+}
+pred_repo() { echo "Repo: $2 | Worktree: /w | After: -" >> "$CH/d/$1/task.md"; }   # Args: <pred id> <repo>
+git init -q --bare -b main "$CH/origin.git"
+git -C "$CH/repo" remote add origin "$CH/origin.git"; git -C "$CH/repo" push -q origin main
+git clone -q "$CH/origin.git" "$CH/upstream" 2>/dev/null
+git -C "$CH/upstream" -c user.email=t@t -c user.name=t commit -q --allow-empty -m upstream; git -C "$CH/upstream" push -q origin main
+upstream="$(git -C "$CH/upstream" rev-parse HEAD)"
+make_chain "done | Now: all green"; pred_repo b-1-first "$CH/other"
+STUB_PRED=gone full_cycle
+assert_eq start-next "$CYCLE_ACTION" "cross-repo: a done predecessor is enough"
+assert_eq "$upstream" "$(git -C "$CH/repo" rev-parse -q --verify build/b-2-second)" "cross-repo only: starts from origin/main, fetched first"
+assert_eq 1 "$(launched)" "cross-repo only: launched"
+make_chain "implement | Now: x"; pred_repo b-1-first "$CH/other"
+STUB_PRED=gone full_cycle
+assert_eq wait "$CYCLE_ACTION" "cross-repo: the task still waits for it"
+# one in the same repo (written with a trailing slash) plus one in another: the branch stacks on the same-repo one
+make_chain "done | Now: all green"; pred_repo b-1-first "$CH/repo/"
+mkdir -p "$CH/d/b-0-other"
+printf '# b-0-other\n\nStatus: done | Now: x\nType: build | Iteration: 0/8 | Lead: t-b-0-other | Ping: t5\n' > "$CH/d/b-0-other/task.md"
+pred_repo b-0-other "$CH/other"
+sed -i.bak 's/After: b-1-first$/After: b-0-other, b-1-first/' "$CH/d/b-2-second/task.md"
+STUB_PRED=gone full_cycle
+assert_eq "start-next " "$CYCLE_ACTION $T_LANDWAIT" "same-repo plus cross-repo: no fan-in, no land wait"
+assert_eq "$(git -C "$CH/repo" rev-parse build/b-1-first)" "$(git -C "$CH/repo" rev-parse -q --verify build/b-2-second)" "same-repo plus cross-repo: based on build/<same-repo pred>"
+git -C "$CH/repo" remote remove origin
+assert_eq ready "$(pred_verdict "yes|done|no|foreign|x" yes)" "cross-repo: done is enough inside a fan-in too"
+
 # failure: worktree add fails (branch already exists) -> paused + ping, no launch
 make_chain "done | Now: all green"
 git -C "$CH/repo" branch build/b-2-second

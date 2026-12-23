@@ -318,7 +318,7 @@ flowchart LR
   B -->|yes| P["parallel: each task launched now,<br/>worktree from origin/main"]
   B -->|no| C["chained: first task launched now"]
   C --> Q["later tasks: Status queued,<br/>no lead, no worktree, launch.sh"]
-  Q -->|"watcher: predecessor done, landing or landed, its lead not working"| S["worktree from build/pred, launch.sh,<br/>fresh lead"]
+  Q -->|"watcher: predecessor done, landing or landed, its lead not working"| S["worktree from build/pred (other repo: origin/main),<br/>launch.sh, fresh lead"]
   Q -->|"predecessor stopped or never launched"| X["cancelled (done, never launched)"]
 ```
 

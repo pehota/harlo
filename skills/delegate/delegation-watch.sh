@@ -133,7 +133,7 @@ once_per_episode() {
 #   started yes|no, this lead was seen working, idle or done    nostartc  consecutive never-started checks (from nostart_count)
 #   predexists yes|no, the predecessor's task.md exists (queued only)   predstatus  its phase word
 #   prednow  its Now: text    predworking  yes|no, its lead's terminal is live and working
-#   pred     one per predecessor of a list `After: a, b`: <exists yes|no>|<status>|<working yes|no>|<type research|build>|<now>
+#   pred     one per predecessor of a list `After: a, b`: <exists yes|no>|<status>|<working yes|no>|<type research|build|foreign>|<now>
 #            (when any pred= is given it replaces the single predecessor facts above; the Now text is last, it may hold `|`)
 #   root     yes when After: is `-` (no predecessor): start-next
 # Output: one word, first matching row of the §3.6 state table:
@@ -159,7 +159,8 @@ once_per_episode() {
 # Args: <facts: exists|status|working|type|now> <many: yes when the task has 2+ build predecessors>
 # A research predecessor is satisfied when done; a build one when done, in pr, landing or landed (landed only
 # when many: a fan-in builds from local main). landwait = a fan-in build predecessor done or landing,
-# not yet landed (classify returns land-wait when nothing else holds the task back).
+# not yet landed (classify returns land-wait when nothing else holds the task back). Type foreign = a build in
+# another repo than the build task's own: done is enough, and it never counts towards a fan-in.
 # A paused predecessor (also one paused by chain start failed or can't launch) is not done: wait, it holds.
 pred_verdict() {
   local exists status working type now rest many="$2"
@@ -178,11 +179,11 @@ pred_verdict() {
   # stopped, never launched or cancelled (a cancelled task is done with Now cancelled...): the cancel reaches every descendant
   case "$now" in stopped*|cancelled*|*"never launched"*) echo cancel; return ;; esac
   if [ "$working" = yes ]; then echo wait; return; fi
-  if [ "$type" != research ] && [ "$many" = yes ] && [ "$status" != landed ]; then echo landwait; return; fi
+  if [ "$type" = build ] && [ "$many" = yes ] && [ "$status" != landed ]; then echo landwait; return; fi
   echo ready
 }
 
-# The ref a build task's worktree starts from (spec §4.3). Args: <number of build predecessors> <the build
+# The ref a build task's worktree starts from (spec §4.3). Args: <number of build predecessors in its repo> <the build
 # predecessor's id, when there is one> <the ref launch-checks.sh main printed>
 base_ref() {
   case "$1" in
@@ -222,7 +223,7 @@ classify() {
       prednow=*) prednow="${kv#*=}" ;;        predworking=*) predworking="${kv#*=}" ;;
       root=*) root="${kv#*=}" ;;
       pred=*) npreds=$((npreds + 1))
-              case "$kv" in *"|research|"*) ;; *) nbuild=$((nbuild + 1)) ;; esac ;;
+              case "$kv" in *"|research|"*|*"|foreign|"*) ;; *) nbuild=$((nbuild + 1)) ;; esac ;;
     esac
   done
   [ "$nbuild" -lt 2 ] || many=yes
@@ -366,6 +367,15 @@ read_task() {
   return 0
 }
 
+# True when <pred> is in another repo than the build task in <task dir>. Args: <task dir> <pred id>
+other_repo() {
+  local mine theirs
+  [ "$(header_field Type < "$1/task.md")" = build ] || return 1
+  mine="$(task_field "$1/task.md" Repo)"; theirs="$(task_field "$DELEGATIONS_DIR/$2/task.md" Repo)"
+  mine="${mine/#\~/$HOME}"; theirs="${theirs/#\~/$HOME}"
+  [ -n "$mine" ] && [ -n "$theirs" ] && [ "${mine%/}" != "${theirs%/}" ]
+}
+
 # Gathers the facts of every predecessor of a queued task (After: on its Repo line, a comma-separated list
 # of ids or `-`): T_PRED_ARGS (one classify `pred=` arg each), T_PRED_ROOT (yes for `-`), and the single-pred
 # T_PRED* facts of the first predecessor that cancels the chain, else of the first one. Args: <task dir>
@@ -377,9 +387,10 @@ read_preds() {
   for id in $(printf '%s' "$list" | tr ',' ' '); do
     [ -n "$first" ] || first="$id"
     read_pred_id "$id"
+    [ "$T_PRED_TYPE" != build ] || ! other_repo "$1" "$id" || T_PRED_TYPE=foreign
     facts="$T_PRED_EXISTS|$T_PRED_STATUS|$T_PRED_WORKING|$T_PRED_TYPE|$T_PRED_NOW"
     T_PRED_ARGS+=("pred=$facts")
-    [ "$T_PRED_TYPE" = research ] || nbuild=$((nbuild + 1))
+    [ "$T_PRED_TYPE" != build ] || nbuild=$((nbuild + 1))
     ids="$ids$id $facts"$'\n'
     [ -n "$culprit" ] || [ "$(pred_verdict "$T_PRED_EXISTS|$T_PRED_STATUS|$T_PRED_WORKING|$T_PRED_TYPE|$T_PRED_NOW" no)" != cancel ] || culprit="$id"
   done
@@ -545,7 +556,7 @@ start_next() {
     ptype="$(header_field Type < "$DELEGATIONS_DIR/$id/task.md")"
     if [ "$ptype" = research ]; then
       add_input "$T_DIR/task.md" "$id" || { chain_failed "could not write ## Inputs in task.md"; return; }
-    else nbuild=$((nbuild + 1)); only="$id"; fi
+    elif ! other_repo "$T_DIR" "$id"; then nbuild=$((nbuild + 1)); only="$id"; fi
   done
   if [ "$type" = build ]; then
     repo="$(task_field "$T_DIR/task.md" Repo)"; worktree="$(task_field "$T_DIR/task.md" Worktree)"

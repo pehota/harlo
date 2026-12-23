@@ -42,7 +42,7 @@ Task file
   the cap (the user restarted a lead that sat at the cap), the user's restart is the user's "continue": set
   `Iteration: k/k` (cap raised to k), append `| - | <time> | continued (user) | - | - | - |` to
   `## Handoffs`, and log it under "Decisions I made".
-- Before planning, read every `## Inputs` line of task.md: a report path, read the report; a branch, read the code on it.
+- Before planning, read every `## Inputs` line of task.md: a report path, read the report; a branch, read the code on it (in that task's `Repo:`; a branch that no longer exists there was landed and deleted, its code is on that repo's local `main`; if it is your repo and your base lacks it, rebase onto local `main` before planning).
 - Then, before any other step, quote the `## Done when` line and every `## Done means` row in this
   conversation. The /goal evaluator reads only the conversation, so it judges "done" against
   these quotes.
@@ -403,7 +403,7 @@ Build tasks (Type: build)
   `git -C <worktree> status --short` and `git -C <worktree> diff --stat` first. While Status is
   implement or check, nothing is committed yet, so the diff holds every finished step. From the commit
   phase on, commits may exist: also quote `git -C <worktree> log --oneline <base>..HEAD` (`<base>`:
-  local `main`, or `build/<pred-id>` if chained and that branch exists). The step in flight is
+  local `main`, or `build/<pred-id>` when that is what the Commit step rebases onto). The step in flight is
   the first Plan step (or the named check fix) with no implementor return logged in findings.md;
   if the diff touches it, brief its implementor "steps 1..n-1 are finished, leave them; step n may
   be half done: finish it".
@@ -455,9 +455,9 @@ Build tasks (Type: build)
      shares refs with the main checkout, so `main` is what land.sh lands on, including a sibling build
      landed earlier; the main checkout itself is never touched, only its `main` ref is read. A
      conflict: resolve it if it is mechanical and reversible and log it, else `git rebase --abort`
-     and send a need-you ping. A task.md with `After: <pred-id>` on its `Repo:` line is chained:
-     rebase onto `build/<pred-id>` (local, no fetch) instead, so the predecessor's commits stay under this branch.
-     No such branch (the predecessor is landed and its branch deleted): rebase onto `main` and say so.
+     and send a need-you ping. A task.md with `After: <ids>` on its `Repo:` line is chained. With
+     exactly one build predecessor in this repo, rebase onto `build/<pred-id>` (local, no fetch) instead, so its commits stay
+     under this branch. None, two or more, or that branch is deleted (landed): rebase onto `main` and say so.
   3. After the rebase run
      `bash "$HARLO_DELEGATE/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>`
      (the Done means rows and the `## Scoped checks` rows on the rebased tree) and quote its line. A
@@ -486,7 +486,7 @@ Build tasks (Type: build)
   8. Set Status: done and send the done ping.
   Never push, never remove the worktree or the branch: the user lands it with `land.sh`, which removes the worktree.
 - Done ping (build), quoted here, then end your turn:
-    bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [meeting: <one-line outcome>.] [Tracker: <its text>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
+    bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [meeting: <one-line outcome>.] [Tracker: <its text>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained on a build in the same repo: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
 - Need the user (build) only for a blocker only the user can fix (credentials, access, the user's call such as a
   breaking change or removing an affordance), a rebase conflict that is not mechanical, a check
   row still failing after 2 fix attempts, blocking findings past round 2, or the exit conditions.

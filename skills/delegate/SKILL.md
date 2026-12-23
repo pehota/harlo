@@ -116,7 +116,7 @@ When you split ([docs/delegation/task-graph.md](../../docs/delegation/task-graph
   header (`Status: queued`, `After:`, `## Goal`, `## Inputs`); the first unit in topological order has the given id.
   Fill each unit's contract as for Several units (below), keeping the header: the rest of task.md from the
   template, Done when, Done means with the Check column (lint it), `goal.txt`, Stop point (a build after one
-  build predecessor: rebased onto `build/<pred-id>`, with the chained goal; otherwise onto local main), and
+  build predecessor in its repo: rebased onto `build/<pred-id>`, with the chained goal; otherwise onto local main), and
   `launch.sh`, written last (the watcher holds a unit that has none, `Now: waiting for its intake`, while an intake is live; with no live intake it is a failed start). Record `- Intake: split
   into <ids> (<why>)` under each unit's `## Decisions I made`. Launch nothing and set no Status: the watcher
   starts every unit once its predecessors are done, at most `MAX_LEADS` at a time. Print one `info-block.sh` per
@@ -350,7 +350,7 @@ repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
   pattern as the trust checks above), show the user the script output (git's fetch error), ask them to fix it
   and /delegate again. Then stop. Then
   `git -C <repo> worktree add --no-track -b build/<id> "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" <base>` (<base> is the
-  ref the script printed after `base: `; a chained task with `After: <pred-id>` keeps branching from
+  ref the script printed after `base: `; a chained task with `After: <pred-id>` in its repo keeps branching from
   `build/<pred-id>`, made by the watcher),
   unless the repo's CLAUDE.md or docs, or the user's words, name another base. A worktree that already
   exists on `build/<id>` is this task's own (a retry): reuse it, no new add. Then
@@ -503,7 +503,7 @@ cover delegated tasks and override any global rule that has you ask the user abo
 report to the user:
 
 - The outcome, in one or two lines.
-- Build: the commit (branch `build/<id>` and the Land line from the ping: `bash ~/.claude/skills/delegate/land.sh <id>`; the user lands it by asking this session "land <id>", which runs it; land.sh rebases onto local main, removes the worktree last and never pushes; an interrupted land is rerun the same way). Chained: land the predecessor first, or this branch, which includes it. Research: the report path.
+- Build: the commit (branch `build/<id>` and the Land line from the ping: `bash ~/.claude/skills/delegate/land.sh <id>`; the user lands it by asking this session "land <id>", which runs it; land.sh rebases onto local main, removes the worktree last and never pushes; an interrupted land is rerun the same way). Chained on a build in the same repo: land the predecessor first, or this branch, which includes it. Research: the report path.
 - How each Done means row was verified: from findings.md and the `Verdict:` lines in task.md (verdict files `verdict-<round>.md`); a build also from
   `checks.md`. Mark every PROXY row as PROXY, and a row on faked data as `PROXY (faked: <what>)`.
 - Polish as a plain "skipped" list, one line each: what, and why it was skipped. Source: task.md
@@ -563,7 +563,7 @@ lead. Decide how they run; never ask:
 - `Repo: <repo> | Worktree: <path> | After: <previous id>` on the Repo line.
 - `Status: queued | Now: waiting for <previous id> | Next: plan | Blocked on: <previous id> | Updated: <time>`.
 - `Lead:` left empty (`Lead: | Ping: ...`). Build: no worktree yet; the watcher makes it from
-  `build/<previous id>` once the previous task is done.
+  `build/<previous id>` (a previous task in another repo: `origin/main`) once the previous task is done.
 - `~/.harlo/delegations/<id>/launch.sh`, `<id>` filled in. The watcher runs it from its own cwd, so a
   build task's launch.sh cds into the worktree first and the repo setup step 7 named runs there:
 
@@ -573,7 +573,7 @@ lead. Decide how they run; never ask:
   bash "$HOME/.claude/skills/delegate/pin.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" || exit 1   # the pin runs when the task starts, not at intake
   <the step 8 launch line for this task>
   ```
-- **Chained goal.** A chained build task's goal.txt is step 5's build goal.txt with `rebased onto local main` replaced by `rebased onto build/<pred-id>`; nothing else changes. A predecessor that is landed and has no `build/<pred-id>` branch any more gives no chain: keep `rebased onto local main`, here and in the Stop point.
+- **Chained goal.** A chained build task's goal.txt is step 5's build goal.txt with `rebased onto local main` replaced by `rebased onto build/<pred-id>`; nothing else changes. A predecessor in another repo, or one that is landed and has no `build/<pred-id>` branch any more, gives no chain: keep `rebased onto local main`, here and in the Stop point.
 - **Chained stop point.** A chained build task's Stop point is `all changes committed on build/<id>, rebased onto build/<pred-id> (nothing pushed)`.
 
 The watcher runs `launch.sh` once the previous task is done and its lead has stopped working, so

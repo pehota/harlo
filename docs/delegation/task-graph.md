@@ -242,12 +242,16 @@ A queued task is **ready** when every predecessor satisfies its type's rule:
 | research | `done` (research never lands), its lead not working |
 | build, successor has one build predecessor | `done`, `landing` or `landed`, its lead not working (today's chain rule) |
 | build, successor has two or more build predecessors | `landed` |
+| build in another repo than the successor (a build) | `done`, `landing` or `landed`, its lead not working |
+
+A build predecessor in another repo (`Repo:`) only orders a build task: it does not count in the rows above, in
+§4.3 or in §4.5.
 
 A root (`After: -`) is always ready.
 
 ### 4.3 Base of a ready build task
 
-| Build predecessors | Worktree made from |
+| Build predecessors in the task's repo | Worktree made from |
 |---|---|
 | 0 | `origin/main` after `launch-checks.sh main <repo>` (as a single task) |
 | 1 | `build/<pred>` (today's Chain start); local `main` when that one is landed and its branch deleted |

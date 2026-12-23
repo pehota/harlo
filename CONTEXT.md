@@ -85,7 +85,7 @@ reads from the tasks before it: a predecessor's branch or its research report.
 
 **Fan-in**:
 A task with several predecessors in its `After:` list. With two or more build
-predecessors it waits until all of them are landed and branches from local main.
+predecessors in its repo it waits until all of them are landed and branches from local main.
 
 **Contract task**:
 A small build task the Intake puts before parallel units that share an interface
