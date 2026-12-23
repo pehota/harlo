@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # close-done-leads.sh — closes the lead terminals of done, landed, landing or waiting `pr` tasks and
-# starts their scorecards. Design: docs/delegation/long-running.md §3.6.
+# starts their scorecards and deletes the branches of landed builds. Design: docs/delegation/long-running.md §3.6.
 # Runs two ways. As the `delegate` skill's UserPromptSubmit hook (skill frontmatter),
 # live in his session once /delegate has been used in it: it reads the hook JSON on stdin
 # and sweeps only for a UserPromptSubmit event. And from the watcher (delegation-watch.sh,
@@ -20,6 +20,9 @@
 # landed task without scorecard.md or scorecard.log: one detached background job
 # that scores them one after another, output to each task's scorecard.log. The
 # log is the started marker: delete it to score the task again.
+# The same pass then deletes the branch build/<id> of a landed build (delete_landed_branches): it has a
+# `Landed: <sha>` line (land.sh, pr.sh) and the tip is still that sha, it is scored, its worktree is gone and
+# checked out nowhere, and no unfinished task names it in After:.
 # Never prints to stdout (UserPromptSubmit stdout joins his context); logs go
 # to stderr; always exits 0, so it never blocks his prompt.
 # Env: DELEGATIONS_DIR (default ~/.harlo/delegations), SCORECARD_SH (default the
@@ -145,12 +148,70 @@ score_done_tasks() {
   echo "close-done-leads: scoring ${#todo[@]} finished task(s) in the background" >&2
 }
 
+# Print `repo id worktree sha` (\x1f-separated, sorted by repo) for each landed build with a `Landed:` line
+# whose branch no unfinished task needs: every task naming it in After: is landed, or done and will not run
+# again (stopped, never launched, cancelled, or research, which never lands). One awk over every task.md.
+landed_builds() {
+  local file files=()
+  for file in "$DELEGATIONS_DIR"/*/task.md; do
+    [ -r "$file" ] && files+=("$file")
+  done
+  [ ${#files[@]} -gt 0 ] || return 0
+  awk '
+    function value(line, k,   n, part, i) {         # header_field
+      n = split(line, part, / *\| */)
+      for (i = 1; i <= n; i++)
+        if (index(part[i], k ": ") == 1) return substr(part[i], length(k) + 3)
+      return ""
+    }
+    FNR == 1 { id = FILENAME; sub(/\/task\.md$/, "", id); sub(/.*\//, "", id); ids[id] = 1; header = 1 }
+    /^## / { header = 0 }
+    !header { next }
+    /^Status:/ && !(id in phase) { s = $0; sub(/^Status: */, "", s); now[id] = value(s, "Now"); sub(/[ |].*/, "", s); phase[id] = s }
+    /^Type:/ && !(id in type) { type[id] = value($0, "Type") }
+    /^Repo:/ && !(id in repo) { repo[id] = value($0, "Repo"); worktree[id] = value($0, "Worktree"); after[id] = value($0, "After") }
+    /^Landed:/ && !(id in sha) { sha[id] = $2 }
+    END {
+      for (id in ids) {
+        if (phase[id] == "landed") continue
+        if (phase[id] == "done" && (type[id] == "research" || now[id] ~ /^(stopped|cancelled)|never launched/)) continue
+        n = split(after[id], pred, /[ ,]+/)
+        for (i = 1; i <= n; i++) needed[pred[i]] = 1
+      }
+      for (id in sha)
+        if (type[id] == "build" && phase[id] == "landed" && !(id in needed))
+          printf "%s\037%s\037%s\037%s\n", repo[id], id, worktree[id], sha[id]
+    }' "${files[@]}" | sort
+}
+
+# Delete build/<id> of the landed_builds that are scored, whose worktree is gone, that no worktree has
+# checked out and whose tip is still the recorded one. One git call per repo lists its build branches, so a
+# branch already deleted costs nothing more. update-ref deletes only while the tip is that sha.
+delete_landed_branches() {
+  local repo id worktree sha listed="" branches=""
+  while IFS=$'\037' read -r repo id worktree sha; do
+    [ -f "$DELEGATIONS_DIR/$id/scorecard.md" ] || continue
+    repo="${repo/#\~/$HOME}"; worktree="${worktree/#\~/$HOME}"
+    [ ! -e "$worktree" ] || continue
+    if [ "$repo" != "$listed" ]; then
+      listed="$repo"
+      branches=$'\n'"$(git -C "$repo" for-each-ref --format='%(refname) %(objectname) %(worktreepath)' refs/heads/build/ 2>/dev/null)"$'\n'
+    fi
+    # the whole line, ending in an empty worktree path: the tip is the recorded one and it is checked out nowhere
+    case "$branches" in *$'\n'"refs/heads/build/$id $sha "$'\n'*) ;; *) continue ;; esac
+    git -C "$repo" update-ref -d "refs/heads/build/$id" "$sha" 2>/dev/null || continue
+    git -C "$repo" config --remove-section "branch.build/$id" >/dev/null 2>&1   # tracking of a branch from origin/main
+    echo "close-done-leads: deleted branch build/$id in $repo (landed, was $sha)" >&2
+  done <<< "$(landed_builds)"
+}
+
 main() {
   local json event
   command -v jq >/dev/null || { echo "close-done-leads: jq not on PATH" >&2; exit 0; }
   if [ "${1:-}" = --sweep ]; then   # the watcher's call: no hook JSON, sweep and score now
     sweep
     score_done_tasks
+    delete_landed_branches
     exit 0
   fi
   json="$(cat)"
@@ -158,6 +219,7 @@ main() {
   if [ "$event" = UserPromptSubmit ]; then
     sweep
     score_done_tasks
+    delete_landed_branches
   fi
   exit 0
 }

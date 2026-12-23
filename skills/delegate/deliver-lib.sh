@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # deliver-lib.sh — what the two ways to deliver a done build share: land.sh (local main) and pr.sh (a pull
-# request). The tree checks, the Status writes and the worktree removal.
+# request). The tree checks, the Status writes, the landed branch and the worktree removal.
 # Design: docs/delegation/pull-requests.md §5, docs/delegation/build-tasks.md §9.
 #
 # Sourced only. The caller sets DELIVER_CMD (land or pr), the prefix of every refusal.
@@ -47,6 +47,26 @@ set_status_line() {
 # Args: <task.md> <phase> <Now text> <Next text> [<Blocked on>]
 set_status() {
   set_status_line "$1" "Status: $2 | Now: $3 | Next: $4 | Blocked on: ${5:--} | Updated: $(date '+%Y-%m-%d %H:%M')"
+}
+
+# ---- the landed branch -------------------------------------------------------------------------
+
+# Records what of build/<id> is delivered, a `Landed: <sha>` header line: close-done-leads.sh deletes the
+# branch only while its tip is that commit, scorecard.sh diffs against it once the branch is gone.
+# Written before `Status: landed`. Args: <task.md> <sha>
+record_landed() {
+  bash "$DELIVER_TASK_FIELD" put-line "$1" Landed "Landed: $2"
+}
+
+# The success line on what becomes of build/<id>; nothing when it is deleted already. Args: <repo> <task.md> <id>
+branch_line() {
+  local tip
+  tip="$(git -C "$1" rev-parse -q --verify "refs/heads/build/$3")" || return 0
+  if [ "$tip" = "$(own_line "$2" Landed)" ]; then
+    echo "The branch build/$3 is deleted after its scorecard and any task built on it."
+  else
+    echo "Kept the branch build/$3."
+  fi
 }
 
 # ---- worktree removal --------------------------------------------------------------------------

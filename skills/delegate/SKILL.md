@@ -573,7 +573,7 @@ lead. Decide how they run; never ask:
   bash "$HOME/.claude/skills/delegate/pin.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" || exit 1   # the pin runs when the task starts, not at intake
   <the step 8 launch line for this task>
   ```
-- **Chained goal.** A chained build task's goal.txt is step 5's build goal.txt with `rebased onto local main` replaced by `rebased onto build/<pred-id>`; nothing else changes.
+- **Chained goal.** A chained build task's goal.txt is step 5's build goal.txt with `rebased onto local main` replaced by `rebased onto build/<pred-id>`; nothing else changes. A predecessor that is landed and has no `build/<pred-id>` branch any more gives no chain: keep `rebased onto local main`, here and in the Stop point.
 - **Chained stop point.** A chained build task's Stop point is `all changes committed on build/<id>, rebased onto build/<pred-id> (nothing pushed)`.
 
 The watcher runs `launch.sh` once the previous task is done and its lead has stopped working, so

@@ -74,14 +74,15 @@ assert_eq "branch" "$(git -C "$REPO" show -s --format=%s main~1)" "success: bran
 assert_eq "other" "$(git -C "$REPO" show -s --format=%s main)" "success: main replayed on the branch"
 git -C "$REPO" merge-base --is-ancestor "$tip" main && ok "success: branch tip is in main" || bad "success: branch tip is in main"
 [ ! -d "$WT" ] && ok "success: worktree gone" || bad "success: worktree gone"
-git -C "$REPO" rev-parse -q --verify refs/heads/build/ok-1 >/dev/null && ok "success: branch kept" || bad "success: branch kept"
+git -C "$REPO" rev-parse -q --verify refs/heads/build/ok-1 >/dev/null && ok "success: branch still there" || bad "success: branch still there"
+assert_eq "Landed: $(git -C "$REPO" rev-parse build/ok-1)" "$(grep '^Landed:' "$TASK")" "success: the branch's tip is recorded"
 assert_eq "Status: landed | Now: landed on main, not pushed | Next: git -C $REPO push | Blocked on: - | Updated: $(date '+%Y-%m-%d %H:%M')" "$(sed -n 2p "$TASK")" "success: Status line"
-assert_eq "Status: second line stays" "$(sed -n 5p "$TASK")" "success: only the first Status line rewritten"
+assert_eq "Status: second line stays" "$(sed -n 6p "$TASK")" "success: only the first Status line rewritten"
 case "$OUT" in *"git -C $REPO push"*) ok "success: push command printed" ;; *) bad "success: push command printed, got '$OUT'" ;; esac
 assert_eq "Full check: none recorded.
 Landed build/ok-1 on main in $REPO.
 Removed the worktree $WT.
-Kept the branch build/ok-1.
+The branch build/ok-1 is deleted after its scorecard and any task built on it.
 Not pushed.
 Push with: git -C $REPO push" "$OUT" "success: one sentence per line"
 [ ! -f "$TASK.tmp" ] && ok "success: no tmp file left" || bad "success: no tmp file left"
@@ -327,7 +328,7 @@ landed_ok "red (also on main)"
 assert_eq "Full check: FAILED, also on main without this build: B.
 Landed build/red on main in $REPO.
 Removed the worktree $WT.
-Kept the branch build/red.
+The branch build/red is deleted after its scorecard and any task built on it.
 Not pushed.
 Push with: git -C $REPO push" "$OUT" "red (also on main): the warning is the first line"
 
@@ -343,7 +344,7 @@ run_land green
 landed_ok "green"
 assert_eq "Landed build/green on main in $REPO.
 Removed the worktree $WT.
-Kept the branch build/green.
+The branch build/green is deleted after its scorecard and any task built on it.
 Full check: passed.
 Not pushed.
 Push with: git -C $REPO push" "$OUT" "green: passed line after the landing lines"
@@ -356,6 +357,33 @@ run_land lockedred
 assert_eq 1 "$RC" "removal failure with a red full check: exit 1"
 assert_eq "Full check: FAILED, also on main without this build: B." "$OUT" "removal failure: the Full check line is printed"
 git -C "$REPO" worktree unlock "$WT"
+
+# the sweep deletes the branch of a landed task; a rerun of land still works without it
+setup swept build done
+run_land swept
+: > "$DELEGATIONS_DIR/swept/scorecard.md"
+( . ./close-done-leads.sh; delete_landed_branches ) 2>/dev/null
+git -C "$REPO" rev-parse -q --verify refs/heads/build/swept >/dev/null && bad "sweep after land: branch deleted" || ok "sweep after land: branch deleted"
+run_land swept
+assert_eq "0 Build build/swept is already landed.
+Its worktree is removed, nothing is left to do." "$RC $OUT" "sweep after land: rerun says nothing is left"
+
+# a commit that reaches build/<id> while the rebase runs is not in main: nothing is recorded, the branch stays
+setup late build done
+echo other > "$REPO/g"; git -C "$REPO" add g; git -C "$REPO" commit -qm other   # main moved on, so the rebase rewrites
+cat > "$REPO/.git/hooks/post-rewrite" <<HOOK
+#!/bin/bash
+unset \$(git rev-parse --local-env-vars)
+echo late > "$WT/late"; git -C "$WT" add late; git -C "$WT" commit -qm LATE
+HOOK
+chmod +x "$REPO/.git/hooks/post-rewrite"
+run_land late
+assert_eq "0 LATE" "$RC $(git -C "$REPO" show -s --format=%s build/late)" "late commit: land succeeds, the commit reached the branch"
+assert_eq "" "$(grep '^Landed:' "$TASK")" "late commit: no Landed: line"
+case "$OUT" in *"Kept the branch build/late."*) ok "late commit: says the branch is kept" ;; *) bad "late commit: says the branch is kept, got '$OUT'" ;; esac
+: > "$DELEGATIONS_DIR/late/scorecard.md"
+( . ./close-done-leads.sh; delete_landed_branches ) 2>/dev/null
+assert_eq LATE "$(git -C "$REPO" log -1 --format=%s build/late 2>/dev/null)" "late commit: the sweep keeps the branch, LATE still reachable"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -166,7 +166,8 @@ pred_verdict() {
   exists="${1%%|*}"; rest="${1#*|}"; status="${rest%%|*}"; rest="${rest#*|}"
   working="${rest%%|*}"; rest="${rest#*|}"; type="${rest%%|*}"; now="${rest#*|}"
   [ "$exists" = yes ] || { echo cancel; return; }
-  # landing implies done, and build/<pred> exists: land.sh sets it only on a done build
+  # landing implies done, and build/<pred> exists: land.sh sets it only on a done build. A landed one's branch
+  # may be deleted already (start_next then starts from local main)
   case "$status" in
     landed) [ "$type" != research ] || { echo wait; return; } ;;
     "done") ;;
@@ -554,6 +555,11 @@ start_next() {
       origin_ref="$(printf '%s\n' "$out" | sed -n 's/^base: //p' | tail -n 1)"
     fi
     base="$(base_ref "$nbuild" "$only" "$origin_ref")"
+    # a landed predecessor whose branch is deleted already: its commits are on local main
+    if [ "$base" = "build/$only" ] && ! git -C "$repo" rev-parse -q --verify "refs/heads/$base" >/dev/null 2>&1 \
+      && [ "$(status_word "$(status_line < "$DELEGATIONS_DIR/$only/task.md")")" = landed ]; then
+      base=main
+    fi
     out="$(git -C "$repo" worktree add -b "build/$T_ID" "$worktree" "$base" 2>&1)" \
       || { chain_failed "worktree add: $out"; return; }
     out="$(bash "$(dirname "${BASH_SOURCE[0]}")/worktree-setup.sh" "$repo" "$worktree" "$T_DIR/setup.log" 2>&1)" \

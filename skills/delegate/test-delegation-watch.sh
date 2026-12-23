@@ -450,6 +450,19 @@ STUB_PRED=gone chain_cycle
 assert_eq "" "$([ -d "$CH/wt" ] && echo yes)" "chain: research task gets no worktree"
 assert_eq 1 "$(launched)" "chain: research task launched"
 
+# a task chained onto an already landed build whose branch the sweep deleted starts from local main
+git -C "$CH/repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "first, landed"
+git -C "$CH/repo" branch -q -D build/b-1-first
+make_chain "landed | Now: landed on main, not pushed"
+STUB_PRED=gone chain_cycle
+assert_eq start-next "$CYCLE_ACTION" "chain: pred landed, branch gone -> start-next"
+assert_eq "$(git -C "$CH/repo" rev-parse main)" "$(git -C "$CH/repo" rev-parse -q --verify build/b-2-second)" "chain: branch gone -> the worktree starts from local main"
+assert_eq 1 "$(launched)" "chain: branch gone -> launched"
+make_chain "done | Now: all green"
+STUB_PRED=gone chain_cycle
+assert_eq paused "$(status_word "$(nxt_status)")" "chain: branch of a pred that is not landed is missing -> still a failed start"
+git -C "$CH/repo" branch build/b-1-first
+
 # failure: worktree add fails (branch already exists) -> paused + ping, no launch
 make_chain "done | Now: all green"
 git -C "$CH/repo" branch build/b-2-second

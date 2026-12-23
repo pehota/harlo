@@ -637,8 +637,13 @@ assert_eq "landed | Now: PR merged, local main updated" "$(status_of)" "merge: l
 assert_eq squashed "$(git -C "$REPO" show -s --format=%s main)" "merge: local main fast-forwarded"
 git -C "$REPO" merge-base --is-ancestor "$BRANCH" main && bad "merge: the case is a real squash" || ok "merge: the case is a real squash"
 assert_no_dir "$WT" "merge: worktree removed though ancestry proves nothing"
-[ -n "$(tip)" ] && ok "merge: branch kept" || bad "merge: branch kept"
+assert_eq "Landed: $(tip)" "$(grep '^Landed:' "$TASK")" "merge: the merged tip is recorded"
+assert_has "The branch $BRANCH is deleted after its scorecard and any task built on it." "$OUT" "merge: says when the branch goes"
 run_pr finish; assert_eq 0 "$RC" "finish again: nothing left"
+: > "$DIR/scorecard.md"; ( . ./close-done-leads.sh; delete_landed_branches ) 2>/dev/null
+assert_eq "" "$(git -C "$REPO" rev-parse -q --verify "refs/heads/$BRANCH")" "sweep after a PR merge: branch deleted"
+run_pr finish; assert_eq 0 "$RC" "finish after the branch is gone: exit 0"
+case "$OUT" in *"Kept the branch"*|*"is deleted after"*) bad "finish after the branch is gone: claims nothing about it, got '$OUT'" ;; *) ok "finish after the branch is gone: claims nothing about it" ;; esac
 setup_waiting m-squash; echo '{"rebaseMergeAllowed": false, "squashMergeAllowed": true}' > "$GHS/methods"; run_pr merge
 assert_eq "0 1" "$RC $(calls 'pr merge.*--squash')" "merge: squash when rebase is not allowed"
 
@@ -696,6 +701,7 @@ rm "$WT/new"; run_pr finish; assert_eq 0 "$RC" "uncommitted work gone: finished"
 
 setup_waiting f-commit; squash_merge.sh; echo x >> "$WT/f"; git -C "$WT" commit -qam later; run_pr finish
 assert_eq 1 "$RC" "a commit that was not merged: exit 1"; assert_dir "$WT" "a commit that was not merged: worktree kept"
+assert_eq "" "$(grep '^Landed:' "$TASK")" "a commit that was not merged: no Landed: line, the branch stays"
 
 setup_waiting f-update   # GitHub's Update branch button: a commit on top that is not local
 git clone -q "$REMOTE" "$TMP/f-update/c" 2>/dev/null; git -C "$TMP/f-update/c" switch -q "$BRANCH"

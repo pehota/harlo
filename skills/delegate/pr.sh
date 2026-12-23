@@ -1019,6 +1019,7 @@ remove_merged_worktree() {
 # After a merge; needs read_view. Returns 1 while something is left: main not updated (Status stays pr) or
 # the worktree still there (Status landed).
 finish_merged() {
+  local tip
   if [ "$PHASE" != landed ]; then
     if ! update_main; then
       [ "$NOW" = "merged, update main" ] || set_waiting "merged, update main" || cannot_write
@@ -1027,6 +1028,8 @@ finish_merged() {
       return 1
     fi
     rm -f "$TASK_DIR/scorecard.md" "$TASK_DIR/scorecard.log"   # the one of the build: the sweep scores it again, rounds included
+    tip="$(local_tip)"
+    ! tip_was_merged || record_landed "$TASK_MD" "$tip" || cannot_write   # unmerged commits: no line, the branch stays
     set_status "$TASK_MD" landed "PR merged, local main updated" "-" || cannot_write
   fi
   echo "Merged: $PR_URL"
@@ -1036,7 +1039,7 @@ finish_merged() {
     return 1
   fi
   echo "Removed the worktree $WT."
-  echo "Kept the branch $BRANCH."
+  branch_line "$REPO" "$TASK_MD" "$ID"
 }
 
 cmd_finish() {

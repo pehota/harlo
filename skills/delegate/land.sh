@@ -8,6 +8,7 @@
 # Reads Type, Status, Repo and Worktree from <DELEGATIONS_DIR>/<id>/task.md.
 # A land can be cancelled at any point and rerun: Status goes
 # done -> landing -> landed, and the worktree is removed last.
+# The branch's tip, when it is in main, is recorded as `Landed: <sha>` before `landed`; close-done-leads.sh deletes the branch later.
 # From `done`: refuses loudly (stderr, exit 1) and changes nothing when the
 # task.md is missing, the task is not a build, its Status is not done, landing
 # or landed, a pull request delivers it (Status pr, or a `PR:` header line; see pr.sh), the repo's main checkout is dirty or not on `main`, the task
@@ -16,7 +17,7 @@
 # Otherwise: sets `Status: landing`, runs `git rebase build/<id>` in the main
 # checkout (trunk-based, never a merge), sets
 # `Status: landed | Now: landed on main, not pushed`, then removes the worktree
-# (the branch stays) and prints the push command. It never pushes.
+# and prints the push command. It never pushes.
 # Rerun on `landing`: a rebase in progress in the repo is reported and nothing
 # changes; if build/<id> is already in main the rebase and the tree checks are
 # skipped; then landed, then the removal.
@@ -134,7 +135,7 @@ finish_removal() {
   [ "$full" = "$passed" ] || echo "$full"   # a warning is the first line the popup shows
   echo "Landed build/$id on main in $repo."
   echo "Removed the worktree $worktree."
-  echo "Kept the branch build/$id."
+  branch_line "$repo" "$DELEGATIONS_DIR/$id/task.md" "$id"
   [ "$full" != "$passed" ] || echo "$full"
   echo "Not pushed."
   echo "Push with: git -C $repo push"
@@ -142,7 +143,7 @@ finish_removal() {
 
 main() {
   [ "$#" -eq 1 ] || { echo "usage: land.sh <task-id>" >&2; exit 2; }
-  local id="$1" task_md repo worktree phase original
+  local id="$1" task_md repo worktree phase original tip
   task_md="$DELEGATIONS_DIR/$id/task.md"
   phase="$(check_task "$task_md")" || exit 1
   repo="$(task_field "$task_md" Repo)"
@@ -176,7 +177,10 @@ land: build/$id is not landed yet."
       refuse "rebase onto build/$id failed, main unchanged: $REBASE_ERR"
     }
   fi
-  set_landed "$task_md" "$repo" || { echo "land: could not write Status landed to $task_md, rerun land to finish." >&2; exit 1; }
+  tip="$(git -C "$repo" rev-parse -q --verify "refs/heads/build/$id")"
+  # recorded only when in main: a commit that reached the branch during the rebase keeps the branch
+  { { ! git -C "$repo" merge-base --is-ancestor "$tip" main || record_landed "$task_md" "$tip"; } \
+    && set_landed "$task_md" "$repo"; } || { echo "land: could not write Status landed to $task_md, rerun land to finish." >&2; exit 1; }
   finish_removal "$repo" "$worktree" "$id"
 }
 

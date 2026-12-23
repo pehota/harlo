@@ -403,7 +403,7 @@ Build tasks (Type: build)
   `git -C <worktree> status --short` and `git -C <worktree> diff --stat` first. While Status is
   implement or check, nothing is committed yet, so the diff holds every finished step. From the commit
   phase on, commits may exist: also quote `git -C <worktree> log --oneline <base>..HEAD` (`<base>`:
-  local `main`, or `build/<pred-id>` if chained). The step in flight is
+  local `main`, or `build/<pred-id>` if chained and that branch exists). The step in flight is
   the first Plan step (or the named check fix) with no implementor return logged in findings.md;
   if the diff touches it, brief its implementor "steps 1..n-1 are finished, leave them; step n may
   be half done: finish it".
@@ -457,6 +457,7 @@ Build tasks (Type: build)
      conflict: resolve it if it is mechanical and reversible and log it, else `git rebase --abort`
      and send a need-you ping. A task.md with `After: <pred-id>` on its `Repo:` line is chained:
      rebase onto `build/<pred-id>` (local, no fetch) instead, so the predecessor's commits stay under this branch.
+     No such branch (the predecessor is landed and its branch deleted): rebase onto `main` and say so.
   3. After the rebase run
      `bash "$HARLO_DELEGATE/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>`
      (the Done means rows and the `## Scoped checks` rows on the rebased tree) and quote its line. A

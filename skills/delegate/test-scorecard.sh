@@ -218,6 +218,16 @@ printf '# Checks\nBase: %s\n' "$base" > "$TMP/b-git/checks.md"
 bash "$SCORECARD" "$TMP/b-git" >/dev/null 2>&1
 assert_eq 3 "$(card "$TMP/b-git" files_changed)" "git diff Base..build/<id>: files"
 assert_eq 1 "$(card "$TMP/b-git" test_files_outside_unit)" "git diff: b.spec.ts without b.ts flagged"
+# the branch is deleted: the Landed: commit stands in for it
+tip="$(git -C "$G" rev-parse build/b-1210-fix)"
+git -C "$G" branch -q -D build/b-1210-fix
+awk -v l="Landed: $tip" '{ print } /^Status:/ && !done { print l; done = 1 }' "$TMP/b-git/task.md" > "$TMP/b-git/task.tmp" && mv "$TMP/b-git/task.tmp" "$TMP/b-git/task.md"
+rm -f "$TMP/b-git/scorecard.md"
+bash "$SCORECARD" "$TMP/b-git" >/dev/null 2>&1
+assert_eq 3 "$(card "$TMP/b-git" files_changed)" "branch gone: diff Base..Landed: commit"
+sed -i.bak "s/^Landed: .*/Landed: 0000000000000000000000000000000000000000/" "$TMP/b-git/task.md" && rm "$TMP/b-git/task.md.bak"
+bash "$SCORECARD" "$TMP/b-git" >/dev/null 2>&1
+assert_eq "n/a (git diff $base..build/b-1210-fix failed in $G)" "$(card "$TMP/b-git" files_changed)" "branch and Landed: commit both gone -> n/a"
 printf '# Checks\n' > "$TMP/b-git/checks.md"
 bash "$SCORECARD" "$TMP/b-git" >/dev/null 2>&1
 assert_eq "n/a (no Base: in checks.md)" "$(card "$TMP/b-git" files_changed)" "no Base -> n/a with the reason"

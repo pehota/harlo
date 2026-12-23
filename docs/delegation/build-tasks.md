@@ -481,7 +481,7 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
      rules, or `Stop` hooks, in the repo's `settings.json` / `settings.local.json` that touch `hc`,
      `~/.harlo` or git; repo agents named like a harlo role (lead, implementor, verifier,
      reviewer, refuter, researcher) shadow harlo's (the probe showed this).
-   A chained task (`After:`) gets no worktree here: the watcher makes it when the predecessors are ready, `git -C <repo> worktree add -b build/<id> <path> <base>`: `<base>` is `origin/main` (no build predecessor), `build/<pred>` (one, so the branch stacks on the predecessor's) or local `main` (2 or more).
+   A chained task (`After:`) gets no worktree here: the watcher makes it when the predecessors are ready, `git -C <repo> worktree add -b build/<id> <path> <base>`: `<base>` is `origin/main` (no build predecessor), `build/<pred>` (one, so the branch stacks on the predecessor's; local `main` when that one is landed and its branch deleted) or local `main` (2 or more).
    The lead never creates a worktree: if `Worktree:` is missing or its path does not exist it sends
    a need-you ping. A successor or restart reuses the path.
    Taking over while Status is implement or a check fix, it always quotes `git -C <worktree> status --short`
@@ -495,7 +495,7 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    rebased tree (the Done means rows and the scoped rows); the full check runs after it, in parallel with the reviewer (§5.1). A rebase conflict: resolved if mechanical and reversible (logged), else `git rebase --abort`
    and a need-you ping. A row failing after the rebase: fresh implementor with that row, its fix a new plain
    commit, check runner again; a blocking review finding or a `broken by the change` full part: fresh implementor, new plain commit, checks and full check again. A chained task rebases
-   onto the local `build/<pred>` (no fetch) instead, so the predecessor's commits stay under this branch.
+   onto the local `build/<pred>` (no fetch) instead, so the predecessor's commits stay under this branch (onto `main` when that branch is deleted).
    The done ping's Land line then says `build/<id>` contains `build/<pred>`'s commits, so
    land `build/<pred>` first or land this branch, which includes it.
 5. The lead and the watcher never remove the worktree: closing a lead terminal (the successor's
@@ -506,7 +506,7 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    Type, Status, Repo and Worktree from task.md and, in the repo's main checkout, runs
    `git rebase build/<id>` (main moves onto the branch: trunk-based, never a merge). The order is:
    `Status: landing`, the rebase, `Status: landed | Now: landed on main, not pushed`, then
-   `git worktree remove` last (the branch stays), then it prints the push command. It never pushes. Among its success lines (and before the removal-failure message) it prints
+   `git worktree remove` last, then it prints the push command. It never pushes. Among its success lines (and before the removal-failure message) it prints
    `Full check: <the Result: header of <task dir>/full.md>.` (`passed`, `FAILED: <parts>`,
    `FAILED, also on main without this build: <parts>`, `nothing ran`), `Full check: none recorded.` (no
    full.md) or `Full check: result not recorded, see <full.md>.` (a full.md written before the header).
@@ -523,6 +523,13 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    the registered worktree path; a registered worktree whose directory is gone is pruned), else says nothing is left. A
    removal that fails exits 1 and says to rerun. Chained tasks are landed one by one; landing a task
    does not mark its predecessor.
+
+   **The branch of a landed build.** `land.sh` and `pr.sh` write `Landed: <sha>` (the branch's tip) into task.md
+   before `Status: landed`. The sweep ([long-running.md](long-running.md) §3.6) deletes `build/<id>` when all hold:
+   the task is a landed build with that line and the tip is still that commit; it has a `scorecard.md`; its
+   worktree is gone and no worktree has the branch checked out; every task naming it in `After:` is finished
+   (`landed`, or `done` and stopped, cancelled, never launched or research). The delete names the sha, so a branch
+   that moved stays. A branch without the line is never deleted.
 
    **The commit gate on harlo main.** In the harlo repo itself, `.githooks/pre-commit` (active through the
    tracked `.gitconfig` include, `git config --local include.path ../.gitconfig`, once per clone) runs

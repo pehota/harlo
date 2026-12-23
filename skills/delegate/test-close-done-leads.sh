@@ -183,5 +183,88 @@ PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$SW/d" SCORECARD_SH="$TM
   bash ./close-done-leads.sh </dev/null >/dev/null 2>&1
 assert_eq "" "$(cat "$HC_LOG")" "hook mode is unchanged: empty stdin sweeps nothing"
 
+# ---- the branch of a landed build is deleted once nothing needs it --------------------------------
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+BR="$TMP/branches"; REPO="$BR/repo"
+git init -q -b main "$REPO"; git -C "$REPO" commit -q --allow-empty -m init
+TIP="$(git -C "$REPO" rev-parse main)"
+
+# A scored build task with branch build/<id> at main and no worktree. Args: <id> [<status>] [<Landed sha, - = no line>]
+landed_task() {
+  local id="$1" status="${2:-landed | Now: landed on main, not pushed}" sha="${3:-$TIP}"
+  mkdir -p "$BR/d/$id"
+  git -C "$REPO" branch -f "build/$id" main
+  { printf '# %s Task\n\nStatus: %s | Updated: 2026-12-06 20:00\n' "$id" "$status"
+    [ "$sha" = - ] || echo "Landed: $sha"
+    printf 'Type: build | Iteration: 0/8 | Lead: t-%s | Ping: t9\nRepo: %s | Worktree: %s/wt-%s | After: -\n' "$id" "$REPO" "$BR" "$id"
+  } > "$BR/d/$id/task.md"
+  : > "$BR/d/$id/scorecard.md"
+}
+# A task that names <pred> in After:. Args: <id> <status> <pred list> [<type>]
+dependent() {
+  mkdir -p "$BR/d/$1"
+  printf '# %s Task\n\nStatus: %s | Updated: 2026-12-06 20:00\nType: %s | Iteration: 0/8 | Lead:  | Ping: t9\nRepo: %s | Worktree: %s/wt-%s | After: %s\n' \
+    "$1" "$2" "${4:-build}" "$REPO" "$BR" "$1" "$3" > "$BR/d/$1/task.md"
+  : > "$BR/d/$1/scorecard.md"
+}
+has_branch() { git -C "$REPO" rev-parse -q --verify "refs/heads/build/$1" >/dev/null && echo yes || echo no; }
+delete_pass() { DELEGATIONS_DIR="$BR/d" delete_landed_branches >"$BR/out" 2>"$BR/err"; }
+
+landed_task gone
+git -C "$REPO" config branch.build/gone.remote origin
+landed_task no-score; rm "$BR/d/no-score/scorecard.md"; : > "$BR/d/no-score/scorecard.log"   # scoring started, no card yet
+landed_task moved
+git -C "$REPO" branch -f build/moved "$(git -C "$REPO" commit-tree -p main -m more 'main^{tree}')"
+landed_task no-line "" -
+landed_task has-wt-dir; mkdir "$BR/wt-has-wt-dir"
+landed_task checked-out; git -C "$REPO" worktree add -q "$BR/elsewhere" build/checked-out
+landed_task not-landed "done | Now: all green"
+i=0
+for status in "queued | Now: waits" "implement | Now: x" "done | Now: all green" "pr | Now: waiting for review" \
+  "landing | Now: x" "paused | Now: x" "odd-word | Now: x"; do
+  i=$((i + 1)); landed_task "held-$i"; dependent "dep-held-$i" "$status" "held-$i"
+done
+i=0
+for status in "landed | Now: x" "done | Now: stopped" "done | Now: cancelled, a stopped, never launched" \
+  "done | Now: declined, never launched" "done | Now: repo not trusted, never launched"; do
+  i=$((i + 1)); landed_task "free-$i"; dependent "dep-free-$i" "$status" "free-$i"
+done
+landed_task read; dependent dep-read "done | Now: report written" read research
+landed_task fan-a; landed_task fan-b; dependent dep-fan "queued | Now: waits" "fan-a, fan-b"
+
+: > "$HC_LOG"
+PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$BR/d" SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SCORE_LOG" \
+  bash ./close-done-leads.sh --sweep </dev/null >"$BR/out" 2>"$BR/err"
+assert_eq 0 "$?" "branches: --sweep exits 0"
+assert_eq "" "$(cat "$BR/out")" "branches: nothing on stdout"
+assert_eq no "$(has_branch gone)" "branches: a landed and scored build loses its branch"
+assert_eq 1 "$(grep -c 'deleted branch build/gone ' "$BR/err")" "branches: one stderr line per deleted branch"
+assert_eq "" "$(git -C "$REPO" config --get branch.build/gone.remote)" "branches: its config section goes too"
+assert_eq yes "$(has_branch no-score)" "branches: kept while the scorecard is missing"
+assert_eq yes "$(has_branch moved)" "branches: kept when the tip moved"
+assert_eq yes "$(has_branch no-line)" "branches: kept without a Landed: line"
+assert_eq yes "$(has_branch has-wt-dir)" "branches: kept while the task's worktree is there"
+assert_eq yes "$(has_branch checked-out)" "branches: kept while a worktree has it checked out"
+assert_eq yes "$(has_branch not-landed)" "branches: kept for a task that is not landed"
+for i in 1 2 3 4 5 6 7; do assert_eq yes "$(has_branch "held-$i")" "branches: kept while a dependent is unfinished ($(sed -n 's/^Status: \([^ ]*\).*/\1/p' "$BR/d/dep-held-$i/task.md"))"; done
+for i in 1 2 3 4 5; do assert_eq no "$(has_branch "free-$i")" "branches: deleted with a finished dependent ($(sed -n 's/^Status: \(.*\) | Updated.*/\1/p' "$BR/d/dep-free-$i/task.md"))"; done
+assert_eq no "$(has_branch read)" "branches: a done research dependent is finished"
+assert_eq "yes yes" "$(has_branch fan-a) $(has_branch fan-b)" "branches: every id of an After: list is held"
+
+dependent dep-fan "landed | Now: x" "fan-a, fan-b"
+delete_pass
+assert_eq "no no" "$(has_branch fan-a) $(has_branch fan-b)" "branches: deleted once the dependent landed"
+delete_pass
+assert_eq "" "$(cat "$BR/out" "$BR/err")" "branches: a pass over deleted branches says nothing"
+
+# the hook's pass does it too
+landed_task by-hook
+printf '{"hook_event_name":"UserPromptSubmit"}\n' | PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$BR/d" \
+  SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SCORE_LOG" bash ./close-done-leads.sh >"$BR/out" 2>"$BR/err"
+assert_eq "no " "$(has_branch by-hook) $(cat "$BR/out")" "branches: the hook's pass deletes, silent on stdout"
+
 echo "# pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

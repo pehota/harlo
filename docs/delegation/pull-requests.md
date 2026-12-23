@@ -330,8 +330,11 @@ sweep scores the task again with its rounds in it.
 After a merge, by `M` or on GitHub, local main is fast-forwarded to `origin/main`. Untracked files in the main
 checkout do not stop it. When it cannot be (a changed or staged tracked file, an untracked file the merge would
 overwrite, another branch, diverged) the Status stays `pr | Now: merged, update main` and the watcher tries again at
-each poll. Only then is it `landed`, because tasks with several predecessors build from local main. The local
-branch stays, as with `L`.
+each poll. Only then is it `landed`, because tasks with several predecessors build from local main.
+
+Before `landed`, both `L` and the PR flow record the branch's tip in task.md as `Landed: <sha>`; the PR flow only
+when that tip was merged, so a branch with unmerged commits stays. The sweep deletes the local branch later
+([build-tasks.md](build-tasks.md), worktree lifecycle).
 
 A PR closed without a merge returns the task to `done`; `L` and `P` both work again. A new `P` moves the old
 `pr/` folder to `pr-old-<k>/`. `L` refuses while the PR is open (Status `pr`, or a `PR:` line).

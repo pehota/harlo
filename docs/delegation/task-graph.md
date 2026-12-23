@@ -250,7 +250,7 @@ A root (`After: -`) is always ready.
 | Build predecessors | Worktree made from |
 |---|---|
 | 0 | `origin/main` after `launch-checks.sh main <repo>` (as a single task) |
-| 1 | `build/<pred>` (today's Chain start) |
+| 1 | `build/<pred>` (today's Chain start); local `main` when that one is landed and its branch deleted |
 | 2 or more | local `main` (it holds every landed predecessor) |
 
 ### 4.4 Cap

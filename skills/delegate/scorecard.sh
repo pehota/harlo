@@ -55,7 +55,7 @@
 #          `-harlo-delegations` in its name; --intake overrides. A chained task
 #          is started by the watcher, so its intake is not found (n/a)
 # Diff: --diff <file>, else `git -C <Repo> diff --name-only <Base>..build/<id>`
-# with Base from checks.md. Transcripts are kept 30 days, so the hook
+# with Base from checks.md; once build/<id> is deleted, `<Base>..<Landed:>` of task.md. Transcripts are kept 30 days, so the hook
 # close-done-leads.sh scores each task right after it is done.
 # Sourcing this file only defines the functions; main runs only when executed.
 
@@ -446,8 +446,12 @@ score_task() {
       repo="$(task_field "$task_md" Repo)"; repo="${repo/#\~/$HOME}"
       base="$(sed -n 's/^Base: *//p' "$dir/checks.md" 2>/dev/null | head -1)"
       if [ -z "$base" ]; then diff_note="n/a (no Base: in checks.md)"
-      elif changed="$(git -C "$repo" diff --name-only "$base..build/$id" 2>/dev/null)"; then changed_ok=yes
-      else diff_note="n/a (git diff $base..build/$id failed in $repo)"; fi
+      else
+        local end="build/$id"   # deleted after a land: the Landed: commit stands in, until git gc drops it
+        git -C "$repo" rev-parse -q --verify "refs/heads/$end" >/dev/null 2>&1 || end="$(own_line "$task_md" Landed)"
+        if changed="$(git -C "$repo" diff --name-only "$base..${end:-build/$id}" 2>/dev/null)"; then changed_ok=yes
+        else diff_note="n/a (git diff $base..build/$id failed in $repo)"; fi
+      fi
     fi
   else
     diff_note="n/a"
