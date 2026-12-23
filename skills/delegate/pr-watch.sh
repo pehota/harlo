@@ -199,8 +199,13 @@ pr_harvest() {
     return 0
   fi
   case "$(pr_outcome "$kind" "$word" "$times" "$backs")" in
-    # .prtry stays: the first poll after a publish waits its turn, GitHub may not list the replies at once
-    ok) rm -f "$base.prfail" "$base.prpinged"; [ "$kind" != publish ] || rm -f "$base.prback" ;;
+    # .prtry stays after a publish, so the first poll waits its turn: after a push or a CI rerun GitHub may still
+    # show the old head or no checks, a false ready or diverged. A publish that did neither says poll_now
+    ok) rm -f "$base.prfail" "$base.prpinged"
+      if [ "$kind" = publish ]; then
+        rm -f "$base.prback"
+        [ "$(tail -n 1 "$base.prout" | jq -r .poll_now 2>/dev/null)" != true ] || rm -f "$base.prtry"
+      fi ;;
     start-round) rm -f "$base.prfail"; pr_start_round ;;
     finish) rm -f "$base.prfail"; pr_job_start "$T_ID" finish ;;
     ping)

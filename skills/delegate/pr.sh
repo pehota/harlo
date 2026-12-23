@@ -14,7 +14,8 @@
 #   publish  (watcher, Status `pr | Now: publish round <n>`) validates <task dir>/pr/round-<n>.json, pushes,
 #            creates or adopts the PR, posts the replies that are not on GitHub yet, reruns CI, ends the round;
 #            with a held reply the task is then `paused | Now: reply held` and keeps its lead.
-#            Last stdout line: {"publish": done|gone|invalid|hook|blocked|retry, "round", "reason"}.
+#            Last stdout line: {"publish": done|gone|invalid|hook|blocked|retry, "round", "reason", "poll_now"};
+#            poll_now: done, a round after 0 that pushed nothing and reruns no CI.
 #   poll     (watcher) reads the PR, writes pr/state.json, sets the waiting Now, prints one JSON line:
 #            {"verdict": busy|round|ready|wait|diverged|merged|closed|error, ...}. Never writes to GitHub.
 #   merge    (M on the board) merges what GitHub calls mergeable, then finish.
@@ -650,7 +651,7 @@ published() {
       # the round line first: an earlier publish may have died after it moved it
       { put_line "PR round" "$ROUND" && set_status "$TASK_MD" pr "publish round $ROUND" "publish"; } || cannot_write ;;
   esac
-  jq -nc --arg v "$1" --argjson n "$ROUND" --arg r "${2:-}" '{publish: $v, round: $n, reason: $r}'
+  jq -nc --arg v "$1" --argjson n "$ROUND" --arg r "${2:-}" --argjson p "$POLL_NOW" '{publish: $v, round: $n, reason: $r, poll_now: ($v == "done" and $p)}'
   exit "$rc"
 }
 
@@ -838,6 +839,7 @@ rerun_ci() {
 
 cmd_publish() {
   local outbox why number=""
+  POLL_NOW=false   # true: GitHub has nothing new to catch up on but replies
   case "$NOW" in
     "publish round "*|"publishing round "*) ROUND="${NOW##* }" ;;
     *) ROUND="" ;;
@@ -876,6 +878,8 @@ cmd_publish() {
     [ -z "$why" ] || published invalid "$outbox: $why"
   fi
 
+  # the PR's head was read before the push: equal to the local tip, nothing gets pushed
+  [ "$ROUND" = 0 ] || [ "$PR_HEAD" != "$(local_tip)" ] || [ "$(jq '.rerun // [] | length' "$outbox")" -ne 0 ] || POLL_NOW=true
   push_branch "$outbox" || published "$PUSH" "$PUSH_WHY"
   [ -n "$number" ] || open_pr
   if [ "$ROUND" != 0 ]; then
@@ -959,11 +963,19 @@ cmd_poll() {
 
 # Fast-forwards local main to origin/main. Returns 1 with MAIN_WHY when it cannot.
 update_main() {
-  local merged
-  MAIN_WHY="$(check_main_checkout "$REPO" 2>&1)" || { MAIN_WHY="${MAIN_WHY#pr: refused: }"; return 1; }
+  local merged files
+  # untracked files stay: the fast-forward itself refuses to overwrite one
+  MAIN_WHY="$(check_main_checkout "$REPO" no 2>&1)" || { MAIN_WHY="${MAIN_WHY#pr: refused: }"; return 1; }
   fetch_main || { MAIN_WHY="could not fetch origin/main: $(git_error)"; return 1; }
-  git -C "$REPO" merge -q --ff-only refs/remotes/origin/main >/dev/null 2>"$WORK/git.err" \
-    || { MAIN_WHY="local main cannot be fast-forwarded to origin/main: $(git_error)"; return 1; }
+  git -C "$REPO" merge -q --ff-only --no-overwrite-ignore refs/remotes/origin/main >/dev/null 2>"$WORK/git.err" \
+    || {
+      # git lists the local files in the way on tab-indented lines, and ends in just "Aborting"
+      files="$(awk -F'\t' '/^\t/ { printf "%s%s", sep, $2; sep = ", " }' "$WORK/git.err")"
+      MAIN_WHY="local main cannot be fast-forwarded to origin/main: ${files:+would overwrite $files}"
+      [ -n "$files" ] || MAIN_WHY="$MAIN_WHY$(git_error)"
+      MAIN_WHY="$(printf '%s' "$MAIN_WHY" | cut -c1-200)"
+      return 1
+    }
   merged="$(jq -r '.mergeCommit.oid // empty' "$WORK/view.json")"
   [ -z "$merged" ] || is_ancestor "$merged" refs/heads/main || { MAIN_WHY="the merge commit $merged is not on main yet"; return 1; }
 }

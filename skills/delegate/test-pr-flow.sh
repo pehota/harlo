@@ -184,6 +184,30 @@ bash ./task-field.sh drop-line "$TASK" "PR round"; check_cycle >/dev/null 2>&1; 
 end_case
 PR_SH="$real_pr_sh"
 
+# ---- the poll after a publish, real pr.sh, polls 5 minutes apart -------------------------------
+# A round on an approved, mergeable PR that was just polled. Args: <id> <"push" or "">
+published_case() {
+  setup_waiting "$1"; edit view.json '.reviewDecision = "APPROVED"'
+  [ -z "$2" ] || { echo x >> "$WT/f"; git -C "$WT" commit -qam more; }
+  mkdir -p "$DIR/pr"; echo '{"replies": []}' > "$DIR/pr/round-1.json"
+  bash ./task-field.sh put-line "$TASK" "PR round" "PR round: 1"; set_task_status "pr | Now: publish round 1"
+  date +%s > "$WATCH_DIR/$ID.prtry"
+}
+# Ticks until the Status holds <text>, at most <ticks> times. Args: <text> <ticks>
+tick_until() {
+  local i
+  for i in $(seq 1 "$2"); do pr_tick >/dev/null; case "$(status_of)" in *"$1"*) return 0 ;; esac; sleep 0.1; done
+}
+PR_SH="$PR"; CHECK_EVERY_MIN=5
+published_case q-reply ""; tick_until "ready to merge" 100
+assert_eq "pr | Now: approved, ready to merge" "$(status_of)" "a round of replies only: polled at once"
+end_case
+published_case q-push push; tick_until "waiting for review" 100; tick_until "ready to merge" 10
+assert_eq "pr | Now: waiting for review" "$(status_of)" "a round that pushed: no poll before it is due"
+assert_eq "no no" "$([ -f "$DIR/pr/state.json" ] && echo yes || echo no) $(pr_jobs_open && echo yes || echo no)" "a round that pushed: no poll ran or runs"
+end_case
+PR_SH="$real_pr_sh"
+
 # ---- one whole life ----------------------------------------------------------------------------
 # until_status <text in the Status line> <label>
 until_status() {

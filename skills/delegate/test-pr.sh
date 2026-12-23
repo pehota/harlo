@@ -164,6 +164,7 @@ assert_eq retry "$(field .publish)" "publish 0: gh down after the push: retry"
 assert_eq "$(tip)" "$(remote_tip)" "publish 0: the branch was pushed"
 rm "$GHS/fail-pr list"; run_pr publish
 assert_eq "done 0" "$(field .publish) $RC" "publish 0: done"
+assert_eq false "$(field .poll_now)" "publish 0: the next poll waits its turn"
 assert_eq 'feat: a "title" $(touch '"$TMP"'/pwned) `id`' "$(cat "$GHS/title")" "publish 0: title verbatim"
 assert_eq 'Why: $HOME
 more' "$(cat "$GHS/body")" "publish 0: description verbatim"
@@ -492,9 +493,21 @@ echo "{\"head_branch\": \"build/rerun\", \"head_sha\": \"$(tip)\", \"status\": \
 echo "{\"head_branch\": \"main\", \"head_sha\": \"$(tip)\", \"status\": \"completed\", \"run_attempt\": 1}" > "$GHS/run-6"
 outbox 1 '{"replies": [], "rerun": [5, 6]}'; run_pr publish
 assert_eq "done 1 0" "$(field .publish) $(calls 'runs/5/rerun') $(calls 'runs/6/rerun')" "rerun: this branch's run only"
+assert_eq false "$(field .poll_now)" "rerun: the next poll waits its turn"
 sed 's/"run_attempt": 1/"run_attempt": 2/' "$GHS/run-5" > "$GHS/new" && mv "$GHS/new" "$GHS/run-5"
 set_task_status "pr | Now: publishing round 1"; run_pr publish
 assert_eq 1 "$(calls 'runs/5/rerun')" "rerun: once"
+
+# ---- poll_now: a round that changed nothing on GitHub but replies --------------------------------
+setup_waiting now-reply; comment issue.json 31 ann MEMBER "why"; run_pr poll
+outbox 1 '{"replies": [{"comment": 31, "class": "answered", "body": "b"}]}'
+echo "gh: Server Error (HTTP 502)" > "$GHS/fail-comments --input"; run_pr publish
+assert_eq "retry false" "$(field '"\(.publish) \(.poll_now)"')" "poll_now: not after a publish that did not end done"
+rm "$GHS"/fail-*; run_pr publish
+assert_eq "done true" "$(field '"\(.publish) \(.poll_now)"')" "poll_now: replies only, poll at once"
+setup_waiting now-push; echo x >> "$WT/f"; git -C "$WT" commit -qam more
+outbox 1 '{"replies": []}'; run_pr publish
+assert_eq "done false" "$(field '"\(.publish) \(.poll_now)"')" "poll_now: not after a push"
 
 # ---- the push ----------------------------------------------------------------------------------
 setup_waiting rebased; git -C "$WT" commit -q --amend -m rebased; new="$(tip)"; old="$(remote_tip)"
@@ -634,7 +647,7 @@ setup_waiting f-open; run_pr finish; assert_eq 1 "$RC" "finish: an open PR refus
 for why in dirty branch diverged; do
   setup_waiting "f-$why"
   case "$why" in
-    dirty) echo x > "$REPO/new" ;;
+    dirty) echo x >> "$REPO/f" ;;
     branch) git -C "$REPO" switch -q -c other ;;
     diverged) echo l > "$REPO/l"; git -C "$REPO" add l; git -C "$REPO" commit -qm local ;;
   esac
@@ -645,13 +658,34 @@ for why in dirty branch diverged; do
   assert_eq "$before" "$(git -C "$REPO" rev-parse main)" "main $why: untouched"
   assert_dir "$WT" "main $why: worktree kept"
   case "$why" in
-    dirty) rm "$REPO/new" ;;
+    dirty) git -C "$REPO" checkout -q f ;;
     branch) git -C "$REPO" switch -q main ;;
     diverged) git -C "$REPO" reset -q --hard HEAD~1 ;;
   esac
   run_pr finish
   assert_eq "0 landed | Now: PR merged, local main updated" "$RC $(status_of)" "main $why: the next try lands"
 done
+
+setup_waiting f-untracked; echo mine > "$REPO/notes"; squash_merge.sh; run_pr finish
+assert_eq "0 landed mine" "$RC $(status_of | cut -d' ' -f1) $(cat "$REPO/notes")" "main with an untracked file: lands, the file stays"
+
+setup_waiting f-overwrite; echo theirs > "$WT/n"; git -C "$WT" add n; git -C "$WT" commit -qm add; git -C "$WT" push -q origin "$BRANCH" 2>/dev/null
+echo mine > "$REPO/n"; before="$(git -C "$REPO" rev-parse main)"; squash_merge.sh; run_pr finish
+assert_eq "1 pr | Now: merged, update main" "$RC $(status_of)" "untracked file the merge would overwrite: not landed"
+assert_has "cannot be fast-forwarded" "$OUT" "untracked file the merge would overwrite: the reason"
+assert_has "would overwrite n" "$OUT" "untracked file the merge would overwrite: the file is named"
+assert_eq "mine $before" "$(cat "$REPO/n") $(git -C "$REPO" rev-parse main)" "untracked file the merge would overwrite: file and main untouched"
+mv "$REPO/n" "$REPO/n.kept"; run_pr finish
+assert_eq "0 landed theirs" "$RC $(status_of | cut -d' ' -f1) $(cat "$REPO/n")" "untracked file moved: the next try lands"
+
+setup_waiting f-ignored; echo theirs > "$WT/x.loc"; git -C "$WT" add x.loc; git -C "$WT" commit -qm add; git -C "$WT" push -q origin "$BRANCH" 2>/dev/null
+echo '*.loc' >> "$REPO/.git/info/exclude"; echo mine > "$REPO/x.loc"; before="$(git -C "$REPO" rev-parse main)"; squash_merge.sh; run_pr finish
+assert_eq "1 pr | Now: merged, update main" "$RC $(status_of)" "ignored file the merge would overwrite: not landed"
+assert_has "cannot be fast-forwarded" "$OUT" "ignored file the merge would overwrite: the reason"
+assert_has "would overwrite x.loc" "$OUT" "ignored file the merge would overwrite: the file is named"
+assert_eq "mine $before" "$(cat "$REPO/x.loc") $(git -C "$REPO" rev-parse main)" "ignored file the merge would overwrite: file and main untouched"
+mv "$REPO/x.loc" "$REPO/x.kept"; run_pr finish
+assert_eq "0 landed theirs" "$RC $(status_of | cut -d' ' -f1) $(cat "$REPO/x.loc")" "ignored file moved: the next try lands"
 
 setup_waiting f-work; echo precious > "$WT/new"; squash_merge.sh; run_pr finish
 assert_eq "1 landed" "$RC $(status_of | cut -d' ' -f1)" "uncommitted work: landed, exit 1"

@@ -24,12 +24,12 @@ check_dirs() {
   [ -d "$2" ] || refuse "worktree not found: $2"
 }
 
-# The repo's main checkout is on main and clean. Args: <repo>
+# The repo's main checkout is on main and clean. Args: <repo> [<git status --untracked-files mode>]
 check_main_checkout() {
   local repo="$1" branch
   branch="$(git -C "$repo" symbolic-ref --short HEAD 2>/dev/null)"
   [ "$branch" = main ] || refuse "$repo is on '${branch:-no branch}', not main"
-  [ -z "$(git -C "$repo" status --porcelain)" ] || refuse "main checkout $repo is dirty"
+  [ -z "$(git -C "$repo" status --porcelain ${2:+"--untracked-files=$2"})" ] || refuse "main checkout $repo is dirty"
 }
 
 # Args: <worktree>

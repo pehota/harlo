@@ -108,7 +108,7 @@ after a crash at any step.
 | `open`, `merge` | the board (`P`, `M`) | text for the popup |
 | `round` | the watcher, when a round is due or goes back to its lead | text; exit 1 with the reason when no lead was started, task.md as before |
 | `finish` | the watcher after `merged` or `closed` | text; exit 1 while something is left (local main, the worktree) |
-| `publish` | the watcher at `publish round <n>`, and at `publishing round <n>` when no `pr.sh` runs any more | last line `{"publish": <word>, "round": <n>, "reason": "<text>"}` |
+| `publish` | the watcher at `publish round <n>`, and at `publishing round <n>` when no `pr.sh` runs any more | last line `{"publish": <word>, "round": <n>, "reason": "<text>", "poll_now": <bool>}` |
 | `poll` | the watcher | one line `{"verdict": <word>, "reason", "url", "head", "round", "trigger", "comments": [{"id", "kind", "author", "url", "replies", "optional"}], "failed_checks": [{"workflow", "name", "url", "started", "head"}], "conflict", "held": [<id>]}` |
 
 `comments`, `failed_checks` and `conflict` hold only what a new round has to deal with; `optional` comments (§4) are
@@ -124,6 +124,9 @@ the line: they are untrusted, and the lead reads them from GitHub.
 | `hook` | the repo's pre-push hook failed, output in `push.log` | back to the lead, same round, twice, then paused with a need-you ping |
 | `blocked` | diverged, or GitHub rejects the push | paused with a need-you ping |
 | `retry` | GitHub or the network failed | run publish again after `CHECK_EVERY_MIN`; the 3rd time in a row paused with a need-you ping |
+
+`poll_now` is true when a `done` publish of round 1 or later pushed nothing and its outbox reruns no CI, so GitHub
+has only replies to catch up on: the watcher then polls on its next tick (§6).
 
 | `poll` | Means | Watcher |
 |---|---|---|
@@ -324,8 +327,9 @@ After a PR a worktree with uncommitted work, or with commits that were not merge
 The scorecard the build got at `done` is removed when the task becomes `landed`, or `done` again after a close, so the
 sweep scores the task again with its rounds in it.
 
-After a merge, by `M` or on GitHub, local main is fast-forwarded to `origin/main`. When it cannot be (dirty,
-another branch, diverged) the Status stays `pr | Now: merged, update main` and the watcher tries again at
+After a merge, by `M` or on GitHub, local main is fast-forwarded to `origin/main`. Untracked files in the main
+checkout do not stop it. When it cannot be (a changed or staged tracked file, an untracked file the merge would
+overwrite, another branch, diverged) the Status stays `pr | Now: merged, update main` and the watcher tries again at
 each poll. Only then is it `landed`, because tasks with several predecessors build from local main. The local
 branch stays, as with `L`.
 
@@ -335,7 +339,8 @@ A PR closed without a merge returns the task to `done`; `L` and `P` both work ag
 ## 6. Watcher
 
 - `pr-watch.sh`, sourced by the watcher, runs on every dispatch tick (`DISPATCH_EVERY_SEC`). At `publish round <n>` it
-  starts publish at once, at `opening PR` round 0; polls run every `CHECK_EVERY_MIN`.
+  starts publish at once, at `opening PR` round 0; polls run every `CHECK_EVERY_MIN`. A publish also counts as the
+  last try, so the poll after it waits that long, except after one that says `poll_now` (§2).
 - `poll`, `publish` and `finish` run in the background, one job per task, so a slow pre-push hook never blocks the
   loop. A poll or finish is killed after 10 minutes, a publish after 60, and counts as failed. The job and its result are
   the files `<id>.pr*` in `WATCH_DIR`.
