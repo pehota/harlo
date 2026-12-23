@@ -4,7 +4,8 @@
 # folder, then mv). Design: docs/delegation/build-tasks.md (task.md writers).
 #
 #   task-field.sh set <task.md> <field> <value>       replace the value of `<field>: ` in the header
-#   task-field.sh set-line <task.md> <field> <line>   replace the first header line that starts `<field>:`
+#   task-field.sh set-line <task.md> <field> <line> [<old line>]   replace the first header line that starts
+#                                                     `<field>:`; with <old line> only while it is still that
 #   task-field.sh put-line <task.md> <field> <line>   the same, or insert it under the Status line when there is none
 #   task-field.sh drop-line <task.md> <field>         delete that line (none there: exit 0)
 #
@@ -86,7 +87,7 @@ END { if (!found) exit 3 }'
 SET_LINE_PROG='
 BEGIN { field = ENVIRON["TF_FIELD"]; value = ENVIRON["TF_VALUE"]; header = 1; found = 0 }
 header && /^## / { header = 0 }
-header && !found && index($0, field ":") == 1 { print value; found = 1; next }
+header && !found && index($0, field ":") == 1 && (ENVIRON["TF_OLD"] == "" || $0 "" == ENVIRON["TF_OLD"]) { print value; found = 1; next }
 { print }
 END { if (!found) exit 3 }'
 
@@ -114,7 +115,8 @@ header && !found && index($0, field ":") == 1 { found = 1; next }
 main() {
   local cmd="${1:-}" task_md="${2:-}" field="${3:-}" value="${4:-}" prog
   case "$cmd" in
-    set|set-line|put-line) [ "$#" -eq 4 ] || cmd="" ;;
+    set|put-line) [ "$#" -eq 4 ] || cmd="" ;;
+    set-line) [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || cmd="" ;;
     drop-line) [ "$#" -eq 3 ] || cmd="" ;;
     *) cmd="" ;;
   esac
@@ -132,7 +134,7 @@ main() {
     esac
   fi
   trap release_lock EXIT
-  TF_FIELD="$field" TF_VALUE="$value" rewrite "$task_md" "$prog"
+  TF_FIELD="$field" TF_VALUE="$value" TF_OLD="${5:-}" rewrite "$task_md" "$prog"
 }
 
 main "$@"

@@ -486,6 +486,7 @@ and §3.5 (the gate). The lead hooks run from the task's pinned harness (`${HARL
 | Session | Wired in | Event | Matcher | Command |
 |---|---|---|---|---|
 | lead | `lead-settings.json`, the pinned copy in `<task dir>/harness` (`--settings` on every lead launch line) | PreToolUse | `Bash` | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/handoff-gate.sh"` |
+| lead | same | PostToolUse, PostToolUseFailure | `Bash\|Edit\|Write`, `Bash` | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh" status` |
 | lead | same | SessionStart | `startup` | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh" start` |
 | lead | same | Notification | `permission_prompt` | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh" blocked` |
 | his (a session that ran /delegate) | the `/delegate` skill's `SKILL.md` frontmatter (`hooks:`) | UserPromptSubmit | none | `bash "$HOME/.claude/skills/delegate/close-done-leads.sh"` |

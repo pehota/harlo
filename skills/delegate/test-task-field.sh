@@ -86,6 +86,11 @@ bash "$TF" drop-line "$T" PR; rc=$?
 assert_eq 0 "$rc" "drop-line: no such line is fine"
 assert_eq "$before" "$(cksum < "$T")" "drop-line: no such line changes nothing"
 
+# ---- set-line with the old line ---------------------------------------------------
+fixture; old="$(sed -n 3p "$T")"
+bash "$TF" set-line "$T" Status "Status: a" "$old"; assert_eq "0 Status: a" "$? $(sed -n 3p "$T")" "set-line: the old line is still there: replaced"
+bash "$TF" set-line "$T" Status "Status: b" "$old" 2>/dev/null; assert_eq "1 Status: a" "$? $(sed -n 3p "$T")" "set-line: the line changed meanwhile: exit 1, nothing written"
+
 # ---- file hygiene ---------------------------------------------------------------
 fixture; chmod 640 "$T"
 bash "$TF" set "$T" Lead t-x

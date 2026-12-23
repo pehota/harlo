@@ -116,5 +116,61 @@ FAKE_TASK=b-9-missing
 assert_eq 0 "$(run_hook blocked t-b-1-x)" "blocked with no task.md exits 0"
 assert_eq "" "$(grep '^send' "$HC_LOG")" "blocked with no task.md sends nothing"
 
+# ---- status: a lead wrote `pr`, which only pr.sh and the watcher may, but for the line that ends a round ------
+P="$TMP/d/b-2-pr/task.md"; mkdir -p "$TMP/d/b-2-pr"
+# Writes the task.md. Args: <status text> <PR round or ""> [<Lead>]
+pr_task() {
+  { printf '# b-2-pr T\n\nStatus: %s | Next: n | Blocked on: - | Updated: 2026-12-22 20:00\n' "$1"
+    [ -z "$2" ] || printf 'PR round: %s\n' "$2"
+    printf 'PR: https://x/pull/1\nType: build | Iteration: 2/10 | Lead: %s | Ping: board\n\n## Goal\nStatus: pr | Now: his words\nPR round: 9\n' "${3-t-b-2-pr-2}"; } > "$P"
+  cp "$P" "$TMP/before"
+}
+# Runs the hook as t-b-2-pr-2; sets RC ERR. Args: [<hook json>]
+guard() {
+  : > "$HC_LOG"
+  printf '%s' "${1:-{\"tool_name\":\"Bash\",\"agent_type\":\"lead\"\}}" | PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" HARLO_LEAD=t-b-2-pr-2 DELEGATIONS_DIR="$TMP/d" \
+    bash ./lead-hooks.sh status > "$TMP/out" 2> "$TMP/err"; RC=$?
+  ERR="$(cat "$TMP/err")"
+}
+assert_untouched() { guard "${2:-}"; assert_eq "0||" "$RC|$ERR|$(diff "$TMP/before" "$P")" "status: $1: left alone, silent"; }
+for now in "read round 1 comments" "implement PR round 1" "waiting for review" "opening PR" "publish round 2" "publish round 1, replies done"; do
+  pr_task "pr | Now: $now" 1; guard
+  assert_eq "2 $(sed "3s/^Status: pr /Status: implement /" "$TMP/before" | shasum)" "$RC $(shasum < "$P")" "status: 'pr | Now: $now' in round 1: phase implement, everything else kept"
+done
+case "$ERR" in *"pr | Now: publish round 1, replies done"*"plan, implement, check, verify, commit, review"*"Status: pr | Now: publish round 1 |"*) ok "status: the lead is told what was wrong, the phases and the line that ends the round" ;; *) bad "status: message: $ERR" ;; esac
+assert_eq "" "$(cat "$TMP/out" "$HC_LOG")" "status: nothing on stdout, no hc call"
+cp "$P" "$TMP/before"; assert_untouched "a corrected one"
+pr_task "pr | Now: reviewing" ""; guard
+assert_eq "2 implement" "$RC $(sed -n 's/^Status: \([a-z]*\).*/\1/p' "$P" | head -n 1)" "status: 'pr' without a round is corrected too"
+case "$ERR" in *"Status: done"*) ok "status: without a round: the build ends at done" ;; *) bad "status: message without a round: $ERR" ;; esac
+for ok_line in "pr | Now: publish round 1" "pr | Now: publishing round 1" "implement | Now: pr comments" "plan | Now: lead starting" "review | Now: x" "paused | Now: reply held" "done | Now: stopped"; do
+  pr_task "$ok_line" 1; assert_untouched "'$ok_line'"
+done
+# what pr.sh leaves between its writes: the next round's number under the old Status, no round line, no Lead
+pr_task "pr | Now: publishing round 1" 2; assert_untouched "publish holds a reply: the round line is one ahead"
+pr_task "pr | Now: publishing round 1" ""; assert_untouched "publish is done: the round line goes first"
+for now in "waiting for review" "opening PR" "approved, ready to merge" "merged, update main" "can't read PR"; do
+  pr_task "pr | Now: $now" "" ""; assert_untouched "'$now' written by pr.sh or the watcher (no Lead)"
+done
+pr_task "pr | Now: waiting for review" 2 t-b-2-pr-3; assert_untouched "another lead's task"
+pr_task "pr | Now: x" 1; assert_untouched "a role's call: its lead's own call corrects it" '{"tool_name":"Bash","agent_type":"implementor"}'
+# the lead's name is not cut wrongly: t-<id> of a task whose id ends in a number
+mkdir -p "$TMP/d/b-2-pr-2"; printf '# x\n\nStatus: implement | Now: x\nType: build | Lead: t-other\n' > "$TMP/d/b-2-pr-2/task.md"
+pr_task "pr | Now: x" 1; guard; assert_eq 2 "$RC" "status: a task folder named like the lead does not hide the lead's own"; rm -r "$TMP/d/b-2-pr-2"
+# pr.sh wrote between the look and the correction: its Status stays
+pr_task "pr | Now: x" 1; (. ./lead-hooks.sh; wrong_pr "$P" t-b-2-pr-2; sed -i.bak '3s/.*/Status: pr | Now: publish round 1/' "$P"; correct_pr "$P") 2>/dev/null
+assert_eq "Status: pr | Now: publish round 1" "$(sed -n 3p "$P")" "status: a Status that changed meanwhile is not overwritten"
+assert_eq "" "$(HARLO_LEAD='' bash ./lead-hooks.sh status </dev/null 2>&1)" "status: no HARLO_LEAD: silent"
+
+# wired: after Bash (failed ones too), Edit and Write; the pinned settings and scripts do it
+mkdir -p "$TMP/home/.claude" "$TMP/repo/skills/delegate"; cp -R ./*.sh lead-settings.json git-hooks "$TMP/repo/skills/delegate/"
+(unset $(git rev-parse --local-env-vars); cd "$TMP/repo" && git init -q && git add -A && git -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null commit -qm x)
+HOME="$TMP/home" bash "$TMP/repo/skills/delegate/pin.sh" "$TMP/d/b-2-pr" >/dev/null 2>&1
+S="$TMP/d/b-2-pr/harness/lead-settings.json"
+assert_eq "Bash|Edit|Write Bash" "$(jq -r '[.hooks.PostToolUse[0].matcher, .hooks.PostToolUseFailure[0].matcher] | join(" ")' "$S")" "status: the pinned settings run it after Bash, Edit and Write"
+pr_task "pr | Now: read round 1 comments" 1
+echo '{}' | HARLO_DELEGATE="$TMP/d/b-2-pr/harness" HARLO_LEAD=t-b-2-pr-2 DELEGATIONS_DIR="$TMP/d" bash -c "$(jq -r '.hooks.PostToolUse[0].hooks[0].command' "$S")" 2>/dev/null
+assert_eq "2 Status: implement | Now: read round 1 comments" "$? $(sed -n '3s/ | Next.*//p' "$P")" "status: the pinned hook corrects"
+
 echo "# pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

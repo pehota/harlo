@@ -7,17 +7,73 @@
 #                          when task.md's Lead: names this lead.
 #   lead-hooks.sh blocked  Notification hook (permission_prompt): send
 #                          "blocked: <id>, last Status: <status line>" to Ping:.
+#   lead-hooks.sh status   PostToolUse hook (Bash, Edit, Write; PostToolUseFailure for Bash): a `pr` that this
+#                          lead wrote into its task.md, other than the line that ends a pull request round,
+#                          becomes `implement`, and the lead is told (exit 2: stderr reaches it).
 #
-# Stdin is the hook JSON; both modes ignore it. Env: HARLO_LEAD (this lead's hc
+# Stdin is the hook JSON; start and blocked ignore it. Env: HARLO_LEAD (this lead's hc
 # name, set on its launch line), DELEGATIONS_DIR (default ~/.harlo/delegations).
-# The task id is this lead's hc label task=<id>. Logs go to stderr; always
-# exits 0, so a broken hook never breaks the lead's session.
+# The task id is this lead's hc label task=<id> (status: from HARLO_LEAD, no hc call). Logs go to stderr;
+# always exits 0, but for a correction, so a broken hook never breaks the lead's session.
 # Sourcing this file only defines the functions; main runs only when executed,
 # so test-lead-hooks.sh can drive leftover_targets with fixture values.
 
 set -u
 
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
+
+# ---- status guard: before the sources and in plain bash, because it runs after every tool call --------------------
+# True when <lead> is the Lead: of <task.md> and its Status is a `pr` that no script leaves there while Lead: names a
+# lead. pr.sh empties Lead: before it writes any other `pr`; `publishing round` stands while it moves the round line,
+# so that number is not compared. Sets GUARD_STATUS (the whole line) and GUARD_ROUND. Args: <task.md> <lead>
+wrong_pr() {
+  local line now lead=""
+  GUARD_STATUS=""; GUARD_ROUND=""
+  while IFS= read -r line; do
+    case "$line" in
+      "## "*) break ;;
+      "Status:"*) [ -n "$GUARD_STATUS" ] || GUARD_STATUS="$line" ;;
+      "PR round: "*) GUARD_ROUND="${line#PR round: }" ;;
+      "Type:"*"| Lead: "*) lead="${line#*| Lead: }"; lead="${lead%%[ |]*}" ;;
+    esac
+  done < "$1"
+  [ "$lead" = "$2" ] || return 1
+  case "$GUARD_STATUS" in "Status: pr"|"Status: pr"[\ \|]*) ;; *) return 1 ;; esac
+  case "$GUARD_STATUS" in *"| Now: "*) now="${GUARD_STATUS#*| Now: }"; now="${now%% |*}" ;; *) now="" ;; esac
+  case "$now" in
+    "publishing round "*) return 1 ;;
+    "publish round $GUARD_ROUND") [ -z "$GUARD_ROUND" ] || return 1 ;;
+  esac
+  return 0
+}
+
+# Puts the phase to implement, only while the Status is still the wrong line. Needs wrong_pr. Args: <task.md>
+correct_pr() {
+  TASK_FIELD_WAIT_SEC=2 bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" \
+    set-line "$1" Status "Status: implement${GUARD_STATUS#Status: pr}" "$GUARD_STATUS"
+}
+
+status_guard() {
+  local dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}" id="${HARLO_LEAD:-}" file role
+  id="${id#t-}"
+  # t-<id>, or t-<id>-<n> after a handoff
+  for file in "$dir/$id/task.md" "$dir/${id%-[0-9]*}/task.md"; do
+    [ -n "$id" ] && [ -f "$file" ] && wrong_pr "$file" "$HARLO_LEAD" || continue
+    # a role's call would tell the role: the lead's own call corrects it
+    role="$(jq -r '.agent_type // empty' 2>/dev/null)"
+    case "$role" in ''|lead) ;; *) return 0 ;; esac
+    correct_pr "$file" || return 0
+    echo "lead-hooks.sh corrected $file: '${GUARD_STATUS%% | Next:*}' is now 'Status: implement'. Only pr.sh and the watcher write Status pr; with it the board and the watcher take your work for finished." >&2
+    if [ -n "$GUARD_ROUND" ]; then
+      echo "While you work on PR round $GUARD_ROUND use plan, implement, check, verify, commit, review or paused. Write pr once, as the line that ends the round: 'Status: pr | Now: publish round $GUARD_ROUND | Next: publish | Blocked on: - | Updated: <time>'. Read task.md again before you edit it." >&2
+    else
+      echo "This task has no PR round: use plan, implement, check, verify, commit, review or paused, and end the build with 'Status: done'; the user decides about a pull request. Read task.md again before you edit it." >&2
+    fi
+    return 2
+  done
+  cat >/dev/null
+}
+if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = status ]; then status_guard; exit; fi
 
 # The task.md parsers (status_line, header_field) live in handoff-gate.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 0
@@ -103,7 +159,7 @@ main() {
   case "${1:-}" in
     start) start ;;
     blocked) blocked ;;
-    *) echo "usage: lead-hooks.sh start|blocked" >&2; exit 0 ;;
+    *) echo "usage: lead-hooks.sh start|blocked|status" >&2; exit 0 ;;
   esac
 }
 

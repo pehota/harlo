@@ -542,6 +542,7 @@ Done means: for round 0 $PR_DIR/body.md, for a later round $PR_DIR/round-<n>.jso
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a \`started:\` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
+Status until then: a normal phase (plan, implement, check, verify, commit, review), never pr.
 Stop at: Status: pr | Now: publish round <n>. Never push, never write to GitHub, never touch the main checkout.
 Ping: bash "\$HARLO_DELEGATE/ping.sh" $ID "<text>".
 GOAL

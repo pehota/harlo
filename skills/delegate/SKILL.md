@@ -433,7 +433,8 @@ HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --outlive-par
   ([lead-settings.json](lead-settings.json)). Auto-compact on for the lead only, as a safety net for
   one huge phase; the user's own sessions keep it off. Its hooks: the handoff gate (`handoff-gate.sh`
   blocks a successor launch past the Iteration cap or without progress), the leftover kill at start
-  (`lead-hooks.sh start`) and the blocked ping on a permission prompt (`lead-hooks.sh blocked`).
+  (`lead-hooks.sh start`), the correction of a Status `pr` the lead may not write (`lead-hooks.sh status`) and the
+  blocked ping on a permission prompt (`lead-hooks.sh blocked`).
   `pin.sh` renders the user's personal setup off into the pinned copy (plugins, skills, commands, instruction
   files, auto-memory, connectors) so the lead and its roles start with project context only; the keep-list
   (`dev-toolkit`, `ticket`, `delegate`) stays on and the user's own sessions do not change

@@ -19,6 +19,22 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write",
+        "hooks": [
+          { "type": "command", "command": "bash \"${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh\" status" }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "bash \"${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh\" status" }
+        ]
+      }
+    ],
     "SessionStart": [
       {
         "matcher": "startup",

@@ -496,6 +496,9 @@ PR rounds (a `PR round: <n>` line in task.md)
   docs/delegation/pull-requests.md §2-4 in the harlo repo.
 - You never push, comment, merge or resolve anything on GitHub. `gh` is for reading, a hook denies the rest, and every run of `pr.sh` or `land.sh`. You write files, the watcher
   publishes them after you with `pr.sh`: it pushes, posts the replies and reruns CI.
+- During a round the Status is a normal phase (plan, implement, check, verify, commit, review), as in a build. Write `pr` once
+  only, as the line that ends the round: with `pr` the board and the watcher take your work for finished, close your
+  terminal and start another lead. A hook corrects any other `pr` you write and tells you.
 - Round 0 writes `<task dir>/pr/body.md`: the title on the first line, then why, the specific changes, how to test, what
   was checked and how, and the Jira link when there is a `Ticket:`. Never quote the user's words or harlo's process.
   When the old commits of a merged predecessor are still in the branch, rebase them away first
