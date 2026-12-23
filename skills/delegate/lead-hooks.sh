@@ -24,8 +24,8 @@ DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 
 # ---- status guard: before the sources and in plain bash, because it runs after every tool call --------------------
 # True when <lead> is the Lead: of <task.md> and its Status is a `pr` that no script leaves there while Lead: names a
-# lead. pr.sh empties Lead: before it writes any other `pr`; `publishing round` stands while it moves the round line,
-# so that number is not compared. Sets GUARD_STATUS (the whole line) and GUARD_ROUND. Args: <task.md> <lead>
+# lead: pr.sh empties Lead: before a waiting `pr`, and a returned `publish round <n>` has its round line.
+# `publishing round` stands while pr.sh moves the round line, so that number is not compared. Sets GUARD_STATUS (the whole line) and GUARD_ROUND. Args: <task.md> <lead>
 wrong_pr() {
   local line now lead=""
   GUARD_STATUS=""; GUARD_ROUND=""

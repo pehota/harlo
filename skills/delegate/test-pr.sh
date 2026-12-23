@@ -584,6 +584,11 @@ assert_eq "hook pr | Now: publish round 1" "$(field .publish) $(status_of)" "a f
 assert_has "tests failed" "$(cat "$DIR/pr/push.log")" "its output is kept"
 git -C "$REPO" config "url.$REMOTE.insteadOf" x; git -C "$REPO" config "url.$TMP/nowhere.insteadOf" git@github.com:o/r.git
 run_pr publish; assert_eq retry "$(field .publish)" "no remote: retry"
+# an earlier publish died after it moved the round line on: the status guard (lead-hooks.sh) compares the two
+bash ./task-field.sh put-line "$TASK" "PR round" "PR round: 2"; run_pr publish
+assert_eq "retry PR round: 1" "$(field .publish) $(grep '^PR round:' "$TASK")" "retry: the round line is one ahead, it goes back"
+bash ./task-field.sh drop-line "$TASK" "PR round"; run_pr publish
+assert_eq "retry PR round: 1" "$(field .publish) $(grep '^PR round:' "$TASK")" "retry: the round line is gone, it comes back"
 
 setup_waiting gone; edit view.json '.state = "CLOSED"'; echo x >> "$WT/f"; git -C "$WT" commit -qam more; old="$(remote_tip)"
 outbox 1 '{"replies": []}'; run_pr publish

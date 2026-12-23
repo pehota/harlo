@@ -61,7 +61,8 @@ done ──P──► pr.sh open: preflight ──► round 0: a lead writes tit
   `Status: pr | Now: publish round <n>`.
 - A lead writes `pr` in that line only. After each of its Bash, Edit and Write calls a hook (`lead-hooks.sh status`) reads
   task.md, and any other `pr` becomes `implement`, the rest of the line kept; the lead is told what was corrected. It acts
-  only for the lead named in `Lead:`, which `pr.sh` empties before it writes a `pr` of its own, so the texts above
+  only for the lead named in `Lead:`. `pr.sh` empties that before it writes a waiting `pr`; the two texts it writes while
+  the lead is still named, `publishing round <n>` and a returned `publish round <n>`, are allowed ones. So the texts above
   are never touched. In a build without a PR round every `pr` of the lead is corrected: it ends at `done`. Not covered:
   a lead that writes `publishing round <n>` in a round, which looks like `pr.sh`'s own.
 - `PR: <url>` is a task.md header line, written when the PR exists and removed when it was closed without a merge.

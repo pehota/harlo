@@ -647,7 +647,8 @@ published() {
       fi ;;
     *)
       printf 'Publish of round %s stopped (%s): %s\n' "$ROUND" "$1" "${2:-}" > "$PR_DIR/problem.txt"
-      set_status "$TASK_MD" pr "publish round $ROUND" "publish" || cannot_write ;;
+      # the round line first: an earlier publish may have died after it moved it
+      { put_line "PR round" "$ROUND" && set_status "$TASK_MD" pr "publish round $ROUND" "publish"; } || cannot_write ;;
   esac
   jq -nc --arg v "$1" --argjson n "$ROUND" --arg r "${2:-}" '{publish: $v, round: $n, reason: $r}'
   exit "$rc"
