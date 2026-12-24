@@ -196,6 +196,30 @@ echo newer > "$REPO/b.txt"
 [ "$(diff_hash "$REPO")" != "$h2" ] && ok "diff_hash: untracked file content counts" || bad "diff_hash: untracked content ignored"
 rm "$REPO/b.txt"
 
+# New files hash the same untracked, staged and committed, and hashing leaves the real index alone.
+ADDED="$TMP_ROOT/added"
+make_repo "$ADDED"
+mkdir "$ADDED/new dir"
+echo plain > "$ADDED/plain.txt"
+echo spaced > "$ADDED/new dir/f.txt"
+: > "$ADDED/empty.txt"
+echo 'echo hi' > "$ADDED/run.sh"; chmod +x "$ADDED/run.sh"
+printf '\000\001\002' > "$ADDED/blob.bin"
+echo glob > "$ADDED/[x].txt"
+status_before="$(git -C "$ADDED" status --porcelain)"
+huntracked="$(diff_hash "$ADDED")"
+assert_eq "$status_before" "$(git -C "$ADDED" status --porcelain)" "diff_hash: new files stay untracked in the real index"
+git -C "$ADDED" add -A
+assert_eq "$huntracked" "$(diff_hash "$ADDED")" "diff_hash: staging new files keeps hash"
+git -C "$ADDED" commit -q -m added
+assert_eq "$huntracked" "$(diff_hash "$ADDED")" "diff_hash: committing new files keeps hash"
+
+rm "$ADDED/a.txt"
+hdeleted="$(diff_hash "$ADDED")"
+[ "$hdeleted" != "$huntracked" ] && ok "diff_hash: deletion changes hash" || bad "diff_hash: deletion kept hash $hdeleted"
+git -C "$ADDED" commit -q -am deleted
+assert_eq "$hdeleted" "$(diff_hash "$ADDED")" "diff_hash: committing a deletion keeps hash"
+
 echo 'ignored.log' > "$REPO/.git/info/exclude"
 echo x > "$REPO/ignored.log"
 assert_eq "$h1" "$(diff_hash "$REPO")" "diff_hash: ignored file does not count"

@@ -320,25 +320,36 @@ escape_cell() {
 # ---- impure ----------------------------------------------------------------------
 
 # Print the 12-char hash of the worktree's change against its merge-base with
-# local main: the base commit id (a rebase onto a newer main changes the hash),
-# `git diff --binary <base>` (tracked changes, committed or not), and path and
-# content hash of each untracked, non-ignored file. Committing a change keeps
-# the hash: the base does not move. Exit 2 when there is no merge-base.
+# local main: the base commit id (a rebase onto a newer main changes the hash)
+# and `git diff --binary <base>` of the tracked and the untracked, non-ignored
+# files. Untracked files are marked intent-to-add in a temporary copy of the
+# index, so the diff shows them as it will once committed: committing a change
+# keeps the hash. The real index is not written. Exit 2 when there is no
+# merge-base or a file cannot be hashed.
 # Args: <worktree>
 diff_hash() {
-  local wt="$1" base f sum hash
+  local wt="$1" base f hash
   base="$(git -C "$wt" merge-base HEAD refs/heads/main 2>/dev/null)" \
     || { echo "run-checks: no merge-base of HEAD and local main (refs/heads/main) in $wt" >&2; return 2; }
   hash="$( set -o pipefail
+    tmp="$(mktemp -d)" || exit 1
+    trap 'rm -rf "$tmp"' EXIT
+    git -C "$wt" ls-files --others --exclude-standard -z > "$tmp/untracked" || exit 1
+    while IFS= read -r -d '' f; do
+      # A dir (nested repo) or an unreadable file must fail, not drop out of the diff.
+      [ -f "$wt/$f" ] && [ -r "$wt/$f" ] \
+        || { echo "run-checks: cannot hash untracked $f in $wt (unreadable, or a nested repo)" >&2; exit 1; }
+    done < "$tmp/untracked"
+    index="$(git -C "$wt" rev-parse --git-path index)" || exit 1
+    case "$index" in (/*) ;; (*) index="$wt/$index" ;; esac
+    # -p keeps the mtime, which git compares to find files changed right after the index was written.
+    if [ -e "$index" ]; then cp -p "$index" "$tmp/index" || exit 1; fi
+    export GIT_INDEX_FILE="$tmp/index"
+    if [ -s "$tmp/untracked" ]; then
+      git -C "$wt" --literal-pathspecs add -N --pathspec-from-file=- --pathspec-file-nul < "$tmp/untracked" || exit 1
+    fi
     { printf 'base %s\n' "$base" &&
-      git -C "$wt" diff --binary --no-ext-diff --no-textconv --no-color "$base" &&
-      git -C "$wt" ls-files --others --exclude-standard -z | LC_ALL=C sort -z |
-        while IFS= read -r -d '' f; do
-          # A dir (nested repo) or an unreadable file must fail, not hash as empty.
-          [ -f "$wt/$f" ] && [ -r "$wt/$f" ] && sum="$(shasum < "$wt/$f")" && [ -n "$sum" ] \
-            || { echo "run-checks: cannot hash untracked $f in $wt (unreadable, or a nested repo)" >&2; exit 1; }
-          printf 'untracked %s %s\n' "$f" "${sum%% *}"
-        done
+      git -C "$wt" diff --binary --full-index --no-ext-diff --no-textconv --no-color "$base"
     } | shasum | cut -c1-12
   )" || { echo "run-checks: cannot hash the diff in $wt" >&2; return 2; }
   printf '%s\n' "$hash"
