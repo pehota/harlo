@@ -471,18 +471,24 @@ block_role_model() {
   exit 2
 }
 
+# Prints how many lines of the `## Goal` section of task.md start `User change:`. Args: <task.md>
+user_changes() {
+  awk '/^## / { goal = /^## Goal/; next } goal && /^User change:/ { n++ } END { print n + 0 }' "$1"
+}
+
 # The review-round cap (agents/lead.md: max 2 rounds) in code: the first 2 reviewer
 # and the first 2 refuter spawns of a task are allowed, the 3rd of each is denied
-# (exit 2). Spawns are counted in spawn-counts.log next to task.md, one line
+# (exit 2). Each line starting `User change:` in task.md's `## Goal` section (the
+# lead adds one when the user asks for a change to the result) allows one more. Spawns are counted in spawn-counts.log next to task.md, one line
 # "<role> <time>" per allowed spawn; call this after the other denies so only an
 # allowed spawn is counted. The task folder comes from the lead's env: HARLO_LEAD
 # (t-<id> or t-<id>-<n>) under DELEGATIONS_DIR. No task folder: allowed, nothing counted.
-# In a round of a pull request (`PR round: <n>` in the header) the cap is per round: its lines end in
+# In a round of a pull request (`PR round: <n>` in the header) the cap is 2 per round: its lines end in
 # ` round <n>` and only those count, from the last `resumed` line on: pr.sh open writes it when the user goes on
 # with a stopped pull request, whose round then starts again under its old number.
 # Args: <hook JSON>
 count_review_spawn() {
-  local role lead id dir log n round
+  local role lead id dir log n round cap=2 next
   role="$(printf '%s' "$1" | jq -r 'select((.tool_input.subagent_type // "") | test("^(reviewer|refuter)$")) | .tool_input.subagent_type')"
   [ -n "$role" ] || return 0
   lead="${HARLO_LEAD:-}"
@@ -494,9 +500,14 @@ count_review_spawn() {
   log="$dir/$id/spawn-counts.log"
   round="$(own_line "$dir/$id/task.md" "PR round")"
   if [ -n "$round" ]; then n="$(awk -v role="$role" -v end=" round $round\$" '$1 == "resumed" { n = 0 } $1 == role && $0 ~ end { n++ } END { print n + 0 }' "$log" 2>/dev/null)"
-  else n="$(grep "^$role " "$log" 2>/dev/null | grep -vc ' round [0-9]*$')"; fi
-  if [ "${n:-0}" -ge 2 ]; then
-    echo "subagent spawn blocked by handoff-gate.sh (review cap reached): $n $role spawns already ran for $id${round:+ in PR round $round}, the cap is 2 rounds. Do not spawn a third $role. Send a need-you ping with what is still blocking and your safe rec, as agents/lead.md says, and end your turn." >&2
+  else
+    n="$(grep "^$role " "$log" 2>/dev/null | grep -vc ' round [0-9]*$')"
+    cap=$(( cap + $(user_changes "$dir/$id/task.md") ))
+  fi
+  if [ "${n:-0}" -ge "$cap" ]; then
+    next="Send a need-you ping with what is still blocking and your safe rec, as agents/lead.md says, and end your turn."
+    [ "$role" != refuter ] || next='Past the cap: remove each blocking claim or make it match the checked source, and finish as agents/lead.md "Done" says, else send a need-you ping with what is still blocking and your safe rec, and end your turn.'
+    echo "subagent spawn blocked by handoff-gate.sh (review cap reached): $n $role spawns already ran for $id${round:+ in PR round $round}, the cap is $cap rounds. Do not spawn another $role. $next" >&2
     exit 2
   fi
   printf '%s %s%s\n' "$role" "$(date '+%Y-%m-%d %H:%M:%S')" "${round:+ round $round}" >> "$log"

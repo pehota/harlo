@@ -9,7 +9,7 @@ per-task settings, crontab tick, slot session) is dropped. Its parts are listed 
 [Deferred](#9-deferred), each with the trigger that would bring it back.
 
 Final decisions carried in: /goal on every delegated task; escalation policy PARKED (only the
-"need you" message format is given); org and people facts come from connectors; tooling =
+"need you" message format is given); org and people facts come from connectors (read at intake; leads have none); tooling =
 Claude Code + hc only.
 
 ## 1. TL;DR
@@ -62,7 +62,7 @@ Claude Code + hc only.
 | **C1 Task record** | `~/.harlo/delegations/<id>/task.md`, one markdown file, kept current by the lead (goal, status, decisions, findings, verdict, open questions). Research output and scratch files sit next to it, in the same folder. Build output lives in the repo | No. Instructed |
 | **C2 Runtime** | hc hosts the lead (`hc run --bg --outlive-parent --parent delegation-watch`). The lead runs the lifecycle from its role file: plan, roles, verify, stop. hc shows liveness. Budgets (max 2 review rounds) are instructions | hc process only |
 | **C3 Gate checker** | An **independent role verdict** (refuter for research, verifier for build) written into the task file as `Verdict: PASS/FAIL, checked by <role>, what was checked`. The lead may not write "done" without it. Instructed, not enforced. Judges have no Edit/Write tools in their role file | Only the role's tool list (no Edit/Write) |
-| **C4 Knowledge lookup** | Lead instruction: look up before asking, in order: task file, earlier task files, repo docs, skill and tool inventory, org connectors, then him. Facts he states go into the task file | No |
+| **C4 Knowledge lookup** | Lead instruction: look up before asking, in order: task file, earlier task files, repo docs, skill and tool inventory, pages the intake saved from connectors, then him. Facts he states go into the task file | No |
 | **C5 Board + slot** | Board = `hc ls --label role=lead` (status + `phase` label the lead sets with `hc label`) + the `Status:` line of each task file. Slot = his own hc session: the lead sends `done:` or `need you:` with plain `hc send` (no `--if idle`: that flag refuses whenever his session is working, which is most of the time). The ping lands as a user prompt in his Claude session, and that session will act on it. If his session is working, it arrives as a tagged message inserted mid-turn (not lost, not duplicated), and his session's Claude will see it. The task file keeps the durable copy | No |
 | **lead** | `~/Work/mine/harlo/agents/lead.md`, linked as `~/.claude/agents/lead.md`, run as the main thread (`claude --agent lead`) | No |
 | **roles** | `~/Work/mine/harlo/agents/{researcher,refuter,implementor,verifier}.md`, linked into `~/.claude/agents/`, as subagents | Tool lists per role |
@@ -86,7 +86,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 | 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `findings.md` (next to task.md) as one line each, `- [cN] <claim> source: <url> quote: "<verbatim text>"` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
 | 6b | Coverage | Lead runs `skills/delegate/report-coverage.sh <task dir>` before the refuter. It reads findings.md and prints each `[cN]` that report.md does not cite and `## Findings not used (why)` (in findings.md) does not list, and each finding without a non-empty `quote:` (exit 1; 0 when covered, 2 on a missing file). Each is used in the report or listed with a one-line why, one line per unused finding starting with its `[cN]` (only that leading id counts); re-run until 0 |
-| 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources, Done when and each Done means row. Blocking findings -> one fix round. Max 2 rounds. Lead saves the verdict in full as `verdict-<round>.md` and adds one `Verdict:` line per round to `## Verdict` in task.md |
+| 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources, Done when and each Done means row. Blocking findings -> one fix round. Max 2 rounds, plus one per `User change:`; after a last-round FAIL the lead may finish only by removing or source-correcting every blocking claim (`no PASS after the last fix`). Lead saves the verdict in full as `verdict-<round>.md` and adds one `Verdict:` line per round to `## Verdict` in task.md |
 | 8 | Stop | Lead sets `Status: done`, then `hc send me "done: ..."`. /goal evaluator sees the verdict, status and ping in the transcript and clears |
 | 9 | Board meanwhile | `hc ls --label task=r-1202` shows the lead working. `grep -H '^Status:' ~/.harlo/delegations/*/task.md` shows the phase |
 
@@ -112,7 +112,7 @@ Wrong? Stop it: hc send t-r-1202 "stop". I'll ping you when it's done or needs y
 ```
 /goal Deliver the research task in ~/.harlo/delegations/r-1202/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
-Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
+Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation (or a last-round FAIL with each blocking claim removed or source-corrected, and "no PASS after the last fix" in the done ping); task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
@@ -258,7 +258,8 @@ Steps:
    (the pinned `harness/git-hooks`: its pre-push hook refuses every push to a non-local remote; the repo's own other hooks still run)
    (open question 6).
 5. Ask only if step 3 found two readings or a blocker only he can fix. His answer is appended to
-   `## Goal (the user's words)`; goal.txt does not change. Declined: `Status: done | Now: declined, never
+   `## Goal (the user's words)`; goal.txt changes only when the answer asks for, withdraws or redirects a send
+   (research: its `Stop at:` and `Done means:` lines and the Stop point follow his latest words). Declined: `Status: done | Now: declined, never
    launched`, no launch.
 6. Check that `~/.harlo/delegations` is trusted (`launch-checks.sh trust`: `~/.claude.json`
    `.projects[<path>].hasTrustDialogAccepted` is `true` for the folder's real path (`pwd -P`) or any
@@ -343,7 +344,7 @@ every Done means row into its conversation at start (and again after a compactio
 ```
 /goal Deliver the research task in ~/.harlo/delegations/<id>/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
-Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation; task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
+Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation (or a last-round FAIL with each blocking claim removed or source-corrected, and "no PASS after the last fix" in the done ping); task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
@@ -372,11 +373,11 @@ The handed-off exit does the same for a lead whose successor (or another live le
 successor's SessionStart hook closes it (long-running.md D12).
 
 **Resume:** when he answers (`hc send t-<id> "<answer>"` or attach), the lead writes the answer
-into the task file under "Decisions", sets `Status: execute`, and re-arms the same fixed /goal
-(goal.txt, unchanged: the answer lives in task.md). A paused /goal is spent; a new one is needed to keep going.
+into the task file under "Decisions", sets `Status: execute`, and re-arms the /goal from goal.txt (the answer
+lives in task.md; only a research send he asks for, withdraws or redirects changes its `Stop at:` and `Done means:` lines first). A paused /goal is spent; a new one is needed to keep going.
 A model cannot type a slash command itself, so the lead re-arms with `hc send "$HARLO_LEAD" "$(cat goal.txt)"`
 into its own terminal. The send returns immediately and sets the goal even mid-turn (tested, open question 10). The lead keeps the
-ready /goal text (goal.txt, unchanged) under `## Resume goal` in the task file as a record only; he does not paste it.
+ready /goal text (goal.txt) under `## Resume goal` in the task file as a record only; he does not paste it.
 
 ### Role files
 
@@ -401,30 +402,31 @@ Task file
 Plan and roles
 - Plan first, write it to the task file. Then spawn roles: researcher, implementor, refuter,
   verifier. One role per job. You do not do the work yourself.
-- Look up before asking: task file, earlier task files, repo docs, skills and tools, org
-  connectors. Write facts he states into the task file.
+- Look up before asking: task file, earlier task files, repo docs, skills and tools, the pages the
+  intake saved in raw/ (the lead has no connectors). Write facts he states into the task file.
 
 Decide yourself
 - Decide every reversible choice yourself. List each under "Decisions I made" with one line why.
 - Do not ask him about anything a lookup or a reversible choice settles.
 
 Done
-- Set Status: done only after an independent verdict PASS (the one exception is his "stop", under
-  Stop). A role that did not do the work (refuter or verifier) checks the result against its
+- Set Status: done only after an independent verdict PASS (two exceptions: his "stop", under
+  Stop, and research past the round cap, below). A role that did not do the work (refuter or verifier) checks the result against its
   sources, Done when and each Done means row on the literal target and returns the verdict. Give
   it the report path, the findings and the task file path, not your view. It blocks only on a
   finding that names what breaks (goal, Done when, a Done means row, claim truth; process items such as verdict, Status line and ping are ignored, they come after its PASS).
   Save the verdict verbatim as verdict-<round>.md, put one `Verdict:` line in "## Verdict" and quote it here.
 - A check on a stand-in (local, staging) is PROXY, never done. If the literal target stays
   unreachable, send a need-you ping with the exact manual check step for him.
-- Max 2 review-fix rounds, blocking findings only. Past that, no more rounds: apply the safe
-  rec, list it under "Decisions I made", and ask him only when no safe rec exists.
+- Max 2 review-fix rounds, blocking findings only, plus one per user change. After a last-round FAIL,
+  finish only by removing each blocking claim or correcting it to the refuter's checked source, listed
+  under "Decisions I made" (done ping: `no PASS after the last fix`); any other finding: need-you.
 - Polish on the lead's own report that does not change the answer: the lead applies it and logs it under "Decisions I made"; skipped polish goes under "Polish skipped" with the reason. Never asked, never in a ping.
 - His session relays a research done ping the same way (`skills/delegate/SKILL.md` §10): it reads task.md, reports the report path instead of a commit, applied polish under "Decisions I made" and skipped polish as a list, never asks about polish, and asks only for the same five (blocking finding the lead could not resolve, round cap hit with blockers left, scope change, push, credentials).
 
 Stop
-- Stop exactly at the stop point. Push, deploy, merge, secrets and anything sent in his name
-  are his: prepare it, then ask.
+- Stop exactly at the stop point. Push, deploy, merge and secrets are his: prepare it, then ask.
+  Anything sent in his name too, unless the stop point names it from his words.
 - When done: hc send <his session> "done: <id> <title>. Done when: <sentence>. <2-3 line summary> <report path>"
 - His "stop": Status: done | Now: stopped, quote it, end the turn (no ping). Already handed
   off: forward "stop" to the live lead in Lead:.
@@ -443,7 +445,7 @@ Need the user
   and in the task file, and still end your turn. Do not retry in a loop. Never report a refused
   ping as sent.
 - When his answer arrives: write it under "Decisions" (marked the user's), set Status: execute, and
-  re-arm the same fixed /goal, unchanged:
+  re-arm the /goal from goal.txt (first make its `Stop at:` line and the Stop point match a send he asked for, withdrew or redirected):
   `. "$HARLO_DELEGATE/hc-session.sh" && hc_leads send "$HARLO_LEAD" "$(cat ~/.harlo/delegations/<id>/goal.txt)"` (returns immediately and sets the goal even mid-turn; no need to end the turn first).
 ```
 
@@ -682,8 +684,8 @@ Decisions:
 - **Ping target** = `$HC_TERMINAL_ID` of the session that ran `/delegate` (answers open question 5
   without naming a session). Empty means not in hc; `/delegate` stops.
 - **Researcher uses `disallowedTools: Edit, Write, NotebookEdit`, not a `tools` allowlist**, so it
-  inherits connector (MCP) tools (answers open question 4). Its no-edit rule is prompt-level: it
-  still has Bash. The refuter also withholds Bash.
+  inherits MCP tools (answers open question 4; claude.ai connectors are off in a lead, so it reads
+  the pages the intake saved). Its no-edit rule is prompt-level: it still has Bash. The refuter also withholds Bash.
 - The launch passes the /goal as `"$(cat <id>/goal.txt)"`, so the launch line is the same for
   every task. Same argv as the §4 line.
 - `hc run` passes `--agent` after `claude` through to the program (checked with

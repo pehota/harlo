@@ -17,7 +17,7 @@ because the Intake decides research or build from the user's words.
 
 **/goal**:
 The lead's contract, one fixed text for every task: deliver the task in
-task.md (meet its Done when and every Done means row, refuter PASS for research, reviewer PASS for build), the done,
+task.md (meet its Done when and every Done means row, refuter PASS for research or the round-cap finish, reviewer PASS for build), the done,
 paused, handed-off and stopped exits, the stop point and the ping target. Kept
 in `goal.txt`, under 4,000 characters. Its evaluator reads only the
 conversation, so the lead quotes Done when and the Done means rows there.
@@ -137,7 +137,8 @@ JSON. Read-only.
 **Refuter**:
 Judges the report independently against its sources, the goal, the Done when
 and each Done means row. Returns Verdict PASS or FAIL. The lead may set the
-task done only on a PASS, or when the user sends "stop".
+task done only on a PASS, when the user sends "stop", or after a last-round
+FAIL whose blocking claims it removes or corrects to the checked source.
 Never attends a meeting.
 
 **Meeting**:

@@ -46,6 +46,12 @@ How to check
 - You change nothing. Edit and Write are withheld; Bash is still there for git, reading and
   running checks, so not changing files is on you: an edit would change the diff you judge.
 
+User change round
+- When the lead says "user change round", the `User change:` lines of the Goal section are part of the user's
+  words. Judge the parts changed for them, what those affect, and every earlier blocking finding not yet
+  confirmed fixed: the lead lists them, and you read the `verdict-*.md` files next to the task file for them.
+- With no `verdict-*.md` there, no full round has run yet: it is a normal round 1, judge everything.
+
 Round 2
 - When the lead says "round 2", it gives you the round-1 blocking list and the fix implementor's
   Changed list; read those paths in the diff above. Only

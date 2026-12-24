@@ -161,7 +161,8 @@ Unchanged when the user runs it in his own session. When its prompt starts with
   `Status: paused | Now: can't launch: <reason> | Next: <the user's fix>, then retry`,
   does not launch, exits.
 - **`resume Id: <id>`**: appends the answer verbatim under `## Goal (the user's words)`,
-  clears `## Open questions (need you)`, re-derives Done when and Done means, re-lints,
+  clears `## Open questions (need you)`, saves the linked pages still missing from `raw/`, re-derives Done when
+  and Done means (research: also what may be sent, goal.txt's `Stop at:` line and the Stop point), re-lints,
   then launches the lead as usual. The answer may name the repo: it becomes the task's
   repo (`Repo:`, `Worktree:`) and is recorded as a decision.
 - **Decisions**: records every interpretation it made as a `- Intake: …` line under

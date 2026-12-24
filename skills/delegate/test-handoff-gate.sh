@@ -356,6 +356,30 @@ AGENT_LEAD=t-$CAP_ID run_agent Agent reviewer ""; assert_eq 2 "$RC" "hook: PR ro
 assert_eq 1 "$(printf '%s' "$ERR" | grep -c 'in PR round 1')" "hook: the deny names the round"
 sed -i.bak 's/^PR round: 1$/PR round: 11/' "$FIX_DIR/$CAP_ID/task.md"
 AGENT_LEAD=t-$CAP_ID run_agent Agent reviewer ""; assert_eq 0 "$RC" "hook: PR round 11 does not count round 1's -> exit 0"
+# outside a pull request round each `User change:` line of the Goal section buys one more round
+UC_ID=b-1218-change
+mkdir -p "$FIX_DIR/$UC_ID"
+# args: <goal section lines> <decisions lines> [extra header line]
+change_task() {
+  printf '# b T\n\nStatus: review | Now: x\nType: build | Lead: t-%s\n%s\n\n## Goal (the user'"'"'s words)\nfix it\n%s\n\n## Done when\nx\n\n## Decisions I made\n%s\n' \
+    "$UC_ID" "${3:-}" "$1" "$2" > "$FIX_DIR/$UC_ID/task.md"
+}
+change_task "" "User change: not in the goal section"
+for n in 1 2; do AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 0 "$RC" "hook: no User change in Goal, reviewer $n -> exit 0"; done
+AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 2 "$RC" "hook: a User change line outside the Goal section does not count -> exit 2"
+change_task "User change: also the footer" ""
+AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 0 "$RC" "hook: one User change line, third reviewer -> exit 0"
+AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 2 "$RC" "hook: one User change line, fourth reviewer -> exit 2"
+assert_has "the cap is 3" "$ERR" "hook: the deny names the raised cap"
+change_task "User change: also the footer" "" "PR round: 1"
+for n in 1 2; do AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 0 "$RC" "hook: PR round with a User change, reviewer $n -> exit 0"; done
+AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 2 "$RC" "hook: PR rounds ignore User change lines -> exit 2"
+# the deny says what each role does past the cap
+change_task "" ""
+for n in 1 2 3; do AGENT_LEAD=t-$UC_ID run_agent Agent refuter ""; done
+assert_has 'remove each blocking claim or make it match the checked source, and finish as agents/lead.md "Done" says, else' "$ERR" "hook: refuter deny names the finish without PASS"
+AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""
+assert_eq 0 "$(printf '%s' "$ERR" | grep -c 'blocking claim')" "hook: reviewer deny offers no finish without PASS"
 # a denied spawn is not counted: a model override on a first reviewer leaves the count at 0
 mkdir -p "$FIX_DIR/b-1218-deny"
 printf '# b T\n\nStatus: implement | Now: x | Updated: 2026-12-18 10:00\nType: build | Iteration: 0/8 | Lead: t-b-1218-deny\n' > "$FIX_DIR/b-1218-deny/task.md"
