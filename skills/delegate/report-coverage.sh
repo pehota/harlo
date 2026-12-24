@@ -44,8 +44,12 @@ cited="$(ids < "$report")"
 
 covered="$(printf '%s\n%s\n' "$cited" "$unused")"
 uncited="$(printf '%s\n' "$findings" | grep -vxF -f <(printf '%s\n' "$covered") | grep -v '^$' | sort -V)"
-# a quote needs a non-blank text between the quotes after "quote:"
-quoteless="$(printf '%s\n' "$leading" | grep -vE 'quote:[[:space:]]*"[^"]*[^"[:space:]][^"]*"' | ids_first | sort -V)"
+# A quote needs a character that is neither a quote mark nor blank between the first mark after
+# "quote:" and the last mark on the line: verbatim text may start with a quote mark. An opening pair
+# of marks followed by a blank, `,`, `;` or the line end is an empty quote, whatever comes later.
+quoteless="$(printf '%s\n' "$leading" \
+  | awk '!/quote:[[:space:]]*".*[^"[:space:]].*"/ || /quote:[[:space:]]*"[[:space:]]*"([[:space:],;]|$)/' \
+  | ids_first | sort -V)"
 
 rc=0
 if [ -n "$uncited" ]; then

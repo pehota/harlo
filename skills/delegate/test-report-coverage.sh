@@ -92,6 +92,32 @@ fixture blankq '[c1] a claim quote: "  "' '' 'only [c1]'
 run blankq
 assert_eq 1 "$rc" "blank quote: exit"
 
+# verbatim text that itself starts with a quote mark is a quote
+fixture innerq '[c1] a claim quote: ""disableClaudeAiConnectors": true"
+[c2] b claim quote: ""hello""' '' 'both [c1] [c2]'
+run innerq
+assert_eq 0 "$rc" "quoted text starting with a quote mark: exit"
+
+# an empty quote stays empty when other quoted text follows it on the line
+fixture emptythen '[c1] a claim quote: "" note: "x"' '' 'only [c1]'
+run emptythen
+assert_eq 1 "$rc" "empty quote before other quoted text: exit"
+fixture blankthen '[c1] a claim quote: "  " note "x"' '' 'only [c1]'
+run blankthen
+assert_eq 1 "$rc" "blank quote before other quoted text: exit"
+fixture emptycomma '[c1] a claim quote: "", date: "x"' '' 'only [c1]'
+run emptycomma
+assert_eq 1 "$rc" "empty quote before a comma: exit"
+fixture emptysemi '[c1] a claim quote: ""; note: "x"' '' 'only [c1]'
+run emptysemi
+assert_eq 1 "$rc" "empty quote before a semicolon: exit"
+fixture blankcomma '[c1] a claim quote: "  ", read: "full"' '' 'only [c1]'
+run blankcomma
+assert_eq 1 "$rc" "blank quote before a comma: exit"
+fixture onlymarks '[c1] a claim quote: """"' '' 'only [c1]'
+run onlymarks
+assert_eq 1 "$rc" "nothing but quote marks: exit"
+
 fixture unusednq '[c1] a claim quote: "q"
 [c2] no quote' '[c2] weak source' 'only [c1]'
 run unusednq
