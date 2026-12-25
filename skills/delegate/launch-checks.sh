@@ -15,7 +15,7 @@
 #                                    dir when that is named .git, also for a linked worktree), else
 #                                    (a submodule) the repo and the common dir.
 #                                    Not a git repo: says so, exit 1.
-#   launch-checks.sh accept <id>     the user's fix for the task's folder and Repo: opens claude once for
+#   launch-checks.sh accept <id>     the user's fix for the task's folder and a build's Repo: opens claude once for
 #                                    each untrusted path, where they accept and quit, then checks
 #                                    again (its exit code). Refuses without a terminal, so an agent
 #                                    does not run it by accident.
@@ -132,7 +132,8 @@ accept_trust() {
   local task_md="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/$1/task.md" repo line path
   [ -f "$task_md" ] || { echo "no task $1 ($task_md)" >&2; return 2; }
   repo="$(task_field "$task_md" Repo)"
-  [ "$repo" != - ] || repo=""
+  # only a build starts in the repo, as SKILL.md step 7 checks it
+  [ "$(task_field "$task_md" Type)" = build ] && [ "$repo" != - ] || repo=""
   while IFS= read -r line <&3; do
     path="${line#not trusted: }"
     [ "$path" != "$line" ] || continue

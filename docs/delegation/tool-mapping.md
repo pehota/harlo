@@ -264,7 +264,7 @@ Steps:
 6. Check that `~/.harlo/delegations` is trusted (`launch-checks.sh trust`: `~/.claude.json`
    `.projects[<path>].hasTrustDialogAccepted` is `true` for the folder's real path (`pwd -P`) or any
    parent of it). Not trusted: no launch, `Status: done | Now:
-   delegations folder not trusted, never launched`, and he runs the
+   delegations folder not trusted, never launched`, and he runs
    `launch-checks.sh accept <id>`, accepts, and delegates again. A build runs `launch-checks.sh trust <repo>`, which also checks the repo and a
    submodule's git folder ([build-tasks.md](build-tasks.md) §9). Without it a build lead stops at the "Adding a new directory" dialog for its
    `--add-dir` task folder: the terminal is live, `.status` stays null and the watcher takes no action.

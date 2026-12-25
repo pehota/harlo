@@ -185,6 +185,10 @@ accept_from 1225-plain "$DELEG"
 assert_eq "0 $PLAIN" "$CODE $(cat "$TMP/claude.log")" "accept: a normal repo opens in its main checkout"
 accept_from 1225-research
 assert_eq "0 $DELEG" "$CODE $(cat "$TMP/claude.log")" "accept: research opens only the delegations folder"
+mkdir -p "$TMP/repos/no-git"; task 1225-folder "$TMP/repos/no-git"
+sed -i.bak 's/^Type: build/Type: research/' "$DELEG/1225-folder/task.md"
+accept_from 1225-folder
+assert_eq "0 $DELEG" "$CODE $(cat "$TMP/claude.log")" "accept: research with a plain folder as Repo opens only the delegations folder"
 accept_from 1225-link "$DELEG"
 assert_eq 0 "$CODE" "accept: a submodule under a symlinked path -> exit 0"
 accept_from 1225-subwt "$DELEG"
