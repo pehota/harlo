@@ -48,7 +48,8 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   prints `{"start":..,"done":..}`, exit 1 when absent; `set <jira:PROJECT> <start> <done>`: atomic, keeps every other key;
   exit 2 on bad usage or a file that is not a JSON object) is the only writer of harlo's config file
   `${HARLO_CONFIG:-~/.harlo/config.json}` (key `trackers`, entries `"jira:CFC": {"start": "In Progress", "done": "Done"}`,
-  saved after the user confirms a proposed mapping); test `test-config.sh`. Symlinked as `~/.claude/skills/ticket`.
+  saved after the user confirms a proposed mapping; without one `start` picks the in-progress status itself and says so,
+  while `done` waits for the confirmed names); test `test-config.sh`. Symlinked as `~/.claude/skills/ticket`.
 - `cli/` — the `harlo` Go CLI (Bubble Tea, Lip Gloss); one command, `harlo board`: the interactive kanban board of the
   tasks (spec: [`docs/delegation/board.md`](docs/delegation/board.md)). Build and run:
   `cd cli && go build -o harlo . && ./harlo board`; tests: `cd cli && go test ./...` (also run by `run-tests.sh`, which also runs `shellcheck -S error` over the tracked shell scripts).

@@ -425,15 +425,17 @@ A task that names a Jira ticket keeps that ticket's status in step with the work
 | Piece | What it is |
 |---|---|
 | `Ticket: jira <KEY>` | A task.md header line of its own, written by the intake only when the user's words name a Jira key (`CFC-3362`) or a Jira browse URL outright. Never guessed; absent when none. |
-| `Tracker: <KEY> <what happened> [\| fix: <what he does>]` | One task.md line, replaced on each update, written by the `ticket` skill inside a delegation: a move made (`Tracker: CFC-3362 moved to In Progress`), a mapping that needs his confirmation, or a failure with his fix. The lead's done ping carries it; the scorecard's `ticket` row records it. |
+| `Tracker: <KEY> <what happened> [\| fix: <what he does>]` | One task.md line, replaced on each update, written by the `ticket` skill inside a delegation: a move made (`Tracker: CFC-3362 moved to In Progress`), a move to done that needs his confirmed names, or a failure with his fix. The lead's done ping carries it; the scorecard's `ticket` row records it. |
 | `ticket` skill (`skills/ticket/SKILL.md`) | Moves the ticket on two events, `start` (work begins: only from a to-do status) and `done` (pushed to main and seen live: his main session, "CFC-3362 is live"), and posts comments such as the prod runbook. Uses the agent's own integration: the Atlassian MCP, `acli` as the fallback. v1 is Jira only. |
 | `~/.harlo/config.json` (`HARLO_CONFIG`) | Each project's start and done status under `"trackers"`, e.g. `"jira:CFC": {"start": "In Progress", "done": "Done"}`. Written only by `skills/ticket/config.sh set`, after he confirmed the mapping; read with `config.sh get`. |
 
 Flow: the lead, when task.md has a `Ticket:` line, loads the skill at the start of work and runs its `start`
-event. The first ticket of a project has no mapping yet: the skill reads the ticket's statuses, proposes
-`start=<status>, done=<status>`, moves nothing, and writes the proposal into the `Tracker:` line with his fix
-(say `confirm jira:<PROJECT> start=<status> done=<status> for <KEY>` in his main session, which saves it with
-`config.sh set` and then runs the pending `start` move for that ticket). A tracker failure never blocks or pauses the task: the lead goes on and the line says what to fix.
+event. A project without a mapping does not hold that move up: the skill picks the project's in-progress status itself,
+moves the task's own ticket and says in the `Tracker:` line which status it picked. The pick is not saved, because the
+mapping holds both names and `done` is not confirmed. A `done` move without a mapping moves nothing: the skill proposes
+`start=<status>, done=<status>` and waits until he confirms the names in his main session
+(`confirm jira:<PROJECT> start=<status> done=<status> for <KEY>`), which saves them with `config.sh set` and then runs
+the move. A tracker failure never blocks or pauses the task: the lead goes on and the line says what to fix.
 A repo whose own docs say its Jira status follows PRs is left to that flow.
 
 ---
