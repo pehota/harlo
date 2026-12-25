@@ -3,14 +3,22 @@
 # launch-checks.sh — the two checks /delegate runs around a lead launch
 # (SKILL.md steps 7 and 8); `started` is also the lead's handoff step 5 check
 # (agents/lead.md) on its successor. `trust` and `started` only read: they never answer a
-# dialog and never kill a terminal. `main` is /delegate's step before the worktree is made;
+# dialog and never kill a terminal. `accept` is run by the user only. `main` is /delegate's step before the worktree is made;
 # it fetches origin/main, the one thing here that writes (refs/remotes only).
 #
-#   launch-checks.sh trust           before the launch: exit 0 when
-#                                    ~/.harlo/delegations (real path) or a
-#                                    parent of it is trusted, else 1.
-#                                    Untrusted, a build lead stops at the
-#                                    --add-dir dialog.
+#   launch-checks.sh trust [<repo>]  before the launch: one `trusted:` or `not trusted:` line per
+#                                    path a lead needs, exit 1 when any is not trusted. The paths:
+#                                    ~/.harlo/delegations (real path; a trusted parent counts;
+#                                    untrusted, a build lead stops at the --add-dir dialog); with
+#                                    a repo also, as exact keys, what Claude Code keys its
+#                                    worktrees on: the main checkout (the parent of the git common
+#                                    dir when that is named .git, also for a linked worktree), else
+#                                    (a submodule) the repo and the common dir.
+#                                    Not a git repo: says so, exit 1.
+#   launch-checks.sh accept <id>     the user's fix for the task's folder and Repo: opens claude once for
+#                                    each untrusted path, where they accept and quit, then checks
+#                                    again (its exit code). Refuses without a terminal, so an agent
+#                                    does not run it by accident.
 #   launch-checks.sh started <name>  after the launch: exit 0 once the lead
 #                                    reports that it works. A live terminal is
 #                                    not enough: at a dialog it is live with no
@@ -60,16 +68,78 @@ lead_task_md() {
 }
 
 # ---- impure ----------------------------------------------------------------------
-check_trust() {
+# Prints whether ~/.claude.json has trust accepted for exactly <path>. Args: <path>
+accepted() {
+  jq -r --arg r "$1" '.projects[$r].hasTrustDialogAccepted // false' "$HOME/.claude.json"
+}
+
+# Prints the trust line of one path; exit 1 when not trusted. Args: <path> <true|anything else>
+trust_line() {
+  if [ "$2" = true ]; then echo "trusted: $1"; return 0; fi
+  echo "not trusted: $1"
+  return 1
+}
+
+# The delegations folder: trusted itself or through a parent of its real path.
+check_delegations_trust() {
   local dir="$HOME/.harlo/delegations" real path trusted=false
   real="$(cd "$dir" && pwd -P)" || { echo "not trusted: $dir"; return 1; }
   while IFS= read -r path; do
-    trusted="$(jq -r --arg r "$path" '.projects[$r].hasTrustDialogAccepted // false' "$HOME/.claude.json")"
+    trusted="$(accepted "$path")"
     [ "$trusted" = false ] || break   # true, or jq failed
   done <<< "$(self_and_parents "$real")"
-  if [ "$trusted" = true ]; then echo "trusted: $dir"; return 0; fi
-  echo "not trusted: $dir"
-  return 1
+  trust_line "$dir" "$trusted"
+}
+
+# Args: <repo or "">
+check_trust() {
+  local repo="$1" common="" rc=0
+  if [ -n "$repo" ]; then
+    common="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+      || { echo "not a git repo: $repo"; return 1; }
+  fi
+  check_delegations_trust || rc=1
+  [ -n "$repo" ] || return "$rc"
+  if [ "$(basename "$common")" = .git ]; then
+    repo="$(dirname "$common")"
+    trust_line "$repo" "$(accepted "$repo")" || rc=1
+    return "$rc"
+  fi
+  # a submodule; a linked worktree of one is keyed on the common dir only
+  if [ "$(git -C "$repo" rev-parse --absolute-git-dir)" = "$common" ]; then
+    repo="$(git -C "$repo" rev-parse --show-toplevel)"
+    trust_line "$repo" "$(accepted "$repo")" || rc=1
+  fi
+  trust_line "$common" "$(accepted "$common")" || rc=1
+  return "$rc"
+}
+
+# Opens claude where accepting saves the trust of <path>. A submodule's git folder is saved only
+# from a linked worktree (inside the folder itself claude saves the superproject), so that one
+# gets a throwaway worktree, removed when claude ends. Args: <path> <repo or "">
+open_claude() (
+  if [ -z "$2" ] || [ "$(git -C "$2" rev-parse --path-format=absolute --git-common-dir)" != "$1" ]; then
+    cd "$1" && claude
+    return
+  fi
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/harlo.XXXXXX")" || return 1
+  trap 'git -C "$2" worktree remove --force "$tmp/wt" 2>/dev/null; rmdir "$tmp"' EXIT
+  git -C "$2" worktree add -q --detach "$tmp/wt" && cd "$tmp/wt" && claude
+)
+
+# Args: <task id>
+accept_trust() {
+  local task_md="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/$1/task.md" repo line path
+  [ -f "$task_md" ] || { echo "no task $1 ($task_md)" >&2; return 2; }
+  repo="$(task_field "$task_md" Repo)"
+  [ "$repo" != - ] || repo=""
+  while IFS= read -r line <&3; do
+    path="${line#not trusted: }"
+    [ "$path" != "$line" ] || continue
+    echo "Opening claude for $path: accept the trust dialog, then quit with /exit."
+    open_claude "$path" "$repo"
+  done 3<<< "$(check_trust "$repo")"
+  check_trust "$repo"
 }
 
 # Asks hc about the lead. Args: <name>. Sets L_TERM L_PROG L_VERDICT.
@@ -126,10 +196,12 @@ update_main() {
 # ---- main ------------------------------------------------------------------------
 main() {
   case "${1:-}:${2:-}" in
-    trust:)     check_trust ;;
+    trust:*)    check_trust "${2:-}" ;;
+    accept:?*)  [ -t 0 ] || { echo "accept is run by the user, in a terminal" >&2; return 2; }
+                accept_trust "$2" ;;
     started:?*) wait_started "$2" ;;
     main:?*)    update_main "$2" ;;
-    *)          echo "usage: launch-checks.sh trust | started <lead name> | main <repo>" >&2; return 2 ;;
+    *)          echo "usage: launch-checks.sh trust [<repo>] | accept <task id> | started <lead name> | main <repo>" >&2; return 2 ;;
   esac
 }
 

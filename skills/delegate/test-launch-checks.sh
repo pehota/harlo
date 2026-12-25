@@ -73,6 +73,146 @@ assert_eq 1 "$CODE" "symlinked ~/.harlo, only an unrelated folder trusted -> exi
 run_trust 'not json'
 assert_eq 1 "$CODE" "unreadable claude.json -> exit 1"
 
+# ---- trust <repo>: the repo and, for a submodule, its git folder ---------------
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+tg() { git -c commit.gpgsign=false -c init.defaultBranch=main -c protocol.file.allow=always "$@"; }
+PLAIN="$TMP/repos/plain"; SUB_SRC="$TMP/repos/sub-src"
+SUPER="$TMP/repos/su per's"   # a space and a quote must survive
+for r in "$PLAIN" "$SUB_SRC" "$SUPER"; do
+  mkdir -p "$r"; tg init -q "$r"; tg -C "$r" commit -q --allow-empty -m base
+done
+tg -C "$SUPER" submodule add -q "$SUB_SRC" projects/sub >/dev/null 2>&1
+SUB="$SUPER/projects/sub"
+SUB_GIT="$SUPER/.git/modules/projects/sub"
+DELEG="$TMP/.harlo/delegations"
+
+trusted() {  # args: <path>...; a claude.json trusting exactly those
+  local p out="" sep=""
+  for p in "$@"; do out="$out$sep\"$p\":{\"hasTrustDialogAccepted\":true}"; sep=,; done
+  printf '{"projects":{%s}}' "$out"
+}
+run_repo_trust() {  # args: <repo> <trusted path>...; sets OUT and CODE
+  local repo="$1"; shift
+  trusted "$@" > "$TMP/.claude.json"
+  OUT="$(HOME="$TMP" bash ./launch-checks.sh trust "$repo" 2>&1)"
+  CODE=$?
+}
+
+run_repo_trust "$PLAIN" "$DELEG" "$PLAIN"
+assert_eq 0 "$CODE" "trust repo: folder and repo trusted -> exit 0"
+assert_eq "trusted: $DELEG
+trusted: $PLAIN" "$OUT" "trust repo: a normal repo has two paths"
+
+run_repo_trust "$PLAIN"
+assert_eq 1 "$CODE" "trust repo: nothing trusted -> exit 1"
+assert_eq "not trusted: $DELEG
+not trusted: $PLAIN" "$OUT" "trust repo: every untrusted path is listed"
+
+run_repo_trust "$PLAIN" "$DELEG" "$TMP/repos"
+assert_eq 1 "$CODE" "trust repo: a trusted parent of the repo does not count -> exit 1"
+
+run_repo_trust "$SUB" "$DELEG" "$SUB"
+assert_eq 1 "$CODE" "trust submodule: its git folder untrusted -> exit 1"
+assert_eq "trusted: $DELEG
+trusted: $SUB
+not trusted: $SUB_GIT" "$OUT" "trust submodule: three paths, the git folder named"
+
+# ---- accept <task id>, as the user runs it ---------------------------------------
+FIX='bash ~/.claude/skills/delegate/launch-checks.sh accept'
+task() { mkdir -p "$DELEG/$1"; printf '%s\n' "# $1 T" "Type: build | Lead: -" "Repo: $2 | Worktree: -" > "$DELEG/$1/task.md"; }
+task 1225-sub "$SUB"; task 1225-plain "$PLAIN"; task 1225-research -
+ln -s "$SUPER" "$TMP/repos/link"; task 1225-link "$TMP/repos/link/projects/sub"
+tg -C "$SUB" worktree add -q --detach "$TMP/repos/sub-wt"; task 1225-subwt "$TMP/repos/sub-wt"
+
+# a fake claude that saves trust as the real one does: a linked worktree under its git folder, a cwd
+# inside a submodule's git folder under the superproject, else its cwd
+mkdir -p "$TMP/stub" "$TMP/wt-tmp" "$TMP/.claude/skills"
+ln -s "$PWD" "$TMP/.claude/skills/delegate"
+cat > "$TMP/stub/claude" <<'EOS'
+#!/bin/bash
+key="$(pwd -P)"
+gitdir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)"
+common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+[ "$gitdir" = "$common" ] || key="$common"
+case "$PWD" in */.git/modules/*) key="${PWD%%/.git/modules/*}" ;; esac
+[ -t 0 ] || key="no terminal"
+printf '%s\n' "$key" >> "$CLAUDE_LOG"
+[ -z "${CLAUDE_DECLINE:-}" ] || exit 0
+jq --arg k "$key" '.projects[$k].hasTrustDialogAccepted = true' "$HOME/.claude.json" > "$HOME/c.tmp" && mv "$HOME/c.tmp" "$HOME/.claude.json"
+EOS
+chmod +x "$TMP/stub/claude"
+# pty.spawn never returns on macOS python 3.9 when its stdin is at EOF, so read the terminal here
+PTY_RUN='
+import os, pty, signal, sys
+signal.alarm(20)
+pid, fd = pty.fork()
+if pid == 0: os.execvp(sys.argv[1], sys.argv[1:])
+while True:
+    try: data = os.read(fd, 1024)
+    except OSError: break
+    if not data: break
+    os.write(1, data)
+sys.exit(os.WEXITSTATUS(os.waitpid(pid, 0)[1]))'
+run_fix() {  # args: <shell command> <pasted fix>; on a pseudo terminal; sets OUT and CODE
+  : > "$TMP/claude.log"
+  OUT="$(HOME="$TMP" PATH="$TMP/stub:$PATH" TMPDIR="$TMP/wt-tmp" CLAUDE_LOG="$TMP/claude.log" \
+    python3 -c "$PTY_RUN" $1 -c "$2" </dev/null 2>&1)"
+  CODE=$?
+}
+# fish without the user's config: it puts the real claude in front of the fake one
+for sh in bash "fish --no-config"; do
+  command -v "${sh%% *}" >/dev/null || continue
+  trusted > "$TMP/.claude.json"
+  run_fix "$sh" "$FIX 1225-sub"
+  assert_eq 0 "$CODE" "$sh: accept, nothing trusted before -> all trusted, exit 0"
+  assert_eq "$DELEG
+$SUB
+$SUB_GIT" "$(cat "$TMP/claude.log")" "$sh: claude opened once per untrusted path"
+  assert_eq 2 "$(tg -C "$SUB" worktree list | wc -l | tr -d ' ')" "$sh: no throwaway worktree left registered"
+  assert_eq "" "$(ls "$TMP/wt-tmp")" "$sh: no temporary folder left"
+done
+accept_from() {  # args: <task id> <trusted path>...
+  local id="$1"; shift
+  trusted "$@" > "$TMP/.claude.json"
+  run_fix bash "$FIX $id"
+}
+accept_from 1225-sub "$DELEG" "$SUB"
+assert_eq "$SUB_GIT" "$(cat "$TMP/claude.log")" "accept: trusted paths are not opened again"
+CLAUDE_DECLINE=1 accept_from 1225-sub "$DELEG" "$SUB"
+assert_eq 1 "$CODE" "accept: declined -> exit 1"
+assert_has "not trusted: $SUB_GIT" "$OUT" "accept: declined -> still named"
+accept_from 1225-plain "$DELEG"
+assert_eq "0 $PLAIN" "$CODE $(cat "$TMP/claude.log")" "accept: a normal repo opens in its main checkout"
+accept_from 1225-research
+assert_eq "0 $DELEG" "$CODE $(cat "$TMP/claude.log")" "accept: research opens only the delegations folder"
+accept_from 1225-link "$DELEG"
+assert_eq 0 "$CODE" "accept: a submodule under a symlinked path -> exit 0"
+accept_from 1225-subwt "$DELEG"
+assert_eq "0 $SUB_GIT" "$CODE $(cat "$TMP/claude.log")" "accept: a submodule's linked worktree needs only the git folder"
+accept_from 1225-none "$DELEG"
+assert_eq "2 " "$CODE $(cat "$TMP/claude.log")" "accept: unknown task -> exit 2, claude not opened"
+
+: > "$TMP/claude.log"
+OUT="$(HOME="$TMP" PATH="$TMP/stub:$PATH" CLAUDE_LOG="$TMP/claude.log" bash ./launch-checks.sh accept 1225-sub </dev/null 2>&1)"
+assert_eq "2 " "$? $(cat "$TMP/claude.log")" "accept without a terminal -> refused, claude not opened"
+
+run_repo_trust "$SUB" "$DELEG" "$SUB" "$SUB_GIT"
+assert_eq 0 "$CODE" "trust submodule: all three trusted -> exit 0"
+
+# a linked worktree is keyed on its main checkout
+tg -C "$PLAIN" worktree add -q -b wt "$TMP/repos/plain-wt" >/dev/null 2>&1
+run_repo_trust "$TMP/repos/plain-wt" "$DELEG" "$TMP/repos/plain-wt"
+assert_eq 1 "$CODE" "trust linked worktree: only the worktree path trusted -> exit 1"
+assert_eq "trusted: $DELEG
+not trusted: $PLAIN" "$OUT" "trust linked worktree: names the main checkout"
+run_repo_trust "$TMP/repos/plain-wt" "$DELEG" "$PLAIN"
+assert_eq 0 "$CODE" "trust linked worktree: main checkout trusted -> exit 0"
+
+mkdir -p "$TMP/repos/nogit"
+run_repo_trust "$TMP/repos/nogit" "$DELEG" "$TMP/repos/nogit"
+assert_eq 1 "$CODE" "trust: not a git repo -> exit 1"
+assert_has "not a git repo: $TMP/repos/nogit" "$OUT" "trust: says it is not a git repo"
+
 # ---- started, run as a script with a fake hc ----------------------------------
 mkdir -p "$TMP/bin"
 HC_LOG="$TMP/hc.log"

@@ -444,11 +444,17 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    - Delegations folder trust, for research too: `launch-checks.sh trust`
      ([tool-mapping.md](tool-mapping.md), `/delegate` skill step 6). It covers the build lead's
      `--add-dir` task folder.
-   - Repo trust precheck: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
-     Not `true`: no launch, `Status: done | Now: repo not trusted, never launched`; he opens
-     `claude` in the repo once and accepts (and approves the repo's `.mcp.json` servers, if any)
-     and delegates again. Trust and that approval are keyed on the main checkout and carry over to
-     linked worktrees (probes 1-2).
+   - Repo trust precheck, in the same call: `launch-checks.sh trust <repo>` also checks, as exact keys, the
+     main checkout (the parent of the git common dir when that is named `.git`, so a linked worktree passed as
+     the repo is checked by its main checkout) or, for a submodule (whose worktrees Claude Code keys on
+     `<super>/.git/modules/...`), the repo path and that git folder. One line per path; any untrusted: no
+     launch, `Status: done | Now: repo not trusted, never launched` (`delegations folder not trusted` when
+     only that one), and he gets the command `launch-checks.sh accept <id>`. It opens `claude`
+     once per untrusted path (accept, approve the repo's `.mcp.json` servers, if any, quit) and checks again;
+     then he delegates again. `claude` run inside a submodule's git folder saves the superproject's trust
+     instead, so `accept` opens that one in a throwaway linked worktree. It refuses without a terminal, so an
+     agent does not run it by accident. Trust and that approval are keyed on the main checkout and carry over to linked
+     worktrees (probes 1-2).
    - `launch-checks.sh main <repo>` first: `git fetch origin main`, then prints `base: origin/main`
      (`base: main` when there is no `origin`). The main checkout is never touched: no pull, rebase,
      checkout or reset, so a dirty or off-main checkout is fine. Stops, no launch
@@ -663,7 +669,8 @@ Proof: `test-handoff-gate.sh`.
        `push is his: delegated leads never push` and origin was unchanged (exit 0, 2026-12-06).
 2. **Folder trust for the worktree.** **Answered 2026-12-06.** An untrusted cwd disables hooks and
    /goal. Trust and `.mcp.json` approval are read from the main checkout and carry over to linked
-   worktrees (probes 1-2), so `/delegate` only checks `hasTrustDialogAccepted` for the repo (§9).
+   worktrees (probes 1-2), so `/delegate` checks `hasTrustDialogAccepted` for the repo (and a submodule's
+   git folder), not the worktree (§9).
 3. **Check derivation quality.** `/delegate` must find real commands per repo. Rec: dry run on two of
    his repos before the first real build.
 

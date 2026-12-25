@@ -34,7 +34,7 @@ Applies to every delegation, not only chains.
 (`echo "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"`) and use that path everywhere below. Why: a test run or
 an eval sets `DELEGATIONS_DIR` so its tasks stay out of the user's real folder, where the watcher and the board
 would see them. Unset, it is `~/.harlo/delegations`, as always. The one exception is `launch-checks.sh trust`,
-which keeps checking the real folder.
+which keeps checking the real delegations folder.
 
 ## Intake mode
 
@@ -340,28 +340,26 @@ lead for it.
 
 Before the watcher and the launch.
 
-**Research and build: the delegations folder is trusted.**
+**Trust.** Every path the lead needs must be trusted. Research runs `trust`; a build runs it once with its repo:
 
 ```
-bash ${CLAUDE_SKILL_DIR}/launch-checks.sh trust
+bash ${CLAUDE_SKILL_DIR}/launch-checks.sh trust            # research
+bash ${CLAUDE_SKILL_DIR}/launch-checks.sh trust <repo>     # build
 ```
 
-Exit not 0: do not launch. Set the task's Status line to
-`Status: done | Now: delegations folder not trusted, never launched` (as in step 6, so the watcher
-does not report a dead lead; the folder stays as a record). Ask the user to run `claude` in
-`~/.harlo/delegations` once, accept trust, quit, and /delegate again. Then stop. Never edit
-`~/.claude.json` yourself.
+It prints one `trusted:` or `not trusted:` line per path: the delegations folder, and for a build the repo's
+main checkout or, for a git submodule, the repo and the git folder its worktrees are keyed on. Exit not 0: do not launch. Set the task's Status
+line to `Status: done | Now: repo not trusted, never launched` (`delegations folder not trusted` when that is the
+only untrusted path), as in step 6, so the watcher does not report a dead lead; the folder stays as a record.
+Show the user the `not trusted:` lines and this command to run in a terminal:
+`bash ~/.claude/skills/delegate/launch-checks.sh accept <id>`. It opens `claude` once for each untrusted path; they
+accept trust (and approve the repo's `.mcp.json` servers, if it has one), quit, and /delegate again. In intake mode,
+`Next:` is `run: <that command>, then retry`. Then stop. Never run that command or edit `~/.claude.json` yourself.
+The repo's trust and approval are read from the main checkout and carry over to the worktree.
 
 The rest of this step is build only. The lead runs with its cwd in the repo's worktree, so the
 repo's own settings, hooks, skills, agents and CLAUDE.md load natively.
 
-- **Repo trust**: `jq -r --arg r "<repo>" '.projects[$r].hasTrustDialogAccepted // false' ~/.claude.json`.
-  Not `true`: do not launch. Set the task's Status line to
-  `Status: done | Now: repo not trusted, never launched` (as above and in step 6, so the watcher
-  does not report a dead lead; the folder stays as a record). Ask the user to open `claude` in the repo
-  once and accept trust (and approve the repo's `.mcp.json` servers, if it has one), and /delegate
-  again. Then stop. Never edit `~/.claude.json` yourself. Trust and that approval are read from the
-  main checkout and carry over to the worktree.
 - **Worktree**: first `bash ${CLAUDE_SKILL_DIR}/launch-checks.sh main <repo>` (fetches `origin main`, never touches
   the main checkout, prints `base: origin/main`, or `base: main` when the repo has no origin). Exit not 0: do
   not launch. Set the task's Status line to `Status: done | Now: origin not fetched, never launched` (same
