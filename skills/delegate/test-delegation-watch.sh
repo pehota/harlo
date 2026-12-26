@@ -825,6 +825,17 @@ while [ -n "$todo" ]; do
 done
 assert_eq "$(printf '%s\n' $sourced | sort | tr '\n' ' ')" "$(printf '%s\n' $WATCH_CODE | sort | tr '\n' ' ')" "WATCH_CODE names every sourced file"
 
+# an emptied sourced file, or one cut before its last function, fails the load
+RT="$ID/trial"; mkdir "$RT"
+for f in $WATCH_CODE; do
+  [ "$f" != delegation-watch.sh ] || continue
+  cp ./*.sh "$RT/"; : > "$RT/$f"
+  assert_eq 1 "$(bash -c '. "$1"' x "$RT/delegation-watch.sh" >/dev/null 2>&1; echo $?)" "an emptied $f fails the load"
+  cut="$(grep -nE '^[a-z_]+\(\)' "$f" | grep -v ':main()' | tail -n 1 | cut -d: -f1)"
+  head -n "$((cut - 1))" "$f" > "$RT/$f"
+  assert_eq "0 1" "$(bash -n "$RT/$f"; echo $?) $(bash -c '. "$1"' x "$RT/delegation-watch.sh" >/dev/null 2>&1; echo $?)" "$f cut before its last function parses, but fails the load"
+done
+
 # a real watcher on a scratch copy of the code; a live intake keeps it from leaving
 RL="$ID/code"; mkdir "$RL"; cp ./*.sh "$RL/"
 echo '{"terminals":[{"name":"intake-b-1213-x","address":"t4","state":"live"}]}' > "$ID/live.json"
@@ -882,11 +893,16 @@ assert_eq yes "$(rl_ticks 2)" "reload: the watcher outlives an emptied main scri
 printf '%s\n' "$rl_main" | sed '/^if \[ "${BASH_SOURCE\[0\]}" = "$0" \]; then$/,$d' | rl_put
 assert_eq 3 "$(rl_wait "does not load" 3)" "reload: a main script cut off before its last block is not loaded"
 assert_eq yes "$(rl_ticks 2)" "reload: the watcher outlives a cut-off main script"
+printf '%s\n' "$rl_main" | rl_put   # whole again, the code that runs
+: > "$RL/new" && mv "$RL/new" "$RL/handoff-gate.sh"
+assert_eq 4 "$(rl_wait "does not load" 4)" "reload: an emptied sourced file is not loaded"
+assert_eq yes "$(rl_ticks 2)" "reload: the watcher outlives an emptied sourced file"
+cp ./handoff-gate.sh "$RL/new" && mv "$RL/new" "$RL/handoff-gate.sh"
 # it sources a file that is not there yet: loaded once that file is added, with no other change
 printf '%s\n' "$rl_main" | awk '/^# ---- main loop/ { print ". \"$WATCH_CODE_DIR/extra.sh\" || exit 1" } { print }' | rl_put
-assert_eq 4 "$(rl_wait "does not load" 4)" "reload: a missing sourced file is reported"
+assert_eq 5 "$(rl_wait "does not load" 5)" "reload: a missing sourced file is reported"
 assert_eq yes "$(rl_ticks 3)" "reload: the watcher goes on without it"
-assert_eq 4 "$(grep -c "does not load" "$ID/rl.out")" "reload: the missing file is reported once"
+assert_eq 5 "$(grep -c "does not load" "$ID/rl.out")" "reload: the missing file is reported once"
 echo ':' > "$RL/extra.sh"
 assert_eq "$((n + 2))" "$(rl_wait reloading $((n + 2)))" "reload: adding the missing file reloads"
 assert_eq yes "$(rl_ticks 1)" "reload: the watcher runs on after it"

@@ -90,10 +90,11 @@ code_sum() {
 LOADED_SUM="$(code_sum)"   # before the sourcing below, so an edit during the load counts as a change
 
 # ---- pure parsers (stdin = task.md) -------------------------------------------
+# Each file is checked for its last function: an emptied or cut-off file can still parse.
 # status_line, status_word and header_field live in handoff-gate.sh.
-. "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || { echo "cannot source handoff-gate.sh" >&2; exit 1; }
+. "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" && declare -F hook >/dev/null || { echo "cannot source handoff-gate.sh, or it is cut off" >&2; exit 1; }
 # hc_for_task, task_field, HARLO_LEADS_SESSION live in hc-session.sh.
-. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || { echo "cannot source hc-session.sh" >&2; exit 1; }
+. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" && declare -F hc_for_task >/dev/null || { echo "cannot source hc-session.sh, or it is cut off" >&2; exit 1; }
 
 # Print the ping text for a ping action: he gets the context to act on.
 # Args: <action> <id> <status line> <restart command or ""> <lead> <lead's hc session, default the leads session>
@@ -135,7 +136,7 @@ once_per_episode() {
 }
 
 # pr_tick and the rest of the pull request handling live in pr-watch.sh.
-. "$(dirname "${BASH_SOURCE[0]}")/pr-watch.sh" || { echo "cannot source pr-watch.sh" >&2; exit 1; }
+. "$(dirname "${BASH_SOURCE[0]}")/pr-watch.sh" && declare -F pr_tick >/dev/null || { echo "cannot source pr-watch.sh, or it is cut off" >&2; exit 1; }
 
 # ---- classify (pure) -------------------------------------------------------------
 # Input: key=value args (later keys win, so callers can override a base set):
