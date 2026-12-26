@@ -22,6 +22,8 @@ type TaskInfo struct {
 	GoalMod  time.Time // goal.txt mtime, the start of a legacy task with no Created; zero when unknown
 	NoTriage bool
 
+	AgentSeconds *int // agent_seconds of a closed task's scorecard.md; nil when unknown
+
 	PR      string // PR: the pull request's URL
 	PRRound string // PR round: set while a round of the pull request runs
 
@@ -141,8 +143,8 @@ func isClosedPhase(phase string) bool {
 	return phase == "done" || phase == "landed" || phase == "landing"
 }
 
-// timeText is the right-aligned time of a card: none when queued, the total alone when
-// the task is closed, else "<age> (<total>)".
+// timeText is the right-aligned time of a card: none when queued, "<total> (<agent time>)"
+// when the task is closed (the total alone when the agent time is unknown), else "<age> (<total>)".
 func timeText(t TaskInfo, now time.Time, ageMin int) (text string, total int) {
 	phase := t.Row.Phase
 	if phase == "queued" {
@@ -161,9 +163,17 @@ func timeText(t TaskInfo, now time.Time, ageMin int) (text string, total int) {
 		if !ageKnown(total) {
 			return "", total
 		}
-		return fmtTotal(total), total
+		return closedTime(total, t.AgentSeconds), total
 	}
 	return fmtTime(ageMin, total), total
+}
+
+// closedTime prints "<total> (<agent time>)", the agent time never above the total.
+func closedTime(total int, agentSeconds *int) string {
+	if agentSeconds == nil {
+		return fmtTotal(total)
+	}
+	return fmt.Sprintf("%s (%s)", fmtTotal(total), fmtTotal(min(*agentSeconds/60, total)))
 }
 
 // blockerStateOf is where the task a paused task waits on stands: running, done (waits to land),

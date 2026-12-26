@@ -131,8 +131,11 @@ own state, and the card reads `Next:` and `Blocked on:` from the `Status:` line 
 Every row is cut with `…` at the column width; nothing wraps. Time on row 1: age since `Updated:` as
 one unit (`12m`, `3h`, `2d`), then the total in two units (`45m`, `2h05`, `1d3h`): `12m (2h05)`. The
 total runs from the task start (`Created:`, else `goal.txt`'s mtime) to now, or to `Updated:` for a
-done, landed or landing task; those show only the total, and no time when the start is unknown. A
-queued card shows no time. An age that is missing, unparsable or in the future (a negative age) is
+done, landed or landing task; those show `<total> (<agent time>)`, both in two units: `1h12 (45m)`,
+and no time when the start is unknown. The agent time is how long agents worked on the task, so the
+rest of the total is waiting. It is the `agent_seconds` row of the task's `scorecard.md`, never above
+the total; without the file or the row, or with `n/a`, the total shows alone, as on a task that has
+just finished until the sweep has scored it. A queued card shows no time. An age that is missing, unparsable or in the future (a negative age) is
 unknown: it reads `?`, never marks a card stale, and hides a done or landed task.
 
 ### Sort
@@ -301,7 +304,7 @@ when opened, never stored:
 
 | Field | Source |
 |---|---|
-| Header: id, type, card sign and text, age (total) | the card |
+| Header: id, type, card sign and text, the card's time | the card: `age (total)`, or `total (agent time)` for a done, landed or landing task |
 | Title | task.md H1 after the id |
 | Status, Now, Next, Blocked | the `Status:` line |
 | Lead, live or gone, iteration | `Lead:` and `Iteration:` fields, liveness from `hc ls` |

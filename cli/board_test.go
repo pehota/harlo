@@ -1,7 +1,10 @@
 package main
 
 import (
+	"maps"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +90,82 @@ func TestBuildBoardCardContents(t *testing.T) {
 	d := cols[ColNeeds][0]
 	if d.View.AgeText != "2h00" {
 		t.Errorf("done card shows the total alone, from Created to Updated: %q", d.View.AgeText)
+	}
+}
+
+func TestTimeTextShowsTheAgentTimeOfAClosedTask(t *testing.T) {
+	seconds := func(n int) *int { return &n }
+	tests := []struct {
+		name  string
+		phase string
+		agent *int
+		want  string
+	}{
+		{"known", "done", seconds(2707), "2h00 (45m)"},
+		{"landed", "landed", seconds(3900), "2h00 (1h05)"},
+		{"landing", "landing", seconds(30), "2h00 (0m)"},
+		{"unknown", "done", nil, "2h00"},
+		{"capped at the total", "done", seconds(9000), "2h00 (2h00)"},
+		{"an open card is unchanged", "implement", seconds(2707), "12m (2h05)"},
+	}
+	for _, tt := range tests {
+		ti := task("a", tt.phase, "2026-12-12 12:00")
+		ti.Created, ti.AgentSeconds = "2026-12-12 10:00", tt.agent
+		if tt.phase == "implement" {
+			ti.Row.Updated, ti.Created = "2026-12-12 14:48", "2026-12-12 12:55"
+		}
+		if got, _ := timeText(ti, testNow, minutesSince(ti.Row.Updated, testNow)); got != tt.want {
+			t.Errorf("%s: time = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	nostart := task("n", "done", "2026-12-12 12:00")
+	nostart.Created, nostart.AgentSeconds = "", seconds(60)
+	if got, _ := timeText(nostart, testNow, 0); got != "" {
+		t.Errorf("an unknown total shows no time: %q", got)
+	}
+}
+
+func TestLoadTasksReadsAgentSecondsOfClosedTasks(t *testing.T) {
+	if _, err := skillsDir(); err != nil {
+		t.Skip("skills/delegate not found: " + err.Error())
+	}
+	dir := t.TempDir()
+	write := func(path, body string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(id, phase, scorecard string) {
+		write(filepath.Join(dir, id, "task.md"), "# "+id+" T\n\nStatus: "+phase+" | Now: x | Next: - | Blocked on: - | Updated: 2026-12-12 14:00\nType: build | Lead: t-"+id+"\nRepo: /r | Worktree: -\n")
+		if scorecard != "" {
+			write(filepath.Join(dir, id, "scorecard.md"), "| key | value |\n|---|---|\n| total_seconds | 7200 |\n"+scorecard)
+		}
+	}
+	add("b-done", "done", "| agent_seconds | 2707 |\n")
+	add("b-landed", "landed", "| agent_seconds | 60 |\n")
+	add("b-na", "done", "| agent_seconds | n/a (no lead transcript) |\n")
+	add("b-norow", "done", "| lead_sessions | 1 |\n")
+	add("b-nofile", "done", "")
+	add("b-open", "implement", "| agent_seconds | 2707 |\n")
+	cfg := testCfg
+	cfg.DelegationsDir = dir
+	tasks, err := loadTasks(cfg, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, ti := range tasks {
+		got[ti.Row.ID] = "unknown"
+		if ti.AgentSeconds != nil {
+			got[ti.Row.ID] = strconv.Itoa(*ti.AgentSeconds)
+		}
+	}
+	want := map[string]string{"b-done": "2707", "b-landed": "60", "b-na": "unknown", "b-norow": "unknown", "b-nofile": "unknown", "b-open": "unknown"}
+	if !maps.Equal(got, want) {
+		t.Errorf("agent seconds = %v, want %v", got, want)
 	}
 }
 

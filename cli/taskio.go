@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -206,7 +207,27 @@ var (
 	triageHeading = regexp.MustCompile(`^## Triage( |$)`)
 	anyHeading    = regexp.MustCompile(`^## `)
 	verdictLine   = regexp.MustCompile(`^Verdict:`)
+
+	agentSecondsRow = regexp.MustCompile(`(?m)^\| agent_seconds \| (\d+) \|$`)
 )
+
+// agentSeconds is the agent_seconds row of a task's scorecard.md (written by scorecard.sh), nil
+// when the file or the row is missing or the value is n/a.
+func agentSeconds(taskDir string) *int {
+	body, err := os.ReadFile(filepath.Join(taskDir, "scorecard.md"))
+	if err != nil {
+		return nil
+	}
+	m := agentSecondsRow.FindSubmatch(body)
+	if m == nil {
+		return nil
+	}
+	n, err := strconv.Atoi(string(m[1]))
+	if err != nil {
+		return nil
+	}
+	return &n
+}
 
 // noTriage reports a task.md with a `## Triage` heading and no `Verdict:` line between
 // that heading and the next `## ` heading.
@@ -225,7 +246,7 @@ func noTriage(taskMD string) bool {
 }
 
 // loadTasks reads every visible task: the rows, then per visible task its header
-// fields, task.md body and goal.txt mtime.
+// fields, task.md body and goal.txt mtime, and a closed task's agent time.
 func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
 	rows, err := readTaskRows(cfg, now)
 	if err != nil {
@@ -268,6 +289,9 @@ func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
 		dir := filepath.Join(cfg.DelegationsDir, r.ID)
 		if body, err := os.ReadFile(filepath.Join(dir, "task.md")); err == nil {
 			t.NoTriage = noTriage(string(body))
+		}
+		if isClosedPhase(r.Phase) {
+			t.AgentSeconds = agentSeconds(dir)
 		}
 		if st, err := os.Stat(filepath.Join(dir, "goal.txt")); err == nil {
 			t.GoalMod = st.ModTime()
