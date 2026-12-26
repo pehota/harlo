@@ -396,7 +396,7 @@ send`; exit 0. Every other target: unchanged.
 `delegation-watch.sh` runs `dispatch.sh` every `DISPATCH_EVERY_SEC` (default 15); its
 other checks stay every `CHECK_EVERY_MIN` (default 5). Each cycle it removes finished
 `role=intake` terminals that exited 0 and left `DELEGATIONS_DIR/<id>/task.md` (by
-address); a non-zero exit, or an exit 0 that made no task, is kept for the board. It does not exit while a Request is pending or an intake is live. The intake lock
+address); a non-zero exit, or an exit 0 that made no task, is kept for the board. It does not exit while a Request is pending or an intake is live. When its own code changes it reloads itself between checks ([long-running.md](long-running.md) §3.6, Reload). The intake lock
 (`INTAKE_DIR/.lock`) closes the race between a new Request and the watcher exiting. It
 never treats a task in `paused` with `Now: intake question` or `Now: can't launch` as a
 dead or stalled lead (there is no lead yet).

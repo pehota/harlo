@@ -528,7 +528,7 @@ could land on a different terminal than the one meant.
 - Legacy tasks (task.md without `Ping-session:`) stay in the `default` session: the watcher, `close-done-leads.sh`
   and `lead-hooks.sh` query `default` for them, and the board lists both sessions.
 
-**Cutover (stale default-session watcher).** A `delegation-watch` started before the leads session existed keeps running old code in the `default` session. It can send false `dead:` pings for leads-session leads, because it looks them up in `default`. The new watcher (leads session) already watches legacy tasks in `default` too. Once no legacy task (task.md without `Ping-session:`) is active, stop the old watcher with `HC_SESSION=default hc kill delegation-watch`. `/delegate` only hints at a live default-session watcher (`HC_SESSION=default hc get delegation-watch --json`); it never kills it.
+**Cutover (stale default-session watcher).** A `delegation-watch` started before the leads session existed has no reload code ([long-running.md](long-running.md) §3.6, Reload), so it keeps running old code in the `default` session. It can send false `dead:` pings for leads-session leads, because it looks them up in `default`. The new watcher (leads session) already watches legacy tasks in `default` too. Once no legacy task (task.md without `Ping-session:`) is active, stop the old watcher with `HC_SESSION=default hc kill delegation-watch`. `/delegate` only hints at a live default-session watcher (`HC_SESSION=default hc get delegation-watch --json`); it never kills it.
 
 Look at the leads:
 

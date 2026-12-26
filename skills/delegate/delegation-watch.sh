@@ -58,6 +58,9 @@
 # A build delivered by a pull request (Status pr) keeps the watcher alive: every DISPATCH_EVERY_SEC it starts
 # what is due for it (a round's lead, publish, poll, finish) in the background, see pr-watch.sh.
 #
+# When its own code changes (this file or one it sources) it reloads itself between checks, in the same
+# process and terminal; code that does not load is left alone (see reload_if_changed).
+#
 # Shape: read_task (impure) -> classify (pure, one action word) -> act (impure).
 # Sourcing this file only defines the functions; main runs only when executed,
 # so test-delegation-watch.sh can drive classify with fixture values.
@@ -74,6 +77,17 @@ WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.pinged, <id>.dead (con
                                                    # <id>.nostart (consecutive never-started checks), <id>.started (lead name seen started),
                                                    # <id>.blocked ("<blocker> <state>" a blocked paused task was last acted on),
                                                    # <id>.blockdead (consecutive checks its blocker's lead was not live)
+
+# ---- the code this process runs ------------------------------------------------
+WATCH_CODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WATCH_CODE="delegation-watch.sh handoff-gate.sh hc-session.sh pr-watch.sh"   # this file and every file it sources
+
+# Prints the checksum of the code on disk.
+code_sum() {
+  local f
+  for f in $WATCH_CODE; do cat "$WATCH_CODE_DIR/$f" 2>/dev/null; done | cksum
+}
+LOADED_SUM="$(code_sum)"   # before the sourcing below, so an edit during the load counts as a change
 
 # ---- pure parsers (stdin = task.md) -------------------------------------------
 # status_line, status_word and header_field live in handoff-gate.sh.
@@ -807,8 +821,39 @@ check_due() {
   [ $(( $2 - $1 )) -ge $(( CHECK_EVERY_MIN * 60 )) ]
 }
 
+# ---- reload (docs/delegation/long-running.md §3.6, Reload) -----------------------------
+SEEN_SUM="$LOADED_SUM"   # the code on disk at the previous tick
+REFUSED_SUM=""           # changed code that did not load, reported once
+
+# What to do about the code on disk: none | wait | load. A change must look the same on two ticks in a row, so a
+# landing that is still writing files is never loaded halfway. Args: <loaded> <on disk> <previous tick> <refused>
+reload_step() {
+  if [ "$2" = "$1" ] || [ "$2" = "$4" ]; then echo none
+  elif [ "$2" != "$3" ]; then echo wait
+  else echo load; fi
+}
+
+# Replaces this process with the changed code (exec: same pid, terminal, children and stdin). Everything but the
+# time of the last check is in files, so that is the one thing handed over. First a child process loads the code:
+# a syntax error, a missing file or a cut-off one (no main) keeps the old code running. Args: <last check epoch>
+reload_if_changed() {
+  local sum step err
+  sum="$(code_sum)"
+  step="$(reload_step "$LOADED_SUM" "$sum" "$SEEN_SUM" "$REFUSED_SUM")"
+  SEEN_SUM="$sum"
+  [ "$step" = load ] || return 0
+  # shellcheck disable=SC2016  # expands in the child
+  if err="$("$BASH" -c '. "$1" && declare -F main >/dev/null' reload-check "$WATCH_CODE_DIR/delegation-watch.sh" 2>&1 </dev/null)"; then
+    echo "$(date '+%F %T') delegation-watch: code changed, reloading"
+    exec "$BASH" "$WATCH_CODE_DIR/delegation-watch.sh" "$1"
+  fi
+  REFUSED_SUM="$sum"
+  echo "$(date '+%F %T') delegation-watch: changed code does not load, keeping the old code: $(printf '%s\n' "$err" | head -n 1)" >&2
+}
+
 # ---- main loop -----------------------------------------------------------------------
 # Waits first: /delegate starts the watcher just before it launches the lead.
+# Args: [<epoch of the last check>], given by a reload so the next check stays on time.
 main() {
   # Without jq every lead would read as missing and get a false dead ping.
   if ! command -v hc >/dev/null || ! command -v jq >/dev/null; then
@@ -817,8 +862,9 @@ main() {
   mkdir -p "$WATCH_DIR" || exit 1
   local last now
   echo "$(date '+%F %T') delegation-watch: checking $DELEGATIONS_DIR every $CHECK_EVERY_MIN min, dispatching $INTAKE_DIR every $DISPATCH_EVERY_SEC s"
-  last="$(date +%s)"
+  last="${1:-$(date +%s)}"
   while true; do
+    reload_if_changed "$last"
     wait_draining "$DISPATCH_EVERY_SEC"
     run_dispatch
     reap_intakes

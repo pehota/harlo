@@ -175,4 +175,5 @@ nudges a stopped lead once, then pings the user; closes lead terminals that are
 no longer the current lead of an unfinished task. Each cycle it also runs
 `close-done-leads.sh --sweep` (the same script as the hook, run without hook JSON): it closes the leads of done tasks and starts their
 scorecards, which matters when no session with that hook gets a prompt. Every
-15 s it starts an Intake for each pending Request, a few at a time.
+15 s it starts an Intake for each pending Request, a few at a time. When its own code
+changes it reloads itself between checks, in the same process and terminal.

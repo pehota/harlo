@@ -809,6 +809,80 @@ rm -f "$ID/q/20261213-100000-1.md"
 out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 1000)"
 assert_eq "exit 0" "$out" "no task, no Request, no live intake: the watcher exits"
 
+# ---- reload: the watcher picks up its own changed code -----------------------------------------
+assert_eq none "$(reload_step a a a "")" "reload_step: unchanged code -> none"
+assert_eq wait "$(reload_step a b a "")" "reload_step: a change seen for the first time -> wait"
+assert_eq wait "$(reload_step a c b "")" "reload_step: still changing -> wait"
+assert_eq load "$(reload_step a b b "")" "reload_step: the same change twice -> load"
+assert_eq none "$(reload_step a b b b)"  "reload_step: refused code is not tried again"
+assert_eq load "$(reload_step a c c b)"  "reload_step: refused code that was fixed -> load"
+
+# every file the watcher sources, also through another one, is in WATCH_CODE
+sourced=""; todo=delegation-watch.sh
+while [ -n "$todo" ]; do
+  f="${todo%% *}"; todo="${todo#"$f"}"; todo="${todo# }"
+  case " $sourced " in *" $f "*) continue ;; esac
+  sourced="$sourced $f"
+  todo="$todo $(sed -nE 's,^[[:space:]]*(\.|source) .*/([a-z-]+\.sh)".*,\2,p' "$f" | tr '\n' ' ')"; todo="${todo# }"
+done
+assert_eq "$(printf '%s\n' $sourced | sort | tr '\n' ' ')" "$(printf '%s\n' $WATCH_CODE | sort | tr '\n' ' ')" "WATCH_CODE names every sourced file"
+
+# a real watcher on a scratch copy of the code; a live intake keeps it from leaving
+RL="$ID/code"; mkdir "$RL"; cp ./*.sh "$RL/"
+echo '{"terminals":[{"name":"intake-b-1213-x","address":"t4","state":"live"}]}' > "$ID/live.json"
+# waits up to 15 s for <count> lines with <text> in the watcher's output; prints the count found
+rl_wait() {
+  local i n=0
+  for i in $(seq 1 150); do
+    n="$(grep -c -- "$1" "$ID/rl.out")"; [ "$n" -lt "$2" ] || break
+    sleep 0.1
+  done
+  echo "$n"
+}
+# waits until the watcher dispatched <n> more times, 15 s at most; prints yes or no
+rl_ticks() {
+  local i from; from="$(grep -c dispatch "$ID/calls")"
+  for i in $(seq 1 150); do
+    [ "$(grep -c dispatch "$ID/calls")" -lt $((from + $1)) ] || { echo yes; return; }
+    sleep 0.1
+  done
+  echo no
+}
+: > "$ID/calls"
+DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=5 bash "$RL/delegation-watch.sh" < /dev/null > "$ID/rl.out" 2>&1 &
+rl_pid=$!
+rl_ticks 3 >/dev/null
+assert_eq 0 "$(grep -c reloading "$ID/rl.out")" "reload: unchanged code does not reload"
+n=0
+for f in $WATCH_CODE; do
+  n=$((n + 1))
+  # a new top-level line in the file, before the main call of the main script
+  { echo "[ \"\$0\" = reload-check ] || echo \"new code $n in \$\$\""; cat "$RL/$f"; } > "$RL/new" && mv "$RL/new" "$RL/$f"
+  assert_eq "$n" "$(rl_wait reloading "$n")" "reload: a change in $f reloads"
+  assert_eq yes "$([ "$(rl_wait "new code $n in $rl_pid" 1)" -ge 1 ] && echo yes || echo no)" "reload: the new $f runs, in the same process"
+done
+rl_ticks 3 >/dev/null
+assert_eq "$n" "$(grep -c reloading "$ID/rl.out")" "reload: no further change, no further reload"
+
+# broken code: old code goes on, said once per broken version; a fix reloads
+cp "$RL/pr-watch.sh" "$ID/good.sh"
+echo 'if [ 1 = ; then' >> "$RL/pr-watch.sh"
+assert_eq 1 "$(rl_wait "does not load" 1)" "reload: a syntax error is reported"
+assert_eq yes "$(rl_ticks 3)" "reload: the old code keeps dispatching"
+assert_eq 1 "$(grep -c "does not load" "$ID/rl.out")" "reload: reported once"
+{ cat "$ID/good.sh"; echo '# fixed'; } > "$RL/pr-watch.sh"
+assert_eq "$((n + 1))" "$(rl_wait reloading $((n + 1)))" "reload: the fixed code reloads"
+: > "$RL/delegation-watch.sh"
+assert_eq 2 "$(rl_wait "does not load" 2)" "reload: an emptied main script is not loaded"
+assert_eq yes "$(rl_ticks 2)" "reload: the watcher outlives an emptied main script"
+kill "$rl_pid" 2>/dev/null; wait "$rl_pid" 2>/dev/null
+
+# the time of the last check survives a reload: with it long past, the first tick runs the check and leaves (nothing is active)
+rm -f "$ID/live.json"
+DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=5 bash ./delegation-watch.sh "$(($(date +%s) - 300))" < /dev/null > "$ID/rl.out" 2>&1 &
+rl_pid=$!
+assert_eq 1 "$(rl_wait "no active task, exiting" 1)" "reload: the next check stays on time"
+kill "$rl_pid" 2>/dev/null; wait "$rl_pid" 2>/dev/null
 
 # ---- the idle exit takes the intake lock (a request.sh may be publishing) -----------------------
 . ./hc-session.sh

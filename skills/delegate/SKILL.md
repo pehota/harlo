@@ -400,13 +400,13 @@ HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc run --bg --no-parent -
 
 `--no-parent`: started from this session, the watcher would otherwise have it as parent, and its exit
 or crash note would land here. No hc note from the watcher reaches the user; a dead watcher is restarted
-by the next /delegate or the next lead handoff.
+by the next /delegate or the next lead handoff. A live one reloads itself when its code changes: never restart it for that.
 
 Then re-check `HC_SESSION="$(bash ${CLAUDE_SKILL_DIR}/hc-session.sh)" hc get delegation-watch --json` until `.state` is `live` (a few checks; do not use a
 bare sleep loop). If it does not come up, treat it as a failed launch (step 9).
 
 Hint only, never kill it: if `HC_SESSION=default hc get delegation-watch --json` shows `.state` live, an old
-watcher from before the leads session runs old code in the default session and can send false `dead:` pings.
+watcher from before the leads session (it cannot reload itself) runs old code in the default session and can send false `dead:` pings.
 Tell the user once; once no legacy task (task.md without `Ping-session:`) is active, the user can stop it with
 `HC_SESSION=default hc kill delegation-watch`.
 
