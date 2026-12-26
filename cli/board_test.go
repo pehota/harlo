@@ -125,6 +125,30 @@ func TestTimeTextShowsTheAgentTimeOfAClosedTask(t *testing.T) {
 	}
 }
 
+func TestARowKeepsTheTimeOfAClosedCardAt80Columns(t *testing.T) {
+	tests := []struct {
+		name    string
+		phase   string
+		created string // the task ends 2026-12-12 12:00
+		agent   int
+		want    string
+	}{
+		{"the pair takes the state word's room", "landed", "2026-12-11 19:30", 4668, "✓ 16h30 (1h17)"},
+		{"the pair takes the ellipsis' room", "done", "2026-12-11 19:30", 4668, "✓ 16h30 (1h17)"},
+		{"a pair that fits beside the ellipsis", "landed", "2026-12-12 10:00", 2700, "✓ … 2h00 (45m)"},
+		{"a pair too wide leaves the total", "landed", "2026-12-02 09:00", 43500, "✓ landed 10d3h"},
+		{"a pair too wide cuts the text for the total", "landing", "2026-12-02 09:00", 43500, "✓ → lan… 10d3h"},
+	}
+	for _, tt := range tests {
+		ti := task("a", tt.phase, "2026-12-12 12:00")
+		ti.Created, ti.AgentSeconds = tt.created, &tt.agent
+		c := taskCard(ti, BuildInput{Tasks: []TaskInfo{ti}, Now: testNow, Host: "mbp"}, testCfg)
+		if rows, _ := cardRowOne(c.View, cellWidth(80), false); rows[0] != tt.want {
+			t.Errorf("%s: row 1 = %q, want %q", tt.name, rows[0], tt.want)
+		}
+	}
+}
+
 func TestLoadTasksReadsAgentSecondsOfClosedTasks(t *testing.T) {
 	if _, err := skillsDir(); err != nil {
 		t.Skip("skills/delegate not found: " + err.Error())

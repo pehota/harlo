@@ -123,7 +123,7 @@ own state, and the card reads `Next:` and `Blocked on:` from the `Status:` line 
 
 | Row | Content |
 |---|---|
-| 1 | `<sign> <text>` in the urgency colour, the time right-aligned; the text is cut with `…` where the time needs the room |
+| 1 | `<sign> <text>` in the urgency colour, the time right-aligned; the text is cut with `…` where the time needs the room; a closed card's `<total> (<agent time>)` wins over the whole text, leaving the sign alone, and where even that does not fit the total shows alone |
 | 2 | the title (the H1 after the id; the id when empty), indented 2 |
 | 3 | the type, `build` or `research`, grey 244, indented 2 |
 | 4 | `<machine>/<lead>` dim, indented 2: the live lead's machine (this host when no live lead), the `Lead:` name, `–` when none |

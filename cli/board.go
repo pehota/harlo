@@ -252,6 +252,10 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 		noTriage = false
 	}
 	ageText, total := timeText(t, in.Now, age)
+	totalText := ""
+	if isClosedPhase(row.Phase) && t.AgentSeconds != nil && ageKnown(total) {
+		totalText = fmtTotal(total)
+	}
 	machine := lead.Machine
 	if machine == "" {
 		machine = in.Host
@@ -268,7 +272,7 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 		Kind: cardTask, ID: row.ID, Task: t, Pause: pauseOf(row.Phase, row.Now), AgeMin: age, TotalMin: total, Lead: lead, LeadLive: live,
 		Col: columnOf(ColumnInput{Phase: row.Phase, AgeMin: age, Type: row.Type, Now: row.Now}, cfg),
 		View: CardView{
-			Title: title, Type: row.Type, AgeText: ageText, Now: row.Now,
+			Title: title, Type: row.Type, AgeText: ageText, TotalText: totalText, Now: row.Now,
 			Path: machine + "/" + leadName, State: st, NoTriage: noTriage,
 			FullState: pausedOnBlocker(si) || row.Phase == "pr", PRRound: t.PRRound != "",
 		},

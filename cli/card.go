@@ -30,6 +30,7 @@ type CardView struct {
 	Title     string
 	Type      string
 	AgeText   string // right-aligned on row 1, e.g. "12m (2h05)"
+	TotalText string // a closed card whose AgeText is "<total> (<agent time>)": the total alone
 	Now       string
 	Path      string // <machine>/<lead>
 	State     State
@@ -157,15 +158,22 @@ func cardRowOne(c CardView, width int, plain bool) ([]string, Kind) {
 	if plain {
 		return wrapText(strings.TrimSpace(sign+" "+text+" "+c.AgeText), width), Kind(rank)
 	}
-	age, gap, avail := c.AgeText, "", width
+	line := sign + " " + text
+	age, pair := c.AgeText, c.TotalText != ""
+	if pair && runeLen(sign+" "+age) > width {
+		age, pair = c.TotalText, false
+	}
+	gap, avail := "", width
 	if age != "" {
 		avail = width - runeLen(age) - 1
 		gap = " "
-		if avail < 2 {
+		switch {
+		case pair && avail == runeLen(sign): // the pair wins over the state word
+			line = sign
+		case avail < 2:
 			avail, age, gap = width, "", ""
 		}
 	}
-	line := sign + " " + text
 	if runeLen(line) > avail {
 		line = cutRunes(line, avail-1) + "…"
 	}
