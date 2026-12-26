@@ -503,7 +503,10 @@ Build tasks (Type: build)
   8. Set Status: done and send the done ping.
   Never push, never remove the worktree or the branch: the user lands it with `land.sh`, which removes the worktree.
 - Done ping (build), quoted here, then end your turn:
-    bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [User change: <each line's words, double quotes made single, no $ or backtick>.] [meeting: <one-line outcome>.] [Tracker: <its text>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained on a build in the same repo: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it)."
+    bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [User change: <each line's words, double quotes made single, no $ or backtick>.] [meeting: <one-line outcome>.] [Tracker: <its text>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained on a build in the same repo: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it). [After landing, run: <command>.]"
+  Fill `After landing` when `land.sh` alone does not make the Done when visible on the user's real target (a
+  rebuild, backfill or restart is still needed): the exact command, never "it happens later". The verifier's
+  scratch copy can hide this gap.
 - Need the user (build) only for a blocker only the user can fix (credentials, access, the user's call such as a
   breaking change or removing an affordance), a rebase conflict that is not mechanical, a check
   row still failing after 2 fix attempts, blocking findings past the last round, or the exit conditions.

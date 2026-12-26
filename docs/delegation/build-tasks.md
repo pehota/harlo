@@ -400,6 +400,8 @@ done: b-1205-csv-export Fix the CSV export timeout. Done when: <sentence>.
 checks 4/4 pass (1 PROXY: local app), full 2/2 pass, reviewer PASS round 1. 3 polish skipped (task file).
 Land: bash ~/.claude/skills/delegate/land.sh b-1205-csv-export
 ```
+It ends with `After landing, run: <command>.` when landing alone does not make the Done when visible on
+his real target (a rebuild, backfill or restart is still needed).
 
 **Need-you pings** only for: a blocker only he can fix (credentials, access, a his-call decision
 such as a breaking change or removing an affordance), a rebase conflict that is not mechanical,
