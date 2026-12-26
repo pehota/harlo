@@ -810,12 +810,10 @@ out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 1000)"
 assert_eq "exit 0" "$out" "no task, no Request, no live intake: the watcher exits"
 
 # ---- reload: the watcher picks up its own changed code -----------------------------------------
-assert_eq none "$(reload_step a a a "")" "reload_step: unchanged code -> none"
-assert_eq wait "$(reload_step a b a "")" "reload_step: a change seen for the first time -> wait"
-assert_eq wait "$(reload_step a c b "")" "reload_step: still changing -> wait"
-assert_eq load "$(reload_step a b b "")" "reload_step: the same change twice -> load"
-assert_eq none "$(reload_step a b b b)"  "reload_step: refused code is not tried again"
-assert_eq load "$(reload_step a c c b)"  "reload_step: refused code that was fixed -> load"
+assert_eq none "$(reload_step a a a)" "reload_step: unchanged code -> none"
+assert_eq wait "$(reload_step a b a)" "reload_step: a change seen for the first time -> wait"
+assert_eq wait "$(reload_step a c b)" "reload_step: still changing -> wait"
+assert_eq load "$(reload_step a b b)" "reload_step: the same change twice -> load"
 
 # every file the watcher sources, also through another one, is in WATCH_CODE
 sourced=""; todo=delegation-watch.sh
@@ -860,6 +858,7 @@ for f in $WATCH_CODE; do
   { echo "[ \"\$0\" = reload-check ] || echo \"new code $n in \$\$\""; cat "$RL/$f"; } > "$RL/new" && mv "$RL/new" "$RL/$f"
   assert_eq "$n" "$(rl_wait reloading "$n")" "reload: a change in $f reloads"
   assert_eq yes "$([ "$(rl_wait "new code $n in $rl_pid" 1)" -ge 1 ] && echo yes || echo no)" "reload: the new $f runs, in the same process"
+  rl_ticks 1 >/dev/null   # it has read all its files before the next edit
 done
 rl_ticks 3 >/dev/null
 assert_eq "$n" "$(grep -c reloading "$ID/rl.out")" "reload: no further change, no further reload"
@@ -870,11 +869,27 @@ echo 'if [ 1 = ; then' >> "$RL/pr-watch.sh"
 assert_eq 1 "$(rl_wait "does not load" 1)" "reload: a syntax error is reported"
 assert_eq yes "$(rl_ticks 3)" "reload: the old code keeps dispatching"
 assert_eq 1 "$(grep -c "does not load" "$ID/rl.out")" "reload: reported once"
-{ cat "$ID/good.sh"; echo '# fixed'; } > "$RL/pr-watch.sh"
+{ cat "$ID/good.sh"; echo '# fixed'; } > "$RL/new" && mv "$RL/new" "$RL/pr-watch.sh"
 assert_eq "$((n + 1))" "$(rl_wait reloading $((n + 1)))" "reload: the fixed code reloads"
-: > "$RL/delegation-watch.sh"
+rl_ticks 1 >/dev/null   # the reloaded watcher runs: it has read its files
+
+# a broken main script never replaces the running one, and is loaded once it is whole again
+rl_main="$(cat "$RL/delegation-watch.sh")"
+rl_put() { cat > "$RL/new" && mv "$RL/new" "$RL/delegation-watch.sh"; }
+: | rl_put
 assert_eq 2 "$(rl_wait "does not load" 2)" "reload: an emptied main script is not loaded"
 assert_eq yes "$(rl_ticks 2)" "reload: the watcher outlives an emptied main script"
+printf '%s\n' "$rl_main" | sed '/^if \[ "${BASH_SOURCE\[0\]}" = "$0" \]; then$/,$d' | rl_put
+assert_eq 3 "$(rl_wait "does not load" 3)" "reload: a main script cut off before its last block is not loaded"
+assert_eq yes "$(rl_ticks 2)" "reload: the watcher outlives a cut-off main script"
+# it sources a file that is not there yet: loaded once that file is added, with no other change
+printf '%s\n' "$rl_main" | awk '/^# ---- main loop/ { print ". \"$WATCH_CODE_DIR/extra.sh\" || exit 1" } { print }' | rl_put
+assert_eq 4 "$(rl_wait "does not load" 4)" "reload: a missing sourced file is reported"
+assert_eq yes "$(rl_ticks 3)" "reload: the watcher goes on without it"
+assert_eq 4 "$(grep -c "does not load" "$ID/rl.out")" "reload: the missing file is reported once"
+echo ':' > "$RL/extra.sh"
+assert_eq "$((n + 2))" "$(rl_wait reloading $((n + 2)))" "reload: adding the missing file reloads"
+assert_eq yes "$(rl_ticks 1)" "reload: the watcher runs on after it"
 kill "$rl_pid" 2>/dev/null; wait "$rl_pid" 2>/dev/null
 
 # the time of the last check survives a reload: with it long past, the first tick runs the check and leaves (nothing is active)

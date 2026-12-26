@@ -823,31 +823,34 @@ check_due() {
 
 # ---- reload (docs/delegation/long-running.md §3.6, Reload) -----------------------------
 SEEN_SUM="$LOADED_SUM"   # the code on disk at the previous tick
-REFUSED_SUM=""           # changed code that did not load, reported once
+REPORTED_SUM=""          # changed code that did not load and was reported
 
 # What to do about the code on disk: none | wait | load. A change must look the same on two ticks in a row, so a
-# landing that is still writing files is never loaded halfway. Args: <loaded> <on disk> <previous tick> <refused>
+# landing that is still writing files is never loaded halfway. Args: <loaded> <on disk> <previous tick>
 reload_step() {
-  if [ "$2" = "$1" ] || [ "$2" = "$4" ]; then echo none
+  if [ "$2" = "$1" ]; then echo none
   elif [ "$2" != "$3" ]; then echo wait
   else echo load; fi
 }
 
 # Replaces this process with the changed code (exec: same pid, terminal, children and stdin). Everything but the
 # time of the last check is in files, so that is the one thing handed over. First a child process loads the code:
-# a syntax error, a missing file or a cut-off one (no main) keeps the old code running. Args: <last check epoch>
+# a syntax error, a missing file or a cut-off one (no call of main) keeps the old code running. It is tried again on
+# every tick, because the fix may be a file this process does not know yet. Args: <last check epoch>
 reload_if_changed() {
   local sum step err
   sum="$(code_sum)"
-  step="$(reload_step "$LOADED_SUM" "$sum" "$SEEN_SUM" "$REFUSED_SUM")"
+  step="$(reload_step "$LOADED_SUM" "$sum" "$SEEN_SUM")"
   SEEN_SUM="$sum"
   [ "$step" = load ] || return 0
   # shellcheck disable=SC2016  # expands in the child
-  if err="$("$BASH" -c '. "$1" && declare -F main >/dev/null' reload-check "$WATCH_CODE_DIR/delegation-watch.sh" 2>&1 </dev/null)"; then
+  if err="$("$BASH" -c '. "$1" && { grep -q "^ *main " "$1" || { echo "no call of main"; exit 1; }; }' reload-check "$WATCH_CODE_DIR/delegation-watch.sh" 2>&1 </dev/null)"; then
+    [ "$(code_sum)" = "$sum" ] || return 0   # changed again during the trial: the next ticks look at it
     echo "$(date '+%F %T') delegation-watch: code changed, reloading"
     exec "$BASH" "$WATCH_CODE_DIR/delegation-watch.sh" "$1"
   fi
-  REFUSED_SUM="$sum"
+  [ "$sum" != "$REPORTED_SUM" ] || return 0
+  REPORTED_SUM="$sum"
   echo "$(date '+%F %T') delegation-watch: changed code does not load, keeping the old code: $(printf '%s\n' "$err" | head -n 1)" >&2
 }
 
