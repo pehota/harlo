@@ -90,13 +90,17 @@ fit: while a Request is pending and fewer than `MAX_INTAKES` (default 3) termina
 3. Start the intake in the leads session:
    `hc run --bg --no-parent --name intake-<id> --label task=<id> --label role=intake
    --cwd <Repo, else DELEGATIONS_DIR> env HARLO_PING=board <env overrides> claude -p
-   "<prompt>" --settings '{"outputStyle":"default"}' --disallowedTools AskUserQuestion`
-   (built once by `intake_command` in `dispatch.sh`; the output style is the default one, as for
-   a lead, whatever the user's global style is; an intake never asks, so the tool is
+   "<prompt>" --settings '<intake settings JSON>' --disallowedTools AskUserQuestion`
+   (built once by `intake_command` in `dispatch.sh`; `intake_settings` renders the
+   settings at each start: the default output style, auto-memory off and the user's personal setup off, as for
+   a lead ([long-running.md](long-running.md) §3.2), with two differences. The claude.ai connectors stay on,
+   because the intake reads the user's Jira and Confluence pages for the lead, which has none. `profile.md` stays
+   loaded, because the intake decides in the user's place, and `docs-in-sync.md`, because the contract must name
+   the docs a change makes wrong; so do `CLAUDE.md` and `.rules.md`, the import chain to them (an excluded file's imports do not load). Personal settings that cannot be read fail the Request; an intake never asks, so the tool is
    off; the env overrides include `PATH` and the watcher's tuning, since `hc` starts the
    terminal with its own environment and a watcher an intake starts must keep them).
-4. The Request cannot start: a given `Id:` or a free id whose terminal name `intake-<id>` would exceed 32 characters, or
-   `hc run` failing. It moves to `INTAKE_DIR/failed/` with an `Error: <message>` header
+4. The Request cannot start: a given `Id:` or a free id whose terminal name `intake-<id>` would exceed 32 characters, personal
+   settings that cannot be read, or `hc run` failing. It moves to `INTAKE_DIR/failed/` with an `Error: <message>` header
    line, the message is printed on stderr, and dispatch goes on with the next Request: one
    bad Request never blocks the queue. Nothing prunes `failed/`; the board re-queues or
    deletes from there.
@@ -224,9 +228,9 @@ command line, from `intake_command`), and stops before any lead starts: a stub `
   which hold earlier tasks with the expected answers. A missing main transcript is
   `void: unknown` with a stderr warning, never `no`; a grader must not trust it either.
 - Real-folder hook: in prod the intake may read the real delegations folder, so the boundary is
-  eval-only. `intake_command` takes its `--settings` JSON from `INTAKE_SETTINGS` (unset: exactly
-  `{"outputStyle":"default"}`, so prod is unchanged); the runner sets it to the default output
-  style plus a `PreToolUse` hook, matcher `Bash|Read|Grep|Glob|Edit|Write`, running
+  eval-only. `intake_command` takes its `--settings` JSON from `INTAKE_SETTINGS` (unset: what
+  `intake_settings` renders, as in prod); the runner sets it to those same settings
+  plus a `PreToolUse` hook, matcher `Bash|Read|Grep|Glob|Edit|Write`, running
   `quality/deny-real-delegations.sh` by absolute path. The hook reads the tool call from stdin
   and exits 2 with a reason (use `"${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"`) when the
   command, `file_path`, `path` or `pattern` names the real folder in one of the forms above

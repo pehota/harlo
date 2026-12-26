@@ -48,6 +48,7 @@ REPO="$TMP_ROOT/repo"
 D="$REPO/skills/delegate"
 mkdir -p "$D/git-hooks" "$TMP_ROOT/tasks/T1" "$TMP_ROOT/tasks/T2"
 cp "$PIN_SRC" "$D/pin.sh"
+cp "$SRC_DIR/personal-setup.sh" "$D/personal-setup.sh"
 printf 'echo one\n' > "$D/script.sh"
 printf '#!/bin/bash\necho hook\n' > "$D/git-hooks/run-repo-hook"
 chmod +x "$D/git-hooks/run-repo-hook"
@@ -119,6 +120,7 @@ assert_eq 1 "$rc" "missing task dir -> exit 1"
 
 mkdir -p "$TMP_ROOT/nogit" "$TMP_ROOT/tasks/T4"
 cp "$PIN_SRC" "$TMP_ROOT/nogit/pin.sh"
+cp "$SRC_DIR/personal-setup.sh" "$TMP_ROOT/nogit/personal-setup.sh"
 GIT_CEILING_DIRECTORIES="$TMP_ROOT" bash "$TMP_ROOT/nogit/pin.sh" "$TMP_ROOT/tasks/T4" >/dev/null 2>"$TMP_ROOT/err"; rc=$?
 assert_eq 1 "$rc" "script outside a git checkout -> exit 1"
 

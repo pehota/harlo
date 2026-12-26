@@ -14,7 +14,7 @@
 #      live intake-<id> terminal already has the id,
 #   3. starts `claude -p "/delegate ..."` as the terminal intake-<id> (labels task=<id>, role=intake) in
 #      the Repo (else DELEGATIONS_DIR), with HARLO_PING=board and the env overrides `hc run` would drop,
-#   4. when it cannot start (an Id too long for a terminal name, hc run failing) moves the
+#   4. when it cannot start (an Id too long for a terminal name, unreadable personal settings, hc run failing) moves the
 #      Request into INTAKE_DIR/failed/ with an `Error: <message>` header line and goes on with the next one
 #      (exit 1 at the end), so one bad Request never blocks the queue.
 # Every move is `ln` then `rm`: unlike mv it never replaces a file, so no Request is lost to a name clash.
@@ -25,6 +25,7 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/hc-session.sh" || { echo "dispatch: cannot source hc-session.sh" >&2; exit 1; }
+. "$HERE/personal-setup.sh" || { echo "dispatch: cannot source personal-setup.sh" >&2; exit 1; }
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 MAX_INTAKES="${MAX_INTAKES:-3}"
 
@@ -142,18 +143,29 @@ list_live_intakes() {
   LIVE_NAMES="$(printf '%s' "$out" | jq -r '.terminals[] | select(.state == "live") | .name // empty' 2>/dev/null)" || return 1
 }
 
-# The intake's output style: the default one, as a lead gets it from lead-settings.json, whatever the user's
-# global style is. quality/run-intake.sh sets INTAKE_SETTINGS to add its eval-only hook; prod leaves it unset.
-[ -n "${INTAKE_SETTINGS:-}" ] || INTAKE_SETTINGS='{"outputStyle":"default"}'
+# The instruction files of the user an intake keeps: its decisions follow the user's defaults (profile.md) and
+# it names the docs a change makes wrong (docs-in-sync.md). The other two are the import chain that leads to them: an excluded file's imports do not load.
+INTAKE_KEEP_MD="CLAUDE.md .rules.md profile.md docs-in-sync.md"
+
+# Print an intake's settings JSON: the default output style and the user's personal setup off, as a lead gets
+# them, except INTAKE_KEEP_MD and the claude.ai connectors (it reads the user's Jira and Confluence pages for
+# the lead, which has none). Rendered per start, so it follows the user's current setup.
+intake_settings() {
+  local off
+  off="$(personal_setup_off "$INTAKE_KEEP_MD")" || { echo "dispatch: cannot read the personal setup in $HOME/.claude" >&2; return 1; }
+  jq -n -c --argjson off "$off" '{outputStyle: "default", autoMemoryEnabled: false} + $off'
+}
 
 # Set INTAKE_CMD to the intake's command line: env, the overrides `hc run` would drop, then claude. The one home of
-# these flags: start_intake and quality/run-intake.sh both run it. Args: <prompt> [extra claude args]
+# these flags: start_intake and quality/run-intake.sh both run it (which sets INTAKE_SETTINGS to intake_settings
+# plus its eval-only hook; prod leaves it unset). Fails when the settings cannot be rendered. Args: <prompt> [extra claude args]
 # The prompt and the extra args come before --disallowedTools (a variadic option): an intake never asks, so the tool is off.
 intake_command() {
-  local prompt="$1"; shift
+  local prompt="$1" settings="${INTAKE_SETTINGS:-}"; shift
+  [ -n "$settings" ] || settings="$(intake_settings)" || return 1
   set_env_args INTAKE_DIR HARLO_LEADS_SESSION DELEGATIONS_DIR PATH DISPATCH_EVERY_SEC MAX_INTAKES CHECK_EVERY_MIN
   INTAKE_CMD=(env HARLO_PING=board ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} claude -p "$prompt" "$@" \
-    --settings "$INTAKE_SETTINGS" --disallowedTools AskUserQuestion)
+    --settings "$settings" --disallowedTools AskUserQuestion)
 }
 
 # Start the intake of one claimed Request. Args: <claimed file> <id>
@@ -164,7 +176,7 @@ start_intake() {
   [ -d "$cwd" ] || cwd="$DELEGATIONS_DIR"
   mkdir -p "$DELEGATIONS_DIR" || return 1
   # hc starts the terminal with the core's env, not ours: intake_command passes what the intake and a watcher it starts need.
-  intake_command "$(intake_prompt "$file" "$id")"
+  intake_command "$(intake_prompt "$file" "$id")" || return 1
   hc_leads run --bg --no-parent --name "intake-$id" --label "task=$id" --label role=intake --cwd "$cwd" \
     "${INTAKE_CMD[@]}" >/dev/null
 }

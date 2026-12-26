@@ -52,7 +52,7 @@ make_skill_plugin() {
 # One run. Args: <case name> <request file> <n> <results dir> <scratch root>
 run_one() {
   local name="$1" req="$2" n="$3" results="$4" scratch="$5"
-  local plugin_args=() repo body base id ids cwd prompt uuid tdir start rc secs void dest qtraw verdict
+  local plugin_args=() repo body base id ids cwd prompt uuid tdir start rc secs void dest qtraw verdict settings
   repo="$(request_field "$req" Repo)"; repo="${repo:--}"
   body="$(request_body "$req")"
   base="$(id_base "$body" "$(date +%m%d)")"
@@ -77,7 +77,9 @@ run_one() {
     plugin_args=(--plugin-dir "$run/plugin")
   fi
   uuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
-  INTAKE_SETTINGS="$(eval_settings)" PATH="$run/bin:$PATH" intake_command "$prompt" --session-id "$uuid" ${plugin_args[@]+"${plugin_args[@]}"}
+  intake_settings > "$run/settings.json" || return 1
+  settings="$(eval_settings "$run/settings.json")" && [ -n "$settings" ] || return 1   # empty would drop the deny hook
+  INTAKE_SETTINGS="$settings" PATH="$run/bin:$PATH" intake_command "$prompt" --session-id "$uuid" ${plugin_args[@]+"${plugin_args[@]}"}
   tdir="$HOME/.claude/projects/$(transcript_dir_name "$(canon "$cwd")")"
   start="$(date +%s)"
   (cd "$cwd" && PATH="$run/bin:$PATH" "${INTAKE_CMD[@]}" > "$run/intake-output.txt" 2>&1)

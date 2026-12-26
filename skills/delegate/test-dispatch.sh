@@ -234,16 +234,33 @@ case "$(cat "$INTAKE_DIR/failed/20261213-100000-1.md")" in *"Error: "*"intake-$l
 reset; add 20261213-100000-1.md $'Type: research\nSource: cli\n\nenv check'
 MAX_INTAKES=2 DISPATCH_EVERY_SEC=4 CHECK_EVERY_MIN=7 run
 args="$(last_run | paste -sd' ' -)"
-case "$args" in *" claude -p /delegate Id: "*" --settings {\"outputStyle\":\"default\"} --disallowedTools AskUserQuestion") ok "the intake runs with outputStyle default and --disallowedTools AskUserQuestion after the prompt" ;; *) bad "disallowedTools: $args" ;; esac
+case "$args" in *" claude -p /delegate Id: "*" --settings {\"outputStyle\":\"default\","*"} --disallowedTools AskUserQuestion") ok "the intake runs with outputStyle default and --disallowedTools AskUserQuestion after the prompt" ;; *) bad "disallowedTools: $args" ;; esac
 case "$args" in *" PATH=$TMP/bin:$PATH "*) ok "the intake gets the caller's PATH" ;; *) bad "PATH: $args" ;; esac
 case "$args" in *"MAX_INTAKES=2"*"DISPATCH_EVERY_SEC=4"*|*"DISPATCH_EVERY_SEC=4"*"MAX_INTAKES=2"*) ok "the watcher's tuning is passed to the intake" ;; *) bad "tuning: $args" ;; esac
 case "$args" in *"CHECK_EVERY_MIN=7"*) ok "CHECK_EVERY_MIN is passed too" ;; *) bad "CHECK_EVERY_MIN: $args" ;; esac
 
 # the one shared command line (the step-eval runner uses it too): extra claude args go before --settings
-intake_command "the prompt" --session-id abc
-assert_eq "claude -p the prompt --session-id abc --settings {\"outputStyle\":\"default\"} --disallowedTools AskUserQuestion" "$(printf '%s\n' "${INTAKE_CMD[@]}" | sed -n '/^claude$/,$p' | paste -sd' ' -)" "intake_command: the claude call, with the extra args before --settings"
+INTAKE_SETTINGS='{"x":1}' intake_command "the prompt" --session-id abc
+assert_eq "claude -p the prompt --session-id abc --settings {\"x\":1} --disallowedTools AskUserQuestion" "$(printf '%s\n' "${INTAKE_CMD[@]}" | sed -n '/^claude$/,$p' | paste -sd' ' -)" "intake_command: the claude call, with the extra args before --settings"
 assert_eq "env HARLO_PING=board" "$(printf '%s\n' "${INTAKE_CMD[@]}" | sed -n '1,2p' | paste -sd' ' -)" "intake_command: starts with env HARLO_PING=board"
 (INTAKE_SETTINGS='{"outputStyle":"default","x":1}'; intake_command "p"; assert_eq '{"outputStyle":"default","x":1}' "${INTAKE_CMD[$(( ${#INTAKE_CMD[@]} - 3 ))]}" "intake_command: INTAKE_SETTINGS overrides the settings JSON")
+
+# an intake starts without the user's personal setup, except INTAKE_KEEP_MD and the connectors
+FH="$TMP/fakehome"; mkdir -p "$FH/.claude/skills/alpha" "$FH/.claude/skills/ticket" "$FH/brain/rules"
+printf '{"enabledPlugins":{"pony@m":true,"dev-toolkit@m":true}}' > "$FH/.claude/settings.json"
+: > "$FH/.claude/skills/alpha/SKILL.md"; : > "$FH/.claude/skills/ticket/SKILL.md"
+printf '@OTHER.md\n@%s/brain/.rules.md\n' "$FH" > "$FH/.claude/CLAUDE.md"; : > "$FH/.claude/OTHER.md"
+printf '@rules/profile.md\n@rules/docs-in-sync.md\n@rules/working.md\n' > "$FH/brain/.rules.md"; : > "$FH/brain/rules/docs-in-sync.md"; : > "$FH/brain/rules/profile.md"; : > "$FH/brain/rules/working.md"
+IS="$(HOME="$FH" intake_settings)"
+assert_eq '{"pony@m":false}' "$(jq -c .enabledPlugins <<< "$IS")" "intake settings: every plugin off but dev-toolkit"
+assert_eq '{"alpha":"off"}' "$(jq -c .skillOverrides <<< "$IS")" "intake settings: every user skill off but ticket and delegate"
+assert_eq "$FH/.claude/OTHER.md $FH/brain/rules/working.md" "$(jq -r '.claudeMdExcludes | join(" ")' <<< "$IS")" "intake settings: profile.md, docs-in-sync.md and the import chain to them stay, the other instruction files go"
+assert_eq "default false false" "$(jq -r '[.outputStyle, .autoMemoryEnabled, has("disableClaudeAiConnectors")] | map(tostring) | join(" ")' <<< "$IS")" "intake settings: default style, no auto-memory, connectors untouched"
+printf 'not json' > "$FH/.claude/settings.json"
+reset; add 20261213-100000-1.md $'Source: cli\n\nbroken setup'
+HOME="$FH" run 2>/dev/null
+assert_eq 0 "$(runs)" "unreadable personal settings start no intake"
+case "$(cat "$INTAKE_DIR/failed/20261213-100000-1.md")" in *"Error: "*"personal setup"*) ok "that Request fails with the reason" ;; *) bad "personal setup error: $(cat "$INTAKE_DIR/failed/20261213-100000-1.md")" ;; esac
 
 # a name that already exists in sent/ is never overwritten by a claim
 reset; mkdir -p "$INTAKE_DIR/sent"
