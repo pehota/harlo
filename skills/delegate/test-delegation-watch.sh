@@ -546,7 +546,7 @@ assert_eq 0 "$(printf '%s' "$CH_GOAL" | grep -c 'current main\|origin/main')" "c
 assert_eq 1 "$([ "${#CH_GOAL}" -lt 4000 ] && echo 1 || echo 0)" "chained goal: under 4000 chars"
 assert_has "rebased onto build/<pred-id> (nothing pushed)" "$CH_STOP" "chained stop point: names build/<pred-id>"
 assert_has "rebase onto" "$(tr '\n' ' ' < "$LEAD_MD" | tr -s ' ')" "lead.md: has chained rebase sentence"
-assert_has 'rebase onto `build/<pred-id>` (local, no fetch)' "$(tr '\n' ' ' < "$LEAD_MD" | tr -s ' ')" "lead.md: chained rebase names build/<pred-id>"
+assert_has 'rebase onto `build/<pred-id>` instead' "$(tr '\n' ' ' < "$LEAD_MD" | tr -s ' ')" "lead.md: chained rebase names build/<pred-id>"
 
 # ---- chained launch.sh: the setup runs in the worktree, not in the watcher's cwd (start_next runs `bash launch.sh` from its own cwd)
 LS_TPL="$(awk '/^- `~\/\.harlo\/delegations\/<id>\/launch\.sh`/{f=1} f&&/^ *```/{if(o)exit; o=1; next} o{sub(/^  /,""); print}' "$SKILL_MD")"

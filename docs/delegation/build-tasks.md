@@ -31,13 +31,14 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 | B1 | Stop point: all changes committed on `build/<id>` (one commit per logical bundle, his commit rule), rebased onto current `main`, working tree clean. Push and prod checks are his; he lands on local main by asking his session "land <id>", which runs `land.sh` (§9). | His words (2026-12-05): "the build initially could also stop at the commit". Push = deploy stays his. |
 | B2 | Worktree by default unless the repo's CLAUDE.md / docs or his instructions say otherwise. Path `~/.harlo/delegations/<id>/worktree`, branch `build/<id>`, created by `/delegate` before the launch from `origin/main`, after `launch-checks.sh main` fetched it (`git fetch origin main`; the main checkout is not touched; §9). The lead's cwd is this worktree (§9). | He optimises for parallel runs; two leads on one checkout collide. Outside the repo so no ignored folder appears in it. Nested in the task folder so one path holds a task's state; the watcher's spin check skips it, so its file scan stays small. As the cwd, the repo's own settings, hooks, skills, agents and CLAUDE.md load natively for the lead and every subagent. |
 | B3 | Port dod's quality-ensuring parts into the harness (§5); do not depend on the dod plugin. | His call: the quality parts belong to the harness. |
-| B4 | Polish rules (§6): breaks test, blocking-only fixes, reconfirm-only round 2, cap 2, diff-only scope, polish default skip. | His constant pain: endless advisory and polish fixes (sessions: [appendix-raw-findings.md](appendix-raw-findings.md) row 233, "review rounds generate advisory floods he must approve"). |
-| B5 | The /goal stays the outer loop. Its Done means requires the check runner's result line with the current diff hash and a reviewer PASS, both quoted. | /goal keeps the lead going; code proves what code can (his "determinism first"). |
+| B4 | Polish rules (§6): breaks test, blocking-only fixes, round 2 judges only what changed, cap 2, diff-only scope, polish default skip. | His constant pain: endless advisory and polish fixes (sessions: [appendix-raw-findings.md](appendix-raw-findings.md) row 233, "review rounds generate advisory floods he must approve"). |
+| B5 | The /goal stays the outer loop. Its Done means requires the check runner's result line with the current diff hash and a reviewer PASS whose `Reviewed: <commit>` is the branch's final commit, both quoted. | /goal keeps the lead going; code proves what code can (his "determinism first"). |
 | B6 | Every /goal condition is an end state, never an order of steps. | A real run looped at its exit on an ordering clause (fixed in `2a23811`). |
 | B7 | The check runner runs each distinct command once; rows with an identical command string share the first row's result, exit code and output (§5). | Evidence: the runner repeated identical commands, 12 suite runs (6.3 min) in b-1207-land-and-launch. |
 | B8 | `/delegate` lints the Done means table of a build task after writing task.md and before the launch (`run-checks.sh --lint`, §5): deterministic and static (it reads the table text, runs nothing, probes nothing), so a broken table is fixed in the same turn and never reaches a lead. A script that hides a rewrite behind its name (`pnpm lint` running `eslint --fix`) is a known gap. | Evidence: b-1207-meeting-triage (a prose row ran as a command, exit 127), b-1207-netapp-axios-cve (`pnpm lint` rewrote 6 files; an inline script row), b-1207-land-and-launch (same command in 4 rows). Each cost a lead round to find. |
-| B9 | After the commit, if `run-checks.sh --hash` is unchanged, the lead re-runs only the rows whose command reads git history (`--git-rows`, §5); every other row keeps its earlier result. | Evidence: the runner re-ran every check after a commit that changed nothing, 0.5-1.9 min per build (cost analysis of 34 delegations, 2026-12-07/08). |
-| B10 | A build is checked twice (§5.1): scoped checks the lead picks from the diff run with the Done means rows, and the repo's full check runs once, after the final rebase, in parallel with the reviewer. No tool discovers a repo's checks. | His decision (2026-12-10): checks that prove the diff are cheap and run after every change; the lead picks each touched project's own composite check from the repo (`## Full check` in task.md; a repo's `## Verify` in its CLAUDE.md, when present, overrides it), and it runs once instead of after every fix. Fixed lint/typecheck/test fallback removed: it missed checks (a frontend with no typecheck script), and a required `## Verify` is setup and upkeep per repo. |
+| B9 | After a commit that leaves `run-checks.sh --hash` unchanged, earlier results stay valid: `run-checks.sh` reuses them, and `--git-rows` (§5) re-runs only the rows whose command reads git history. | Evidence: the runner re-ran every check after a commit that changed nothing, 0.5-1.9 min per build (cost analysis of 34 delegations, 2026-12-07/08). |
+| B10 | A build is checked twice (§5.1): scoped checks the lead picks from the diff run with the Done means rows, and the repo's full check must pass on the final code. No tool discovers a repo's checks. | His decision (2026-12-10): checks that prove the diff are cheap and run after every change; the lead picks each touched project's own composite check from the repo (`## Full check` in task.md; a repo's `## Verify` in its CLAUDE.md, when present, overrides it), and its pass is reused while the diff hash stays the same. Fixed lint/typecheck/test fallback removed: it missed checks (a frontend with no typecheck script), and a required `## Verify` is setup and upkeep per repo. |
+| B11 | Two rules are fixed: every check passes on the final code, and a fresh reviewer who wrote none of it passes that same commit. The path there (steps, order, roles, what runs in parallel) is the lead's, matched to the risk it writes in the triage (§4.1). | A strong finish proves the result whatever the path was; a fixed path costs helpers and time on small changes and proves nothing more. |
 
 ---
 
@@ -45,16 +46,16 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 
 | Role | File | Does | Never |
 |---|---|---|---|
-| lead | `agents/lead.md` (build section) | Plans, writes the triage, chairs a meeting when the triage says so, spawns roles, writes the scoped checks, runs the check runner and the full check, commits, rebases, pings | Writes code itself; pushes; touches his main checkout |
+| lead | `agents/lead.md` (build section) | Plans, writes the triage, chairs a meeting when the triage says so, chooses the path and spawns roles, may make a small edit itself (logged in findings.md), writes the scoped checks, runs the check runner and the full check, commits, rebases, pings | Judges its own work; pushes; touches his main checkout |
 | researcher | [`agents/researcher.md`](../../agents/researcher.md), sonnet, read-only | Build meetings only: attends with a lens (e.g. "argue from the ops angle"), reads the repo and its docs, returns sourced claims (`path:line` or doc reference), then takes turns | Gives verdicts; edits; attends as a judge |
 | implementor | [`agents/implementor.md`](../../agents/implementor.md), sonnet, `disallowedTools: Agent, Skill` (a specifier entry such as `Bash(git push:*)` removes the whole Bash tool from a subagent, so Bash stays allowed); never committing or pushing is steered in its prompt, the hard push fence is the git push fence in the build launch line's env (§11 q1) | Edits code in the worktree for one plan step or one blocking-findings list; follows the repo's conventions and `skills/delegate/house-rules.md`, test-first for logic; runs only the tests for what it changes, never the whole suite and never waiting on another process's suite (it reads checks.md and full.md); returns files changed, what it ran, what it could not do | Commits, pushes, reviews its own work, applies polish, edits outside the worktree |
-| reviewer | [`agents/reviewer.md`](../../agents/reviewer.md), opus, `disallowedTools: Edit, Write, NotebookEdit, Agent, Skill` | Fresh context; reads only Goal (the user's words), Done when and Done means from task.md; reads `skills/delegate/house-rules.md` (a broken House rule is a finding, blocking only when it names what breaks); reviews the diff from `merge-base HEAD main` (local main) plus untracked files; runs only the tests for what it reviews (never the whole suite, never waiting on another's; it reads checks.md and full.md); labels findings blocking (names what breaks; scope creep, a change the user's words do not ask for even when a Done means row covers it, and gaps are blocking), polish, or follow-up (untouched code); round 2 reconfirms the round-1 blocking list only; returns `Verdict: PASS\|FAIL` | Edits, runs fixes, reviews code outside the diff |
+| reviewer | [`agents/reviewer.md`](../../agents/reviewer.md), opus, `disallowedTools: Edit, Write, NotebookEdit, Agent, Skill` | Fresh context; reads only Goal (the user's words), Done when and Done means from task.md; reads `skills/delegate/house-rules.md` (a broken House rule is a finding, blocking only when it names what breaks); reviews the diff from `merge-base HEAD main` (local main) plus untracked files; runs only the tests for what it reviews (never the whole suite, never waiting on another's; it reads checks.md and full.md); labels findings blocking (names what breaks; scope creep, a change the user's words do not ask for even when a Done means row covers it, and gaps are blocking), polish, or follow-up (untouched code); round 2 reconfirms the round-1 blocking list and judges what changed since round 1; returns `Reviewed: <commit>` and `Verdict: PASS\|FAIL` | Edits, runs fixes, reviews code outside the diff |
 | verifier | [`agents/verifier.md`](../../agents/verifier.md), sonnet, `disallowedTools: Edit, Write, NotebookEdit, Agent, Skill` | Checks the `verifier:` Done-means rows the lead names by exercising the behaviour on the local target (app, CLI, browser via Chrome DevTools MCP); runs no tests and never the whole suite or waits on one; returns per row what it did, what it observed and met/not met (PROXY); cleans up what it started; scratch files go in the task folder, not the worktree (they would change the diff hash) | Edits; reports a local check as more than `PROXY` |
 
 Roles never run or wait on the whole suite (e.g. `run-tests.sh`, a repo's composite check; no `pgrep -f run-tests.sh`, it matches other tasks' suites): the check runner runs it once per diff and they read checks.md and full.md. Their briefs never ask for it.
 
-The implementor is killed (its turn ends) before the reviewer runs, as in his rules ("kill finished
-implementors before verifying"). A fix round uses a fresh implementor with the blocking list.
+An implementor's turn has ended before a reviewer judges its work, as in his rules ("kill finished
+implementors before verifying").
 
 ---
 
@@ -65,37 +66,36 @@ flowchart TD
   A["/delegate build: his words"] --> B["skill: Done when + Done means<br/>(Proves + Check per row), worktree plan"]
   B --> W["skill: trust checks (delegations folder, repo), fetch origin/main, worktree build/id from origin/main, repo scan"]
   W --> C["launch lead in the worktree (Status launching until its terminal is up, then plan), check it works, print info block"]
-  C --> E["implementor: change code"]
-  E --> S["lead: runs the step's granular scripts, adds them to Scoped checks"]
+  C --> R["lead: plan and triage: the risk and the path it chose"]
+  R --> E["change the code: implementors, or a small edit by the lead"]
+  E --> S["lead: runs the touched project's granular scripts, adds them to Scoped checks"]
   S --> F["check runner: Done means rows + scoped rows, result + diff hash"]
   F -->|a row fails| E
   F --> G["verifier: rows without a command (PROXY)"]
-  G --> K["lead: commit, rebase onto local main, check runner again"]
+  G --> K["lead: commit, rebase onto local main"]
+  K --> FU["checks and run-checks.sh --full pass on that commit"]
   K --> H["reviewer (fresh): diff vs Done when / Done means, a check gap is blocking"]
-  K --> FU["run-checks.sh --full, in parallel with the reviewer"]
   FU -->|failing on main| U["need-you ping"]
-  FU -->|broken by the change| I
-  H -->|blocking, round < 2| I["fresh implementor: blocking list only"]
-  I --> F2["check runner + full check again"]
-  F2 --> J["reviewer round 2: reconfirm round-1 blocking only"]
-  H -->|no blocking| N["PASS + full check done"]
-  J --> N
+  FU -->|broken by the change| E
+  H -->|blocking, rounds left| E
+  H -->|no blocking| N["PASS: Reviewed commit = the branch's final commit"]
+  FU --> N
   N --> L["done ping"]
   L --> M["he asks his session: land id; land.sh rebases main onto build/id, removes the worktree: landed"]
 ```
 
-Before the first role, every task (build and research) passes the triage (§4.1). When the triage says `meeting`, the build meeting (§4.2) sits between plan and implement; the flow above is unchanged otherwise.
+The order in the diagram is the usual one, not a rule: only its end is fixed (B11). Before the first role, every task (build and research) passes the triage (§4.1). When the triage says `meeting`, the build meeting (§4.2) comes before the change; the flow above is unchanged otherwise.
 
-Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the triage asks for one), implement, check, commit, review. At each phase boundary the lead runs `context-used.sh` and hands off only when its context is at or above the threshold or the check fails; otherwise it carries on into the next phase itself.
+Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the triage asks for one), implement, check, commit, review. They name what the lead is doing for the board and the handoff; it may repeat or overlap them. At each phase boundary the lead runs `context-used.sh` and hands off only when its context is at or above the threshold or the check fails; otherwise it carries on into the next phase itself.
 
 | Phase | Runs (no handoff inside a phase, so loops use no iterations) |
 |---|---|
 | plan | plan steps covering every Done means row (the worktree and repo setup exist already, §9) |
 | meeting | only when the triage verdict is `meeting` (§4.2): lensed researchers, then rounds; the outcome goes into the Plan. No start ping |
-| implement | one fresh implementor per plan step, one at a time |
-| check | after each implement step the lead runs the touched project's granular scripts and adds them to `## Scoped checks` (a failure → fresh fix implementor, max 2, then need-you); at the end the check runner (Done means rows and scoped rows); a failing row → fresh implementor with that row → check runner again; verifier for `verifier:` rows; a row not met loops the same way |
-| commit | commit (one per logical bundle), rebase onto local main, check runner on the rebased tree |
-| review | reviewer round 1 (whole diff) with `run-checks.sh --full` in the background (on a FAIL still running, the lead stops it first with `run-checks.sh --stop-full`: the fix changes the tree and a stopped run leaves no `full.md`); blocking or a `broken by the change` full part → fresh implementor (blocking list only) → check runner and full check → reviewer round 2, given the round-1 blocking list and the fix implementor's Changed list as the fix; then `--hash` (equal to the hash of the checks line and the `full:` line), `git status`, quote the verifier evidence and the reviewer PASS from task.md (an earlier lead ran them; the /goal evaluator reads only the current conversation), Status: done, done ping |
+| implement | the change, by implementors (two at once only on different files) or, for a small edit, by the lead; each implementor's return is logged in findings.md when it arrives |
+| check | the touched project's granular scripts as the lead goes, added to `## Scoped checks`; the check runner (Done means rows and scoped rows); the full check; a verifier for the `verifier:` rows. Max 2 fix attempts per failing row or part, then need-you |
+| commit | one commit per logical bundle, fixes as new plain commits, rebase onto local main; before the last review |
+| review | a fresh reviewer (§6). Max 2 rounds plus the user change rounds. Before the last round every check already passes, because a fix after it could not be reviewed any more. Any commit or rebase after a PASS needs a new review. Then `git status` is empty, both fixed rules hold and their lines are quoted, also those an earlier lead produced (the /goal evaluator reads only the current conversation), Status: done, done ping |
 
 How the lead runs its steps (lead.md, "Batching and turn ends"): every request re-reads the whole context (about 115k tokens), so steps that do not depend on each other's results go out as parallel tool calls in one request (the Status or findings write, the subagent spawn, the background check and a ping; a write the next step must read, such as the Status line, may go first). Every bookkeeping rule stays; only the batching changes. After launching background work with nothing to say, the lead ends the turn without a summary request. Agent calls run in the background by default (no `run_in_background`: "Async agent launched", the result comes in a later turn). A blocking subagent call, made by passing `run_in_background: false` explicitly, is used when nothing else runs beside it (a single implementor step, a role whose result the next step needs); when other work runs beside it (several researchers, the full check beside the reviewer), everything launches in one request, with the Agent calls in the background (the default). Evidence: run-cost.md Q6.
 
@@ -108,13 +108,13 @@ Status phases of a build task: `launching` (task.md written, the lead's terminal
 The last step of the plan phase, before the lead spawns its first role: it writes a `## Triage` block into task.md, exactly four lines.
 
 ```
-Complexity: low | high — <why>
+Risk: low | high — <what breaks if this is wrong, how hard it is to undo>, so <the path you chose>
 Expertise: <area>, <area>, ...
 Open design choices with no check to settle them: <list or ->
 Verdict: proceed | meeting — <why>
 ```
 
-Criteria. The default is `proceed`. The verdict is `meeting` only when (a) the task needs two or more kinds of expertise whose answers affect each other, or (b) there are two or more workable designs and no check or source settles the choice. High complexity alone never triggers a meeting: a big task with one clear path is just a longer plan.
+Criteria. The default is `proceed`. The verdict is `meeting` only when (a) the task needs two or more kinds of expertise whose answers affect each other, or (b) there are two or more workable designs and no check or source settles the choice. High risk alone never triggers a meeting: it asks for more checking, not for a debate. The Risk line shows him why the lead took a short or a long path; the reviewer does not read it.
 
 `Meeting: auto | yes | no` sits on the `Type:` line of task.md (`/delegate` fills it from his words; default `auto`). `Created: <YYYY-MM-DD HH:MM>` ends the same line (`/delegate` writes the current time with the task file); the board's total time counts from it.
 
@@ -174,11 +174,11 @@ build).
 | Check commands with expected exit | **Check column** per Done-means row: a shell command (pass = exit 0) or `verifier: <what to observe>` | `/delegate` derives commands from the repo (package.json scripts, Makefile, test runner, CLAUDE.md); a row it cannot derive is a verifier row. The Done means rows are the user's properties; what proves the diff itself is the lead's `## Scoped checks` (§5.1) |
 | Check runner (`dod.sh` cache-get/set, result-write) | `skills/delegate/run-checks.sh <task dir> <worktree>`: reads the first table under `## Done means` in task.md, finds the `Check` and `Done means` columns by header name (case-insensitive), unescapes `\|`, strips surrounding backticks. Runs each command row with `bash -c` in the worktree (pass = exit 0), all rows even after a failure; rows with an identical command string run it once and share the first row's result, exit code and output (counted and listed like any row); a `verifier:` row is not run; a command that already passed at this diff hash is reused, not run (§5.1); the lines of the `## Scoped checks` section of task.md run after the Done means rows, each as a row labelled `scoped: <reason>` (§5.1). Writes `checks.md` in the task folder (time, `diff <hash12>`, table `Done means \| Check \| Result \| Exit`, last 20 output lines of each failed row). Prints one line `checks: <passed>/<command rows> pass, <v> verifier @ diff <hash12>` | Exit 0 all command rows pass, 1 any fails, 2 usage, parse or git error. No table, no Check column, no rows, or an empty Check or Done means cell is exit 2: a build task must have checks. Bash, pure parsing functions, TDD (`test-run-checks.sh`). Reuse (§5.1): no other cache |
 | Git-rows rerun (new, no dod part) | `run-checks.sh --git-rows <task dir> <worktree>`: runs only the command rows whose command contains `git ` (the dedupe still applies). Every other row keeps Result and Exit from `<task dir>/checks.md`, matched by row number with an equal Check cell. Writes `checks.md` as usual, its header noting `git rows only, other rows kept from diff <h>`. Prints `checks: <p>/<m> pass, <v> verifier @ diff <hash12> (git rows only)`, p counting the kept passes. **Decision 5 (B9)**: the user approved this reinterpretation of his rule "re-verify the committed HEAD after hooks": after the commit, if `run-checks.sh --hash` is unchanged, re-run only the rows whose command reads git history (contains `git `); every other row keeps its earlier result. Evidence: the runner re-ran every check after a commit that changed nothing, 0.5-1.9 min per build (cost analysis of 34 delegations, 2026-12-07/08). Heuristic ceiling: the substring `git ` is the whole test, so a command that reads git history inside a script (`bash run-tests.sh`) keeps its old result; upgrade path: an explicit per-row marker | Exit as the full run (a kept fail stays a fail, exit 1). Exit 2, nothing run and `checks.md` untouched, when `checks.md` is missing, its header says `changed during checks`, its `@ diff <h>` is not the current hash, or a row differs from task.md (count or Check cell): run the full checks. After a rebase the hash changed, so the lead runs the full checks again |
-| Full run (new, no dod part) | `run-checks.sh --full <task dir> <worktree>`, run once by the lead after the final rebase, in the background while the reviewer runs. Parts are the full check (§5.1): the repo's `## Verify`, else the lead's `## Full check`. Runs each part in the worktree, writes `full.md` in the task folder (table `Part \| Command \| Result \| Exit`, `Base:`, `diff <hash12>`, last 20 output lines of each failed part) and prints as its last line `full: <passed>/<parts> pass @ diff <hash12>`. Each failing part is re-run alone on the base commit and labelled (§5.1). `full.md` has a `Source:` line (`## Verify in CLAUDE.md` or `## Full check in task.md`). No parts: prints `full: none (no ## Verify in CLAUDE.md, no ## Full check in task.md)` and exits 0. While it runs it records its pid in `full.pid` in the task folder (removed when it ends). `run-checks.sh --stop-full <task dir>` sends that run TERM, waits until it has exited and prints `full: stopped` (no pid file or a dead pid: `full: not running`, a stale file removed), exit 0, exit 2 on usage errors. TERM (also INT, HUP) stops a run at once: every command runs in its own process group and the trap kills the group, so nothing a command started outlives the run. A stopped run writes no `full.md` (an earlier one stays), so nothing from it is reused | Exit 0 all parts pass, 1 any fails or the tree changed during the run, 2 usage or git error. The lead requires its `diff <h>` to equal the checks line's and the `--hash` line's |
+| Full run (new, no dod part) | `run-checks.sh --full <task dir> <worktree>`, run by the lead, in the background; it must pass on the final code (B11). Parts are the full check (§5.1): the repo's `## Verify`, else the lead's `## Full check`. Runs each part in the worktree, writes `full.md` in the task folder (table `Part \| Command \| Result \| Exit`, `Base:`, `diff <hash12>`, last 20 output lines of each failed part) and prints as its last line `full: <passed>/<parts> pass @ diff <hash12>`. Each failing part is re-run alone on the base commit and labelled (§5.1). `full.md` has a `Source:` line (`## Verify in CLAUDE.md` or `## Full check in task.md`). No parts: prints `full: none (no ## Verify in CLAUDE.md, no ## Full check in task.md)` and exits 0. While it runs it records its pid in `full.pid` in the task folder (removed when it ends). `run-checks.sh --stop-full <task dir>` sends that run TERM, waits until it has exited and prints `full: stopped` (no pid file or a dead pid: `full: not running`, a stale file removed), exit 0, exit 2 on usage errors. TERM (also INT, HUP) stops a run at once: every command runs in its own process group and the trap kills the group, so nothing a command started outlives the run. A stopped run writes no `full.md` (an earlier one stays), so nothing from it is reused | Exit 0 all parts pass, 1 any fails or the tree changed during the run, 2 usage or git error. The lead requires its `diff <h>` to equal the checks line's and the `--hash` line's |
 | Table lint (new, no dod part) | `run-checks.sh --lint <task dir>`: reads the Check column of task.md, runs nothing. Rows are numbered 1.. in table order. Prints every problem, not the first only: `fail: row <n> "<Done means label>": <rule text>` and `warn: rows <a>, <b>: same command "<cmd>" (runs once)`. Silent when clean. A table that cannot be read is one `fail: <message>` line. `verifier:` rows are checked only for empty cells. Rules: **R1** (warn) two or more rows with the same command; case b-1207-land-and-launch, rows 1-4 all `bash run-tests.sh`, 12 suite runs, 6.3 min (the runner now runs it once, B7). **R2** (fail) a tree-mutating command: the whole token `--fix` or `--write` (`--fix-dry-run` is fine), `-w` together with prettier, gofmt or goimports, `pnpm install` without `--frozen-lockfile`; case b-1207-netapp-axios-cve, `pnpm lint` ran `eslint --fix` and rewrote 6 untouched files ("changed during checks"); known gap: a script that hides `--fix` is not seen, because nothing is probed. **R3** (fail) prose mixed into a command: a backtick left after the outer pair is stripped, or `verifier:` inside a command cell, so bash would run the prose; case b-1207-meeting-triage, original row 4 `` `bash run-tests.sh` plus verifier: the test fails when ... `` ran as a command, exit 127 (`PASS: command not found`). **R4** (fail) an inline script: `node -e`/`--eval`, `python -c`, `python3 -c`, `perl -e`, `ruby -e`, or a heredoc `<<`; case b-1207-netapp-axios-cve row 6, eslint JSON piped into `node -e` counting errors against a hard-coded baseline of 25: untested code inside markdown, it belongs in a script file or a `verifier:` row. **R5** (fail) an empty Done means or Check cell, or no table, no Check column or no rows. | Exit 0 clean or warnings only, 2 any fail or usage error. Rejected: a rule "backtick inside a `verifier:` cell" (R3b). The prototype hit 21 rows in 14 healthy tasks (e.g. b-1206-kanban-board row 4), because verifier prose legitimately quotes commands, so `/delegate` would have rewritten good rows. Over all 34 real tables the rules fire only on the cases above. Fixtures: `skills/delegate/fixtures/run-checks-lint/` (one per rule, plus the 3 real tables, trimmed to title and Done means) |
 | Diff-hash binding (`dod_diff_hash` vs baseline) | The result line carries the first 12 hex chars of a sha1 over the base commit id, `git diff --binary <base>` (base = `git merge-base HEAD main`, the local main; tracked changes, committed or not, and untracked, non-ignored files, marked intent-to-add in a temporary copy of the index; the real index is not written). `run-checks.sh --hash <worktree>` prints the current one as `diff <hash12>` | Committing a change keeps the hash (the base does not move); any edit, new untracked file or rebase onto a newer local main changes it. An untracked entry that cannot be hashed (unreadable file, nested repo) is exit 2. No local `main` ref: exit 2. The hash is taken before and after the checks; if they differ (a check changed the tree) the line ends `(changed during checks)` with the after hash, and the exit is 1. A pass whose hash differs from the current hash is stale. The /goal requires the last quoted result line and a current hash line to match |
 | `dod-reviewer` (fresh, lenses: scope creep/gap, spec, correctness) | `reviewer` role (§3), polish rules (§6) | Scope lens: a change the user's words do not ask for is creep, even when a Done means row covers it; a row the words ask for and the diff does not attempt is a gap |
-| `delta_reconfirm` round | Round 2 gets the round-1 blocking list + the fix implementor's Changed list only | The loop breaker (§6) |
+| `delta_reconfirm` round | Round 2 gets the round-1 blocking list + everything changed since round 1, and judges only those | The loop breaker (§6) |
 | Baseline worktree (pre-existing failures) | For the full check only: a failing part is re-run alone on the base commit in a temporary worktree by `run-checks.sh` itself (§5.1). Any other pre-existing failure: **Deferred** (§10) | Add when a real run trips on it |
 | Stop gate, contract CLI, cache, claim latch, state machine | **Not ported** | The /goal is the gate; the rest is bookkeeping |
 | Confirmation table, advisory fix/skip prompt | **Not ported** | He sees Done means after launch (info block) and stops the lead if wrong; polish is default skip |
@@ -198,9 +198,8 @@ A build is checked two ways. Nothing is discovered and no repo has to describe i
 reads the repo (package.json, scripts) and chooses both, the reviewer judges the choice. Both live in
 task.md and the task folder, never in the worktree or the branch.
 
-**Scoped checks: the lead's, from the diff.** After each implement step the lead runs the touched project's granular scripts (a failure goes to a fresh fix
-implementor, max 2 attempts, then need-you) and keeps a
-`## Scoped checks` section in task.md, after `## Done means`, growing as steps land: the checks that prove this diff, picked
+**Scoped checks: the lead's, from the diff.** As it goes, the lead runs the touched project's granular scripts and keeps a
+`## Scoped checks` section in task.md, after `## Done means`, growing as the change does: the checks that prove this diff, picked
 from the changed files: the touched project's own granular scripts (lint, compile or typecheck, tests),
 whatever the project calls them, not a fixed trio. One line each:
 
@@ -216,15 +215,15 @@ whatever the project calls them, not a fixed trio. One line each:
 - `run-checks.sh <task dir> <worktree>` runs them after the Done means rows, with the same pass rule,
   dedupe and `checks.md`. A row's label is `scoped: <reason>`; it counts in `checks: p/m` like any row.
 - `/delegate` writes none: the Done means rows are the user's properties, the scoped rows are the
-  lead's proof of the diff. A failing scoped row goes to a fix implementor like any failing row.
+  lead's proof of the diff. A failing scoped row is fixed like any failing row, max 2 attempts, then need-you.
 - The reviewer reads `## Scoped checks`, `## Full check` and `checks.md`, `full.md` next to the diff. A gap
   is blocking: a touched project whose granular scripts or composite check the lead did not run.
 
-**The full check: once, after the final rebase.** After the last implement step the lead also writes a
+**The full check: must pass on the final code.** The lead also writes a
 `## Full check` section into task.md: each touched project's own composite check (e.g. a
 `frontend:complete-check` script), one line each, same format and mandatory reason as the scoped checks.
-The lead runs `run-checks.sh --full <task dir> <worktree>` once, after the last rebase, in the
-background while the reviewer runs (not after every fix). The parts are the first of these that exists:
+The lead chooses when to run `run-checks.sh --full <task dir> <worktree>`, in the background; before the
+last review round it has already passed. The parts are the first of these that exists:
 
 1. The repo's CLAUDE.md `## Verify`, one line per part: `- <name>: <command>`. It is an optional
    override: when present it wins over the lead's choice. The command is verbatim (backticks around it
@@ -255,16 +254,15 @@ ran twice. So a `## Full check` part that runs the whole suite copies the Done m
 command string exactly, character for character: `bash run-tests.sh` against `PATH=/bin:$PATH bash run-tests.sh`
 is never reused. harlo's own two suite rows stay as two, because they cover two bash versions.
 
-When the reviewer returns FAIL while `--full` still runs, the lead stops it first with
-`run-checks.sh --stop-full <task dir>` and quotes its line: the result is thrown away (the fix changes the
-tree), and a stopped run leaves no `full.md` to reuse. The full check runs again after the fix.
+A full check whose result is no longer needed (the reviewer returned FAIL, so the fix changes the tree) can be
+stopped with `run-checks.sh --stop-full <task dir>`; a stopped run leaves no `full.md` to reuse.
 
 `full.md` in the task folder holds a `Source:` line (which of the two parts sources ran), a `Result:` line,
 the table of parts and the `diff <hash12>`; the last stdout line is
 `full: <passed>/<parts> pass @ diff <hash12>`.
 
 **Base re-run (the full check only).** A part that already fails on main can never pass, and a fix
-implementor cannot repair it. There is no up-front baseline: after the run, `run-checks.sh` re-runs each
+in the branch cannot repair it. There is no up-front baseline: after the run, `run-checks.sh` re-runs each
 failing part alone on the merge-base commit (the one the diff hash uses), in a temporary worktree outside
 the repo tree (`git worktree add --detach`; removed on exit and on error, then `git worktree prune`).
 Before that run it installs dependencies frozen for each lockfile directory whose `node_modules` exists in
@@ -291,8 +289,8 @@ The label decides who acts:
   local main and re-runs the checks and the full check. Accept: the user's answer, written under
   Decisions as the user's; the done ping names it. The runner has no accept support and the lead never
   accepts on its own, because nothing else stops a lead from finishing without asking.
-- `broken by the change`: one fix round (a fresh implementor, its fix a new plain commit), then the
-  checks and the full check again. Still broken: need-you ping.
+- `broken by the change`: the lead has it fixed (a new plain commit), then the checks and the full check
+  again. Max 2 fix attempts, then a need-you ping.
 
 The done ping carries `full <p>/<m> pass` (or `full: none`). The lead requires the `diff <h>` of the
 checks line, the `full:` line and `run-checks.sh --hash` to be equal, because a pass on another tree is
@@ -324,7 +322,7 @@ evidence are in the QT notes, which live outside this repo on purpose, so no del
 | **Breaks test.** A finding is blocking only when the reviewer names what breaks: a Done-means row, a test, a bug, a security hole, a spec violation, scope creep. Everything else is polish. | Style, naming, "could be cleaner" posing as must-fix |
 | **Only blocking findings are fixed.** Polish is never applied during the task, also not "while in there". | Fix churn; polish edits that need their own re-review |
 | **The judge's blocking stands.** The lead never reclassifies a reviewer's or refuter's blocking finding as polish. | A lead skipping real findings the judge flagged |
-| **Round 2 reconfirms only.** The round-2 reviewer gets the round-1 blocking list and the fix implementor's Changed list, confirms each fixed, and may add a blocking finding only if the fix caused it. No new polish. | Fresh nits every round, the main source of endless loops |
+| **Round 2 judges only what changed.** The round-2 reviewer gets the round-1 blocking list and everything changed since round 1. It confirms each finding fixed or not, and judges the changes as in round 1. No new findings on code round 1 already saw, no new polish. | Fresh nits every round, the main source of endless loops |
 | **Cap: 2 review rounds,** plus one per `User change:` line (§9, Review cap). Still blocking after the last round: the lead sends a need-you ping with its safe rec as `rec:` (done needs a reviewer PASS). | Reviewer-implementor ping-pong |
 | **Cap: 2 fix attempts per check row** (check phase, command or verifier row). Still failing: need-you ping with the row, its failing output from checks.md (or what blocked the verifier) and a safe rec, e.g. "looks pre-existing: fails on main too". | A row that can never pass (pre-existing failure, app that will not start) spinning inside a phase, where the iteration cap does not reach |
 | **Scope: the diff only,** checked against Done when and the Done means. Issues in untouched code go under Follow-ups. | Review drift into old code |
@@ -344,8 +342,10 @@ Done means row are quoted in this conversation (at any point).
 Done means: in the worktree named in task.md, a check-runner line "checks: <m>/<m> pass, <v> verifier @ diff <h>" (every command row passed),
 a "full: <p>/<p> pass @ diff <h>" line (or "full: none (...)") from run-checks.sh --full at the same <h>,
 and a later "diff <h>" line from run-checks.sh --hash with the same <h> are quoted here; every
-verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted; the change is one or
-more commits on build/<id>, rebased onto local main, and git status there is clean; task.md says
+verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted with a "Reviewed: <commit>"
+line naming the commit that git rev-parse HEAD, quoted here too, shows at the end; a row or part the user
+accepted may fail when their answer is quoted; the change is one or more commits on build/<id>, rebased onto
+local main before that review, and git status there is clean; task.md says
 Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text
 are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
@@ -494,17 +494,13 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    A chained task (`After:`) gets no worktree here: the watcher makes it when the predecessors are ready, `git -C <repo> worktree add -b build/<id> <path> <base>`: `<base>` is `origin/main` (no build predecessor), `build/<pred>` (one, so the branch stacks on the predecessor's; local `main` when that one is landed and its branch deleted) or local `main` (2 or more), counting only build predecessors in the task's repo.
    The lead never creates a worktree: if `Worktree:` is missing or its path does not exist it sends
    a need-you ping. A successor or restart reuses the path.
-   Taking over while Status is implement or a check fix, it always quotes `git -C <worktree> status --short`
-   and `git -C <worktree> diff --stat` first. Nothing is committed before the commit phase, so the diff
-   holds every finished step. The step in flight is the first Plan step (or the named check fix) with no
-   implementor return logged under Findings; if the diff touches it, its implementor is briefed "steps
-   1..n-1 are finished, leave them; step n may be half done: finish it".
+   Taking over, it quotes `git -C <worktree> status --short`, `diff --stat` and `log --oneline main..HEAD` first.
+   Work with no return logged in findings.md may be half done: the next brief says so.
 2. `/delegate` runs the setup the repo's docs name (install deps) in the worktree.
 3. All roles work only in the worktree. The lead's cwd is the worktree, so every subagent starts there too; the lead writes task.md and scratch files by absolute path only, because a relative write lands in the repo tree (the clean-status check catches it). `context-used.sh` gets the worktree path for a build, because the session transcript slug follows the cwd.
-4. At the commit phase (before review): commit everything (one commit per logical bundle), `git rebase main` (the local `main` ref, shared with the main checkout, so a sibling build landed earlier is included; no fetch), then `run-checks.sh` on the
-   rebased tree (the Done means rows and the scoped rows); the full check runs after it, in parallel with the reviewer (§5.1). A rebase conflict: resolved if mechanical and reversible (logged), else `git rebase --abort`
-   and a need-you ping. A row failing after the rebase: fresh implementor with that row, its fix a new plain
-   commit, check runner again; a blocking review finding or a `broken by the change` full part: fresh implementor, new plain commit, checks and full check again. A chained task rebases
+4. Before the last review: commit everything (one commit per logical bundle), `git rebase main` (the local `main` ref, shared with the main checkout, so a sibling build landed earlier is included; no fetch). Every check passes on the rebased commit and the reviewer passes that same commit (B11). Main moving after the review
+   needs no new rebase: `land.sh` handles it. A rebase conflict: resolved if mechanical (logged), else
+   `git rebase --abort` and a need-you ping. A chained task rebases
    onto the local `build/<pred>` (no fetch) instead, so the predecessor's commits stay under this branch (onto `main` when that branch is deleted).
    The done ping's Land line then says `build/<id>` contains `build/<pred>`'s commits, so
    land `build/<pred>` first or land this branch, which includes it.

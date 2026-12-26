@@ -199,7 +199,7 @@ lead is told not to claim done without the verdict; no code stops it.
 | Lead cwd | `~/.harlo/delegations/<id>` | `~/.harlo/delegations/<id>/worktree`, the repo's linked worktree on `build/<id>`: Claude Code loads the repo's settings, hooks, permissions, env, project skills, agents, CLAUDE.md and `.mcp.json` for the lead and every subagent. `--add-dir=$HOME/.harlo/delegations/<id>` gives access to task.md and scratch files. Trust is the repo's (carries over from the main checkout) |
 | Workspace | none | A worktree per task on `build/<id>`, made by `/delegate` before the launch from `origin/main` (fetched first; the main checkout is not touched), unless the repo's docs or his words say otherwise ([build-tasks.md §9](build-tasks.md)) |
 | Baseline | none | `verifier` captures the failing state on the literal target first (prod URL via Chrome DevTools MCP or WebFetch; `curl` is denied by his settings). Written in `findings.md` as baseline |
-| Pipeline | researchers, refuter (a meeting when the triage asks: lensed researchers, then rounds) | implementor -> fresh review by a second subagent (or `/dod:verify`) -> fix (max 2 rounds) -> verifier |
+| Pipeline | researchers, refuter (a meeting when the triage asks: lensed researchers, then rounds) | the lead's choice; every check and a fresh review pass on the final commit ([build-tasks.md §4](build-tasks.md)) |
 | Existing fence | none | dod plugin's Stop gate runs in git repos as today |
 | Before push | n/a | Local or staging check is written as `PROXY`, never done |
 | Push | n/a | **Stays his.** Precondition for every task: the lead is launched with the git push fence (open question 6). Lead commits locally, then `hc send me "need you: commit abc ready on main. Push? rec: push, verifier PROXY ok"`, quotes it, writes `Status: paused`, and ends its turn. The /goal paused exit counts as met, so /goal stops driving the lead |
@@ -294,16 +294,16 @@ use, no polling. It applies to every delegation, not only chains.
 
 **Checks (build).** `/delegate` writes only the Done means rows (the user's properties, each a command or a
 `verifier:` row); it discovers and writes no gate. The lead writes a `## Scoped checks` section into task.md
-from the diff, running each after the implement step that touched it and adding it as steps land: the touched project's own granular scripts (`- \`<cmd>\` — <reason>` per line);
-`run-checks.sh` runs it with the Done means rows, and the reviewer treats a gap in it as blocking. After the commit phase's
-`git rebase main` and the check run, the lead runs `run-checks.sh --full` once, in parallel with the reviewer.
+from the diff, running each as it goes: the touched project's own granular scripts (`- \`<cmd>\` — <reason>` per line);
+`run-checks.sh` runs it with the Done means rows, and the reviewer treats a gap in it as blocking. The lead also runs
+`run-checks.sh --full`, which must pass on the final code.
 "Full" is the repo CLAUDE.md `## Verify` (`- <name>: <cmd>` lines) when it has one, else the lead's
 `## Full check` in task.md (each touched project's own composite check, one `- \`<cmd>\` — <reason>` line
 each), else `full: none`; the info block tells at launch, when the repo declares no `## Verify`, that the lead
 picks the checks. A failing part is re-run alone on the base commit (the
 merge-base with local main, a temporary worktree, cached in `base.md`) and labelled `failing on main` (a
-need-you ping: he fixes main or accepts) or `broken by the change` (one fix round, then the checks and the
-full check again). Details: [build-tasks.md §5.1](build-tasks.md).
+need-you ping: he fixes main or accepts) or `broken by the change` (max 2 fix attempts, each followed by
+the checks and the full check, then a need-you ping). Details: [build-tasks.md §5.1](build-tasks.md).
 
 **Several units.** When his words name several units of work (several tickets, or tasks listed
 separately), steps 1-8 run per unit: one task each, with its own id, task.md, goal.txt, Done when, Done
@@ -460,7 +460,7 @@ expertise and limits in 1-2 lines. It uses another installed agent type only whe
 fits, and logs which and why under "Decisions I made". Reason: the team roles carry the sourcing
 and independence rules; a generic agent does not.
 
-**Triage (both task types).** The last step of the plan phase, before the first role: the lead writes a four-line `## Triage` block into task.md (`Complexity`, `Expertise`, `Open design choices with no check to settle them`, `Verdict: proceed | meeting`). The default is `proceed`. The verdict is `meeting` only when the task needs 2+ kinds of expertise whose answers affect each other, or has 2+ workable designs and no check or source settles the choice; complexity alone never triggers one. `Meeting: auto | yes | no` on the `Type:` line overrides it (`yes` always holds one, `no` skips the triage and writes `Verdict: proceed — Meeting: no`). The board flags a task past plan whose Triage block has no `Verdict:` with `⚠ no triage`. Detail: [build-tasks.md §4.1](build-tasks.md).
+**Triage (both task types).** The last step of the plan phase, before the first role: the lead writes a four-line `## Triage` block into task.md (`Risk`, `Expertise`, `Open design choices with no check to settle them`, `Verdict: proceed | meeting`). The default is `proceed`. The verdict is `meeting` only when the task needs 2+ kinds of expertise whose answers affect each other, or has 2+ workable designs and no check or source settles the choice; high risk alone never triggers one. `Meeting: auto | yes | no` on the `Type:` line overrides it (`yes` always holds one, `no` skips the triage and writes `Verdict: proceed — Meeting: no`). The board flags a task past plan whose Triage block has no `Verdict:` with `⚠ no triage`. Detail: [build-tasks.md §4.1](build-tasks.md).
 
 **Meetings.** The lead convenes one when the triage verdict is `meeting` (or `Meeting: yes`), when a conclusion needs combined expertise no single role has, or when two roles' outputs conflict (a role flagging "conflicts with X" or "needs Y's input"
 counts). A triage meeting is held even when no outputs conflict: in research the research runs first, then the meeting with the sub-questions as lenses (one participant per lens). In a build the meeting sits between plan and implement and decides HOW, never WHAT; attendees are researchers with a lens, reading the repo and its docs ([build-tasks.md §4.2](build-tasks.md)). It logs "Meeting convened: <question>, why" under "Decisions I made". The done ping carries `meeting: <one-line outcome>` when one was held.

@@ -298,7 +298,7 @@ that commit (its reflog): a push by someone else is never overwritten.
 
 ### Fixes
 
-A fix goes through the build loop: implementor, scoped checks, full check, a fresh reviewer, plain commits.
+A fix follows the build rules ([build-tasks.md](build-tasks.md) B11): every check and a fresh reviewer pass on the final commit; plain commits.
 The review cap (2 per role) counts per round, not per task. Each poll fast-forwards the worktree to the PR's
 head, since someone else may have pushed; a diverged branch is a need-you ping.
 

@@ -8,7 +8,7 @@
 #   run-checks.sh --git-rows <task dir> <worktree>
 #                                         after a commit that changed nothing: run only the rows that read git
 #   run-checks.sh --full <task dir> <worktree>
-#                                         the full check, run once after the final rebase
+#                                         the full check
 #   run-checks.sh --stop-full <task dir>  stop a running --full of that task (see below)
 #   run-checks.sh --hash <worktree>       print `diff <hash12>` for the current tree
 #   run-checks.sh --lint <task dir>       lint the Check column of <task dir>/task.md
@@ -39,7 +39,7 @@
 # `@ diff <h>` is not the current hash, or a row differs: run the full checks.
 # The line ends ` (git rows only)`; passes kept from the earlier run count.
 #
-# --full runs the parts of the repo's check once. Parts, first source that has any wins:
+# --full runs the parts of the repo's check. Parts, first source that has any wins:
 #   1. the lines `- <name>: <command>` of the `## Verify` section of CLAUDE.md in the worktree
 #      (backticks around the command stripped; see verify_parts): the repo's own check, it
 #      overrides the lead's choice;

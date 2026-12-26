@@ -17,7 +17,7 @@ because the Intake decides research or build from the user's words.
 
 **/goal**:
 The lead's contract, one fixed text for every task: deliver the task in
-task.md (meet its Done when and every Done means row, refuter PASS for research or the round-cap finish, reviewer PASS for build), the done,
+task.md (meet its Done when and every Done means row, refuter PASS for research or the round-cap finish, reviewer PASS on the final commit for build), the done,
 paused, handed-off and stopped exits, the stop point and the ping target. Kept
 in `goal.txt`, under 4,000 characters. Its evaluator reads only the
 conversation, so the lead quotes Done when and the Done means rows there.
@@ -98,7 +98,8 @@ it through `request.sh`; only the watcher takes from it.
 **Lead**:
 The main thread of the task's background hc terminal (`t-<id>`, later
 `t-<id>-<n>`). Plans, picks roles, chairs meetings, keeps task.md current and
-sends the pings. Does not do the research and never certifies its own result.
+sends the pings. Does not do the research, may make a small code edit in a build
+and never certifies its own result.
 
 **Implementor**:
 Build tasks. Makes the code change for one plan step or one blocking-findings
@@ -110,7 +111,8 @@ Evidence is labelled PROXY. Read-only.
 
 **Reviewer**:
 Build tasks. The build's refuter: judges the diff independently against the Done
-means and returns Verdict PASS or FAIL. The lead commits only on PASS. Read-only.
+means and returns Verdict PASS or FAIL. The build is done only on its PASS on the
+final commit. Read-only.
 
 **Worktree**:
 A build task's checkout of his repo on branch `build/<id>`, at
@@ -122,8 +124,8 @@ load natively. The lead commits there and never pushes.
 `skills/delegate/run-checks.sh` runs the command rows of Done means and the
 lead's scoped checks (`## Scoped checks` in task.md, picked from the diff) in the
 worktree and writes `checks.md` in the task folder. Its summary line binds the
-result to a diff hash. `--full` runs the repo's full check once after the final
-rebase (`## Verify` in its CLAUDE.md when it has one, else the lead's `## Full check`
+result to a diff hash. `--full` runs the repo's full check, which must pass on
+the final code (`## Verify` in its CLAUDE.md when it has one, else the lead's `## Full check`
 in task.md, else none) and writes `full.md`.
 
 **Push fence**:
