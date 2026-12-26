@@ -22,13 +22,14 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
   leftover kill, Notification blocked ping, PostToolUse correction of a Status `pr` the lead may not write), `close-done-leads.sh` (his
   UserPromptSubmit hook, wired in SKILL.md frontmatter: sweeps and closes done
   tasks' leads, then starts `scorecard.sh` detached for every done or landed task without scorecard.md or
-  scorecard.log (the log is the started marker; `SCORECARD_SH` overrides the scorer in tests), then deletes
+  scorecard.log (the log is the started marker; `SCORECARD_SH` overrides the scorer in tests), adds the
+  `agent_seconds` row (`scorecard.sh --agent-time`, marker agent-time.log) to done or landed scorecards without it, then deletes
   `build/<id>` of landed builds nothing needs any more (tip still the `Landed:` sha, scored, worktree gone, no
   unfinished `After:` dependent); nothing to install),
   `scorecard.sh` (`<task dir> [--diff <file>] [--intake <jsonl>]`: writes the task's scorecard.md, a fixed
   `| key | value |` table (files changed, test files outside their unit, `.env` reads and denials by role, info block
   verbatim/retyped/not run, intake questions, need-you pings, review and refuter rounds, blocking findings and the
-  ones overruled, gate runs and seconds, intake, phase and total seconds, lead sessions, spawns and tokens by role, the lead's requests by class (bookkeeping-only, text-only, text-only after a background launch, multi-tool; `n/a` when the lead transcript is unreadable), first and peak context by role, full-check source and chosen commands, ticket (the `Tracker:` line, `none` without `Ticket:`), escapes: the hand-written `## Escapes` lines of task.md, then scorecard.sh is re-run by hand) plus
+  ones overruled, gate runs and seconds, intake, phase and total seconds, agent seconds (clock time in which at least one of the task's agents worked, within `Created:`..`Updated:`; `--agent-time <task dir>` adds or replaces only that row), lead sessions, spawns and tokens by role, the lead's requests by class (bookkeeping-only, text-only, text-only after a background launch, multi-tool; `n/a` when the lead transcript is unreadable), first and peak context by role, full-check source and chosen commands, ticket (the `Tracker:` line, `none` without `Ticket:`), escapes: the hand-written `## Escapes` lines of task.md, then scorecard.sh is re-run by hand) plus
   evidence lists; mechanical, no model calls; everything resolved from task.md (H1 id, Type, Status, Repo, Worktree),
   so archived copies work; transcripts from `CLAUDE_PROJECTS_DIR` (default `~/.claude/projects`): the lead's exact
   escaped-cwd dir, its `*/subagents/agent-*.jsonl` roles, and the intake session found by its `hc run ... role=lead`

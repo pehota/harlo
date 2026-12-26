@@ -20,6 +20,8 @@
 # landed task without scorecard.md or scorecard.log: one detached background job
 # that scores them one after another, output to each task's scorecard.log. The
 # log is the started marker: delete it to score the task again.
+# A done or landed task whose scorecard.md has no agent_seconds row (scored before there was one) gets only
+# that row (`scorecard.sh --agent-time`), the same way, with agent-time.log as the marker.
 # The same pass then deletes the branch build/<id> of a landed build (delete_landed_branches): it has a
 # `Landed: <sha>` line (land.sh, pr.sh) and the tip is still that sha, it is scored, its worktree is gone and
 # checked out nowhere, and no unfinished task names it in After:.
@@ -128,24 +130,58 @@ score_due() {
   case "$1" in done|landed) echo yes ;; *) echo no ;; esac
 }
 
-# Start one detached job that scores every finished task without scorecard.md
-# or scorecard.log. The log is created here, before the job starts, so the next
-# prompt does not start the same task again. Nothing reaches the hook's stdout.
+# Run scorecard.sh over task dirs, one after another, in one detached job; each dir's output goes to its
+# <log>. The logs are created before the job starts (the started markers), so the next prompt does not
+# start the same task again. Nothing reaches the hook's stdout. Args: <log name> <scorecard flag or ""> <dir>...
+start_scoring() {
+  local log="$1" flag="$2" dir todo=()
+  shift 2
+  for dir in "$@"; do
+    : > "$dir/$log" 2>/dev/null && todo+=("$dir")
+  done
+  [ ${#todo[@]} -gt 0 ] || return 0
+  # shellcheck disable=SC2016  # $1 and $@ expand in the job, not here
+  nohup bash -c 'sc="$1" log="$2" flag="$3"; shift 3; for d in "$@"; do bash "$sc" ${flag:+"$flag"} "$d" >> "$d/$log" 2>&1; done' \
+    _ "$SCORECARD_SH" "$log" "$flag" "${todo[@]}" </dev/null >/dev/null 2>&1 &
+}
+
+# yes when the task in <dir> is finished, so scored (score_due). Args: <task dir>
+score_due_in() {
+  score_due "$(status_word "$(status_line < "$1/task.md")")"
+}
+
+# Score every finished task without scorecard.md or scorecard.log.
 score_done_tasks() {
   local file dir todo=()
   for file in "$DELEGATIONS_DIR"/*/task.md; do
     [ -f "$file" ] || continue
     dir="$(dirname "$file")"
     if [ -e "$dir/scorecard.md" ] || [ -e "$dir/scorecard.log" ]; then continue; fi
-    [ "$(score_due "$(status_word "$(status_line < "$file")")")" = yes ] || continue
-    : > "$dir/scorecard.log" 2>/dev/null || continue
+    [ "$(score_due_in "$dir")" = yes ] || continue
     todo+=("$dir")
   done
   [ ${#todo[@]} -gt 0 ] || return 0
-  # shellcheck disable=SC2016  # $1 and $@ expand in the job, not here
-  nohup bash -c 'sc="$1"; shift; for d in "$@"; do bash "$sc" "$d" >> "$d/scorecard.log" 2>&1; done' \
-    _ "$SCORECARD_SH" "${todo[@]}" </dev/null >/dev/null 2>&1 &
+  start_scoring scorecard.log "" "${todo[@]}"
   echo "close-done-leads: scoring ${#todo[@]} finished task(s) in the background" >&2
+}
+
+# Add the agent_seconds row to the scorecards of finished tasks that lack it, once (agent-time.log).
+# One grep over the cards not yet tried: the sweep runs every watcher cycle.
+backfill_agent_time() {
+  local card dir cards=() todo=()
+  for card in "$DELEGATIONS_DIR"/*/scorecard.md; do
+    dir="${card%/*}"
+    if [ -f "$card" ] && [ -f "$dir/task.md" ] && [ ! -e "$dir/agent-time.log" ]; then cards+=("$card"); fi
+  done
+  [ ${#cards[@]} -gt 0 ] || return 0
+  while IFS= read -r card; do
+    [ -n "$card" ] || continue
+    dir="${card%/*}"
+    [ "$(score_due_in "$dir")" = yes ] && todo+=("$dir")
+  done <<< "$(grep -L '^| agent_seconds |' "${cards[@]}")"
+  [ ${#todo[@]} -gt 0 ] || return 0
+  start_scoring agent-time.log --agent-time "${todo[@]}"
+  echo "close-done-leads: adding agent time to ${#todo[@]} scorecard(s) in the background" >&2
 }
 
 # Print `repo id worktree sha` (\x1f-separated, sorted by repo) for each landed build with a `Landed:` line
@@ -211,6 +247,7 @@ main() {
   if [ "${1:-}" = --sweep ]; then   # the watcher's call: no hook JSON, sweep and score now
     sweep
     score_done_tasks
+    backfill_agent_time
     delete_landed_branches
     exit 0
   fi
@@ -219,6 +256,7 @@ main() {
   if [ "$event" = UserPromptSubmit ]; then
     sweep
     score_done_tasks
+    backfill_agent_time
     delete_landed_branches
   fi
   exit 0

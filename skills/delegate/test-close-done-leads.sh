@@ -103,8 +103,13 @@ cat > "$TMP/bin/scorecard.sh" <<'EOF'
 if [ -n "${SCORE_GATE:-}" ]; then
   for _ in $(seq 1 200); do [ -e "$SCORE_GATE" ] && break; sleep 0.05; done
 fi
+if [ "$1" = --agent-time ]; then
+  echo "$2" >> "$SCORE_LOG.agent"
+  echo "| agent_seconds | 7 |" >> "$2/scorecard.md"
+  exit 0
+fi
 echo "$1" >> "$SCORE_LOG"
-echo "# Scorecard" > "$1/scorecard.md"
+printf '# Scorecard\n| agent_seconds | 5 |\n' > "$1/scorecard.md"
 EOF
 SCORE_LOG="$TMP/score.log"
 SCORE_GATE="$TMP/score.release"   # absent until the test releases the scorers
@@ -112,6 +117,9 @@ SCORE_GATE="$TMP/score.release"   # absent until the test releases the scorers
 mkdir -p "$TMP/d/b-12-scored" "$TMP/d/b-13-started"
 task_md b-12-scored "done"; echo "# Scorecard" > "$TMP/d/b-12-scored/scorecard.md"
 task_md b-13-started landed; : > "$TMP/d/b-13-started/scorecard.log"
+# scored before agent_seconds existed: only that row is added; the unfinished one is left alone
+task_md b-14-old landed; echo "# Scorecard" > "$TMP/d/b-14-old/scorecard.md"
+task_md b-15-reopened implement; echo "# Scorecard" > "$TMP/d/b-15-reopened/scorecard.md"
 
 run_hook() {  # args: <hook JSON>; prints exit code, hc calls go to HC_LOG
   : > "$HC_LOG"; : > "$HC_LOG.sessions"
@@ -155,6 +163,16 @@ assert_eq "" "$(cat "$HC_LOG")" "SessionEnd calls no hc"
 
 assert_eq 0 "$(run_hook 'not json')" "bad JSON exits 0"
 assert_eq "" "$(cat "$HC_LOG")" "bad JSON calls no hc"
+
+# ---- backfill: an old scorecard gets the agent_seconds row, once
+backfilled() { local d; for d in b-12-scored b-14-old; do grep -q '^| agent_seconds |' "$TMP/d/$d/scorecard.md" || return 1; done; }
+for _ in $(seq 1 200); do backfilled && break; sleep 0.05; done
+assert_eq "b-12-scored b-14-old " "$(xargs -n1 basename < "$SCORE_LOG.agent" | sort | tr '\n' ' ')" "backfill runs --agent-time for finished scorecards without the row only, once each over repeated hook runs"
+assert_eq yes "$([ -f "$TMP/d/b-14-old/agent-time.log" ] && echo yes)" "backfill leaves a started marker"
+grep -v '^| agent_seconds' "$TMP/d/b-14-old/scorecard.md" > "$TMP/card" && cp "$TMP/card" "$TMP/d/b-14-old/scorecard.md"
+run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"x"}' >/dev/null
+assert_eq "" "$(grep 'agent time' "$TMP/err")" "the marker stops a second backfill even while the row is missing"
+assert_eq "" "$(cat "$TMP/out")" "backfill: nothing on stdout"
 
 # ---- --sweep: the watcher's call, no hook JSON on stdin ------------------------------
 # The real script with the fake hc: the done lead is killed and its scorecard started; an

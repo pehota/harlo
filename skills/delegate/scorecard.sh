@@ -7,6 +7,8 @@
 #   scorecard.sh <task dir> [--diff <file>] [--intake <jsonl>]
 #       writes <task dir>/scorecard.md: a `| key | value |` table (fixed keys, one
 #       per signal; a count's value starts with its number), then evidence lists.
+#   scorecard.sh --agent-time <task dir>
+#       adds or replaces only the `agent_seconds` row of an existing scorecard.md.
 #   scorecard.sh --summary [dir...]
 #       prints one markdown row per task with a scorecard.md, plus recurrence and
 #       totals lines. A dir is a task dir or a parent of task dirs; default
@@ -38,6 +40,14 @@
 # counts the lines of the `## Escapes` section of task.md, `- <pre-push|CI>: <what
 # failed>`, one per failure the harness checks missed after the user landed and
 # pushed; written by hand after the push, and scorecard.sh is re-run by hand then.
+#
+# Agent time: `agent_seconds` is the clock time in which at least one agent of the task
+# worked, within `Created:`..`Updated:` (local time): the union over the lead sessions,
+# the roles and the intake (its window). Per transcript a turn runs from the user line
+# that starts it (prompt, notification, tool result) to the last line of its end_turn
+# message, an AskUserQuestion or SubagentHandback call, an interrupt or an API error.
+# A background Bash command also runs from its call to its task notification, but not
+# past the lead's next `Status: paused` write. Without a lead transcript: n/a.
 #
 # Ticket: `ticket` is none (no `Ticket:` line in task.md), else the text of the `Tracker:`
 # line after `Tracker: ` (its `|` escaped for the table), or `not recorded` without one.
@@ -143,6 +153,13 @@ def distinct_blockers($last_t):
     | if $i == null then . + [$b + {last: ($b.t == $last_t)}]
       else .[$i].last = (.[$i].last or $b.t == $last_t) end);
 def content_text: if type == "string" then . elif type == "array" then map(.text // "") | join("") else "" end;
+def note_ids: tostring | [match("<tool-use-id>([^<]+)</tool-use-id>"; "g") | .captures[0].string];
+# the Status word a tool_use writes into task.md, or nothing
+def status_written:
+  select(.name == "Bash" or .name == "Edit" or .name == "Write" or .name == "MultiEdit")
+  | ((.input.command // "" | tostring) + (.input.new_string // "") + (.input.content // "")) as $txt
+  | select(($txt + " " + (.input.file_path // "")) | test("task\\.md"))
+  | [$txt | match("Status: ([a-z][a-z-]*)"; "g") | .captures[0].string] | last | select(. != null);
 def verdict_of: (capture("(^|\\n)\\s*\\**Verdict\\**:?\\**\\s*(?<v>PASS|FAIL)").v // null);
 def blocking_of: [splits("\n") | select(test("^\\s*- \\[blocking\\]")) | sub("^\\s*- \\[blocking\\]\\s*"; "")];
 # the context of one request: cache read + cache create + input
@@ -281,12 +298,7 @@ transcript_events() {
                  then {k: "env", role: $role, id: $u.id, t: $t, what: ($u.name + ": " + ((($u.input.file_path // $u.input.path // "") + " " + ($u.input.glob // "")) | env_paths | join(" ")))}
                else empty end),
               (if $role == "lead" then
-                 (if ($u.name == "Bash" or $u.name == "Edit" or $u.name == "Write" or $u.name == "MultiEdit") then
-                    ($cmd + ($u.input.new_string // "") + ($u.input.content // "")) as $txt
-                    | select((($txt + " " + ($u.input.file_path // "")) | test("task\\.md")))
-                    | ([$txt | match("Status: ([a-z][a-z-]*)"; "g") | .captures[0].string] | last) as $w
-                    | select($w != null) | {k: "status", t: $t, w: $w}
-                  else empty end),
+                 ($u | status_written | {k: "status", t: $t, w: .}),
                  (if $u.name == "Bash" then
                     ([$cmd | match("run-checks\\.sh\"?\\s+(?:--([a-z-]+)\\s+)?[~/\"$]"; "g") | (.captures[0].string // "checks")]
                       | map(select(. != "hash" and . != "lint" and . != "stop-full"))) as $modes
@@ -310,10 +322,10 @@ transcript_events() {
       | if (.message.content | type) == "array" then
           (.message.content[] | select(.type == "tool_result") | {k: "res", id: .tool_use_id, t: $t, err: (.is_error == true)})
         else
-          (.message.content | tostring | [match("<tool-use-id>([^<]+)</tool-use-id>"; "g") | .captures[0].string][] | {k: "note", id: ., t: $t})
+          (.message.content | note_ids[] | {k: "note", id: ., t: $t})
         end
     elif .type == "queue-operation" then
-      .timestamp as $t | (.content // "" | tostring | [match("<tool-use-id>([^<]+)</tool-use-id>"; "g") | .captures[0].string][] | {k: "note", id: ., t: $t})
+      .timestamp as $t | (.content // "" | note_ids[] | {k: "note", id: ., t: $t})
     else empty end
   ' "$2" 2>/dev/null
 }
@@ -398,7 +410,7 @@ intake_facts() {
         | map(add // 0)) as $tok
     | ([$L[] | select(.type == "assistant" and .timestamp >= $from and .timestamp < $end)]
         | usages_once | map(ctx_of) | if length > 0 then {first: .[0], peak: max} else null end) as $ctx
-    | {file: $f, from: $from, launch: $launch, questions: ($asks + $typed), info: $info, tokens: $tok, ctx: $ctx,
+    | {file: $f, from: $from, launch: $launch, end: (if $end == "9999" then null else $end end), questions: ($asks + $typed), info: $info, tokens: $tok, ctx: $ctx,
        seconds: (($launch | secs) - ($from | secs))}
   ' "$1" 2>/dev/null
 }
@@ -415,25 +427,145 @@ find_intake() {
   return 1
 }
 
+# ---- agent time --------------------------------------------------------------------
+
+# The working time of one transcript, in epoch seconds: {turns: [[from, to]], background:
+# [[call, notification]], paused: [t]}, turns and background clipped to the window.
+# A cut-off line is skipped. Args: <jsonl> [<window from> <window to>] (timestamps, or null)
+transcript_work() {
+  jq -Rnc --argjson lo "${2:-null}" --argjson hi "${3:-null}" "$SC_JQ_LIB"'
+    def clip: [(if $lo == null then .[0] else [.[0], ($lo | secs)] | max end),
+               (if $hi == null then .[1] else [.[1], ($hi | secs)] | min end)] | select(.[1] > .[0]);
+    def blocks: .message.content | if type == "array" then .[] else empty end;
+    def interrupted: .message.content | content_text | startswith("[Request interrupted by user");
+    [inputs | fromjson? | select((.type == "user" or .type == "assistant" or .type == "queue-operation") and .timestamp != null)]
+    | sort_by(.timestamp) as $L
+    # one line per content block: an end_turn message ends the turn at its last line
+    | ($L | map(select(.type == "assistant" and .message.stop_reason == "end_turn" and .message.id != null))
+        | group_by(.message.id) | map({key: .[0].message.id, value: (map(.timestamp) | max)}) | from_entries) as $last_line
+    | def ends_turn: .isApiErrorMessage == true
+        or (.message.stop_reason == "end_turn" and (.message.id == null or $last_line[.message.id] == .timestamp))
+        # waiting for the answer, or a role that has handed back and may be resumed much later
+        or any(blocks; .type == "tool_use" and (.name == "AskUserQuestion" or .name == "SubagentHandback"));
+      def close($t): if .from == null then . else .turns += [[.from, $t]] | .from = null end;
+      # a turn starts at the last user line before an assistant line: command echoes alone start nothing
+      (reduce ($L[] | select(.type != "queue-operation")) as $e ({from: null, prompt: null, last: null, turns: []};
+         ($e.timestamp | secs) as $t
+         | if $e.type == "user" then
+             if $e | interrupted then close($t) | .prompt = null
+             elif .from == null then .prompt = $t
+             else .last = $t end
+           else
+             (if .from == null then .from = .prompt | .prompt = null else . end)
+             | if .from == null then . else .last = $t | if $e | ends_turn then close($t) else . end end
+           end)
+       | close(.last) | .turns) as $turns
+    | (reduce ($L[] | {t: .timestamp, c: (if .type == "queue-operation" then .content
+                                          elif .type == "user" then .message.content else null end)}
+                    | select(.c | type == "string")) as $n
+         ({}; reduce ($n.c | note_ids[]) as $id (.; .[$id] //= ($n.t | secs)))) as $note
+    | {turns: [$turns[] | clip],
+       background: [$L[] | select(.type == "assistant") | (.timestamp | secs) as $t | blocks
+                    | select(.type == "tool_use" and .name == "Bash"
+                             and (.input.run_in_background == true or .input.run_in_background == "true"))
+                    | select($note[.id] != null) | [$t, $note[.id]] | clip],
+       paused: [$L[] | select(.type == "assistant") | (.timestamp | secs) as $t | blocks
+                | select(.type == "tool_use") | status_written | select(. == "paused") | $t]}
+  ' "$1" 2>/dev/null
+}
+
+# A task.md stamp (`YYYY-MM-DD HH:MM`, local time) as epoch seconds, or null.
+# BSD date (macOS), else GNU date. Args: <stamp>
+stamp_epoch() {
+  { [ -n "$1" ] && { date -j -f '%Y-%m-%d %H:%M:%S' "$1:00" +%s 2>/dev/null || date -d "$1" +%s 2>/dev/null; }; } || echo null
+}
+
+# The times at which at least one agent of the task worked, as a JSON array of disjoint
+# [from, to] epoch seconds within Created:..Updated:. Args: <task.md> <lead dir> <intake json>
+working_intervals() {
+  local task_md="$1" pdir="$2" intake="$3" f work
+  work="$(
+    for f in "$pdir"/*.jsonl "$pdir"/*/subagents/agent-*.jsonl; do
+      if [ -f "$f" ]; then transcript_work "$f" || return 1; fi
+    done
+    if [ "$intake" != null ]; then
+      transcript_work "$(jq -r .file <<< "$intake")" "$(jq .from <<< "$intake")" "$(jq .end <<< "$intake")" || return 1
+    fi
+  )" || return 1
+  jq -sc --argjson lo "$(stamp_epoch "$(task_field "$task_md" Created)")" \
+             --argjson hi "$(stamp_epoch "$(task_field "$task_md" Updated)")" '
+    (map(.paused[]) | sort) as $paused
+    | [.[] | .turns[], (.background[] | . as [$from, $to] | [$from, ([$to, first($paused[] | select(. >= $from))] | min)])]
+    | map([(if $lo == null then .[0] else [.[0], $lo] | max end), (if $hi == null then .[1] else [.[1], $hi] | min end)]
+          | select(.[1] > .[0]))
+    | sort
+    | reduce .[] as $i ([]; if length > 0 and $i[0] <= .[-1][1] then .[-1][1] = ([.[-1][1], $i[1]] | max) else . + [$i] end)' <<< "$work"
+}
+
+# The agent_seconds value of a task. Args: <task.md> <lead dir> <intake json>
+agent_seconds() {
+  local f
+  for f in "$2"/*.jsonl; do
+    if [ -f "$f" ]; then
+      working_intervals "$1" "$2" "$3" | jq -e 'map(.[1] - .[0]) | add // 0 | floor'
+      return
+    fi
+  done
+  echo "n/a (no lead transcript)"
+}
+
 # ---- one task ----------------------------------------------------------------------
+
+# The task id of a task.md, or exit 2. Args: <task.md>
+task_id() {
+  local id
+  [ -f "$1" ] || { echo "scorecard: no task.md in '$(dirname "$1")'" >&2; return 2; }
+  id="$(awk '/^# / { print $2; exit }' "$1")"
+  [ -n "$id" ] || { echo "scorecard: no '# <id> <title>' line in $1" >&2; return 2; }
+  echo "$id"
+}
+
+# The transcript dir of a task's lead: its cwd is the worktree (build) or the task
+# folder (research). Args: <task.md> <task id>
+lead_dir() {
+  local cwd
+  if [ "$(task_field "$1" Type)" = build ]; then
+    cwd="$(task_field "$1" Worktree)"
+    cwd="${cwd/#\~/$HOME}"
+  else
+    cwd="$HOME/.harlo/delegations/$2"
+  fi
+  echo "$CLAUDE_PROJECTS_DIR/$(escape_path "$cwd")"
+}
+
+# Add or replace only the agent_seconds row of <dir>/scorecard.md, after total_seconds:
+# a full re-score of an old task would overwrite values whose sources are gone.
+# Args: <task dir>
+score_agent_time() {
+  local dir="$1" task_md="$1/task.md" card="$1/scorecard.md" id intake intake_json=null value
+  id="$(task_id "$task_md")" || return 2
+  [ -f "$card" ] || { echo "scorecard: no scorecard.md in '$dir'" >&2; return 1; }
+  intake="$(find_intake "$id")" && intake_json="$(intake_facts "$intake" "$id")"
+  value="$(agent_seconds "$task_md" "$(lead_dir "$task_md" "$id")" "$intake_json")" \
+    || { echo "scorecard: agent time of $id failed" >&2; return 1; }
+  local tmp="$card.$$"
+  awk -v row="| agent_seconds | $value |" '
+    /^\| agent_seconds \|/ { next }
+    { print }
+    /^\| total_seconds \|/ { print row; added = 1 }
+    END { exit !added }' "$card" > "$tmp" \
+    || { rm -f "$tmp"; echo "scorecard: no total_seconds row in $card" >&2; return 1; }
+  mv "$tmp" "$card"
+}
 
 # Write <dir>/scorecard.md. Args: <task dir> <diff file or ""> <intake jsonl or "">
 score_task() {
   local dir="$1" diff_file="$2" intake="$3"
-  local task_md="$dir/task.md" id type status_w cwd pdir f role files_json diff_note=""
-  [ -f "$task_md" ] || { echo "scorecard: no task.md in '$dir'" >&2; return 2; }
-  id="$(awk '/^# / { print $2; exit }' "$task_md")"
-  [ -n "$id" ] || { echo "scorecard: no '# <id> <title>' line in $task_md" >&2; return 2; }
+  local task_md="$dir/task.md" id type status_w pdir f role files_json diff_note=""
+  id="$(task_id "$task_md")" || return 2
   type="$(task_field "$task_md" Type)"
   status_w="$(status_word "$(status_line < "$task_md")")"
-
-  if [ "$type" = build ]; then
-    cwd="$(task_field "$task_md" Worktree)"
-    cwd="${cwd/#\~/$HOME}"
-  else
-    cwd="$HOME/.harlo/delegations/$id"
-  fi
-  pdir="$CLAUDE_PROJECTS_DIR/$(escape_path "$cwd")"
+  pdir="$(lead_dir "$task_md" "$id")"
 
   # changed files (build only)
   local changed="" changed_ok=no repo base
@@ -488,6 +620,8 @@ score_task() {
   [ -n "$intake" ] || intake="$(find_intake "$id")" || intake=""
   [ -n "$intake" ] && intake_json="$(intake_facts "$intake" "$id")"
   [ -n "$intake_json" ] || intake_json="null"
+  local agent
+  agent="$(agent_seconds "$task_md" "$pdir" "$intake_json")" || agent="n/a (lead transcript unreadable)"
 
   local polish open_needyou files_json outside_json
   polish="$(section_lines "$task_md" "Polish skipped" | grep '^- ' | jq -R . | jq -sc .)"
@@ -587,6 +721,7 @@ score_task() {
         ["intake_seconds", (if $intake != null then ($intake.seconds | rnd | tostring) else $no_intake end)],
         ["phases", (if $has_lead then (if $phases == "" then "n/a (no done Status write)" else $phases end) else $no_lead end)],
         ["total_seconds", (if $done_t != null and $start != null then (($done_t | secs) - ($start | secs) | rnd | tostring) else "n/a (no done Status write)" end)],
+        ["agent_seconds", $agent],
         ["lead_sessions", ($lead | tostring)],
         ["spawns", withroles($spawns | length; $spawns | counts)],
         ["tokens_input", tokens(0)], ["tokens_output", tokens(1)],
@@ -635,7 +770,7 @@ score_task() {
   ' --arg id "$id" --arg type "$type" --arg status "$status_w" --arg pdir "$pdir" \
     --argjson lead "$lead_count" --argjson spawns "$spawns" --argjson intake "$intake_json" \
     --argjson reqs "$reqs_json" --argjson ctx "$ctx_json" \
-    --arg fc_source "$fc_source" --argjson fc_lines "$fc_lines" --argjson escapes "$escapes_json" --arg ticket "$ticket" \
+    --arg fc_source "$fc_source" --argjson fc_lines "$fc_lines" --argjson escapes "$escapes_json" --arg ticket "$ticket" --arg agent "$agent" \
     --argjson polish "$polish" --argjson open_needyou "$open_needyou" \
     --argjson changed_ok "$([ "$changed_ok" = yes ] && echo true || echo false)" --arg diff_note "$diff_note" \
     --argjson files "$files_json" --argjson outside "$outside_json" > "$tmp" \
@@ -724,8 +859,9 @@ summary() {
 main() {
   command -v jq >/dev/null || { echo "scorecard: jq not on PATH" >&2; exit 2; }
   if [ "${1:-}" = "--summary" ]; then shift; summary "$@"; exit $?; fi
+  if [ "${1:-}" = "--agent-time" ]; then score_agent_time "${2:-}"; exit $?; fi
   local dir="${1:-}" diff_file="" intake=""
-  [ -n "$dir" ] || { echo "usage: scorecard.sh <task dir> [--diff <file>] [--intake <jsonl>] | --summary [dir...]" >&2; exit 2; }
+  [ -n "$dir" ] || { echo "usage: scorecard.sh <task dir> [--diff <file>] [--intake <jsonl>] | --agent-time <task dir> | --summary [dir...]" >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
     case "$1" in

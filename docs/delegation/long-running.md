@@ -363,7 +363,15 @@ whose Status word is `done` or `landed` and that has neither `scorecard.md` nor 
 each `scorecard.log` first (the started marker, so the next prompt does not start the task again), then
 starts ONE detached job (`nohup bash -c ... </dev/null >/dev/null 2>&1 &`) that scores the tasks one after
 another, each appending to its own `scorecard.log`. The hook still never writes stdout and always exits 0.
-Delete `scorecard.log` (and `scorecard.md`) to score a task again. Why right after done: Claude Code deletes
+Delete `scorecard.log` (and `scorecard.md`) to score a task again.
+
+The same sweep then adds the `agent_seconds` row to the scorecard of every `done` or `landed` task that
+has a `scorecard.md` without it (scored before the row existed): one detached job running
+`scorecard.sh --agent-time` per task, output and started marker in `agent-time.log`. It never re-scores the
+task, because a task whose transcripts or branch are gone would lose values. Cost per sweep: one `grep`
+over the scorecards of the tasks without the marker.
+
+Why right after done: Claude Code deletes
 transcripts after 30 days (`cleanupPeriodDays`), and most signals come from transcripts; task.md, checks.md
 and the diff stay. The first sweep after install scores every old finished task once.
 
@@ -374,6 +382,8 @@ deleted branch.
 
 **Usage.**
 - `bash skills/delegate/scorecard.sh <task dir>`: score one task (also an archived copy anywhere).
+- `bash skills/delegate/scorecard.sh --agent-time <task dir>`: add or replace only the `agent_seconds` row
+  (after `total_seconds`) of an existing scorecard.md; exit 1 without one.
 - `--diff <file>`: use a saved diff instead of `git -C <Repo> diff --name-only <Base>..build/<id>` (once the
   branch is deleted: `<Base>..<Landed: sha>`, as long as git still has the commit).
 - `--intake <jsonl>`: use this intake transcript instead of discovery.
@@ -418,6 +428,7 @@ summary can parse it. `n/a (<reason>)` when a source is missing (research: no di
 | `intake_seconds` | `/delegate` turn to the launch |
 | `phases` | Seconds per Status word, from the lead's writes to task.md (Bash sed/python or Edit/Write) whose new text holds `Status: <word>`, sorted by time across all lead sessions; `plan` runs from the lead's first message to the first write; repeated words are summed; up to the first `done` |
 | `total_seconds` | `/delegate` turn (else the lead's first message) to the first `Status: done` write |
+| `agent_seconds` | Clock time in which at least one agent of the task worked: the length of the union of the working intervals of every lead session, role transcript and the intake (its window only, as for the tokens), clipped to `Created:`..Status `Updated:` (local time, minute precision; no `Created:`: not clipped at the start), so agents working at once count once and it is never more than the task's total on the board. Per transcript a turn runs from the last user line before its first assistant line (prompt, notification, tool result; a command echo alone starts nothing) to the last line of its `end_turn` message, an `AskUserQuestion` call (the wait for the answer does not count), a `SubagentHandback` call (the role may be resumed much later), an interrupt or an API error message; a turn that never ends stops at its last line. A Bash command with `run_in_background` also counts from its call to its task notification while the agent idles, but not past the lead's next `Status: paused` write; without a notification only the turn counts. `n/a (no lead transcript)`, never a guess |
 | `lead_sessions`, `spawns` | Lead `*.jsonl` files; role meta files by `agentType` |
 | `tokens_input`, `tokens_output`, `tokens_cache_read`, `tokens_cache_create` | Sums of assistant `message.usage`, deduplicated by `message.id` (Claude Code writes one line per content block, each repeating the usage), by role; `intake` covers the intake window from the `/delegate` turn to his next typed turn after the launch |
 | `lead_requests`, `lead_requests_bookkeeping`, `lead_requests_text_only`, `lead_requests_text_only_after_background`, `lead_requests_multi_tool` | Lead requests by class (definitions: [run-cost.md](run-cost.md) Method). A request is one `message.id` (all content-block lines of it gathered); lead main session files only, not subagents, summed over lead sessions. Bookkeeping-only: every tool_use writes only `task.md`, `findings.md` or a `verdict-*.md`. Text-only: no tool_use. After a background launch: the request before had an Agent call whose tool_result says it launched async ("Async agent launched"), or a call with `run_in_background` true. Multi-tool: two or more tool_use blocks. `n/a (lead transcript unreadable)` when jq cannot read the lead transcript (a cut-off last line) |

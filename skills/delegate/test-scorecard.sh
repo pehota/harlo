@@ -320,6 +320,114 @@ CLAUDE_PROJECTS_DIR="$TMP/projects-cut" bash "$SCORECARD" "$TMP/reqs/b-1220-reqs
 assert_eq "n/a (lead transcript unreadable)" "$(card "$Q" lead_requests)" "a cut-off lead transcript: n/a, not null"
 assert_eq "n/a (lead transcript unreadable)" "$(card "$Q" lead_requests_multi_tool)" "a cut-off lead transcript: every class n/a"
 
+# ---- agent_seconds: the union of the working intervals of every transcript ----------------
+# Synthetic transcripts, times in UTC; task.md stamps are local, one hour ahead (TZ below), so the
+# window Created..Updated is 10:00Z..12:00Z.
+AT="$TMP/at"
+ATP="$AT/projects/-x-at"
+mkdir -p "$ATP/lead/subagents" "$AT/projects/-x-repo" "$AT/b-at"
+printf '# b-at Task\n\nStatus: done | Now: x | Updated: 2026-12-10 13:00\nType: build | Lead: t-b-at | Created: 2026-12-10 11:00\nRepo: /x/repo | Worktree: /x/at\n' > "$AT/b-at/task.md"
+# ask <file> <HH:MM:SS> <user content>
+ask() { jq -nc --arg t "2026-12-10T$2.000Z" --arg c "$3" '{type:"user",timestamp:$t,message:{content:$c}}' >> "$1"; }
+# say <file> <HH:MM:SS> <message id> <stop_reason> [<content block> [<extra line fields>]]
+say() {
+  local block="${5:-}" extra="${6:-}"
+  [ -n "$block" ] || block='{"type":"text","text":"ok"}'
+  [ -n "$extra" ] || extra='{}'
+  jq -nc --arg t "2026-12-10T$2.000Z" --arg id "$3" --arg s "$4" --argjson b "$block" --argjson x "$extra" \
+    '{type:"assistant",timestamp:$t,message:{id:$id,stop_reason:$s,content:[$b]}} + $x' >> "$1"
+}
+tool() { jq -nc --arg id "$1" --arg n "$2" --argjson i "$3" '{type:"tool_use",id:$id,name:$n,input:$i}'; }
+result() { jq -nc --arg t "2026-12-10T$2.000Z" --arg id "$3" '{type:"user",timestamp:$t,message:{content:[{type:"tool_result",tool_use_id:$id,content:"ok"}]}}' >> "$1"; }
+background() { tool "$1" Bash '{"command":"npm run dev","run_in_background":true}'; }
+
+LT="$ATP/lead.jsonl"
+ask "$LT" 09:50:00 'the goal'                         # before Created: clipped away
+say "$LT" 09:55:00 m0 tool_use "$(tool t0 Bash '{"command":"ls"}')"
+result "$LT" 09:55:00 t0
+say "$LT" 10:05:00 m1 end_turn '{"type":"thinking","thinking":""}'
+say "$LT" 10:06:00 m1 end_turn                        # the turn ends at the last line of the message
+ask "$LT" 10:20:00 '<task-notification>a role is done</task-notification>'
+say "$LT" 10:22:00 m2 end_turn
+ask "$LT" 10:25:00 '<local-command-stdout>bye</local-command-stdout>'   # an echo starts no work
+ask "$LT" 10:30:00 'a prompt'
+say "$LT" 10:31:00 m3 tool_use "$(tool q1 AskUserQuestion '{}')"
+result "$LT" 10:50:00 q1                              # 19 minutes waiting for the answer
+say "$LT" 10:52:00 m4 end_turn
+ask "$LT" 10:55:00 'go'
+say "$LT" 10:56:00 m5 tool_use "$(tool t5 Bash '{"command":"ls"}')"
+ask "$LT" 10:57:00 '[Request interrupted by user]'
+ask "$LT" 11:00:00 'go'
+say "$LT" 11:01:00 m6 stop_sequence '' '{"isApiErrorMessage":true}'
+ask "$LT" 11:10:00 'go'
+say "$LT" 11:10:30 m7 tool_use "$(background bg1)"
+result "$LT" 11:10:31 bg1
+say "$LT" 11:11:00 m8 end_turn
+jq -nc '{type:"queue-operation",timestamp:"2026-12-10T11:20:00.000Z",content:"<task-notification><tool-use-id>bg1</tool-use-id></task-notification>"}' >> "$LT"
+ask "$LT" 11:20:00 '<task-notification><tool-use-id>bg1</tool-use-id></task-notification>'
+say "$LT" 11:21:00 m9 end_turn
+ask "$LT" 11:30:00 'go'
+say "$LT" 11:30:00 m10 tool_use "$(background bg2)"   # a dev server, left running while the user is awaited
+say "$LT" 11:31:00 m11 tool_use "$(tool t11 Bash '{"command":"sed -i s/x/y/ task.md # Status: paused"}')"
+result "$LT" 11:31:00 t11
+say "$LT" 11:32:00 m12 end_turn
+ask "$LT" 11:50:00 '<task-notification><tool-use-id>bg2</tool-use-id></task-notification>'
+say "$LT" 11:50:10 m13 end_turn
+ask "$LT" 11:55:00 'go'
+say "$LT" 11:55:00 m14 tool_use "$(background bg3)"   # never notified
+say "$LT" 11:56:00 m15 end_turn
+ask "$LT" 12:05:00 'after Updated'
+say "$LT" 12:06:00 m16 end_turn
+R1="$ATP/lead/subagents/agent-a1.jsonl"              # a role: overlaps the lead, ends by handback, is resumed
+echo '{"agentType":"implementor"}' > "$ATP/lead/subagents/agent-a1.meta.json"
+ask "$R1" 10:05:00 'your task'
+say "$R1" 10:08:00 r1 tool_use "$(tool h1 SubagentHandback '{"message":"done"}')"
+result "$R1" 10:08:01 h1
+ask "$R1" 10:15:00 'one more thing'
+say "$R1" 10:16:00 r2 tool_use "$(tool h2 SubagentHandback '{"message":"done"}')"
+result "$R1" 10:16:01 h2
+printf '{"type":"assistant","cut' >> "$R1"           # a cut-off last line is skipped
+I="$AT/projects/-x-repo/intake.jsonl"                # its window: /delegate to the next human turn
+ask "$I" 10:40:00 '<command-name>/delegate</command-name> b-at'
+say "$I" 10:41:00 i1 tool_use "$(tool i1 Bash '{"command":"hc run --name t-b-at --label task=b-at --label role=lead x"}')"
+result "$I" 10:41:01 i1
+say "$I" 10:42:00 i2 end_turn
+ask "$I" 10:45:00 'something else'
+say "$I" 10:48:00 i3 end_turn
+
+# 10:00-10:08 480, 10:15-10:16 60, 10:20-10:22 120, 10:30-10:31 60, intake 10:40-10:42 120,
+# 10:50-10:52 120, 10:55-10:57 120, 11:00-11:01 60, 11:10-11:21 660, 11:30-11:32 120,
+# 11:50:00-11:50:10 10, 11:55-11:56 60
+at_score() { TZ=Etc/GMT-1 CLAUDE_PROJECTS_DIR="${2:-$AT/projects}" bash "$SCORECARD" "$1" >/dev/null 2>&1; }
+at_time() { TZ=Etc/GMT-1 CLAUDE_PROJECTS_DIR="${2:-$AT/projects}" bash "$SCORECARD" --agent-time "$1" 2>&1; }
+at_score "$AT/b-at"
+assert_eq 1990 "$(card "$AT/b-at" agent_seconds)" "agent_seconds: turns, roles and background commands counted once; idle, answer wait and paused time left out"
+assert_eq "total_seconds agent_seconds" "$(grep -E '^\| (total|agent)_seconds ' "$AT/b-at/scorecard.md" | awk '{print $2}' | paste -sd' ' -)" "agent_seconds follows total_seconds"
+
+cp -R "$AT/b-at" "$AT/b-nocreated"
+sed -i.bak 's/ | Created: [0-9: -]*$//' "$AT/b-nocreated/task.md"
+at_score "$AT/b-nocreated"
+assert_eq 2590 "$(card "$AT/b-nocreated" agent_seconds)" "no Created: -> not clipped at the start"
+at_score "$AT/b-at" "$TMP/none"
+assert_eq "n/a (no lead transcript)" "$(card "$AT/b-at" agent_seconds)" "no lead transcript -> n/a, never a guess"
+
+# --agent-time: only that row, in an existing scorecard.md
+OLD="$AT/b-old"
+mkdir -p "$OLD"; cp "$AT/b-at/task.md" "$OLD/task.md"
+printf '# Scorecard b-at\n\n| key | value |\n|---|---|\n| total_seconds | 7200 |\n| tokens_input | 5 |\n\n## Evidence\n- kept\n' > "$OLD/scorecard.md"
+want="$(sed 's/^| total_seconds | 7200 |$/&\
+| agent_seconds | 1990 |/' "$OLD/scorecard.md")"
+at_time "$OLD" >/dev/null
+assert_eq "$want" "$(cat "$OLD/scorecard.md")" "--agent-time adds the row after total_seconds, nothing else changes"
+at_time "$OLD" >/dev/null
+assert_eq "$want" "$(cat "$OLD/scorecard.md")" "--agent-time again replaces the row"
+at_time "$OLD" "$TMP/none" >/dev/null
+assert_eq "n/a (no lead transcript)" "$(card "$OLD" agent_seconds)" "--agent-time without transcripts writes n/a"
+assert_eq "" "$(find "$OLD" -name 'scorecard.md.*')" "--agent-time leaves no temp file"
+rm "$OLD/scorecard.md"
+at_time "$OLD" >/dev/null
+assert_eq "1 no" "$? $([ -e "$OLD/scorecard.md" ] && echo yes || echo no)" "--agent-time without a scorecard.md: exit 1, writes none"
+
 # ---- usage errors ----------------------------------------------------------------------
 bash "$SCORECARD" "$TMP/nope" >/dev/null 2>&1
 assert_eq 2 "$?" "no task.md -> exit 2"
