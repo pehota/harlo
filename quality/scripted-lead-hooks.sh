@@ -20,7 +20,8 @@
 #   implementor-<n>.cmds in the worktree and prints the reply with every `<output of: CMD>` marker replaced by that
 #   command's real output (last 20 lines); the stub hands back that stdout. Other roles: a judge (reviewer, verifier)
 #   with a worktree runs `git diff $(git merge-base HEAD main)`, every role Reads each path of <role>-<n>.reads, then
-#   the scripted reply is handed back verbatim. A call
+#   the scripted reply is handed back verbatim, but for `<reviewed>` in it: what a real reviewer writes after
+#   `Reviewed: `, i.e. the worktree's HEAD at the spawn (in a follow-up: when it is served), 12 chars, plus ` + uncommitted` when it is dirty. A call
 #   handoff-gate.sh denies (a role's own spawn, a harlo role with `model`) is passed on: not counted, not served.
 #   The count and the log entry (one append) happen under one lock. No n-th file:
 #   the reply says the script ran out and the log line says served=ran-out. Another agent type passes through.
@@ -39,7 +40,9 @@
 #   call with --hash, --lint or --git-rows passes through untouched; any other command that mentions run-checks.sh
 #   (`;`, `&&`, `|`, a newline, a second call, a `$(...)` around it) is DENIED, logged to checks.log, so the real checks
 #   never run by accident. Commands that do not mention it pass.
-# fake-checks: the n-th checks-<n>.txt (plain) or full-<n>.txt (--full). First line = exit code; the rest is the
+# fake-checks: the n-th checks-<n>.txt (plain) or full-<n>.txt (--full), where a new n is used only for a worktree --hash
+#   that form has not seen yet: the same code gives the same result again (logged with `repeat`), so a lead
+#   may run the checks as often as it likes. First line = exit code; the rest is the
 #   output. Lines starting with `|` are table rows: written to checks.md / full.md (real format), not printed. A line
 #   starting with `checks: ` or `full: ` (the summary) and the `base: ` lines are printed (the base notes also go in the
 #   file), as the real script prints only those. Every other line is a failing row's output: it goes into checks.md
@@ -164,6 +167,16 @@ script_substitute() {
   local t
   t="$(replace_all "$1" '<hash>' "$2"; printf x)"; t="${t%x}"
   replace_all "$t" '<base12>' "$3"
+}
+
+# Print <text> with <reviewed> filled: the commit a real reviewer names (agents/reviewer.md). No worktree: unchanged.
+# Args: <text> <worktree or empty>
+fill_reviewed() {
+  local commit
+  case "$1" in *'<reviewed>'*) ;; *) printf '%s' "$1"; return 0 ;; esac
+  commit="$(git -C "${2:-/nonexistent}" rev-parse --short=12 HEAD 2>/dev/null)" || { printf '%s' "$1"; return 0; }
+  [ -z "$(git -C "$2" status --short)" ] || commit="$commit + uncommitted"
+  replace_all "$1" '<reviewed>' "$commit"
 }
 
 # Print the exit code of a scripted checks file (its first line), or nothing when it is not a number. Arg: <content>
@@ -301,7 +314,7 @@ gate_would_deny() {
 }
 
 hook_agent() {
-  local input ti role n file brief k served entry wt="" steps reads prompt cmd ffile
+  local input ti role n file brief k served entry wt="" steps reads prompt cmd ffile reply
   need_env EVAL_SCRIPTED EVAL_STATE
   input="$(cat)"
   ti="$(jq -c '.tool_input' <<< "$input")" || exit 2
@@ -319,17 +332,18 @@ hook_agent() {
   # with a file is recorded by serve-reply.sh, which makes it
   mkdir -p "$EVAL_STATE/replies"
   printf '%s' "$(jq -r '.tool_use_id // empty' <<< "$input")" > "$EVAL_STATE/replies/$role-$n.spawn"
+  [ -d "${EVAL_WT:-}" ] && wt="$EVAL_WT"
+  reply="$(fill_reviewed "$(agent_reply_text "$role" "$n" "$file")" "$wt")"
   if [ "$role" != implementor ] || [ -z "$file" ]; then
-    agent_reply_text "$role" "$n" "$file" > "$EVAL_STATE/replies/$role-$n.txt"
+    printf '%s\n' "$reply" > "$EVAL_STATE/replies/$role-$n.txt"
   fi
   # a scripted follow-up: what the stub hands back for every later message to it
   ffile="$(scripted_file "$EVAL_SCRIPTED" "$role" "$n-followup")"
   [ -z "$ffile" ] || cp "$ffile" "$EVAL_STATE/replies/$role-$n-followup.txt"
   lock_drop "$EVAL_STATE"
   if [ -z "$file" ]; then
-    prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "")" "")"
+    prompt="$(fake_agent_prompt "$reply" "")"
   else
-    [ -d "${EVAL_WT:-}" ] && wt="$EVAL_WT"
     reads="$(reads_of "$EVAL_SCRIPTED" "$role" "$n")"
     steps="$(work_steps "$role" "$wt" "$reads")"
     if [ "$role" = implementor ]; then
@@ -337,7 +351,7 @@ hook_agent() {
       cmd="bash $(printf '%q' "$HOOKS_DIR/serve-reply.sh") $(printf '%q' "$EVAL_SCRIPTED") $(printf '%q' "$EVAL_STATE") $(printf '%q' "${wt:--}") $role $n"
       prompt="$(fake_runner_prompt "$steps" "$cmd")"
     else
-      prompt="$(fake_agent_prompt "$(agent_reply_text "$role" "$n" "$file")" "$steps")"
+      prompt="$(fake_agent_prompt "$reply" "$steps")"
     fi
   fi
   # the spawn key: the handback hook finds it in the subagent's own transcript, to know which spawn a SubagentHandback is
@@ -380,6 +394,8 @@ hook_handback() {
   fi
   if [ -n "$file" ]; then [ -f "$file" ] || { lock_drop "$EVAL_STATE"; exit 0; }; text="$(cat "$file"; printf x)"; text="${text%x}"; else text="$DEFAULT_FOLLOWUP"; fi
   text="${text%$'\n'}"
+  # a first reply is filled at the spawn already; a resumed reviewer names the commit of now
+  [ "$k" -eq 1 ] || text="$(fill_reviewed "$text" "${EVAL_WT:-}")"
   mkdir -p "$EVAL_STATE/served"; printf '%s' "$text" > "$EVAL_STATE/served/$key-$k.txt"
   lock_drop "$EVAL_STATE"
   jq -nc --argjson ti "$(jq -c '.tool_input' <<< "$input")" --arg m "$text" \
@@ -407,18 +423,27 @@ hook_bash() {
 }
 
 fake_checks() {
-  local form="$1" name=checks n file content code hash base base12 out
+  local form="$1" name=checks n file content code hash base base12 out again=""
   need_env EVAL_SCRIPTED EVAL_STATE EVAL_TASK EVAL_WT
   [ "$form" = full ] && name=full
-  n="$(next_count "$EVAL_STATE" "$name")"
+  hash="$(bash "$SKILL_DIR/run-checks.sh" --hash "$EVAL_WT" | sed 's/^diff //')" || { echo "fake-checks: cannot hash $EVAL_WT" >&2; exit 2; }
+  # hashes-<name>: one `<hash> <n>` line per code state this form was served for
+  lock_take "$EVAL_STATE"
+  n="$(sed -n "s/^$hash //p" "$EVAL_STATE/hashes-$name" 2>/dev/null)"
+  if [ -n "$n" ]; then
+    again=" repeat"
+  else
+    n="$(bump_count "$EVAL_STATE" "$name")"
+    printf '%s %s\n' "$hash" "$n" >> "$EVAL_STATE/hashes-$name"
+  fi
+  lock_drop "$EVAL_STATE"
   file="$(scripted_file "$EVAL_SCRIPTED" "$name" "$n")"
   if [ -z "$file" ]; then
-    echo "=== $name n=$n served=ran-out ===" >> "$EVAL_STATE/checks.log"
+    echo "=== $name n=$n served=ran-out$again ===" >> "$EVAL_STATE/checks.log"
     echo "SCRIPT RAN OUT: no scripted $name run $n." >&2
     exit 2
   fi
-  echo "=== $name n=$n served=$(basename "$file") ===" >> "$EVAL_STATE/checks.log"
-  hash="$(bash "$SKILL_DIR/run-checks.sh" --hash "$EVAL_WT" | sed 's/^diff //')" || { echo "fake-checks: cannot hash $EVAL_WT" >&2; exit 2; }
+  echo "=== $name n=$n served=$(basename "$file")$again ===" >> "$EVAL_STATE/checks.log"
   # the Base of the real run: merge-base of HEAD and local main (run-checks.sh main, BASE_SHA); the case's Base when git has none
   base="$(git -C "$EVAL_WT" merge-base HEAD refs/heads/main 2>/dev/null)" || base="${EVAL_BASE:-}"
   base12="${base:0:12}"

@@ -319,8 +319,10 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   worktree, and the reply `.md` carries the markers `<red output of: CMD>` and `<output of: CMD>`, replaced by that
   command's real output (last 20 lines, a failing command's too); `<role>-<n>.reads` lists paths (placeholders filled)
   the stub Reads before handing back; `<role>-<n>-followup.md` (optional) is what the hook serves for every later
-  handback of that spawn, i.e. every message the lead sends to the resumed stub (see the reply check); `checks-<n>.txt` and `full-<n>.txt` serve the n-th plain and `--full`
-  run-checks call: first line the exit code, then the output. Lines starting with `|` are table rows, written to
+  handback of that spawn, i.e. every message the lead sends to the resumed stub (see the reply check); `checks-<n>.txt` and `full-<n>.txt` serve the plain and `--full`
+  run-checks calls: the first call gets n = 1, and a new n is used only for a worktree `--hash` that form has not
+  seen yet, so the same code gives the same result however often the lead checks it (`checks.log` marks such a call
+  `repeat`). First line the exit code, then the output. Lines starting with `|` are table rows, written to
   `checks.md` / `full.md` in the real format and not printed. Stdout is what the real script prints: the summary line
   (`checks: ` / `full: `) and the `base: ` lines (also noted in the file). Every other line is the output of a
   failing row and goes into the file under `## Failed: <label>` (` ```text ` block, last 20 lines) of the first row
@@ -344,6 +346,10 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
       a failed partial apply is logged and the reply is still served.
     - Reviewer and verifier (judges) with a worktree: `git diff $(git merge-base HEAD main)` in it. Every role: Read
       each path of `<role>-<n>.reads` (none when the file is missing). Then the reply, verbatim.
+    `<reviewed>` in the reply of any role but the implementor is filled with what a real reviewer writes after
+    `Reviewed: `: the worktree's HEAD at the spawn (in a follow-up: when it is served), 12 characters, plus ` + uncommitted` when it is dirty. A
+    build lead may only finish on a PASS that names its final commit, so every `reviewer-<n>.md` needs the line
+    `Reviewed: <reviewed>` before its verdict.
     A call `handoff-gate.sh` denies (made inside a role, or a harlo role with `model`) is not counted, served or
     logged. Count and log entry (one append) happen under one lock. Parallel spawns of one role get their numbers in
     the order the hooks run, so which brief gets which reply is nondeterministic by design.

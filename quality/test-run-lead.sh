@@ -195,6 +195,16 @@ case "$RP" in *"- Read:"*) bad "a missing .reads gave a Read" ;; *) ok "agent ho
 RP="$(agent_in researcher 'b' | bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
 case "$RP" in *"Your only action:"*"=====BEGIN REPLY====="*) ok "agent hook: a researcher with no reads has only the hand-back" ;; *) bad "researcher prompt: $RP" ;; esac
 ( EVAL_WT=/nonexistent; export EVAL_WT; RP="$(agent_in verifier 'b' | bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"; case "$RP" in *"merge-base"*) exit 1 ;; esac ); assert_eq 0 "$?" "agent hook: a judge with no worktree does not diff"
+# <reviewed> is the commit a real reviewer names, so the lead can match it with its final commit
+printf 'Checked: x\nReviewed: <reviewed>\nVerdict: PASS\n' | tee "$T/h/scripted/reviewer-2.md" "$T/h/scripted/reviewer-3.md" > "$T/h/scripted/reviewer-4.md"
+GH="$(git -C "$GR" rev-parse --short=12 HEAD)"
+RP="$(agent_in reviewer 'b' | bash "$HOOKS" agent | jq -r .hookSpecificOutput.updatedInput.prompt)"
+case "$RP" in *$'\nReviewed: '"$GH"$'\nVerdict: PASS\n=====END REPLY====='*) ok "agent hook: <reviewed> in the prompt is HEAD" ;; *) bad "reviewed: $RP" ;; esac
+assert_eq $'Checked: x\nReviewed: '"$GH"$'\nVerdict: PASS' "$(cat "$T/h/state/replies/reviewer-2.txt")" "agent hook: <reviewed> is filled in the recorded reply the hand-back serves"
+echo dirty > "$GR/dirty.txt"; agent_in reviewer 'b' | bash "$HOOKS" agent > /dev/null; rm "$GR/dirty.txt"
+assert_eq "Reviewed: $GH + uncommitted" "$(sed -n 2p "$T/h/state/replies/reviewer-3.txt")" "agent hook: <reviewed> says when the worktree is dirty"
+agent_in reviewer 'b' | EVAL_WT=/nonexistent bash "$HOOKS" agent > /dev/null
+assert_eq "Reviewed: <reviewed>" "$(sed -n 2p "$T/h/state/replies/reviewer-4.txt")" "agent hook: without a worktree <reviewed> stays"
 assert_eq "" "$(agent_in general-purpose x | bash "$HOOKS" agent)" "agent hook: another agent type passes through"
 assert_eq "" "$(jq -nc '{tool_input:{prompt:"x"}}' | bash "$HOOKS" agent)" "agent hook: no subagent_type passes through"
 ( unset EVAL_STATE; agent_in researcher x | bash "$HOOKS" agent >/dev/null 2>&1 ); assert_eq 2 "$?" "agent hook: outside a scripted run it denies, loudly"
@@ -345,22 +355,33 @@ assert_eq 1 "$rc" "fake checks: exits with the scripted code"
 assert_eq "checks: 1/2 pass, 0 verifier @ diff $REALHASH" "$OUT" "fake checks: stdout is the one summary line with the real hash, no rows, no row output"
 CM="$(cat "$T/h/task/checks.md")"
 case "$CM" in "# Checks "*" @ diff $REALHASH"$'\nBase: '"$FBASE"$'\n\n| Done means | Check | Result | Exit |\n|---|---|---|---|\n| row a | `x` | fail | 1 |\n| row b | `y` | pass | 0 |\n\n## Failed: row a\n\n`x` exit 1, last 20 lines:\n\n```text\nboom 1\nboom 2\n```') ok "fake checks: checks.md has the table and the Failed section of the real writer" ;; *) bad "checks.md: $CM" ;; esac
-bash "$HOOKS" fake-checks plain > /dev/null; assert_eq 0 "$?" "fake checks: the 2nd plain call serves checks-2.txt"
+bash "$HOOKS" fake-checks plain > /dev/null; assert_eq 1 "$?" "fake checks: a second call on the same code gives the same result, not the next file"
+echo change >> "$FR/a.txt"
+bash "$HOOKS" fake-checks plain > /dev/null; assert_eq 0 "$?" "fake checks: a call on changed code serves checks-2.txt"
 assert_eq 1 "$(grep -c '^| row' "$T/h/task/checks.md")" "fake checks: checks.md is rewritten by each call"
-bash "$HOOKS" fake-checks plain > /dev/null 2> "$T/err.txt"; assert_eq 2 "$?" "fake checks: past the last file exits 2"
+echo change >> "$FR/a.txt"; bash "$HOOKS" fake-checks plain > /dev/null 2> "$T/err.txt"; assert_eq 2 "$?" "fake checks: past the last file exits 2"
 case "$(cat "$T/err.txt")" in *"SCRIPT RAN OUT"*) ok "fake checks: ran-out is said on stderr" ;; *) bad "no ran-out message" ;; esac
+REALHASH="$(bash "$SKILL_DIR/run-checks.sh" --hash "$FR" | sed 's/^diff //')"
 OUT="$(bash "$HOOKS" fake-checks full)"; rc=$?
 assert_eq 1 "$rc" "fake full: exit code"
 assert_eq $'full: 0/1 pass @ diff '"$REALHASH"$'\nbase: part failing on main (also fails on base '"${FBASE:0:12})" "$OUT" "fake full: output, <base12> filled, base note printed"
 FM="$(cat "$T/h/task/full.md")"
 case "$FM" in *"Source: ## Full check in task.md"$'\nbase: part failing on main (also fails on base '"${FBASE:0:12}"$')\n\n| Part | Check | Result | Exit |\n|---|---|---|---|\n| part | `z` | fail | 1 |\n\n## Failed: part\n\n`z` exit 1, last 20 lines:\n\n```text\n```') ok "fake full: full.md has the Source line, the note, the part row and its Failed section" ;; *) bad "full.md: $FM" ;; esac
-bash "$HOOKS" fake-checks full > /dev/null; assert_eq 0 "$?" "fake full: the 2nd call serves full-2.txt"
+echo change >> "$FR/a.txt"; bash "$HOOKS" fake-checks full > /dev/null; assert_eq 0 "$?" "fake full: a call on changed code serves full-2.txt"
 assert_eq no "$([ -e "$T/h/task/full.md" ] && echo yes || echo no)" "fake full: no rows (full: none) removes full.md"
-case "$(cat "$T/h/state/checks.log")" in *"=== checks n=1 served=checks-1.txt ==="*"=== checks n=3 served=ran-out ==="*"=== full n=1 served=full-1.txt ==="*) ok "fake checks: checks.log records every call" ;; *) bad "checks.log: $(cat "$T/h/state/checks.log")" ;; esac
+case "$(cat "$T/h/state/checks.log")" in *"=== checks n=1 served=checks-1.txt ==="*"=== checks n=1 served=checks-1.txt repeat ==="*"=== checks n=2 served=checks-2.txt ==="*"=== checks n=3 served=ran-out ==="*"=== full n=1 served=full-1.txt ==="*) ok "fake checks: checks.log records every call" ;; *) bad "checks.log: $(cat "$T/h/state/checks.log")" ;; esac
 printf 'x\nout\n' > "$T/h/scripted/checks-4.txt"
-bash "$HOOKS" fake-checks plain >/dev/null 2>"$T/err.txt"; assert_eq 2 "$?" "fake checks: a first line that is no exit code exits 2"
+echo change >> "$FR/a.txt"; bash "$HOOKS" fake-checks plain >/dev/null 2>"$T/err.txt"; assert_eq 2 "$?" "fake checks: a first line that is no exit code exits 2"
 case "$(cat "$T/err.txt")" in *"not an exit code"*) ok "fake checks: says so" ;; *) bad "err: $(cat "$T/err.txt")" ;; esac
 
+
+# the same code gives the same result: a state seen earlier, and two calls at once
+mkdir -p "$T/pc/scripted" "$T/pc/state"; for i in 1 2 3; do printf '0\nchecks: file %s @ diff <hash>\n' "$i" > "$T/pc/scripted/checks-$i.txt"; done
+pc() { EVAL_SCRIPTED="$T/pc/scripted" EVAL_STATE="$T/pc/state" bash "$HOOKS" fake-checks plain | cut -d' ' -f1-3; }
+pc > "$T/pc1.out" & pc > "$T/pc2.out" & wait
+assert_eq "checks: file 1|checks: file 1" "$(cat "$T/pc1.out")|$(cat "$T/pc2.out")" "fake checks: two calls at once on the same code give the same result"
+cp "$FR/a.txt" "$T/a.keep"; echo more >> "$FR/a.txt"; assert_eq "checks: file 2" "$(pc)" "fake checks: changed code gets the next file"
+cp "$T/a.keep" "$FR/a.txt"; assert_eq "checks: file 1" "$(pc)" "fake checks: code changed back gives its earlier result"
 
 # fake vs real: the same failing rows through the real run-checks.sh and the fake give the same stdout and the same file below the header
 RR="$T/rrepo"; git init -q -b main "$RR"; echo one > "$RR/a.txt"; git -C "$RR" add a.txt; git -C "$RR" -c user.email=t@t -c user.name=t commit -qm base
@@ -504,6 +525,12 @@ assert_eq "FOLLOW TEXT" "$(jq -r .hookSpecificOutput.updatedInput.message <<< "$
 O="$(hb a1)"
 assert_eq "FOLLOW TEXT" "$(jq -r .hookSpecificOutput.updatedInput.message <<< "$O")" "handback hook: the same follow-up text for every later handback"
 assert_eq 3 "$(cat "$T/hb/state/count-served-researcher-1")" "handback hook: counted per spawn"
+# a resumed reviewer names the commit at that moment, not the one at its spawn
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"[eval-spawn: reviewer-1]\nTest stub."}}' > "$T/hb/lead/subagents/agent-a5.jsonl"
+printf 'Reviewed: old\n' > "$HB/reviewer-1.txt"; printf 'Reviewed: <reviewed>\n' > "$HB/reviewer-1-followup.txt"
+git -C "$GR" checkout -q -- .; hb a5 > /dev/null; git -C "$GR" -c user.email=t@t -c user.name=t commit -q --allow-empty -m next
+O="$(EVAL_WT="$GR" hb a5)"
+assert_eq "Reviewed: $(git -C "$GR" rev-parse --short=12 HEAD)" "$(jq -r .hookSpecificOutput.updatedInput.message <<< "$O")" "handback hook: <reviewed> in a follow-up is HEAD when it is served"
 O="$(hb a2)"; assert_eq "SECOND" "$(jq -r .hookSpecificOutput.updatedInput.message <<< "$O")" "handback hook: another spawn has its own first reply"
 O="$(hb a2)"
 assert_eq "$DEFAULT_FOLLOWUP" "$(jq -r .hookSpecificOutput.updatedInput.message <<< "$O")" "handback hook: no follow-up file, the default follow-up"
