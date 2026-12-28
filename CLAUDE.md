@@ -98,6 +98,8 @@ All in [`docs/delegation/`](docs/delegation/):
   Request into a task graph (split plan, `split.sh`, fan-in, the watcher's lead cap).
 - [`pull-requests.md`](docs/delegation/pull-requests.md) — spec: delivering a build as a
   pull request (open, review and CI rounds, merge, shared cleanup).
+- [`machines.md`](docs/delegation/machines.md) — spec: one board across machines, the `harlo`
+  commands, install, update, versions and logins.
 
 Decisions: [`docs/adr/`](docs/adr/). Terms: [`CONTEXT.md`](CONTEXT.md).
 

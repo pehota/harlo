@@ -35,17 +35,28 @@ The task file and the lead's only memory: Status line, Iteration, Lead, Ping,
 plan, findings, decisions, verdict, handoffs and the Restart line.
 
 **Machine**:
-A computer that runs tasks, as `hc machine ls` names it. A task runs on one
-machine, which holds its only folder; other machines read it there and never
-copy it.
+A computer that runs its own complete harlo and is in harlo's machine list, under its
+hc machine name; the computer the user sits at is one too. A task runs on one machine,
+which holds its only folder; other machines read it there and never copy it.
 
 **Task address**:
 `<machine>/<id>`, e.g. `small-mack/b-1212-fix-login`: names a task across
 machines. The id alone is unique only on its machine; it names the task's folder,
 branch and lead terminal there.
 
+**Offline**:
+A machine whose harlo the Board cannot use now: unreachable, logged out of SSH, or
+without harlo. Its tasks may still be running.
+
+**Compatible**:
+Two harlo versions with the same major number. The Board shows and acts on a compatible
+machine's tasks and warns about the difference; an incompatible machine's tasks are not shown.
+
+**hc pin**:
+The one hc version harlo is tested with. A machine with another version gets a warning.
+
 **Board**:
-The user's terminal view of every task, one column per phase. Selecting a task
+The user's terminal view of every task on every machine, one column per phase. Selecting a task
 opens its current lead's chat, or its summary when it has no live lead. New tasks
 start from it as Requests.
 
