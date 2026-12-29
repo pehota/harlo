@@ -32,7 +32,7 @@ part.
 - **Chained on one build:** it builds on that chunk or touches the same files. `After: <id>`: it starts from that
   task's branch within minutes of the task being done, with nothing landed in between.
 - **Chained on several builds:** `After: <id>, <id>`, with `rebased onto local main` in its goal and stop point. The
-  watcher starts it from local main once the user has landed all of them, and pings when it waits for that.
+  watcher starts it from local main once all of them are landed, and pings when it waits for that: land them.
 - **After research, or a build in another repo:** `After: <id>` only sets the order: it starts once that task is done,
   and that task does not count as a build above. The watcher adds a research report to its inputs.
 - **Held back:** it must wait for a landing, a push or deploy, or your check of the chunk before it. The watcher waits
@@ -75,19 +75,25 @@ Leads ping this session; do not poll them. On each ping, follow the `delegate` s
 - **A chunk is done:** its reviewer judged that chunk alone. Check what it could not see: does it fit the other chunks
   and the overall goal, and does it change what later chunks must do? Correct a held chunk in the plan file and a
   queued one in its task files (goal, Done when, Done means). A chunk that already runs belongs to its lead: send the
-  lead the correction and leave its files alone.
+  lead the correction and leave its files alone. Then land it, predecessors first:
+  `bash ~/.claude/skills/delegate/land.sh <id>`. Landing is yours: it stays on local main and can be reverted until the
+  push. It makes the change live wherever the user's setup links to the checkout, so look at what goes live first. A
+  land that is refused (the user's uncommitted work, a conflict) changes nothing: have the lead fix a conflict, never
+  move the user's work out of the way. Tell the user what landed; do not ask. When the user says they land themselves,
+  leave it to them.
 - **You find a real defect:** delegate a fix that names what breaks, chained on that task. Chunks still queued on that
   task go after the fix instead; tell the lead of one that already runs. After two rounds on the same defect, ask the
   user.
 
-Parallel chunks were each checked without the other. Once they are landed together, run the repo's full check on local
-main, in a temporary worktree so that the user's checkout stays untouched, before you ask the user to push.
+After a landing, run the repo's full check on local main, in a temporary worktree so that the user's checkout stays
+untouched: parallel chunks were each checked without the other. When it fails because of the landing, revert or fix it
+first, then report. Ask the user to push only when it passes.
 
 ## 5. What goes to the user
 
 Ask for these, with one recommendation each, and batch what is ready at the same time:
 
-- landing and pushing: say which tasks are ready and in what order;
+- pushing: say what is landed and checked, and what the push sets off;
 - anything destructive or irreversible, and changes to production or shared systems;
 - credentials, logins, paid services;
 - a change of scope, or two readings that give the user a different result where nothing in the repo or spec decides;
