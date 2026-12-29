@@ -21,6 +21,11 @@ do not split by file or by step; the lead plans those itself. When the user or a
 Give each chunk an ID, a title, its outcome, the files or areas it is likely to touch, and what it depends on and why
 (a shared type, a migration, the same file).
 
+Then list what the held and queued chunks still have to find out: open questions in the spec, untested assumptions about
+tools, facts a wrong guess would make expensive. What can be answered without the unfinished code becomes a research
+task that starts now, next to the first build. If part of it needs the user's OK, start the rest and ask only for that
+part.
+
 ## 2. Order the chunks
 
 - **Parallel:** no dependency and no shared files. Each starts from `origin/main`.
@@ -57,6 +62,9 @@ and your decisions. Update it on every ping. Queued tasks survive this session; 
 work already has a plan file, continue from it and from the state of its tasks.
 
 ## 4. While leads run
+
+After every launch and every ping, check again: is a lead slot free, and is there a question or an independent chunk that
+can start? Start it, or say in one line why nothing can.
 
 Leads ping this session; do not poll them. On each ping, follow the `delegate` skill's handling, with these differences:
 
@@ -99,6 +107,7 @@ T1 <title> [<areas>]
 Running:  T1
 Queued:   T2, T3, T4
 Held:     T5
+Early research: <task ids, or "none: <why>">
 ```
 
 After each ping, report briefly: what finished and how it was proven, what runs now, the decisions you made, and what
