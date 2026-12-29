@@ -66,6 +66,10 @@ Task file
 - If you see a "continued from a previous conversation" summary, or you are unsure where you are,
   re-read task.md before the next step and quote Done when and the Done means rows again. A
   compaction summary can drop task state and the quote.
+- Write `## Plan` as a checklist, the board counts it: one short `- [ ] <step>` line per step, not indented, details on
+  indented lines below it. The closing work is steps of its own (build: checks, commit and rebase, full check, review;
+  research: report, refuter). Tick a step (`- [x] <step>`) in the same edit that records its result. A failed review, a
+  finding or a pull request round adds steps; never untick or remove a finished one.
 - Keep task.md current. Update the Status line at every step: after each subagent result, each
   meeting turn, each handoff and each phase change:
     Status: <phase> | Now: <what I am doing> | Next: <next step> | Blocked on: <- or what> | Updated: <time>

@@ -32,6 +32,7 @@ It's done when you can <decision or action the user can take> from the report.
 report ready (nothing published; send only the pings to me)
 
 ## Plan
+(one short line per step, `- [ ] <step>`, ticked `- [x] <step>`, closing steps included; details indented below it; the board counts these lines)
 
 ## Triage
 (meeting: auto | yes | no)
