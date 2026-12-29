@@ -98,22 +98,16 @@ start_watcher() {
 # that held the lock is exiting or gone, so hc may still list it as live for a moment: try to
 # start a new one until the name is free. Returns 1 when it does not come up.
 ensure_watcher() {
-  local restarted="$1" state i
+  local restarted="$1" i
   if [ "$restarted" = yes ]; then
     for i in 1 2 3 4 5 6 7 8 9 10; do
       start_watcher 2>/dev/null && break
       sleep 0.5
     done
   else
-    state="$(hc_leads get delegation-watch --json 2>/dev/null | jq -r '.state // "missing"' 2>/dev/null)"
-    [ "$state" = live ] || start_watcher || return 1
+    [ "$(watcher_state)" = live ] || start_watcher || return 1
   fi
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    state="$(hc_leads get delegation-watch --json 2>/dev/null | jq -r '.state // "missing"' 2>/dev/null)"
-    [ "$state" != live ] || return 0
-    sleep 0.5
-  done
-  return 1
+  wait_watcher
 }
 
 main() {

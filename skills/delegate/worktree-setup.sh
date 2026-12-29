@@ -23,7 +23,7 @@
 # Remaining limit: a process that left the group AND was already reparented (its parent gone) before the
 # first collection is not found and escapes. The default limit is below the 600 s
 # a caller's Bash tool can wait, so the script always ends the setup and prints its own line.
-# Shape: setup_command (pure) -> run_setup, main (impure). Sourcing only defines the functions.
+# Shape: setup_command (pure) -> run_setup, report_setup, main (impure). Sourcing only defines the functions.
 
 set -u
 
@@ -136,13 +136,10 @@ run_setup() {
   } 2>/dev/null
 }
 
-main() {
-  local repo="${1:?usage: worktree-setup.sh <repo> <worktree> [<log file>]}" worktree="${2:?usage: worktree-setup.sh <repo> <worktree> [<log file>]}" log="${3:-}"
-  local cmd out rc
-  [ -d "$worktree" ] || { echo "setup: failed (no worktree $worktree)"; echo "worktree-setup: no worktree at $worktree" >&2; return 1; }
-  cmd=""
-  [ -f "$worktree/CLAUDE.md" ] && cmd="$(setup_command < "$worktree/CLAUDE.md")"
-  [ -n "$cmd" ] || { echo "setup: none"; return 0; }
+# Runs <command> as the setup and prints the one `setup:` line (ok or failed, the output tail on stderr).
+# Args: <repo> <worktree> <log file|""> <command>
+report_setup() {
+  local repo="$1" worktree="$2" log="$3" cmd="$4" out rc
   if [ -n "$log" ]; then out="$log"; else out="$(mktemp "${TMPDIR:-/tmp}/worktree-setup.XXXXXX")"; TMP_OUT="$out"; fi
   trap 'on_signal 15' TERM; trap 'on_signal 2' INT; trap 'on_signal 1' HUP
   run_setup "$repo" "$worktree" "$out" "$cmd"; rc=$?
@@ -158,6 +155,16 @@ main() {
   fi
   [ -z "$log" ] && rm -f "$out"
   [ "$rc" -eq 0 ]
+}
+
+main() {
+  local repo="${1:?usage: worktree-setup.sh <repo> <worktree> [<log file>]}" worktree="${2:?usage: worktree-setup.sh <repo> <worktree> [<log file>]}" log="${3:-}"
+  local cmd
+  [ -d "$worktree" ] || { echo "setup: failed (no worktree $worktree)"; echo "worktree-setup: no worktree at $worktree" >&2; return 1; }
+  cmd=""
+  [ -f "$worktree/CLAUDE.md" ] && cmd="$(setup_command < "$worktree/CLAUDE.md")"
+  [ -n "$cmd" ] || { echo "setup: none"; return 0; }
+  report_setup "$repo" "$worktree" "$log" "$cmd"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

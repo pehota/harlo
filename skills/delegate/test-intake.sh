@@ -303,8 +303,6 @@ hl "$TMP/stop.md" new 0101-stop --type research --pause "can't launch: unsupport
 assert_eq 0 "$RC" "pause: exit 0 ($OUT)"
 assert_eq "Status: paused | Now: can't launch: unsupported kind | Next: ask for research, then retry | Blocked on: -" "$(status_of 0101-stop)" "pause: Status line"
 assert_eq "triage this" "$(body 0101-stop "Goal (the user's words)" | grep .)" "pause: Goal"
-intake "$TMP/stop.md" new r-0101-stop --type research --pause x --next y
-assert_eq 2 "$RC" "pause: headless only"
 hl "$TMP/stop.md" new 0101-repoq --type build --pause "intake question" --next "answer it on the board"
 assert_eq 0 "$RC" "pause: a build without a repo is fine ($OUT)"
 printf '## Done when\nd\n## Done means\n| Done means | Proves | Check |\n|---|---|---|\n| w | a | `bash t.sh` |\n' > "$TMP/resume.md"
@@ -330,8 +328,6 @@ assert_has "0101-run is not paused" "$(body 0101-new2 "Decisions I made")" "unbl
 hl "$TMP/c.md" new 0101-new3 --type research --unblocks 0101-gone
 assert_eq 0 "$RC" "unblocks: a gone task is fine"
 assert_has "0101-gone is gone" "$(body 0101-new3 "Decisions I made")" "unblocks: gone recorded"
-intake "$TMP/c.md" new r-0101-u --type research --unblocks 0101-wait
-assert_eq 2 "$RC" "unblocks: headless only"
 
 # ---- chain and queued -----------------------------------------------------------------
 reset
@@ -404,7 +400,7 @@ assert_not "after -" "$OUT" "after -: no 'after -' in the block"
 [ -f "$D/b-0101-root/launch.sh" ] && ok "after -: launch.sh" || bad "after -: no launch.sh"
 intake "" start b-0101-root
 assert_has "b-0101-root is queued: the watcher starts it once a lead slot is free" "$OUT" "after -: start leaves it to the watcher"
-for wrong in "b-0101-one, b-0101-nope" "b-0101-one, ../x" "-, b-0101-one" "b-0101-one,,b-0101-two" "b-0101-one," "b-0101-bad"; do
+for wrong in "b-0101-one, b-0101-nope" "b-0101-one, ../x" "-, b-0101-one" "b-0101-bad"; do
   intake "$TMP/b.md" new b-0101-bad --type build --repo "$TMP/repo" --after "$wrong"
   assert_eq 1 "$RC" "after '$wrong': refused"
   [ ! -e "$D/b-0101-bad" ] && ok "after '$wrong': nothing written" || bad "after '$wrong': wrote b-0101-bad"

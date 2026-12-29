@@ -8,7 +8,8 @@
 # call about a lead goes through hc_leads / hc_for_task and every ping to the
 # user goes through ping.sh.
 #
-# Sourced: defines HARLO_LEADS_SESSION, INTAKE_DIR, task_field, hc_leads, session_for_task, hc_for_task.
+# Sourced: defines HARLO_LEADS_SESSION, INTAKE_DIR, task_field, pred_ids, write_atomic, hc_leads, watcher_state,
+# wait_watcher, session_for_task, hc_for_task.
 # Executed: prints the leads session name, for launch lines:
 #   HC_SESSION="$(bash <dir>/hc-session.sh)" hc run ...
 
@@ -27,6 +28,18 @@ task_field() {
         if (index(s, field ": ") == 1) { print substr(s, length(field) + 3); exit }
       } }
   ' "$1"
+}
+
+# The ids of a queued task's predecessors (After: list, `-` gives none), one per line. Args: <task.md>
+pred_ids() {
+  task_field "$1" After | tr -d ' ' | tr ',' '\n' | grep -v -e '^-$' -e '^$'
+}
+
+# Write stdin to a file through a temp file in its folder and mv it over. Arg: <file>
+write_atomic() {
+  local tmp
+  tmp="$(mktemp "$(dirname "$1")/.tmp.XXXXXX")" || return 1
+  cat > "$tmp" && mv "$tmp" "$1" || { rm -f "$tmp"; return 1; }
 }
 
 # `hc run` starts a terminal without the caller's env. ENV_ARGS gets VAR=value for each named
@@ -102,6 +115,19 @@ place_file() {
 
 # hc against the leads session.
 hc_leads() { HC_SESSION="$HARLO_LEADS_SESSION" hc "$@"; }
+
+# The delegation-watch terminal's state: live, finished or missing.
+watcher_state() { hc_leads get delegation-watch --json 2>/dev/null | jq -r '.state // "missing"' 2>/dev/null; }
+
+# Waits for the watcher to be live, 10 checks. Returns 1 when it does not come up.
+wait_watcher() {
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$(watcher_state)" != live ] || return 0
+    sleep 0.5
+  done
+  return 1
+}
 
 # The hc session one task's lead runs in: a task.md with a Ping-session: field
 # was launched into the leads session; one without it is a legacy task, still

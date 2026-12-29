@@ -556,11 +556,6 @@ add_input() {
   mv "$tmp" "$md"
 }
 
-# The ids of a queued task's predecessors (After: list, `-` gives none), one per line. Args: <task.md>
-pred_ids() {
-  task_field "$1" After | tr -d ' ' | tr ',' '\n' | grep -v -e '^-$' -e '^$'
-}
-
 # Starts a queued task whose predecessors are ready: a research predecessor's report is added to `## Inputs`;
 # a build task gets its worktree from base_ref (§4.3) and the repo's worktree setup (worktree-setup.sh; a
 # failure pauses the task, no launch), then Lead: and Status are written and launch.sh runs.

@@ -224,13 +224,6 @@ task_md() {
       (.inputs[] | "- \($ids[.from]): \(if .artifact == "report" then "\($dir)/\($ids[.from])/report.md" else "build/\($ids[.from])" end)")' <<< "$1"
 }
 
-# Write stdin to a file through a temp file in its folder and mv it over. Arg: <file>
-write_atomic() {
-  local tmp
-  tmp="$(mktemp "$(dirname "$1")/.tmp.XXXXXX")" || return 1
-  cat > "$tmp" && mv "$tmp" "$1" || { rm -f "$tmp"; return 1; }
-}
-
 main() {
   command -v jq >/dev/null && command -v tsort >/dev/null || { echo "split: needs jq and tsort on PATH" >&2; exit 2; }
   [ $# -eq 2 ] || { echo "usage: split.sh <plan.json> <given id>" >&2; exit 2; }
