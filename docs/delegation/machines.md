@@ -48,8 +48,9 @@ agent ─────────  harlo new --machine ──► harlo new ─�
 - `hc wait` returning after its check-in time means still running, not failed. It exits 0 also when the program failed
   or still runs. Success is `ended` true with `exit_code` 0 in its JSON; a program ended by a signal has `exit_code`
   null and failed. The text comes from `hc read` and is only shown, never parsed. The terminal is removed after that.
-  Two callers can wait on one run: the one that comes too late for the text still gets its exit code.
-- Nobody is there to type in a long-work terminal, so git and ssh fail in it instead of asking.
+  Two callers can wait on one run: the one that comes too late for the text still reports how it ended, or exits 4 when
+  it did not learn even that.
+- Nobody is there to type while a `land`, `pr` or `push` runs, so git and ssh fail in it instead of asking.
 
 A command with `--machine` exits with the code of the command that ran there (`install` and `update`: 1 when it
 failed), else with 3 (nothing was sent),
