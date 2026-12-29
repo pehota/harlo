@@ -85,8 +85,9 @@ Times in `harlo ls --json` carry their UTC offset, so machines in different time
 ### Cards
 
 - Cards of all machines share the columns and the sort. A card of another machine names it on row 3,
-  after the type; a card of this machine does not. Row 4 keeps `<machine>/<lead>`. The name is
-  hc's name for the machine, not the host name.
+  after the type; a card of this machine does not. Row 4 is the same for
+  every machine: the plan's progress while the task is under way, else `<machine>/<lead>`
+  ([board.md](board.md), Card rows). The name is hc's name for the machine, not the host name.
 
   | Machine | Row 3 | Symbol and name colour | Rest of the card |
   |---|---|---|---|

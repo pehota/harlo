@@ -21,6 +21,7 @@ type TaskInfo struct {
 	Repo     string    // Repo:
 	GoalMod  time.Time // goal.txt mtime, the start of a legacy task with no Created; zero when unknown
 	NoTriage bool
+	Plan     planProgress
 
 	AgentSeconds *int // agent_seconds of a closed task's scorecard.md; nil when unknown
 
@@ -268,6 +269,12 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 	if title == "" {
 		title = row.ID
 	}
+	// Row 4 counts the plan only while the task is under way.
+	plan := t.Plan
+	switch row.Phase {
+	case "queued", "launching", "pr", "landing", "landed", "done":
+		plan = planProgress{}
+	}
 	c := Card{
 		Kind: cardTask, ID: row.ID, Task: t, Pause: pauseOf(row.Phase, row.Now), AgeMin: age, TotalMin: total, Lead: lead, LeadLive: live,
 		Col: columnOf(ColumnInput{Phase: row.Phase, AgeMin: age, Type: row.Type, Now: row.Now}, cfg),
@@ -275,6 +282,7 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 			Title: title, Type: row.Type, AgeText: ageText, TotalText: totalText, Now: row.Now,
 			Path: machine + "/" + leadName, State: st, NoTriage: noTriage,
 			FullState: pausedOnBlocker(si) || row.Phase == "pr", PRRound: t.PRRound != "",
+			Plan: plan,
 		},
 	}
 	return markFollowUp(c, in)

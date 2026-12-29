@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -310,5 +311,91 @@ func TestPlainCardsAreNeverCut(t *testing.T) {
 	joined := strings.Join(lines, "|")
 	if strings.Contains(joined, "…") || !strings.Contains(joined, "tasks") || len(lines) <= 4 {
 		t.Errorf("plain cards wrap uncut: %q", lines)
+	}
+}
+
+func TestPlanRow(t *testing.T) {
+	tests := []struct {
+		done, total, width int
+		want               string
+	}{
+		{2, 5, 30, "  ▰▰▱▱▱ 2/5"},
+		{0, 1, 30, "  ▱ 0/1"},
+		{7, 12, 30, "  ▰▰▰▰▰▱▱▱▱▱ 7/12"},
+		{23, 24, 30, "  ▰▰▰▰▰▰▰▰▰▱ 23/24"},
+		{24, 24, 30, "  ▰▰▰▰▰▰▰▰▰▰ 24/24"},
+		{7, 12, 12, "  ▰▰▱▱▱ 7/12"},
+		{2, 5, 7, "  ▱ 2/5"},
+		{2, 5, 6, "  2/5"},
+		{2, 5, 4, " 2/5"},
+		{2, 5, 3, "2/5"},
+		{2, 5, 2, "2…"},
+	}
+	for _, tt := range tests {
+		view := CardView{Title: "T", Type: "build", Path: "mbp/t-x", State: working, Plan: planProgress{tt.done, tt.total}}
+		if got := cardLines(view, tt.width, false)[3].Text; got != tt.want {
+			t.Errorf("%d/%d in %d: %q, want %q", tt.done, tt.total, tt.width, got, tt.want)
+		}
+	}
+}
+
+func TestPlanRowFitsEveryWidth(t *testing.T) {
+	for _, total := range []int{1, 5, 12, 24, 120} {
+		for done := 0; done <= total; done++ {
+			for width := 1; width <= 60; width++ {
+				view := CardView{State: working, Plan: planProgress{done, total}}
+				count := fmt.Sprintf("%d/%d", done, total)
+				screen := cardLines(view, width, false)[3].Text
+				var plain []string
+				rowOne, _ := cardRowOne(view, width, true)
+				for _, l := range cardLines(view, width, true)[len(rowOne):] {
+					plain = append(plain, l.Text)
+				}
+				at := fmt.Sprintf("%s in %d: screen %q plain %q", count, width, screen, plain)
+				for _, row := range append([]string{screen}, plain...) {
+					if runeLen(row) > width {
+						t.Fatalf("too wide: %s", at)
+					}
+				}
+				if runeLen(count) <= width && (!strings.HasSuffix(screen, count) || len(plain) != 1 || plain[0] != screen) {
+					t.Fatalf("count not whole: %s", at)
+				}
+				full := strings.Contains(screen, "▰") && !strings.Contains(screen, "▱")
+				if done < total && full {
+					t.Fatalf("full bar before the end: %s", at)
+				}
+				if done == total && strings.Contains(screen, "▱") {
+					t.Fatalf("open block when all is done: %s", at)
+				}
+				if blocks := strings.Count(screen, "▰") + strings.Count(screen, "▱"); blocks > min(total, 10) {
+					t.Fatalf("too many blocks: %s", at)
+				}
+			}
+		}
+	}
+}
+
+func TestPlanRowTakesTheUrgencyColour(t *testing.T) {
+	tests := []struct {
+		name     string
+		state    State
+		noTriage bool
+		want     Kind
+	}{
+		{"red", State{0, "✖", "dead → x"}, false, 0},
+		{"magenta", State{1, "?", "x"}, false, 1},
+		{"yellow", State{2, "■", "x"}, false, 2},
+		{"green", working, false, 3},
+		{"dim", State{4, "·", "x"}, false, kindDim},
+		{"no triage turns it yellow", working, true, 2},
+	}
+	for _, tt := range tests {
+		view := CardView{State: tt.state, NoTriage: tt.noTriage, Path: "p", Plan: planProgress{1, 2}}
+		for _, plain := range []bool{false, true} {
+			rows := cardLines(view, 30, plain)
+			if last := rows[len(rows)-1]; last.Kind != tt.want || last.Text != "  ▰▱ 1/2" {
+				t.Errorf("%s (plain %v): %q kind %d, want kind %d", tt.name, plain, last.Text, last.Kind, tt.want)
+			}
+		}
 	}
 }

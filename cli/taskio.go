@@ -245,6 +245,45 @@ func noTriage(taskMD string) bool {
 	return has && !got
 }
 
+// planStep is one step of a task.md's plan.
+type planStep struct {
+	Text string
+	Done bool
+}
+
+// planProgress is how many of a plan's steps are done; the zero value is no steps.
+type planProgress struct{ Done, Total int }
+
+// planSteps are the steps of the `## Plan` section: the lines that start `- [ ] ` (open) or
+// `- [x] ` (done), not indented. Every other line is a note.
+func planSteps(taskMD string) []planStep {
+	var steps []planStep
+	for _, s := range splitSections(taskMD) {
+		if s.Heading != "Plan" && !strings.HasPrefix(s.Heading, "Plan ") {
+			continue
+		}
+		for _, line := range s.Body {
+			if text, ok := strings.CutPrefix(line, "- [ ] "); ok {
+				steps = append(steps, planStep{Text: strings.TrimSpace(text)})
+			} else if text, ok := strings.CutPrefix(line, "- [x] "); ok {
+				steps = append(steps, planStep{Text: strings.TrimSpace(text), Done: true})
+			}
+		}
+		break
+	}
+	return steps
+}
+
+func progressOf(steps []planStep) planProgress {
+	p := planProgress{Total: len(steps)}
+	for _, s := range steps {
+		if s.Done {
+			p.Done++
+		}
+	}
+	return p
+}
+
 // loadTasks reads every visible task: the rows, then per visible task its header
 // fields, task.md body and goal.txt mtime, and a closed task's agent time.
 func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
@@ -289,6 +328,7 @@ func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
 		dir := filepath.Join(cfg.DelegationsDir, r.ID)
 		if body, err := os.ReadFile(filepath.Join(dir, "task.md")); err == nil {
 			t.NoTriage = noTriage(string(body))
+			t.Plan = progressOf(planSteps(string(body)))
 		}
 		if isClosedPhase(r.Phase) {
 			t.AgentSeconds = agentSeconds(dir)

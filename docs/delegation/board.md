@@ -127,7 +127,8 @@ own state, and the card reads `Next:` and `Blocked on:` from the `Status:` line 
 | 1 | `<sign> <text>` in the urgency colour, the time right-aligned; the text is cut with `…` where the time needs the room; a closed card's `<total> (<agent time>)` wins over the whole text, leaving the sign alone, and where even that does not fit the total shows alone |
 | 2 | the title (the H1 after the id; the id when empty), indented 2 |
 | 3 | the type, `build` or `research`, grey 244, indented 2 |
-| 4 | `<machine>/<lead>` dim, indented 2: the live lead's machine (this host when no live lead), the `Lead:` name, `–` when none |
+| 4 | a task under way whose plan has steps: its progress, `▰▰▱▱▱ 2/5`, in the urgency colour, indented 2 (see Plan progress) |
+| 4, every other card | `<machine>/<lead>` dim, indented 2: the live lead's machine (this host when no live lead), the `Lead:` name, `–` when none |
 
 Every row is cut with `…` at the column width; nothing wraps. Time on row 1: age since `Updated:` as
 one unit (`12m`, `3h`, `2d`), then the total in two units (`45m`, `2h05`, `1d3h`): `12m (2h05)`. The
@@ -138,6 +139,19 @@ rest of the total is waiting. It is the `agent_seconds` row of the task's `score
 the total; without the file or the row, or with `n/a`, the total shows alone, as on a task that has
 just finished until the sweep has scored it. A queued card shows no time. An age that is missing, unparsable or in the future (a negative age) is
 unknown: it reads `?`, never marks a card stale, and hides a done or landed task.
+
+#### Plan progress
+
+A step is a line of task.md's `## Plan` that starts with `- [ ] ` (open) or `- [x] ` (done), not indented.
+Every other line of the section is a note and is not counted. The board counts on every read; nothing
+else is stored. The lead writes and ticks the steps (`agents/lead.md`).
+
+Under way is every phase except `launching`, `queued`, `pr`, `done`, `landing` and `landed`: a paused,
+stale, blocked, crashed or lead-less task and a running pull request round count as under way.
+
+The bar has one block per step, at most 10 and at most what the column leaves beside the count. A
+longer plan is scaled down and rounded down, so the last block fills only when every step is done. In a narrow
+column the blocks go first, then the indent; the count is cut only where it cannot fit alone.
 
 ### Sort
 
@@ -158,7 +172,7 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
  · starts aft… │▌▶ implementing step 2  │ ⧗ no progress   │ ⊘ prompt → attach  … │ ▾ 2026-12-1…
    Add rate l… │▌  Fix the login redir… │   Port scoreca… │   Migrate users ta…  │
    build       │▌  build                │   research      │   build              │ ✓ landed
-   –           │▌  t-b-1212-fix-logi…   │   t-r-1211-sc…  │   t-b-1210-mig…      │   Drop leg…
+   –           │▌  ▰▰▱▱▱ 2/5            │   t-r-1211-sc…  │   t-b-1210-mig…      │   Drop leg…
                │                        │                 │                      │   build
                │ ▶ researching sources  │                 │                      │   –
                │                        │                 │                      │
@@ -320,6 +334,7 @@ when opened, never stored:
 | Held replies | the `hold: true` replies of the latest `pr/round-<n>.json`, in full |
 | Comments not acted on | `ignored` of `pr/state.json`: author and URL |
 | Rounds | one line per `pr/round-<n>.json`: replies counted by class (`fixed`, `nit`, `answered`, `disagreed`, `asked`, `held`), then the number of CI reruns: `round 1: 2 fixed, 1 nit, 1 CI rerun`; `no replies` when empty |
+| Plan `<done>/<all>` | the steps of `## Plan` as `[x] <step>` and `[ ] <step>` (see Plan progress); hidden without steps |
 | Your words | `## Goal (the user's words)`, first 3 lines, `…` when longer |
 | Inputs | `## Inputs`, in full (a chained task's predecessor branches and report paths) |
 | Done when | `## Done when` |
@@ -329,7 +344,7 @@ when opened, never stored:
 | Checks (build only) | the summary line of `checks.md` |
 
 Sections are split on `## ` headings by Go. An empty or template-only section is
-hidden. A missing or broken `pr/` file hides the rows it feeds. Left out on purpose: Done means, Plan, the other Decisions, Handoffs, Restart
+hidden. A missing or broken `pr/` file hides the rows it feeds. Left out on purpose: Done means, the notes of the Plan, the other Decisions, Handoffs, Restart
 (`o` shows them).
 
 ## New task (`n`), intake cards and pings

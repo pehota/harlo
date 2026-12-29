@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -481,5 +482,66 @@ func TestQueuedCardListsOnlyUnfinishedPredecessors(t *testing.T) {
 	}
 	if got != "queued → starts after r" {
 		t.Errorf("state = %q, want only the unfinished predecessor (done, landed and one without a row are finished)", got)
+	}
+}
+
+func TestPlanSteps(t *testing.T) {
+	tests := []struct {
+		name string
+		md   string
+		want []planStep
+	}{
+		{"open and done steps, notes between them are not counted",
+			"## Plan\n- [x] one\n  details\nfree note\n- [ ] two\n\n- plain bullet\n",
+			[]planStep{{"one", true}, {"two", false}}},
+		{"a heading with more words", "## Plan (rev 2)\n- [ ] one\n", []planStep{{"one", false}}},
+		{"indented, star and unknown marks are notes", "## Plan\n  - [ ] a\n\t- [x] b\n* [ ] c\n- [X] d\n- [-] e\n- [] f\n", nil},
+		{"steps of other sections", "## Planning\n- [ ] a\n## Done when\n- [x] b\n", nil},
+		{"the section ends at the next heading", "## Plan\n- [ ] a\n## Triage\n- [ ] b\n", []planStep{{"a", false}}},
+		{"no Plan", "# t\n\n## Goal\nx\n", nil},
+		{"a free-text plan", "## Plan\n1. read\n2. write\n", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := planSteps(tt.md); fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadTasksCountsPlanSteps(t *testing.T) {
+	cfg := Config{DelegationsDir: t.TempDir(), DoneDays: 7}
+	dir := filepath.Join(cfg.DelegationsDir, "b-1212-x")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "task.md"), "# b-1212-x T\n\nStatus: implement | Now: n | Updated: 2026-12-12 14:00\nType: build\n\n## Plan\n- [x] a\n- [ ] b\n- [ ] c\n")
+	tasks, err := loadTasks(cfg, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 || tasks[0].Plan != (planProgress{Done: 1, Total: 3}) {
+		t.Errorf("tasks = %+v", tasks)
+	}
+}
+
+func TestOnlyATaskUnderWayShowsItsPlan(t *testing.T) {
+	progress := planProgress{Done: 2, Total: 5}
+	phases := map[string]bool{
+		"": true, "plan": true, "implement": true, "verify": true, "check": true, "review": true, "paused": true,
+		"queued": false, "launching": false, "pr": false, "landing": false, "landed": false, "done": false,
+	}
+	for phase, underWay := range phases {
+		info := task("x", phase, "2026-12-12 14:59")
+		info.Plan = progress
+		c := taskCard(info, BuildInput{Tasks: []TaskInfo{info}, Now: testNow, Host: "mbp"}, testCfg)
+		want := planProgress{}
+		if underWay {
+			want = progress
+		}
+		if c.View.Plan != want {
+			t.Errorf("phase %q: plan %+v, want %+v", phase, c.View.Plan, want)
+		}
 	}
 }

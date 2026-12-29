@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -35,6 +36,7 @@ type CardView struct {
 	Path      string // <machine>/<lead>
 	State     State
 	NoTriage  bool
+	Plan      planProgress
 	FullState bool   // row 1 shows the whole state text: a paused task that names its blocker, a task in pr
 	PRRound   bool   // a PR round runs: PR: goes before the Now
 	Header    string // a Done date header: its one row, "<date> (<count>)"
@@ -183,8 +185,25 @@ func cardRowOne(c CardView, width int, plain bool) ([]string, Kind) {
 	return []string{line + gap + age}, Kind(rank)
 }
 
+// maxPlanBlocks is the longest plan bar; a longer plan is scaled down.
+const maxPlanBlocks = 10
+
+// planRow is row 4 of a task with a plan: "▰▰▱▱▱ 2/5", indented. The bar is cut to what the
+// width leaves beside the count, then the indent, so the count stays whole. Scaling rounds down:
+// the bar is full only when every step is done.
+func planRow(p planProgress, width int) string {
+	count := fmt.Sprintf("%d/%d", p.Done, p.Total)
+	cells := min(p.Total, maxPlanBlocks, width-cardIndent-runeLen(count)-1)
+	if cells <= 0 {
+		return strings.Repeat(" ", max(0, min(cardIndent, width-runeLen(count)))) + count
+	}
+	full := p.Done * cells / p.Total
+	return strings.Repeat(" ", cardIndent) + strings.Repeat("▰", full) + strings.Repeat("▱", cells-full) + " " + count
+}
+
 // cardLines renders one card to lines for a cell of width runes: row 1 (sign,
-// text, age), the title, the type and the path, the last three indented. Drawn on a screen a
+// text, age), the title, the type and the path (the plan bar, in the card's colour, when the card
+// has a plan), the last three indented. Drawn on a screen a
 // card is exactly 4 rows, each cut; plain (no tty) wraps everything and cuts nothing.
 func cardLines(c CardView, width int, plain bool) []Line {
 	if c.Header != "" {
@@ -208,16 +227,26 @@ func cardLines(c CardView, width int, plain bool) []Line {
 			}
 			return indent + cutEllipsis(s, inner)
 		}
+		last := Line{Text: cut(c.Path), Kind: kindDim}
+		if c.Plan.Total > 0 {
+			last = Line{Text: cutEllipsis(planRow(c.Plan, width), width), Kind: rank}
+		}
 		return append(lines,
 			Line{Text: cut(c.Title), Kind: kindTitle},
 			Line{Text: cut(c.Type), Kind: kindType},
-			Line{Text: cut(c.Path), Kind: kindDim})
+			last)
 	}
 	for _, t := range wrapText(c.Title, inner) {
 		lines = append(lines, Line{Text: indent + t, Kind: kindTitle})
 	}
 	if c.Type != "" {
 		lines = append(lines, Line{Text: indent + cutRunes(c.Type, inner), Kind: kindType})
+	}
+	if c.Plan.Total > 0 {
+		for _, t := range hardWrap(planRow(c.Plan, width), width) {
+			lines = append(lines, Line{Text: t, Kind: rank})
+		}
+		return lines
 	}
 	for _, t := range wrapText(c.Path, inner) {
 		lines = append(lines, Line{Text: indent + t, Kind: kindDim})

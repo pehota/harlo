@@ -295,6 +295,18 @@ func projectSummary(in SummaryInput) Summary {
 	}
 	s.Items = append(s.Items, prItems(in)...)
 	s.Items = append(s.Items, SummaryItem{})
+	if steps := planSteps(in.TaskMD); len(steps) > 0 {
+		p := progressOf(steps)
+		item := SummaryItem{Label: fmt.Sprintf("Plan %d/%d", p.Done, p.Total)}
+		for _, step := range steps {
+			mark := "[ ] "
+			if step.Done {
+				mark = "[x] "
+			}
+			item.Lines = append(item.Lines, mark+step.Text)
+		}
+		s.Items = append(s.Items, item)
+	}
 	section("Your words", "Goal (the user's words)", func(b []string) []string { return goalLines(contentLines(b, false)) })
 	section("Inputs", "Inputs", func(b []string) []string { return contentLines(b, false) })
 	section("Done when", "Done when", func(b []string) []string { return contentLines(b, true) })
