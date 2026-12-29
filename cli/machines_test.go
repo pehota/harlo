@@ -99,7 +99,7 @@ func TestMachineAddAsksOnlyAUserAtATerminal(t *testing.T) {
 	} {
 		w := newWorld(t)
 		w.AddErr = map[string]string{"me@box": c.kind}
-		w.save()
+		w.addBox("me@box")
 		var s session
 		code := machineAdd(s.io(c.tty, c.input), "me@box")
 		said := s.out.String() + s.err.String()
@@ -434,11 +434,68 @@ func TestMachineAddPutsWhatIsMissingThereWithoutTheTerminal(t *testing.T) {
 	}{{"", false}, {"needs_login", true}} {
 		w := newWorld(t)
 		w.AddErr, w.InstallErr = map[string]string{"me@box": "hc_missing"}, c.installErr
-		w.save()
+		w.addBox("me@box")
 		var s session
 		code := machineAdd(s.io(true, "y\n"), "me@box")
 		if code != 0 || strings.Contains(s.err.String(), "open the link") != c.terminal {
 			t.Errorf("%+v: code %d, said %q", c, code, s.err.String())
+		}
+	}
+}
+
+// Where harlo is, its own install puts there what is missing; only a machine with neither gets ours.
+func TestMachineAddLeavesTheSetupToTheHarloThere(t *testing.T) {
+	const installs = `echo "hc 0.1.23 installed"; echo "$*" >> "$HOME/ran"; mkdir -p "$HOME/.local/bin"; printf x > "$HOME/.local/bin/hc"; chmod +x "$HOME/.local/bin/hc"; exit 1`
+	for name, c := range map[string]struct {
+		kind    string
+		harlo   string // what its install.sh does; "" when harlo is not there
+		hc      bool
+		noSSH   bool
+		foreign bool // a harlo outside a checkout
+		code    int
+		ran     bool
+		copied  bool
+		says    string
+	}{
+		"harlo there":                      {kind: "hc_missing", harlo: installs, ran: true},
+		"harlo there, needs a login":       {kind: "needs_login", harlo: installs, ran: true, says: "open the link"},
+		"harlo and its setup, a login":     {kind: "needs_login", harlo: installs, hc: true, says: "open the link"},
+		"only the setup there, a login":    {kind: "needs_login", hc: true, says: "open the link"},
+		"neither, a login":                 {kind: "needs_login", copied: true, says: "open the link"},
+		"the install there fails":          {kind: "hc_missing", harlo: "echo no space left; exit 1", code: 1, says: "no space left"},
+		"the look fails":                   {kind: "hc_missing", harlo: installs, noSSH: true, code: 3, says: "not reachable"},
+		"harlo there is not in a checkout": {kind: "hc_missing", foreign: true, code: 1, says: "not in a harlo checkout"},
+	} {
+		w := newWorld(t)
+		w.AddErr = map[string]string{"me@box": c.kind}
+		home := w.addBox("me@box")
+		if c.harlo != "" {
+			root := installHarlo(t, home, "#!/bin/sh\n")
+			writeExe(t, filepath.Join(root, "cli", "main.go"), "usage: [--yes]")
+			writeExe(t, filepath.Join(root, "install.sh"), "#!/bin/sh\n"+c.harlo+"\n")
+		}
+		if c.hc {
+			writeExe(t, filepath.Join(home, ".local", "bin", "hc"), "x")
+		}
+		if c.foreign {
+			writeExe(t, filepath.Join(home, ".local", "bin", "harlo"), "x")
+		}
+		if c.noSSH {
+			w.Boxes = nil
+			w.save()
+		}
+		var s session
+		code := machineAdd(s.io(true, "y\n"), "me@box")
+		said := s.out.String() + s.err.String()
+		ran, _ := os.ReadFile(filepath.Join(home, "ran"))
+		if code != c.code || (w.list() != "") != (c.code == 0) || !strings.Contains(said, c.says) || strings.Count(said, "[y/N]") != 1 {
+			t.Errorf("%s: code %d, list %q, said %q", name, code, w.list(), said)
+		}
+		if (string(ran) == "--yes\n") != c.ran || strings.Contains(w.log(), "--install") != c.copied {
+			t.Errorf("%s: its install ran with %q, calls: %s", name, ran, w.log())
+		}
+		if namesHc.MatchString(said) {
+			t.Errorf("%s names what is hidden: %q", name, said)
 		}
 	}
 }
@@ -449,7 +506,7 @@ func TestAFailedAddOrLoginOnTheTerminalShowsNoRawError(t *testing.T) {
 	w.addMachine("vps").State = "unreachable"
 	w.LoginErr = "unreachable"
 	short(t, &connectWait, time.Millisecond)
-	w.save()
+	w.addBox("me@box")
 	for name, run := range map[string]func(console) int{
 		"add":   func(c console) int { return machineAdd(c, "me@box") },
 		"login": func(c console) int { return machineLogin(c, "vps") },

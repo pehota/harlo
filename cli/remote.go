@@ -747,9 +747,17 @@ func isHcError(line []byte) bool {
 	return json.Unmarshal(bytes.TrimSpace(line), &out) == nil && out.Error != (hcError{})
 }
 
-// registerOnTerminal adds a connection with the user there to log in, putting there what is needed.
-func registerOnTerminal(c console, target string) (hcMachine, error) {
-	out, err := onTerminal(c, "machine", "add", "--install", "--json", "--", target)
+// registerOnTerminal adds a connection with the user there to log in. With install it also puts there
+// what is needed to reach the machine.
+func registerOnTerminal(c console, target string, install bool) (hcMachine, error) {
+	args := []string{"machine", "add", "--json"}
+	if install {
+		args = append(args, "--install")
+	} else {
+		// hc would ask to put itself there. ssh asks on the terminal itself, so a login needs no input here.
+		c.In = nil
+	}
+	out, err := onTerminal(c, append(args, "--", target)...)
 	var m hcMachine
 	if err == nil {
 		err = json.Unmarshal(out, &m)

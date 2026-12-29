@@ -138,8 +138,6 @@ func register(c console, target string) (hcMachine, error) {
 	}
 	var why string
 	switch failed.Kind {
-	case "incompatible":
-		return m, fmt.Errorf("%s: the setup there does not match the one here; update harlo on that machine, then add it again", target)
 	case "needs_login":
 		why = "it needs a login typed by a person"
 	case "unreachable":
@@ -150,7 +148,7 @@ func register(c console, target string) (hcMachine, error) {
 	case "hc_missing":
 		why = "what harlo needs to reach it is not there"
 	default:
-		return m, fmt.Errorf("cannot add %s: %w", target, err)
+		return m, cannotAdd(target, err)
 	}
 	again := "run `harlo machine add " + target + "` on a terminal"
 	if !c.TTY {
@@ -161,21 +159,34 @@ func register(c console, target string) (hcMachine, error) {
 	if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
 		return m, fmt.Errorf("%s was not added: %s; %s", target, why, again)
 	}
-	// Only a login needs the user's terminal; without one, what is missing is put there quietly.
+	bare, err := prepareThere(c, target)
+	if err != nil {
+		return m, err
+	}
+	// Only a login needs the user's terminal.
 	if failed.Kind == "hc_missing" {
-		m, err = registerQuietly(target, true)
+		m, err = registerQuietly(target, bare)
 		var next *connectError
-		if !errors.As(err, &next) || next.Kind != "needs_login" {
-			if err != nil {
-				return m, fmt.Errorf("cannot add %s: %w", target, err)
-			}
-			return m, nil
+		if err == nil || !errors.As(err, &next) || next.Kind != "needs_login" {
+			return m, cannotAdd(target, err)
 		}
 	}
-	if m, err = registerOnTerminal(c, target); err != nil {
+	if m, err = registerOnTerminal(c, target, bare); err != nil {
 		return m, fmt.Errorf("cannot add %s: the connection was not made", target)
 	}
 	return m, nil
+}
+
+// cannotAdd words why a connection was not made; nil when it was.
+func cannotAdd(target string, err error) error {
+	var failed *connectError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &failed) && failed.Kind == "incompatible":
+		return fmt.Errorf("%s: the setup there does not match the one here; update harlo on that machine, then add it again", target)
+	}
+	return fmt.Errorf("cannot add %s: %w", target, err)
 }
 
 // machineRemove takes a machine off harlo's list. The connection is not harlo's alone, so it stays.

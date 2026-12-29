@@ -35,6 +35,7 @@ agent ─────────  harlo new --machine ──► harlo new ─�
 | long work | `land`, `pr`, `install`, `update`, a push | an hc terminal there: `hc run --on m --bg --no-parent`, then `hc wait` and `hc read` |
 | needs the user's keyboard | `attach`, logins, accepting a repo's trust | an hc terminal there that the user attaches to |
 | the two hc cannot talk to each other | `version`, `update` | plain ssh in the user's terminal, to the address hc has for `m` |
+| hc is not there yet | the first `machine add` | plain ssh in the user's terminal, to the target given |
 
 - Reads and short writes use `hc exec --json`: hc exits 0 when the command was started, and success is `code` 0 in the
   output (a timeout or a signal gives `code` null). Any other exit is hc's own error.
@@ -205,8 +206,10 @@ the push command in a form that runs from here: `hc run --on big-mac git -C <rep
 - `rm <name>`: removes it from harlo's list only. hc keeps it, since the user may use it for other things.
 - A machine on the list that hc no longer knows shows as `unknown` under its id, with `harlo machine rm <id>` as fix.
 - `add` on a new machine asks one question on the terminal, only when the quiet try needs a login, cannot reach
-  it, or finds nothing there to connect to. In the last case the setup from here is put there, only since there is
-  none, and without output from hc unless that needs a login.
+  it, or finds nothing there to connect to. After the yes it first looks over plain ssh, where the user can log in.
+  With harlo there and its hc missing, the harlo there installs its own hc (§5, hc on another machine). With neither
+  there, the hc from here is put there. A look or an install that fails stops `add`, and nothing is copied.
+  No text names hc.
 - Machines are never registered in the leads hc session (see ADR 0005); §3 Cards says how a
   remote lead's chat opens instead.
 
@@ -291,7 +294,9 @@ fails and names it. The pin is `hcPin` in `cli/install.go`.
 ### hc on another machine
 
 hc is already there, since harlo reaches the machine through it. The harlo on that machine keeps it at its own pin, so
-two machines with the same harlo version have the same hc. No machine copies its hc to another.
+two machines with the same harlo version have the same hc.
+No machine puts its hc on another, with one exception: the first `harlo machine add` of a computer that has neither
+harlo nor hc. Where harlo is installed, the harlo there installs its own hc.
 
 - `harlo update` there updates harlo first, then its hc, as the last step, because that restarts hc. The terminals keep
   running and the connection comes back.

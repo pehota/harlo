@@ -42,6 +42,40 @@ const findScript = harloFind + `harlo_find
 printf '%s\n%s\n' "$harlo_root" "$harlo_bin"
 `
 
+// prepareScript has the harlo there install its own hc when that is missing. It says "not installed" only
+// when neither is there. A failed install counts by what it left, since its report also covers other parts.
+const prepareScript = harloFind + `harlo_find
+PATH=$HOME/.local/bin:$PATH
+command -v hc >/dev/null 2>&1 && exit 0
+if [ -z "$harlo_root" ]; then
+	[ -n "$harlo_bin" ] || { echo 'harlo-remote: not installed'; exit 97; }
+	echo "$harlo_bin there is not in a harlo checkout: move it away, then try again"
+	exit 1
+fi
+set -- "$harlo_root"
+(
+` + installScript + `) 2>&1
+command -v hc >/dev/null 2>&1
+`
+
+// prepareThere looks over plain ssh, where the user can log in, at a machine that is not registered yet.
+// bare says that it has neither harlo nor hc. Where harlo is, its own install puts there what is missing.
+func prepareThere(c console, target string) (bare bool, err error) {
+	r := route{m: hcMachine{Name: target, Target: target}, ssh: true, tty: true}
+	res, err := r.sh(prepareScript, applyTimeout)
+	res, err = harloOutcome(r.m, res, err)
+	switch {
+	case isKind(err, notInstalled):
+		return true, nil
+	case err != nil:
+		return false, err
+	case res.Code != 0:
+		io.WriteString(c.Err, withoutHidden(string(res.Stdout), target))
+		return false, fmt.Errorf("cannot add %s: harlo is there, but its install did not finish: run `harlo install` on that machine, then add it again", target)
+	}
+	return false, nil
+}
+
 func isKind(err error, kind failureKind) bool {
 	var remote *remoteError
 	return errors.As(err, &remote) && remote.Kind == kind

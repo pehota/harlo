@@ -30,6 +30,7 @@ type fakeMachine struct {
 
 type fakeHc struct {
 	Machines []*fakeMachine
+	Boxes    map[string]string // target -> HOME of a machine that is not registered yet
 	AddErr   map[string]string // target -> error kind of a quiet add
 	// InstallErr is the error kind of the first add with --install, as a quiet one gets it.
 	InstallErr string
@@ -99,6 +100,20 @@ func (w *world) addMachine(name string) *fakeMachine {
 	w.Machines = append(w.Machines, m)
 	w.save()
 	return m
+}
+
+// addBox makes a machine that ssh reaches and hc does not know, and returns its HOME.
+func (w *world) addBox(target string) string {
+	home := filepath.Join(w.dir, "box-"+target)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	if w.Boxes == nil {
+		w.Boxes = map[string]string{}
+	}
+	w.Boxes[target] = home
+	w.save()
+	return home
 }
 
 func (w *world) save() { saveFake(w.dir, &w.fakeHc) }
@@ -214,9 +229,12 @@ func exitCode(cmd *exec.Cmd) int {
 
 // fakeSSH runs the last argument as the remote shell would; `via` commands end with `me@vps <line>`.
 func fakeSSH(f *fakeHc, args []string) int {
-	line := args[len(args)-1]
-	for _, m := range f.Machines {
-		target := args[len(args)-2]
+	line, target := args[len(args)-1], args[len(args)-2]
+	machines := f.Machines
+	if home := f.Boxes[target]; home != "" {
+		machines = append(machines, &fakeMachine{Target: target, Home: home})
+	}
+	for _, m := range machines {
 		if strings.HasSuffix(m.Target, target) || strings.HasSuffix(target, m.Target) {
 			if m.SSHDown {
 				fmt.Fprintln(os.Stderr, "ssh: connect to host vps port 22: Connection refused")
@@ -302,7 +320,17 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 			return printJSON(map[string]any{"machines": list})
 		case "add":
 			target := argv[0]
-			if kind := f.AddErr[target]; kind != "" && !install {
+			kind := f.AddErr[target]
+			_, noHc := os.Stat(filepath.Join(f.Boxes[target], ".local", "bin", "hc"))
+			switch {
+			case install:
+			case kind != "hc_missing" && term.IsTerminal(2):
+				if noHc != nil {
+					fmt.Fprint(os.Stderr, "Copy this hc there? [y/N]")
+					return hcFail("hc_missing", "cannot add "+target)
+				}
+				fmt.Fprint(os.Stderr, "open the link to go on")
+			case kind != "" && (kind != "hc_missing" || noHc != nil):
 				return hcFail(kind, "cannot add "+target+" with this hc 0.1.23")
 			}
 			if install {
@@ -322,7 +350,7 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 			}
 			_, host, _ := strings.Cut("@"+target, "@")
 			host = host[strings.LastIndex(host, "@")+1:]
-			m := &fakeMachine{ID: "id-" + host, Name: host, State: "connected", Target: target}
+			m := &fakeMachine{ID: "id-" + host, Name: host, State: "connected", Target: target, Home: f.Boxes[target]}
 			f.Machines = append(f.Machines, m)
 			saveFake(dir, f)
 			return printJSON(view(m))
