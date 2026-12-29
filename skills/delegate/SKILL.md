@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Hands one task to a background lead agent in its own hc terminal, without an approval step. Use when the user types /delegate, or asks to delegate, hand off, or offload a task to an agent ("delegate this", "hand this off to an agent", "let an agent research X in the background", "build: ..."). Research and build tasks.
+description: Hands one task to a background lead agent in its own hc terminal, without an approval step. Use when the user types /delegate, or asks to delegate, hand off, or offload a task to an agent ("delegate this", "delegate this on big-mac", "hand this off to an agent", "let an agent research X in the background", "build: ..."). Research and build tasks.
 argument-hint: "research: <the task in your words> | build: <the change in your words>"
 hooks:
   UserPromptSubmit:
@@ -47,6 +47,12 @@ Only when the user's words start with `Id: <id> | Repo: <repo or ->` (a new task
 end with `| Unblocks: <task-id>`) or with `resume Id: <id>`: then you are a headless intake. Read
 `${CLAUDE_SKILL_DIR}/intake-mode.md` in the same message as your first lookups; it changes the steps below. Run by
 hand without `Id:`, this skill is exactly as written in the steps below.
+
+## On another machine
+
+Run by hand, and the user's words name another computer of harlo's list for the task ("delegate this on
+big-mac"): read `${CLAUDE_SKILL_DIR}/on-machine.md` and do only what it says, none of the steps below. A headless
+intake never does this.
 
 ## 1. Check the type and the ping target
 

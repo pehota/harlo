@@ -19,8 +19,8 @@
 # (hook input `agent_type` is a role: roles never spawn subagents), a per-call
 # `model` on a harlo role. Bash tool (hook mode, lead and roles alike): denies
 # any `git stash` (refs/stash is shared across worktrees; see block_git_stash), every
-# `gh` command that is not a known read (see block_gh_write), every run of pr.sh or land.sh (see block_delivery)
-# and, in the leads session, a bare `hc send` (see block_bare_send).
+# `gh` command that is not a known read (see block_gh_write), every run of pr.sh or land.sh and of harlo land,
+# pr, push or trust (see block_delivery) and, in the leads session, a bare `hc send` (see block_bare_send).
 #
 # Also the one home of the task.md parsers; delegation-watch.sh sources it.
 # Sourcing this file only defines the functions; main runs only when executed,
@@ -315,7 +315,7 @@ function command_at(s,   k, prev) {
     if (prev == "xargs") xargs = 1
     for (; k <= m && W[k] ~ /^-/; k++)
       if ((W[k] ~ /^(-[ugpCDUskILPnsdEaS]|--signal|--kill-after|--adjustment)$/ || (prev == "caffeinate" && W[k] ~ /^-[tw]$/) || (prev ~ /stdbuf$/ && W[k] ~ /^-[ioe]$/)) \
-        && W[k + 1] !~ /^([^[:space:]]*\/)?(git|gh)$/ && !wrapper(W[k + 1])) k++
+        && W[k + 1] !~ /^([^[:space:]]*\/)?(git|gh|harlo)$/ && !wrapper(W[k + 1])) k++
     if (prev ~ /timeout$/) k++
   }
   return 0
@@ -373,10 +373,27 @@ function gh_writes(s,   group, sub_) {
   }
   return group " " sub_ !~ /^(pr (view|list|diff|checks|status)|run (view|list|watch|download)|issue (view|list)|repo view)$/
 }
-# pr.sh or land.sh, run by its path, by a shell (not bash -n, which only reads it) or sourced.
+# Whether the harlo arguments after W[k] name a command that delivers or trusts; its flags may stand anywhere.
+function harlo_delivers(k) {
+  for (k++; k <= m; k++) {
+    if (W[k] ~ /^--(machine|repo)$/) k++
+    else if (W[k] != "" && W[k] !~ /^-/) return W[k] ~ /^(land|pr|push|trust)$/
+  }
+  return 0
+}
+# go run of the harlo CLI: its folder (. or a path ending in /cli) or *.go, then the harlo arguments.
+function go_delivers(k) {
+  if (W[++k] == "-C") k += 2
+  if (W[k] != "run") return 0
+  for (k++; k <= m && W[k] ~ /^-/; k++) if (W[k] ~ /^-(C|p|tags|ldflags|gcflags|asmflags|exec|mod|modfile|overlay)$/) k++
+  return W[k] ~ /^(\.\/?|([^[:space:]]*\/)?\*\.go|[^[:space:]]*\/cli\/?)$/ && harlo_delivers(k)
+}
+# pr.sh or land.sh, run by its path, by a shell (not bash -n, which only reads it) or sourced; or the same through harlo.
 function runs_delivery(s,   k) {
   k = command_at(s)
   if (!k) return 0
+  if (base(W[k]) == "harlo") return harlo_delivers(k)
+  if (base(W[k]) == "go") return go_delivers(k)
   if (base(W[k]) ~ /^(bash|sh|zsh|dash|ksh)$/) {
     if (W[++k] == "-n") return 0
     for (; k <= m && W[k] ~ /^[-+]/; k++) if (W[k] ~ /^([-+][A-Za-z]*[oO]|--rcfile|--init-file)$/) k++
@@ -437,12 +454,13 @@ block_gh_write() {
   exit 2
 }
 
-# pr.sh and land.sh deliver a build, and a merge deploys: only the user, the board and the watcher run them, none of
-# which is behind this hook. A lead needs neither: it writes the outbox, the watcher publishes. Reading them is fine.
+# pr.sh and land.sh deliver a build, and a merge deploys; harlo land, pr, push and trust do the same or grant
+# trust, here or with --machine. Only the user, the board and the watcher run them, none of which is behind this
+# hook. A lead needs none: it writes the outbox, the watcher publishes. Reading them is fine.
 # The parser of the gh fence (words stay whole). Exits 2 on a run. Args: <command, newlines kept>
 block_delivery() {
   printf '%s\n' "$1" | awk -v gh=1 -v delivery=1 "$SEGMENT_AWK" || return 0
-  echo 'pr.sh and land.sh blocked by handoff-gate.sh: landing, publishing and merging are the user'"'"'s, the board'"'"'s and the watcher'"'"'s, and a merge deploys. A pull request round ends with its outbox, pr/round-<n>.json, and Status: pr | Now: publish round <n>; the watcher publishes it. Reading the scripts is fine.' >&2
+  echo 'blocked by handoff-gate.sh: pr.sh, land.sh and harlo land, pr, push and trust. Landing, publishing, merging, pushing and trusting are the user'"'"'s, the board'"'"'s and the watcher'"'"'s (a push and a trust: the user'"'"'s alone), and a merge deploys. A pull request round ends with its outbox, pr/round-<n>.json, and Status: pr | Now: publish round <n>; the watcher publishes it. Reading the scripts is fine.' >&2
   exit 2
 }
 
