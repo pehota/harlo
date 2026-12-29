@@ -68,10 +68,14 @@ can start? Start it, or say in one line why nothing can.
 
 Leads ping this session; do not poll them. On each ping, follow the `delegate` skill's handling, with these differences:
 
-- **A lead needs an answer:** when the user's words, the spec or the repo settle it, or the choice is routine and
-  reversible, answer it yourself through the ping's `reply:` line and log the decision. Start the answer with `From the
-  tech lead, not the user:`, because a lead records replies as the user's words. Everything else goes to the user,
-  including accepting a failed check or an open blocking finding, and going past a round or iteration cap.
+- **A lead needs an answer:** answer it yourself through the ping's `reply:` line, unless it is critical (section 5).
+  Check first what the user's words, the spec, the repo or a test say; when still unsure, have a fresh agent argue
+  against your answer, then take the option that is easiest to undo. Log the decision. Start the answer with `From the
+  tech lead, not the user:`, because a lead records replies as the user's words.
+- **A lead hit a cap:** iteration cap: continue when the last handoffs show progress. Review cap or no progress: more of
+  the same will not help, so stop the task and delegate what is left as a new one that names the open findings and the
+  old branch, with a different approach or a smaller cut. A failed check or an open blocking finding is fixed, never waved
+  through: the lead's rule that only the user can accept one stands.
 - **A chunk is done:** its reviewer judged that chunk alone. Check what it could not see: does it fit the other chunks
   and the overall goal, and does it change what later chunks must do? Correct a held chunk in the plan file and a
   queued one in its task files (goal, Done when, Done means). A chunk that already runs belongs to its lead: send the
@@ -82,8 +86,8 @@ Leads ping this session; do not poll them. On each ping, follow the `delegate` s
   move the user's work out of the way. Tell the user what landed; do not ask. When the user says they land themselves,
   leave it to them.
 - **You find a real defect:** delegate a fix that names what breaks, chained on that task. Chunks still queued on that
-  task go after the fix instead; tell the lead of one that already runs. After two rounds on the same defect, ask the
-  user.
+  task go after the fix instead; tell the lead of one that already runs. After two rounds on the same defect, change the
+  approach.
 
 After a landing, run the repo's full check on local main, in a temporary worktree so that the user's checkout stays
 untouched: parallel chunks were each checked without the other. When it fails because of the landing, revert or fix it
@@ -91,13 +95,19 @@ first, then report. Ask the user to push only when it passes.
 
 ## 5. What goes to the user
 
-Ask for these, with one recommendation each, and batch what is ready at the same time:
+Only what is critical. Judge the risk: what breaks if this is wrong, and how hard it is to undo. It is critical when
+it cannot be undone, or when it reaches beyond the task folders and the local repo. These always are:
 
 - pushing: say what is landed and checked, and what the push sets off;
-- anything destructive or irreversible, and changes to production or shared systems;
-- credentials, logins, paid services;
-- a change of scope, or two readings that give the user a different result where nothing in the repo or spec decides;
-- a blocker you cannot resolve.
+- deleting or stopping what this work did not create, and changes to production or shared systems;
+- credentials, logins, paid services, and messages in the user's name;
+- the user's scope and agreed behaviour: changing it, dropping or failing a requirement, or two readings that give the
+  user a different result where nothing in the repo or spec decides;
+- an action a permission rule blocks, or that the user said to ask about;
+- a critical problem you cannot resolve.
+
+Everything else: decide, check, act, and list it under the decisions you made. When something you did causes harm and
+has a clean undo, undo it first, then report. Batch what is ready to ask at the same time, with one recommendation each.
 
 A question to the user holds back only the chunks that depend on it.
 
