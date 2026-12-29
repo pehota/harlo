@@ -263,6 +263,9 @@ func execOn(m hcMachine, argv []string, timeout time.Duration) (remoteResult, er
 	return remoteResult{Code: *out.Code, Stdout: out.Stdout, Stderr: out.Stderr}, nil
 }
 
+// setupBroken stands for a cause that names what harlo hides.
+const setupBroken = "harlo's setup on this machine does not work: run `harlo install --check`"
+
 const setupIncomplete = "harlo's setup on this machine is incomplete: run `harlo install`"
 
 // namesHc finds text that would show the user what harlo hides.
@@ -309,10 +312,13 @@ func readable(cause string) string {
 func plain(cause string) string {
 	cause = strings.Join(strings.Fields(readable(cause)), " ")
 	if cause == "" || namesHc.MatchString(cause) {
-		return "it failed"
+		return hiddenCause
 	}
 	return cause
 }
+
+// hiddenCause is a cause that is missing or names what harlo hides.
+const hiddenCause = "it failed"
 
 // neutral passes a cause on when it names nothing hidden, else says only that the connection failed.
 func neutral(name, kind, cause string) string {

@@ -33,6 +33,12 @@ type snapshot struct {
 	failures []readFailure // the same with their causes, to word them for another machine
 }
 
+// What a machine's cards cannot be made without.
+const (
+	readTasks = "tasks"
+	readLeads = "live leads"
+)
+
 type readFailure struct {
 	what string
 	err  error
@@ -51,9 +57,9 @@ func readSnapshot(cfg Config, now time.Time) (snapshot, error) {
 		}
 	}
 	tasks, tasksErr := loadTasks(cfg, now)
-	fail("tasks", tasksErr)
+	fail(readTasks, tasksErr)
 	live, liveErrs := listAllLive(cfg)
-	fail("live leads", liveErrs...)
+	fail(readLeads, liveErrs...)
 	requests, err := readRequests(cfg.IntakeDir)
 	fail("Requests", err)
 	failed, err := readRequests(filepath.Join(cfg.IntakeDir, "failed"))
@@ -146,9 +152,28 @@ func (s snapshot) worded() []string {
 	}
 	var out []string
 	for _, f := range s.failures {
-		out = append(out, "cannot read the "+f.what+": "+causeOf(f.err))
+		out = append(out, f.worded())
 	}
 	return slices.Compact(out) // both sessions fail the same way
+}
+
+func (f readFailure) worded() string {
+	cause := causeOf(f.err)
+	if cause == hiddenCause {
+		cause = setupBroken
+	}
+	return "cannot read the " + f.what + ": " + cause
+}
+
+// unusable is why this read cannot stand for the machine, "" when it can: without its tasks nothing is
+// left, and without its live leads the card of every running one would say that it is gone.
+func (s snapshot) unusable() string {
+	for _, f := range s.failures {
+		if f.what == readTasks || f.what == readLeads {
+			return f.worded()
+		}
+	}
+	return ""
 }
 
 // errIncompatible: the harlo there and the one here do not fit (machines.md §6).

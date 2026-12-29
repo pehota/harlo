@@ -165,7 +165,7 @@ func causeThere(err error) string {
 	case errors.As(err, &remote) && remote.Cause != "":
 		return plain(remote.Cause)
 	case errors.As(err, &failed):
-		return plain(failed.Cause)
+		return strings.ReplaceAll(plain(failed.Cause), "on this machine", "there")
 	}
 	return plain(err.Error())
 }

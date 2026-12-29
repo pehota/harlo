@@ -161,8 +161,8 @@ func TestReportsThatCannotBeRead(t *testing.T) {
 func TestLsNamesWhatCannotBeReadInWords(t *testing.T) {
 	for stderr, says := range map[string]string{
 		`{"error":{"kind":"x","message":"no holder answers"}}`: "no holder answers",
-		`{"error":{"kind":"x","message":"hc core is gone"}}`:   "it failed",
-		`{"weird":{}}`: "it failed",
+		`{"error":{"kind":"x","message":"hc core is gone"}}`:   setupBroken,
+		`{"weird":{}}`: setupBroken,
 	} {
 		w, cfg := seeWorld(t)
 		w.Broken = stderr
@@ -174,6 +174,15 @@ func TestLsNamesWhatCannotBeReadInWords(t *testing.T) {
 		}
 		if len(s.Tasks) != 2 {
 			t.Errorf("the tasks still count: %v", s.Tasks)
+		}
+		// Without the leads every card would look abandoned, so the read as a whole failed.
+		var piped, person session
+		if code := listTasks(piped.io(false, ""), cfg, ""); code != 1 || piped.out.String() != "" ||
+			piped.err.String() != "harlo: "+want[0]+"\n" {
+			t.Errorf("%d %q %q", code, piped.out.String(), piped.err.String())
+		}
+		if code := listTasks(person.io(true, ""), cfg, ""); code != 1 || person.err.String() != "harlo: "+want[0]+"\n" {
+			t.Errorf("%d %q", code, person.err.String())
 		}
 	}
 }

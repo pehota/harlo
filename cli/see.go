@@ -68,6 +68,9 @@ func listTasks(c console, cfg Config, machine string) int {
 		})
 	}
 	s := localSnapshot(cfg, now)
+	if why := s.unusable(); why != "" {
+		return c.fail(errors.New(why))
+	}
 	if c.JSON {
 		c.print(s.report(), "")
 		return 0
