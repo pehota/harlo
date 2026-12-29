@@ -218,7 +218,7 @@ All files, no scripts. Smallest shape.
 | `/delegate` skill | `~/Work/mine/harlo/skills/delegate/SKILL.md` | See below |
 | Task file template | `~/Work/mine/harlo/skills/delegate/task-template.md` | Sections as in the sample above |
 | Role files (5) | `~/Work/mine/harlo/agents/{lead,researcher,refuter,implementor,verifier}.md` | See table below. `~/.claude/agents` is empty today |
-| Links into `~/.claude` | `ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate`; `ln -s ~/Work/mine/harlo/skills/ticket ~/.claude/skills/ticket`; `ln -s ~/Work/mine/harlo/skills/tech-lead ~/.claude/skills/tech-lead`; `ln -s ~/Work/mine/harlo/agents/<role>.md ~/.claude/agents/<role>.md` per role | Sources stay in the harlo repo; Claude Code reads the links |
+| Links into `~/.claude` | `./install.sh`, which runs `harlo install`: every folder of `skills/`, every file of `agents/` and every hook of `hooks/`, plus `~/.local/bin/harlo` ([machines.md](machines.md) §5) | Sources stay in the harlo repo; Claude Code reads the links |
 | State folder | `~/.harlo/delegations/<id>/` (task.md, report.md, scratch) | All delegation state and temp files, nothing elsewhere |
 | Trusted folder | `~/.harlo/delegations` | Trust once (open question 2); `/delegate` checks it before every launch |
 | hc templates | optional | Skip: `hc run` with `claude --agent <role>` is one line |
@@ -663,18 +663,12 @@ Research PoC built from §4 and §6.
 | `agents/researcher.md` | Researcher (sonnet), returns JSON claims |
 | `agents/refuter.md` | Refuter (opus), returns findings and `Verdict: PASS\|FAIL`, writes nothing |
 
-Links (sources stay in harlo):
+Install (sources stay in harlo): `./install.sh` builds `harlo` and runs `harlo install`, which makes
+the links into `~/.claude` and adds the entries of the global hooks in `hooks/` to
+`~/.claude/settings.json` ([machines.md](machines.md) §5). `mkdir -p ~/.harlo/delegations` for the
+state folder.
 
-```
-ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate
-ln -s ~/Work/mine/harlo/skills/ticket ~/.claude/skills/ticket
-ln -s ~/Work/mine/harlo/agents/lead.md ~/.claude/agents/lead.md
-ln -s ~/Work/mine/harlo/agents/researcher.md ~/.claude/agents/researcher.md
-ln -s ~/Work/mine/harlo/agents/refuter.md ~/.claude/agents/refuter.md
-mkdir -p ~/.harlo/delegations
-```
-
-**Hooks: nothing to install.** The delegating-session hook ships in the `/delegate` skill's
+**The harness's own hooks need no install.** The delegating-session hook ships in the `/delegate` skill's
 frontmatter and registers when /delegate runs in a session ([§6 Hooks](#hooks), limits there). The
 lead's own hooks ship in `lead-settings.json`.
 

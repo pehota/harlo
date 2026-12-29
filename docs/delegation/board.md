@@ -9,7 +9,8 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
 
 ## Scope
 
-- One command: `harlo board`. No other `harlo` commands: they would only wrap `hc`.
+- The board is `harlo board`. The binary's other commands are `harlo install` and `harlo version`
+  ([machines.md](machines.md) §2).
 - This machine only, through `hc` only. No herdr app calls, so no workspace or tab
   placement.
 - Parked, not in v1: tasks on other machines (see

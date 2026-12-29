@@ -30,21 +30,46 @@ report.md, meeting.md).
 
 ## Install
 
-Link the skill and agents into `~/.claude`:
+```
+git clone https://github.com/pehota/harlo.git
+cd harlo
+./install.sh
+```
 
-```
-ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate
-ln -s ~/Work/mine/harlo/skills/ticket ~/.claude/skills/ticket
-ln -s ~/Work/mine/harlo/skills/tech-lead ~/.claude/skills/tech-lead
-ln -s ~/Work/mine/harlo/agents/lead.md ~/.claude/agents/lead.md
-ln -s ~/Work/mine/harlo/agents/researcher.md ~/.claude/agents/researcher.md
-ln -s ~/Work/mine/harlo/agents/refuter.md ~/.claude/agents/refuter.md
-ln -s ~/Work/mine/harlo/agents/implementor.md ~/.claude/agents/implementor.md
-ln -s ~/Work/mine/harlo/agents/reviewer.md ~/.claude/agents/reviewer.md
-ln -s ~/Work/mine/harlo/agents/verifier.md ~/.claude/agents/verifier.md
-```
+`install.sh` checks for git and Go, builds `cli/harlo` and runs `harlo install`,
+which:
+
+- links `~/.local/bin/harlo`, every folder of `skills/`, every file of `agents/`
+  and every hook of `hooks/` into place,
+- adds each hook's entry to `~/.claude/settings.json`, after a backup; your own
+  entries stay,
+- sets the checkout's `include.path` (see Tests),
+- installs the pinned hc when it is missing; updates an older one in
+  `~/.local/bin` after you confirm (elsewhere it prints the fix); only warns
+  about a newer one,
+- prints the fix for a missing jq, gh, Claude Code or login. It installs no
+  system package and changes no login.
+
+A file or link of the same name that is not harlo's stops the install, which
+names it and changes nothing. Running it again repairs a broken setup; after
+local commits it also rebuilds the binary. `harlo install --check` prints what is
+missing or different, changes nothing and exits 1 when something is.
+
+`harlo version` prints the version, commit and compatibility number (JSON with
+`--json` and when piped).
 
 Run `/delegate` from inside an hc terminal: the lead pings that terminal.
+
+## Release
+
+```
+./release.sh
+git push --follow-tags
+```
+
+Run it right before a push: it tags HEAD with the next version, read from the
+conventional commits since the last tag, and pushes nothing. See
+[`machines.md`](docs/delegation/machines.md) §6.
 
 ## Tests
 
@@ -52,11 +77,11 @@ Run `/delegate` from inside an hc terminal: the lead pings that terminal.
 bash run-tests.sh
 ```
 
-Runs `skills/delegate/test-*.sh`, `skills/ticket/test-*.sh`, `hooks/test-*.sh`, `quality/test-*.sh` and `.githooks/test-*.sh`; exits non-zero if any suite fails.
+Runs the root's `test-*.sh`, `skills/delegate/test-*.sh`, `skills/ticket/test-*.sh`, `hooks/test-*.sh`, `quality/test-*.sh` and `.githooks/test-*.sh`; exits non-zero if any suite fails.
 
 **Run tests on push:** the tracked `.githooks/pre-push` runs `run-tests.sh` in a
-throwaway worktree of the pushed commit and aborts the push on failure. Opt in
-once per clone:
+throwaway worktree of the pushed commit and aborts the push on failure.
+`harlo install` opts a clone in; by hand, once per clone:
 
 ```
 git config --local include.path ../.gitconfig

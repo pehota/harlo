@@ -231,6 +231,22 @@ which is safe to run again and repairs a broken setup.
 - System packages are never installed and logins never changed by install.
 - All steps specific to Claude Code sit in one place in the code, so another agent can be added beside them.
 
+### Installing the pinned hc
+
+hc's releases are published at `https://releases.herdr.dev`. One installer serves macOS and Linux
+(x86_64 and aarch64), and `HC_VERSION` selects the exact version:
+
+```
+curl -fsSL https://releases.herdr.dev/core/install.sh | HC_VERSION=<pin> sh
+```
+
+It reads `core/<version>/manifest.json` (without `HC_VERSION`: `core/latest.json`), installs into
+`~/.local/bin` (`HC_INSTALL_DIR`), checks the sha256 and on macOS the code signature, and needs `curl`,
+`tar` and `sha256sum` or `shasum`. Over an existing hc in that folder it goes through `hc update --from`,
+which restarts hc.
+The pin is `hcPin` in `cli/install.go`. An older hc outside `~/.local/bin` (package manager, system) is not
+updated: install prints the fix.
+
 ### hc on another machine
 
 hc is already there, since harlo reaches the machine through it. Updating it restarts it, so it is never part of
@@ -290,7 +306,7 @@ Questions a build must settle by testing on a real machine:
 
 | Question | Step |
 |---|---|
-| Where hc's releases are published, and how to install exactly the pinned version on macOS and Linux (`hc update --version` means "at least") | 1 |
+| Where hc's releases are published, and how to install exactly the pinned version on macOS and Linux (`hc update --version` means "at least"). Answered: §5, Installing the pinned hc | 1 |
 | Whether `hc machine update` works from macOS to Linux and gives the same version | 2 |
 | Whether `claude auth status` notices an expired login, by its state or its expiry time | 2 |
 | Whether the Claude and GitHub logins complete in a remote terminal | 2 |
