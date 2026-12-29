@@ -52,7 +52,7 @@ without harlo. Its tasks may still be running.
 A machine the Board has just lost and hc is trying to reach again: not yet offline.
 
 **Compatible**:
-Two harlo versions with the same major number. The Board shows and acts on a compatible
+Two harlo versions with the same compatibility number (the major version). The Board shows and acts on a compatible
 machine's tasks and warns about the difference; an incompatible machine's tasks are not shown.
 
 **hc pin**:

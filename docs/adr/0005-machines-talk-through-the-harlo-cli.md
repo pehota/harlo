@@ -6,7 +6,7 @@ Status: accepted
 
 The Board shows and acts on the tasks of several machines. Each machine runs its own
 complete harlo (task folders, watcher, leads, scripts), and another machine reaches it
-only by running a `harlo` command there through `hc exec`. The commands print JSON and
+only by running a `harlo` command there through hc. The commands print JSON and
 wrap the existing scripts; the Board, the user and agents use the same ones. Task state
 stays where the lead runs, as [ADR 0001](0001-task-state-lives-with-its-lead.md) says.
 Design: [machines.md](../delegation/machines.md).
@@ -30,7 +30,10 @@ scripts and rules.
 
 - The CLI output is a contract between versions, so harlo has a semantic version: another
   major version is incompatible, a minor or patch difference only warns.
+- Work that changes a repo or an install runs in its own terminal on the machine, not in a call from
+  the laptop, so a dropped connection cannot stop it halfway.
 - hc owns addresses, connections and SSH logins. harlo stores only which hc machines it uses.
-- Machines are never registered in the leads hc session: the watcher and the sweep list that
-  session and close leads they do not know, so another machine's leads would be at risk.
+- Machines are never registered in the leads hc session. The watcher and the sweep list that session: another
+  machine's leads would count towards this machine's lead cap, and one whose task id matches a finished task
+  here would be closed.
 - With the laptop off, tasks on other machines run on; their pings wait there until a Board reads them.
