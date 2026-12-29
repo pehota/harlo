@@ -211,9 +211,10 @@ stops the lead if they are wrong. Ask one AskUserQuestion only when step 4 found
 Shape: a 1-2 line brief with the context the user needs, the question, and exactly one recommended
 option, safe to accept. Batch both kinds into that one question. A recommendation about a document follows step 3's checked-reason rule.
 
-Ask after `new`, before `start` (a build with no repo: before `new`, which needs one; the answer then goes
-verbatim under the user's words in the Goal). Then append the user's answer verbatim under the Goal section (the refuter reads
-that section, not Decisions) and re-derive Done when and Done means:
+Ask after `new`, before `start` (a build with no repo: give `new` a last section
+`## Open questions (need you)` with `Q: which repo? rec: <one>`, and the later `update` the `--repo`). Then append
+the user's answer verbatim under the Goal section (the refuter reads that section, not Decisions) and re-derive
+Done when and Done means:
 
 ```
 bash ${CLAUDE_SKILL_DIR}/intake.sh update <id> <<'CONTRACT'

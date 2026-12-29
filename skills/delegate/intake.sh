@@ -222,16 +222,18 @@ set_status() { field_edit set-line "$1" Status "$2 | Updated: $(now)"; }
 
 FINDINGS_HINT='(each [cN] finding that report.md does not cite, one line, starting with its [cN], then the reason; a research finding is one line `- [cN] <claim> source: <url> quote: "<verbatim text>"`)'
 
-# findings.md: new writes it; update adds its lines above the `not used` section.
+# findings.md: written when missing (split.sh writes none, and the lead needs it); update adds its lines above the `not used` section.
 # Args: <file> <id> <lines file> <new|update>
 write_findings() {
   local at
-  if [ "$4" = update ] && [ -f "$1" ] && has_text "$3"; then
+  if [ -f "$1" ] && ! has_text "$3"; then
+    return 0
+  elif [ "$4" = update ] && [ -f "$1" ]; then
     at="$(grep -n '^## Findings not used (why)' "$1" | tail -n 1 | cut -d: -f1)"
     : "${at:=$(( $(wc -l < "$1") + 1 ))}"   # no such heading: at the end, never lose what is there
     head -n $((at - 1)) "$1" > "$TMPD/above"
     { trimmed "$TMPD/above"; trimmed "$3"; echo; tail -n +"$at" "$1"; } | write_atomic "$1"
-  elif has_text "$3" || { [ "$4" = new ] && [ ! -f "$1" ]; }; then
+  else
     { printf '# %s findings\n\n' "$2"
       ! has_text "$3" || { trimmed "$3"; echo; }
       printf '## Findings not used (why)\n%s\n' "$FINDINGS_HINT"; } | write_atomic "$1"
@@ -316,7 +318,8 @@ check_hand_id() {
   refuse "task $1 already exists; the next free id is $base-$n"
 }
 
-# The head of a new task.md. Args: <id> <title> <type> <ping target> <ping session>
+# The head of a new task.md. `launching`: no lead terminal exists yet, so the board shows it as setting up and the
+# watcher skips it. Created: the board's total time counts from it. Ping, Ping-session: read only by ping.sh. Args: <id> <title> <type> <ping target> <ping session>
 new_head() {
   printf '# %s %s\n\n' "$1" "$2"
   printf 'Status: launching | Now: setting up | Next: launch | Blocked on: - | Updated: %s\n' "$(now)"
@@ -354,7 +357,7 @@ unblock() {
   elif [ "$(task_field "$md" Status)" != paused ]; then
     decision="- Intake: the task to unblock, $2 is not paused now: no Blocked by written there"
   else
-    field_edit put-line "$md" "Blocked by" "Blocked by: $1"
+    field_edit put-line "$md" "Blocked by" "Blocked by: $1"   # `On unblock:` stays; a missing one means ask
     decision="- Intake: this task unblocks $2, wrote Blocked by: $1 there"
   fi
   record_decision "$3/$1/task.md" "$decision"
@@ -467,13 +470,13 @@ write_task() {
   after="$(task_field "$t/head" After)"
   if [ -n "$O_pause" ]; then
     status="Status: paused | Now: $O_pause | Next: $O_next | Blocked on: -"
-  elif [ -n "$asked" ] && headless; then
-    status="Status: paused | Now: intake question | Next: answer it on the board | Blocked on: -"
+  elif [ -n "$asked" ]; then
+    status="Status: paused | Now: intake question | Next: $(headless && echo "answer it on the board" || echo "answer it here") | Blocked on: -"
   else
     has_text "$t/done_when" || refuse "the contract needs a ## Done when section"
     grep -q '^|' "$t/done_means" || refuse "the contract needs a ## Done means section holding the table"
     if [ "$type" = build ] && [ "$repo" = - ]; then
-      refuse "a build needs --repo <path>. None known: ask the user which repo (headless: a ## Open questions (need you) line 'Q: which repo? rec: <one>')"
+      refuse "a build needs --repo <path>. None known: add a ## Open questions (need you) line 'Q: which repo? rec: <one>'; a hand run then asks the user"
     fi
     if [ -n "$after" ]; then
       queued=yes
@@ -509,10 +512,10 @@ write_task() {
 
   echo "written: $md (${status%% | Next*})"
   case "$status" in
-    "Status: paused"*) echo "paused: do not launch; end the intake"; return 0 ;;
+    "Status: paused"*) echo "paused: do not launch; $(headless && echo "end the intake" || echo "ask the user, then intake.sh update or decline")"; return 0 ;;
   esac
+  local lint out
   if [ "$type" = build ]; then
-    local lint
     if ! lint="$(bash "$(cd "$HERE" && pwd -P)/run-checks.sh" --lint "$tdir" 2>&1)"; then
       printf '%s\n' "$lint"
       echo "lint failed, do not launch. Fix the table with: intake.sh update $id (the whole table under ## Done means on stdin), which lints again. Ask the user only if the fix changes what a row proves."
@@ -526,6 +529,9 @@ write_task() {
   fi
   write_launch_sh "$tdir" "$id" "$type" "$node" || refuse "cannot write $tdir/launch.sh"
   [ "$type" != build ] || warnings="$(repo_scan "$repo")"
+  # only a live watcher starts it, and nothing else may be running
+  out="$(ensure_watcher)" || warnings="$warnings
+- the watcher did not start, so this task stays queued. Show the user this error and the line to run: $out; $(watcher_line)"
   print_block "$tdir" "$warnings"
 }
 

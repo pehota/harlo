@@ -311,6 +311,18 @@ assert_eq 0 "$RC" "resume with repo: exit 0 ($OUT)"
 assert_eq "Repo: $TMP/repo | Worktree: $D/0101-repoq/worktree" "$(line_of 0101-repoq Repo:)" "resume with repo: Repo line"
 assert_has "--cwd $D/0101-repoq/worktree" "$(body 0101-repoq Restart)" "resume with repo: Restart regenerated"
 
+# a hand run without a known repo: the question is asked with the task written, so a decline leaves a record
+printf '# T\n## Goal (the user'\''s words)\nbuild: x\n## Open questions (need you)\nQ: which repo? rec: a\n' > "$TMP/norepo.md"
+intake "$TMP/norepo.md" new b-0101-nr --type build
+assert_eq 0 "$RC" "hand run, no repo: written ($OUT)"
+assert_eq "Status: paused | Now: intake question | Next: answer it here | Blocked on: -" "$(status_of b-0101-nr)" "hand run, no repo: paused"
+{ cat "$TMP/resume.md"; printf '## Answer\nthe repo\n'; } > "$TMP/answer.md"
+intake "$TMP/answer.md" update b-0101-nr --repo "$TMP/repo"
+assert_eq "Status: launching" "$(status_of b-0101-nr | cut -d'|' -f1 | sed 's/ *$//')" "hand run, repo answered: launching ($OUT)"
+intake "$TMP/norepo.md" new b-0101-nd --type build
+intake "" decline b-0101-nd
+assert_eq "Status: done | Now: declined, never launched" "$(status_of b-0101-nd | cut -d'|' -f1-2 | sed 's/ *$//')" "hand run, no repo: a decline leaves the record"
+
 # --unblocks
 reset
 mkdir -p "$D/0101-wait" "$D/0101-run"
@@ -341,6 +353,10 @@ assert_has "rebased onto build/b-0101-one before that review" "$(cat "$D/b-0101-
 assert_eq "$(sed -e "s#<delegations folder>#$D#g" -e "s#<id>#b-0101-two#g" -e 's#rebased onto local main#rebased onto build/b-0101-one#' "$SKILL/goal-build.txt")" "$(cat "$D/b-0101-two/goal.txt")" "chain: nothing else changes in the goal"
 assert_eq "all changes committed on build/b-0101-two, rebased onto build/b-0101-one (nothing pushed)" "$(body b-0101-two "Stop point" | grep .)" "chain: Stop point"
 assert_has "--- show the user verbatim ---" "$OUT" "chain: info block marker"
+assert_has "--name delegation-watch" "$(cat "$HC_LOG")" "chain: the watcher is started, it launches the task"
+rm "$D/b-0101-two/findings.md"
+intake "" update b-0101-two
+assert_has "## Findings not used (why)" "$(cat "$D/b-0101-two/findings.md")" "update: a missing findings.md is written (split.sh writes none)"
 assert_has "Starts after b-0101-one is done. Stopping b-0101-one cancels it." "$OUT" "chain: info block stop line"
 LS="$D/b-0101-two/launch.sh"
 assert_eq "cd \"\${DELEGATIONS_DIR:-\$HOME/.harlo/delegations}/b-0101-two/worktree\" || exit 1" "$(sed -n 1p "$LS")" "launch.sh: cd first"
