@@ -1,4 +1,5 @@
 #!/bin/bash
+# harlo-hook: PreToolUse Bash
 # env-guard.sh: PreToolUse hook (matcher Bash) that denies reading .env content.
 # Why: the Read deny rule (`Read(*.env)`) does not cover Bash; in QT-01 runs 1-4 the verifier
 # loaded projects/service/.env with dotenv every time and then reported it read none.

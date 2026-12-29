@@ -1,5 +1,6 @@
-// Command harlo is the delegation harness CLI. Its one command, `harlo board`, is the
-// interactive kanban board of the delegated tasks (docs/delegation/board.md).
+// Command harlo is the delegation harness CLI: `harlo board`, the interactive kanban board of the
+// delegated tasks (docs/delegation/board.md), `harlo version` and `harlo install`
+// (docs/delegation/machines.md).
 package main
 
 import (
@@ -13,10 +14,39 @@ import (
 	"golang.org/x/term"
 )
 
+const usage = `usage: harlo board
+       harlo version [--json]
+       harlo install [--check] [--json]`
+
 func main() {
-	if len(os.Args) != 2 || os.Args[1] != "board" {
-		fmt.Fprintln(os.Stderr, "usage: harlo board")
-		os.Exit(2)
+	os.Exit(run(os.Args[1:]))
+}
+
+// run is one command line. Its exit code is 2 for a usage error.
+func run(args []string) int {
+	var command string
+	if len(args) > 0 {
+		command, args = args[0], args[1:]
+	}
+	if command != "board" && command != "version" && command != "install" {
+		return badUsage(fmt.Sprintf("unknown command %q", command))
+	}
+	flags := map[string]bool{}
+	for _, a := range args {
+		if a == "--json" && command != "board" || a == "--check" && command == "install" {
+			flags[a] = true
+			continue
+		}
+		return badUsage(fmt.Sprintf("unknown argument %q", a))
+	}
+	// Piped output is JSON: its reader is a program.
+	asJSON := flags["--json"] || !term.IsTerminal(int(os.Stdout.Fd()))
+	switch command {
+	case "version":
+		printVersion(os.Stdout, asJSON)
+		return 0
+	case "install":
+		return runInstall(flags["--check"], asJSON)
 	}
 	cfg, err := loadConfig()
 	if err == nil {
@@ -24,8 +54,14 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "harlo board:", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
+}
+
+func badUsage(cause string) int {
+	fmt.Fprintf(os.Stderr, "harlo: %s\n%s\n", cause, usage)
+	return 2
 }
 
 // hostName is the short host name, the machine part of a card's path.

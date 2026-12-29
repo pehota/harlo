@@ -1,7 +1,7 @@
 #!/bin/bash
 #
-# Run the delegation test suites: skills/delegate/ and skills/ticket/ test-*.sh, hooks/ and quality/,
-# the Go suite of cli/, and `shellcheck -S error` over the tracked shell scripts (errors only, no warnings).
+# Run the delegation test suites: skills/delegate/ and skills/ticket/ test-*.sh, hooks/, quality/ and
+# the repo root's test-*.sh, the Go suite of cli/, and `shellcheck -S error` over the tracked shell scripts (errors only, no warnings).
 #
 # The suites run in parallel, 4 at a time, through the built-in `xargs -P 4` (no other dependency; bash 3.2
 # safe). Each suite is one job and writes its output to its own log in a mktemp dir (removed on exit); when all
@@ -65,7 +65,7 @@ else
   echo "SKIP  cli (go test): go is not installed"
 fi
 
-for t in skills/delegate/test-*.sh skills/ticket/test-*.sh hooks/test-*.sh .githooks/test-*.sh quality/test-*.sh; do
+for t in test-*.sh skills/delegate/test-*.sh skills/ticket/test-*.sh hooks/test-*.sh .githooks/test-*.sh quality/test-*.sh; do
   [ -f "$t" ] || continue
   # test-helpers.sh is a sourced library, not a suite — it matches the glob
   # above by name but has no PASS/FAIL of its own to report.
