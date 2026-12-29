@@ -12,6 +12,7 @@ push stays yours).
 | Part | Path | Job |
 |---|---|---|
 | `/delegate` skill | `skills/delegate/SKILL.md` | Derives a Done when and Done means table from your words, launches the lead without an approval step, and shows you both |
+| `/tech-lead` skill | `skills/tech-lead/SKILL.md` | Splits a large piece of work into chunks, runs each as a `/delegate` task and drives them to done; landing and pushing stay yours |
 | Task file template | `skills/delegate/task-template.md` | The lead's only memory (`task.md`) |
 | `delegation-watch` | `skills/delegate/delegation-watch.sh` | Watcher: nudges a stopped lead once, then pings you; closes finished lead terminals |
 | `run-checks.sh` | `skills/delegate/run-checks.sh` | Build tasks: runs the command rows of the Done means table and the lead's scoped checks in the worktree, writes `checks.md` and prints one summary line with the diff hash; `--full` runs the full check (the lead's `## Full check`, or a CLAUDE.md `## Verify`), which must pass on the final code |
@@ -34,6 +35,7 @@ Link the skill and agents into `~/.claude`:
 ```
 ln -s ~/Work/mine/harlo/skills/delegate ~/.claude/skills/delegate
 ln -s ~/Work/mine/harlo/skills/ticket ~/.claude/skills/ticket
+ln -s ~/Work/mine/harlo/skills/tech-lead ~/.claude/skills/tech-lead
 ln -s ~/Work/mine/harlo/agents/lead.md ~/.claude/agents/lead.md
 ln -s ~/Work/mine/harlo/agents/researcher.md ~/.claude/agents/researcher.md
 ln -s ~/Work/mine/harlo/agents/refuter.md ~/.claude/agents/refuter.md
