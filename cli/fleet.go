@@ -54,6 +54,9 @@ type remoteMachine struct {
 	removing bool     // a try to remove one runs
 
 	rung, dismissed int // pings the bell rang for, and those the popup was closed on
+
+	running runningAction           // the land, open PR or merge there that the board waits for
+	sent    map[string]followUpSent // by task: answers and retries that arrived and no read shows yet
 }
 
 // actionsOff: what is shown of the machine is not current, so nothing is done there.
@@ -77,6 +80,7 @@ type remoteReadMsg struct {
 	version versionInfo
 	snap    snapshot
 	err     error
+	started time.Time // when the read began: what was sent before it is in it, if it arrived
 	at      time.Time
 }
 
@@ -124,7 +128,7 @@ func listCmd() tea.Cmd {
 // readRemoteCmd reads one machine. A harlo too old for `ls` is asked for its version alone.
 func readRemoteCmd(m hcMachine) tea.Cmd {
 	return func() tea.Msg {
-		msg := remoteReadMsg{id: m.ID}
+		msg := remoteReadMsg{id: m.ID, started: time.Now()}
 		out, err := askThere(m, "ls")
 		if err == nil {
 			msg.version, msg.snap, err = decodeLs(out)
@@ -374,12 +378,21 @@ func (m model) updateFleet(msg tea.Msg) (model, tea.Cmd, bool) {
 		r.loading = false
 		r.applyRead(msg)
 		m, cmds := m.afterRead(r, msg.at)
+		if msg.err == nil && r.snap != nil {
+			m.readSince(r, msg.started)
+		}
 		m.rebuild()
 		if ring := m.ringFor(r); ring != nil {
 			cmds = append(cmds, ring)
 		}
 		m.openPings()
 		return m, tea.Batch(cmds...), true
+	case sentMsg:
+		m, cmd := m.sentThere(msg)
+		return m, cmd, true
+	case actedMsg:
+		m, cmd := m.actedThere(msg)
+		return m, cmd, true
 	case claudeMsg:
 		if r := m.remote(msg.id); r != nil {
 			r.claude = msg.state
@@ -453,13 +466,21 @@ func (m model) input(r *remoteMachine) BuildInput {
 	in.Machine, in.Conn = r.id, r.conn
 	in.Tasks = slices.Clone(in.Tasks)
 	for i := range in.Tasks {
-		in.Tasks[i].Row.Next = fixThere(in.Tasks[i].Row.Next, r.hc.Name)
+		in.Tasks[i].Row.Next = fixThere(in.Tasks[i].Row.Next, in.Tasks[i].Row.ID, r.hc.Name)
 	}
+	in.Requests = r.pending(in.Requests)
 	return in
 }
 
-// fixThere words a fix the user must run for the machine it runs on.
-func fixThere(text, machine string) string {
+// fixThere words a fix the user must run for the machine that holds the task. The trust question and the
+// push after a land have a harlo command that runs from here.
+func fixThere(text, id, machine string) string {
+	switch {
+	case strings.HasPrefix(text, "run: ") && strings.Contains(text, "launch-checks.sh accept "):
+		return "run: harlo trust " + id + " --machine " + machine
+	case strings.HasPrefix(text, "git -C ") && strings.HasSuffix(text, " push"):
+		return "harlo push " + id + " --machine " + machine
+	}
 	if command, ok := strings.CutPrefix(text, "run: "); ok {
 		return "on " + machine + ": " + command
 	}

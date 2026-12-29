@@ -1,10 +1,9 @@
 // A card of another machine opened: its chat, its Summary and texts from `harlo show` and the read, and
-// the keys that do not work there yet (docs/delegation/machines.md §3, §8).
+// the keys of its popups, which act on that machine (docs/delegation/machines.md §3).
 package main
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -36,30 +35,35 @@ func showThereCmd(m hcMachine, c Card, intent string) tea.Cmd {
 	}
 }
 
-// notYet refuses a key that does not work on another machine yet.
-func (m model) notYet(key string, c Card) model {
-	name := c.Machine
-	if r := m.remote(c.Machine); r != nil {
-		name = r.hc.Name
-	}
-	m.actErr = key + " does not work on another machine yet (" + name + ")"
-	return m
-}
-
 // reachable is the machine of a card when something can be done there, else the message that says why not.
 func (m model) reachable(c Card) (*remoteMachine, string) {
 	r := m.remote(c.Machine)
-	switch {
-	case r == nil || !r.known:
+	if r == nil || !r.known {
 		return nil, "the machine of " + c.ID + " is not known any more"
-	case r.conn == connReconnecting:
-		return nil, r.hc.Name + " is reconnecting"
-	case r.conn == connOffline:
-		return nil, r.hc.Name + " is not reachable"
-	case r.failure != "":
-		return nil, r.hc.Name + ": harlo ls fails there"
+	}
+	if why := r.unusable(); why != "" {
+		return nil, why
 	}
 	return r, ""
+}
+
+// unusable is why nothing can be done on a machine now, "" when something can.
+func (r *remoteMachine) unusable() string {
+	switch {
+	case !r.known:
+		return r.hc.Name + " is not known any more"
+	case r.conn == connReconnecting:
+		return r.hc.Name + " is reconnecting"
+	case r.conn == connOffline:
+		return r.hc.Name + " is not reachable"
+	case r.failure != "":
+		return r.hc.Name + ": harlo ls fails there"
+	case r.other:
+		return r.hc.Name + ": incompatible harlo"
+	case r.snap == nil:
+		return r.hc.Name + " was not read yet"
+	}
+	return ""
 }
 
 // chatPatience is how long the board stays away after a chat for the clean-up there; a var so tests can
@@ -115,16 +119,21 @@ func (m model) chatDone(msg chatDoneMsg) (model, tea.Cmd) {
 // openRemote acts on a card of another machine, as openSelected does on one of this machine.
 func (m model) openRemote(c Card, attach bool) (tea.Model, tea.Cmd) {
 	switch c.Kind {
-	case cardRequest, cardFailedRequest:
-		title, refused := " · request · ", []string{"x"}
-		if c.Kind == cardFailedRequest {
-			title, refused = " · dispatch failed · ", []string{"r", "x"}
-		}
-		m.popup = &popup{kind: popupText, card: c, title: c.Request.Name + title + c.View.Machine, text: c.Request.Content, refused: refused}
+	case cardRequest:
+		m.popup = &popup{kind: popupText, card: c, title: c.Request.Name + " · request · " + c.View.Machine, text: c.Request.Content, request: c.Request.Name}
+		return m, nil
+	case cardFailedRequest:
+		m.popup = &popup{kind: popupText, card: c, title: c.Request.Name + " · dispatch failed · " + c.View.Machine, text: c.Request.Content, failed: c.Request.Name}
 		return m, nil
 	case cardIntake:
 		if c.Intake.Live {
 			return m, nil // running: nothing to read yet
+		}
+	}
+	// A kept answer comes back without a read of the machine.
+	if attach && c.Answered == "" && c.Pause == "question" {
+		if d := m.followUp(c, false); d != nil {
+			return m.restore(d), nil
 		}
 	}
 	r, why := m.reachable(c)
@@ -155,27 +164,33 @@ func (m model) openShown(msg remoteShowMsg) model {
 		return m
 	}
 	in.Card = c
-	in.Next = fixThere(in.Next, c.View.Machine)
+	in.Next = fixThere(in.Next, c.ID, c.View.Machine)
 	switch msg.intent {
 	case "intake":
 		text := withoutHiddenNames(msg.report.Intake)
 		if text == "" {
 			text = "(no output)"
 		}
-		m.popup = &popup{kind: popupText, card: c, title: "intake-" + c.Intake.ID + " · output · " + c.View.Machine, text: text, refused: []string{"x"}}
+		m.popup = &popup{kind: popupText, card: c, title: "intake-" + c.Intake.ID + " · output · " + c.View.Machine, text: text, intake: c.Intake.ID}
 	case "question":
-		body, _ := sectionByPrefix(splitSections(in.TaskMD), "Open questions")
-		question := strings.Join(contentLines(body, false), "\n")
-		if question == "" {
-			question = "(no question found in task.md)"
+		if d := m.followUp(c, false); d != nil {
+			return m.restore(d)
 		}
-		m.popup = &popup{kind: popupText, card: c, title: c.ID + " · intake question · " + c.View.Machine,
-			text: question + "\n\nAnswering does not work on another machine yet."}
+		body, _ := sectionByPrefix(splitSections(in.TaskMD), "Open questions")
+		question := contentLines(body, false)
+		if len(question) == 0 {
+			question = []string{"(no question found in task.md)"}
+		}
+		w, h := m.popupMax()
+		form := newAnswerForm(c.ID, question, w, h)
+		form.machine, form.name = c.Machine, c.View.Machine
+		form.resize(w, h)
+		m.popup = &popup{kind: popupAnswer, answer: form}
 	case "cantlaunch":
 		reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(c.Task.Row.Now, cantLaunch), ":"))
 		m.popup = &popup{kind: popupText, card: c, title: c.ID + " · can't launch · " + c.View.Machine,
-			text:    "Can't launch: " + reason + "\n\nFix: " + in.Next + "\n\nRetrying does not work on another machine yet.",
-			refused: []string{"r"}}
+			text:  "Can't launch: " + reason + "\n\nFix: " + in.Next + "\n\nThen press r to retry the task.",
+			retry: c.ID, draft: m.followUp(c, true)}
 	default:
 		m = m.openFromSummary(summaryMsg{input: in, intent: msg.intent})
 		p := *m.popup
@@ -185,35 +200,51 @@ func (m model) openShown(msg remoteShowMsg) model {
 	return m
 }
 
-// remoteKey handles the keys of a popup over a card of another machine that differ from this one's. done is
-// false for a key that works as on this machine.
-func (m model) remoteKey(k string) (tea.Model, tea.Cmd, bool) {
+// remoteKey handles a key of a popup over a card of another machine, beyond closing and scrolling: each
+// acts on that machine.
+func (m model) remoteKey(k string) (tea.Model, tea.Cmd) {
 	p := m.popup
-	if slices.Contains(p.refused, k) {
-		return m.notYet(k, p.card), nil, true
+	if p.kind == popupText {
+		switch {
+		case p.request != "" && k == "x", p.failed != "" && k == "x":
+			return m.actThere(removeRequestThere, p.card.Request.Name)
+		case p.failed != "" && k == "r":
+			return m.actThere(requeueRequestThere, p.card.Request.Name)
+		case p.intake != "" && k == "x":
+			return m.actThere(removeIntakeThere, p.card.Intake.ID)
+		case p.retry != "" && k == "r":
+			next, cmd, refused := m.sendRemote(formMachine{id: p.card.Machine, name: p.card.View.Machine}, newRequest{ID: p.retry, Text: "-"})
+			if refused != "" {
+				next.actErr = refused
+			}
+			return next, cmd
+		}
 	}
 	if p.kind != popupSummary {
-		return m, nil, false
+		return m, nil
 	}
 	switch k {
-	case "L", "P", "M":
-		return m.notYet(k, p.card), nil, true
+	case "L":
+		return m.startLand(p.card)
+	case "P":
+		return m.startOpenPR(p.card)
+	case "M":
+		return m.startMerge(p.card)
 	case "o":
 		m.popup = &popup{kind: popupText, card: p.card, title: p.card.ID + " · task.md · " + p.card.View.Machine, text: p.taskMD, from: p}
-		return m, nil, true
 	case "enter":
 		if !p.card.LeadLive {
-			return m, nil, true
+			return m, nil
 		}
 		r, why := m.reachable(p.card)
 		if r == nil {
 			m.actErr = why
-			return m, nil, true
+			return m, nil
 		}
 		m.popup = nil
-		return m, m.chatThere(r, p.card.ID), true
+		return m, m.chatThere(r, p.card.ID)
 	}
-	return m, nil, false
+	return m, nil
 }
 
 // withoutHiddenNames leaves out the lines of a program's output that name what harlo hides.

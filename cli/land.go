@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -43,10 +44,12 @@ type runningAction struct {
 }
 
 // actionDoneMsg is the end of an action for one task: its stdout and stderr together, and the exit error.
+// machine and name are those of the other machine it ran on, "" for this one.
 type actionDoneMsg struct {
-	action  action
-	id, out string
-	err     error
+	action        action
+	id, out       string
+	machine, name string
+	err           error
 }
 
 // canLand reports whether L applies to a card: a build task land.sh can start or resume. land.sh
@@ -101,14 +104,59 @@ func actionCmd(cfg Config, a action, id string) tea.Cmd {
 	}
 }
 
-// start runs an action unless one is running already: L, P and M share this guard.
-func (m model) start(a action, id string) (tea.Model, tea.Cmd) {
-	if m.running.id != "" {
-		m.actErr = m.running.action.running + " " + m.running.id + " already running"
+// actionThereCmd runs an action on another machine, or follows the run of it that is there already. The
+// board never takes the terminal for it, and closing the board leaves the run going.
+func actionThereCmd(m hcMachine, a action, id string) tea.Cmd {
+	return func() tea.Msg {
+		out, err := runThere(m.Name, a, id)
+		return actionDoneMsg{action: a, id: id, machine: m.ID, name: m.Name, out: out, err: err}
+	}
+}
+
+// runningOn is the action in flight on the machine of a card: one at a time on each machine.
+func (m model) runningOn(c Card) runningAction {
+	if c.Machine == "" {
+		return m.running
+	}
+	if r := m.remote(c.Machine); r != nil {
+		return r.running
+	}
+	return runningAction{}
+}
+
+// label is how the board names the task of an address to the user: a task of another machine by its
+// machine's name.
+func (m model) label(address string) string {
+	for _, r := range m.fleet {
+		if id, ok := strings.CutPrefix(address, r.id+"/"); ok {
+			return r.hc.Name + "/" + id
+		}
+	}
+	return address
+}
+
+// start runs an action unless one is running on the card's machine already: L, P and M share this guard.
+func (m model) start(a action, c Card) (tea.Model, tea.Cmd) {
+	var there *remoteMachine
+	if c.Machine != "" {
+		r, why := m.reachable(c)
+		if r == nil {
+			m.actErr = why
+			return m, nil
+		}
+		there = r
+	}
+	if running := m.runningOn(c); running.id != "" {
+		m.actErr = running.action.running + " " + m.label(address(c.Machine, running.id)) + " already running"
 		return m, nil
 	}
-	m.actErr, m.running = "", runningAction{action: a, id: id}
-	return m, actionCmd(m.cfg, a, id)
+	m.actErr = ""
+	if there != nil {
+		there.running = runningAction{action: a, id: c.ID}
+		return m, actionThereCmd(there.hc, a, c.ID)
+	}
+	m.running = runningAction{action: a, id: c.ID}
+	return m, actionCmd(m.cfg, a, c.ID)
 }
 
 // startLand handles L on a card: land.sh for an eligible one, else a footer hint.
@@ -117,7 +165,7 @@ func (m model) startLand(c Card) (tea.Model, tea.Cmd) {
 		m.actErr = "L: " + c.ID + " is not a done build"
 		return m, nil
 	}
-	return m.start(landAction, c.ID)
+	return m.start(landAction, c)
 }
 
 // startOpenPR handles P on a card.
@@ -126,7 +174,7 @@ func (m model) startOpenPR(c Card) (tea.Model, tea.Cmd) {
 		m.actErr = "P: " + c.ID + " is not a done build"
 		return m, nil
 	}
-	return m.start(openPRAction, c.ID)
+	return m.start(openPRAction, c)
 }
 
 // startMerge handles M on a card. A merge deploys, so the first M only arms it and the second M on
@@ -138,36 +186,63 @@ func (m model) startMerge(c Card) (tea.Model, tea.Cmd) {
 		m.actErr = "M: " + c.ID + " is not ready to merge"
 		return m, nil
 	}
-	if armed != c.ID && m.running.id == "" {
-		m.confirmMerge = c.ID
+	if c.Machine != "" {
+		if r, why := m.reachable(c); r == nil {
+			m.actErr = why
+			return m, nil
+		}
+	}
+	if armed != c.address() && m.runningOn(c).id == "" {
+		m.confirmMerge = c.address()
 		return m, nil
 	}
-	return m.start(mergeAction, c.ID)
+	return m.start(mergeAction, c)
 }
 
 // confirmText is what an armed merge says.
-func confirmText(id string) string { return "press M again to merge " + id + " (this deploys)" }
+func confirmText(task string) string { return "press M again to merge " + task + " (this deploys)" }
 
-// stillMergeable reports whether the card of id is on the board and ready to merge.
-func (m model) stillMergeable(id string) bool {
+// stillMergeable reports whether the card of an address is on the board, ready to merge, on a machine
+// where something can be done.
+func (m model) stillMergeable(address string) bool {
 	for _, col := range m.cols {
 		for _, c := range col {
-			if c.address() == id {
-				return canMerge(c)
+			if c.address() == address {
+				if c.Machine == "" {
+					return canMerge(c)
+				}
+				r, _ := m.reachable(c)
+				return r != nil && canMerge(c)
 			}
 		}
 	}
 	return false
 }
 
-// actionResult is the text popup of a finished action: its output, or the output as an error.
+// actionResult is the text popup of a finished action: its output, or the output as an error. For another
+// machine it says whether the action ran there, may have, or did not start.
 func actionResult(msg actionDoneMsg) *popup {
-	if msg.err == nil {
-		return &popup{kind: popupText, title: msg.id + " · " + msg.action.success, text: msg.out}
+	on := ""
+	if msg.machine != "" {
+		on = " · " + msg.name
 	}
-	text := msg.action.name + " failed: " + msg.err.Error()
+	if msg.err == nil {
+		return &popup{kind: popupText, result: true, title: msg.id + " · " + msg.action.success + on, text: msg.out}
+	}
+	end, text := " failed", msg.action.name+" failed: "+msg.err.Error()
+	var remote *remoteError
+	var there *thereError
+	switch {
+	case msg.machine == "":
+	case errors.As(msg.err, &there):
+		text = msg.action.name + " failed: " + causeThere(msg.err)
+	case errors.As(msg.err, &remote) && remote.Kind == mayHaveRun:
+		end, text = " not confirmed", msg.action.name+" may have run on "+msg.name+": "+causeThere(msg.err)
+	default:
+		end, text = " not started", "nothing was sent: "+causeThere(msg.err)
+	}
 	if msg.out != "" {
 		text += "\n\n" + msg.out
 	}
-	return &popup{kind: popupText, title: msg.id + " · " + msg.action.name + " failed", text: text}
+	return &popup{kind: popupText, result: true, title: msg.id + " · " + msg.action.name + end + on, text: text}
 }

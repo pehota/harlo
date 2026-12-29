@@ -93,10 +93,11 @@ type popup struct {
 	answer  answerForm
 	sel     int // pings and machine lists: the selected line
 
-	refused []string // text of a card of another machine: the keys that do not work there yet
-	taskMD  string   // summary of a card of another machine: its task.md, for o
-	key     string   // pick: u or a
-	ids     []string // pick: the machines to choose from
+	taskMD string   // summary of a card of another machine: its task.md, for o
+	key    string   // pick: u or a
+	ids    []string // pick: the machines to choose from
+	draft  *draft   // new task, answer, can't launch: what of it was sent to another machine
+	result bool     // text: what came of an action
 }
 
 type model struct {
@@ -137,6 +138,7 @@ type model struct {
 	filter   string           // the machine whose cards show: "" all, thisMachine, or an id
 	now      time.Time        // the time of the last load or read: cards age by it
 	reopen   bool             // harlo on this machine was updated from here
+	drafts   []*draft         // sends to other machines that did not succeed (yet), oldest first
 }
 
 // newModel starts with its first load in flight (Init starts it).
@@ -312,31 +314,29 @@ func (m model) popupBox(p *popup) box {
 		return newBox(body, boxSpec{Left: "pings", Footer: "j/k choose · Enter jump to the task · esc close, all seen", Width: min(w, 100)})
 	case popupSummary:
 		footer := "o task.md · j/k scroll · esc close"
-		here := p.card.Machine == "" // the deliveries do not work on another machine yet
-		if here && canMerge(p.card) {
+		if canMerge(p.card) {
 			footer = "M merge · " + footer
 		}
-		if here && canOpenPR(p.card) {
+		if canOpenPR(p.card) {
 			key := "P open PR · "
 			if t := p.card.Task; resumesPR(t.Row.Phase, t.Row.Now, t.PR != "") {
 				key = "P resume the PR · "
 			}
 			footer = key + footer
 		}
-		if here && canLand(p.card) {
+		if canLand(p.card) {
 			footer = "L land · " + footer
 		}
 		if p.card.LeadLive {
 			footer = "Enter attach · " + footer
 		}
 		if m.confirmMerge == p.card.address() {
-			footer = confirmText(p.card.ID)
+			footer = confirmText(m.label(p.card.address()))
 		}
 		return summaryBox(p.summary, footer, min(w, 100))
 	default:
 		footer := "j/k scroll · esc back · q close"
 		switch {
-		case p.card.Machine != "": // nothing is offered there yet
 		case p.request != "":
 			footer = "j/k scroll · x delete the request · esc back · q close"
 		case p.failed != "":
@@ -346,7 +346,11 @@ func (m model) popupBox(p *popup) box {
 		case p.retry != "":
 			footer = "r retry the task · j/k scroll · esc back · q close"
 		}
-		return textBox(p.text, boxSpec{Left: p.title, Footer: footer, Width: w})
+		text := p.text
+		if p.draft != nil {
+			text += "\n\n" + strings.Join(p.draft.status(), "\n")
+		}
+		return textBox(text, boxSpec{Left: p.title, Footer: footer, Width: w})
 	}
 }
 
@@ -354,9 +358,17 @@ func (m model) popupBox(p *popup) box {
 func (m model) popupView(p *popup) string {
 	switch p.kind {
 	case popupNewTask:
-		return p.form.view()
+		form := p.form
+		if p.draft != nil {
+			form.status, form.held = p.draft.status(), m.held(p.draft)
+		}
+		return form.view()
 	case popupAnswer:
-		return p.answer.view()
+		form := p.answer
+		if p.draft != nil {
+			form.status, form.held = p.draft.status(), m.held(p.draft)
+		}
+		return form.view()
 	case popupMachines:
 		return m.machinesView(p)
 	case popupPick:
@@ -457,13 +469,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.startLoad(true)
 	case actionDoneMsg:
-		m.running = runningAction{}
-		if m.formOpen() { // typed text is never replaced: the result goes to the footer
-			m.actErr = msg.action.name + " " + msg.id + ": " + strings.Join(strings.Fields(msg.out), " ")
-		} else {
-			m.popup = actionResult(msg)
-		}
-		return m.startLoad(true)
+		return m.actionDone(msg)
 	case watcherDoneMsg:
 		m.watching = false
 		if msg.err != nil {
@@ -477,7 +483,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.actErr = msg.err.Error()
 			return m, nil
 		}
-		m.popup = nil
+		// A late success never closes a form for another machine, whose text it does not stand for.
+		if p := m.popup; p != nil && p.draft == nil && p.form.target().id == "" && p.answer.machine == "" {
+			m.popup = nil
+		}
 		return m.startLoad(true)
 	}
 	if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "ctrl+c" {
@@ -497,6 +506,41 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.boardKey(k.String())
 	}
 	return m, nil
+}
+
+// actionDone shows what came of an action: in a popup, over an earlier result that esc goes back to, or on
+// the footer while a form is open, whose typed text is never replaced.
+func (m model) actionDone(msg actionDoneMsg) (model, tea.Cmd) {
+	r := m.remote(msg.machine)
+	if msg.machine == "" {
+		m.running = runningAction{}
+	} else if r != nil {
+		r.running = runningAction{}
+	}
+	result := actionResult(msg)
+	if m.formOpen() {
+		said := msg.out
+		if msg.machine != "" && msg.err != nil {
+			said = result.text
+		}
+		task := msg.id
+		if msg.machine != "" {
+			task = msg.name + "/" + task
+		}
+		m.actErr = msg.action.name + " " + task + ": " + strings.Join(strings.Fields(said), " ")
+	} else {
+		if m.popup != nil && m.popup.result {
+			result.from = m.popup
+		}
+		m.popup = result
+	}
+	switch {
+	case msg.machine == "":
+		return m.startLoad(true)
+	case r == nil:
+		return m, nil
+	}
+	return m.readNow(r)
 }
 
 // formOpen reports whether a form with typed text is open (new task or answer).
@@ -605,39 +649,89 @@ func (m model) onLead(msg leadMsg) (tea.Model, tea.Cmd) {
 	return m, summaryCmd(m.cfg, msg.card, "")
 }
 
-func (m model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if m.popup.kind == popupAnswer {
-		form, cmd, result := m.popup.answer.update(msg)
-		switch result {
-		case resultCancel:
-			m.popup = nil
-		case resultSubmit:
-			m.popup = &popup{kind: popupAnswer, answer: form}
-			if m.sending {
-				return m, nil
+// newTaskForm opens an empty new task form. With another machine on the list it has the machine field, on
+// the machine chosen with m, else this one.
+func (m model) newTaskForm() (model, tea.Cmd) {
+	w, h := m.popupMax()
+	var machines []formMachine
+	at := 0
+	if len(m.fleet) > 0 {
+		machines = []formMachine{{name: m.host, repos: distinctRepos(m.tasks)}}
+		for _, r := range m.fleet {
+			if r.id == m.filter {
+				at = len(machines)
 			}
-			m.sending, m.actErr = true, ""
-			return m, writeRequestCmd(m.cfg, newRequest{ID: form.id, Answer: true, Text: form.text.Value()})
-		default:
-			m.popup = &popup{kind: popupAnswer, answer: form}
+			machines = append(machines, formMachine{id: r.id, name: r.hc.Name, repos: distinctRepos(m.cardTasks(r.id))})
 		}
-		return m, cmd
 	}
-	form, cmd, result := m.popup.form.update(msg)
+	form := newNewTask(distinctRepos(m.tasks), w, h)
+	if machines == nil {
+		m.popup = &popup{kind: popupNewTask, form: form}
+		return m, form.path.Focus()
+	}
+	cmd := form.setMachines(machines, at)
+	m.popup = &popup{kind: popupNewTask, form: form}
+	return m, cmd
+}
+
+func (m model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
+	p := *m.popup
+	var cmd tea.Cmd
+	var result newTaskResult
+	if p.kind == popupAnswer {
+		p.answer, cmd, result = p.answer.update(msg)
+	} else {
+		// A form that keeps its text makes room for another task.
+		if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "ctrl+n" && p.draft != nil && m.held(p.draft) {
+			m.closeDraft(p)
+			return m.newTaskForm()
+		}
+		p.form.held = p.draft != nil && m.held(p.draft)
+		p.form, cmd, result = p.form.update(msg)
+	}
 	switch result {
 	case resultCancel:
 		m.popup = nil
+		m.closeDraft(p)
+		return m, cmd
 	case resultSubmit:
-		m.popup = &popup{kind: popupNewTask, form: form} // stays open until request.sh says it worked
-		if m.sending {
-			return m, nil
-		}
-		m.sending, m.actErr = true, ""
-		return m, writeRequestCmd(m.cfg, newRequest{Cwd: form.cwd, Text: form.text.Value()})
-	default:
-		m.popup = &popup{kind: popupNewTask, form: form}
+		m.popup = &p // stays open until it is known that it was sent
+		return m.submit()
 	}
+	m.popup = &p
 	return m, cmd
+}
+
+// submit sends what the open form holds, to this machine or to another one.
+func (m model) submit() (tea.Model, tea.Cmd) {
+	p := *m.popup
+	to, req := p.form.target(), newRequest{Cwd: p.form.cwd, Text: p.form.text.Value()}
+	if p.kind == popupAnswer {
+		to = formMachine{id: p.answer.machine, name: p.answer.name}
+		req = newRequest{ID: p.answer.id, Answer: true, Text: p.answer.text.Value()}
+	}
+	if to.id != "" {
+		next, cmd, refused := m.sendRemote(to, req)
+		if refused != "" {
+			p.form.err, p.answer.err = refused, refused
+			next.popup = &p
+		} else {
+			p = *next.popup
+			p.form.err, p.answer.err = "", ""
+			next.popup = &p
+		}
+		return next, cmd
+	}
+	if m.sending {
+		return m, nil
+	}
+	if p.draft != nil { // it goes to this machine after all
+		m.dropDraft(p.draft)
+		p.draft = nil
+		m.popup = &p
+	}
+	m.sending, m.actErr = true, ""
+	return m, writeRequestCmd(m.cfg, req)
 }
 
 // closePopup closes the open popup. back: a text popup opened from a Summary returns to it
@@ -645,6 +739,7 @@ func (m model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m model) closePopup(back bool) model {
 	p := m.popup
 	m.popup = nil
+	m.closeDraft(*p)
 	if p.kind == popupText && back {
 		m.popup = p.from
 	}
@@ -670,9 +765,7 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 	}
 	p := m.popup
 	if p.card.Machine != "" {
-		if next, cmd, done := m.remoteKey(k); done {
-			return next, cmd
-		}
+		return m.remoteKey(k) // nothing below touches a file or a lead of this machine for it
 	}
 	if p.kind == popupText && p.failed != "" && (k == "r" || k == "x") {
 		var err error
@@ -731,9 +824,6 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 }
 
 func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
-	if c, ok := m.selected(); ok && c.Machine != "" && (k == "L" || k == "P" || k == "M") {
-		return m.notYet(k, c), nil
-	}
 	switch k {
 	case "q":
 		return m, tea.Quit
@@ -754,10 +844,10 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 	case "j", "down":
 		m.sel[m.col] = max(0, min(len(m.cols[m.col])-1, m.sel[m.col]+1))
 	case "n":
-		w, h := m.popupMax()
-		form := newNewTask(distinctRepos(m.tasks), w, h)
-		m.popup = &popup{kind: popupNewTask, form: form}
-		return m, form.path.Focus()
+		if d := m.findDraft(func(d *draft) bool { return d.task == "" }); d != nil {
+			return m.restore(d), nil
+		}
+		return m.newTaskForm()
 	case "enter":
 		if c, ok := m.selected(); ok && c.Kind == cardDateHeader {
 			return m.toggleDate(c), nil
@@ -904,11 +994,11 @@ func (m model) boardView() string {
 func (m model) footer() string {
 	switch {
 	case m.confirmMerge != "":
-		return errStyle.Render(cutRunes(confirmText(m.confirmMerge), m.width))
+		return errStyle.Render(cutRunes(confirmText(m.label(m.confirmMerge)), m.width))
 	case m.actErr != "":
 		return errStyle.Render(quoteLine(m.actErr, m.width))
-	case m.running.id != "":
-		return dimStyle.Render(cutRunes(m.running.action.running+" "+m.running.id+"…", m.width))
+	case len(m.runningLines()) > 0:
+		return dimStyle.Render(cutRunes(strings.Join(m.runningLines(), " · "), m.width))
 	case m.loadErr != "":
 		return errStyle.Render(quoteLine(m.loadErr, m.width))
 	case m.fleetErr != "":
@@ -928,6 +1018,20 @@ func (m model) footer() string {
 		hint += " · updated " + m.updated.Format("15:04:05")
 	}
 	return dimStyle.Render(cutRunes(hint, m.width))
+}
+
+// runningLines say what runs, on this machine first.
+func (m model) runningLines() []string {
+	var out []string
+	if m.running.id != "" {
+		out = append(out, m.running.action.running+" "+m.running.id+"…")
+	}
+	for _, r := range m.fleet {
+		if r.running.id != "" {
+			out = append(out, r.running.action.running+" "+r.hc.Name+"/"+r.running.id+"…")
+		}
+	}
+	return out
 }
 
 // quoteLine quotes a message to fit width runes; a longer one ends in … so the

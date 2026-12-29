@@ -16,20 +16,35 @@ type answerForm struct {
 	text     textarea.Model
 	width    int
 	maxH     int
+
+	machine, name string   // of another machine that holds the task, "" for this one
+	err           string   // why it was not sent there
+	status        []string // what came of sending it there
+	held          bool     // closing keeps the text
+}
+
+// resize fits the form to a popup of at most maxW x maxH characters.
+func (a *answerForm) resize(maxW, maxH int) {
+	a.width, a.maxH = max(20, min(popupWidth, maxW-6)), maxH
+	a.text.SetWidth(a.width)
+	rows := answerRows
+	if a.machine != "" { // on a small terminal what came of sending it needs room too
+		rows = max(1, min(rows, maxH-borderRows-8))
+	}
+	a.text.SetHeight(rows)
 }
 
 const answerRows = 4 // rows of the answer field
 
 func newAnswerForm(id string, question []string, maxW, maxH int) answerForm {
-	inner := max(20, min(popupWidth, maxW-6))
 	text := textarea.New()
 	text.ShowLineNumbers = false
 	text.Prompt = ""
-	text.SetWidth(inner)
-	text.SetHeight(answerRows)
 	text.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("ctrl+enter", "alt+enter"))
 	text.Focus()
-	return answerForm{id: id, question: question, text: text, width: inner, maxH: maxH}
+	a := answerForm{id: id, question: question, text: text}
+	a.resize(maxW, maxH)
+	return a
 }
 
 // update handles one message and says whether the popup is done.
@@ -54,13 +69,25 @@ func (a answerForm) update(msg tea.Msg) (answerForm, tea.Cmd, newTaskResult) {
 // answer field and the key hints.
 func (a answerForm) view() string {
 	head := []string{"Intake question for " + a.id, ""}
-	tail := []string{"", dimStyle.Render("Enter send · ctrl+enter new line · esc cancel")}
+	hint := "Enter send · ctrl+enter new line · esc cancel"
+	if a.name != "" {
+		head[0] += " · " + a.name
+	}
+	if a.held {
+		hint = "esc close, the text is kept"
+	}
+	tail := []string{"", dimStyle.Render(hint)}
 	field := strings.Split(a.text.View(), "\n")
 	var wrapped []string
 	for _, l := range a.question {
 		wrapped = append(wrapped, wrapText(l, a.width)...)
 	}
-	room := max(1, a.maxH-borderRows-len(head)-len(field)-len(tail)-1)
+	room := a.maxH - borderRows - len(head) - len(field) - len(tail) - 1
+	if a.machine != "" {
+		status := statusRows(a.err, a.status, size{a.width, max(1, room-1)})
+		tail, room = append(tail, status...), room-len(status)
+	}
+	room = max(1, room)
 	if len(wrapped) > room {
 		wrapped = append(wrapped[:room-1], cutEllipsis(wrapped[room-1]+" …", a.width))
 	}

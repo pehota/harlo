@@ -247,7 +247,7 @@ func TestFixRunsOnTheCardsMachine(t *testing.T) {
 		"go on, or finish with x.sh": "go on, or finish on big-mac with x.sh",
 		"answer the ping":            "answer the ping",
 	} {
-		if got := fixThere(in, "big-mac"); got != want {
+		if got := fixThere(in, "b", "big-mac"); got != want {
 			t.Errorf("%q: %q", in, got)
 		}
 	}

@@ -382,83 +382,29 @@ func onVps(t *testing.T, info TaskInfo, lead bool) model {
 	return m
 }
 
-func TestStepFourKeysOnARemoteCardSayNo(t *testing.T) {
-	done := task("a", "done", "2026-12-12 14:00")
-	ready := task("a", "pr", "2026-12-12 14:00")
-	ready.Row.Now = prApproved
-	for key, info := range map[string]TaskInfo{"L": done, "P": done, "M": ready} {
-		m := onVps(t, info, false)
-		for _, where := range []string{"board", "summary"} {
-			if where == "summary" {
-				c, _ := m.selected()
-				m, _ = send(m, remoteShowMsg{card: c, report: showReport{ID: "a"}})
-				if rows := strings.Split(ansi.Strip(m.popupView(m.popup)), "\n"); !strings.Contains(rows[len(rows)-2], "│ o task.md · j/k scroll · esc close") {
-					t.Errorf("not offered:\n%s", rows[len(rows)-2])
-				}
-			}
-			next, cmd := press(m, key)
-			if cmd != nil || next.confirmMerge != "" || next.running.id != "" || next.actErr != key+" does not work on another machine yet (vps)" {
-				t.Errorf("%s on the %s: %q %v", key, where, next.actErr, next.confirmMerge)
-			}
-		}
-	}
-}
-
-func TestRemoteRequestAndPausedPopupsOfferNothing(t *testing.T) {
+func TestRemoteRequestAndPausedPopupsOfferWhatThisMachinesDo(t *testing.T) {
 	m := fleetModel(t, onList("vps", "connected"))
 	question := task("q", "paused", "2026-12-12 14:00")
 	question.Row.Now = "intake question"
-	stuck := task("s", "paused", "2026-12-12 14:00")
-	stuck.Row.Now, stuck.Row.Next = "can't launch: not trusted", "run: bash accept.sh s"
-	s := tasksThere(question, stuck)
+	s := tasksThere(question)
 	s.Requests = []Request{{Name: "r1.md", Content: "Do it there.\n", Body: "Do it there."}}
 	s.Failed = []Request{{Name: "r2.md", Content: "Error: x\n\nBroken.\n"}}
 	m, _ = send(m, answered("vps", s))
-	open := func(address string, msg tea.Msg) (model, string) {
-		t.Helper()
+	for address, says := range map[string][]string{
+		"id-vps/r1.md":        {"Do it there.", "x delete the request"},
+		"id-vps/failed/r2.md": {"Broken.", "r re-queue · x delete"},
+	} {
 		if !m.follow(address) {
 			t.Fatal("no card " + address)
 		}
-		next, cmd := press(m, "enter")
-		if msg != nil {
-			if cmd == nil {
-				t.Fatal("no read")
-			}
-			next, _ = send(next, msg)
+		next, _ := press(m, "enter")
+		if next.popup == nil {
+			t.Fatalf("%s: %q", address, next.actErr)
 		}
-		if next.popup == nil || next.popup.kind != popupText {
-			t.Fatalf("%s: %+v %q", address, next.popup, next.actErr)
-		}
-		return next, ansi.Strip(next.popupView(next.popup))
-	}
-	for _, c := range []struct {
-		address, says string
-		intent        string
-		keys          []string
-	}{
-		{address: "id-vps/r1.md", says: "Do it there.", keys: []string{"x"}},
-		{address: "id-vps/failed/r2.md", says: "Broken.", keys: []string{"r", "x"}},
-		{address: "id-vps/q", says: "Answering does not work on another machine yet.", intent: "question"},
-		{address: "id-vps/s", says: "Fix: on vps: bash accept.sh s", intent: "cantlaunch", keys: []string{"r"}},
-	} {
-		var msg tea.Msg
-		if c.intent != "" {
-			card := cardAt(t, m, c.address)
-			msg = remoteShowMsg{card: card, intent: c.intent, report: showReport{SummaryInput: SummaryInput{TaskMD: "## Open questions\n\nWhich?\n", Next: card.Task.Row.Next}}}
-		}
-		next, view := open(c.address, msg)
-		if !strings.Contains(view, c.says) {
-			t.Errorf("%s: %s", c.address, view)
-		}
-		for _, not := range []string{"x delete", "r re-queue", "r retry", "press r", "Enter send"} {
-			if strings.Contains(view, not) {
-				t.Errorf("%s offers %q:\n%s", c.address, not, view)
-			}
-		}
-		for _, k := range c.keys {
-			refused, cmd := press(next, k)
-			if cmd != nil || refused.actErr != k+" does not work on another machine yet (vps)" {
-				t.Errorf("%s %s: %q", c.address, k, refused.actErr)
+		view := ansi.Strip(next.popupView(next.popup))
+		for _, want := range says {
+			if !strings.Contains(view, want) {
+				t.Errorf("%s: missing %q in\n%s", address, want, view)
 			}
 		}
 	}
@@ -505,10 +451,6 @@ func TestAFailedIntakeThereShowsItsOutputWithoutHiddenLines(t *testing.T) {
 	m, _ = send(m, remoteShowMsg{card: cardAt(t, m, "id-vps/intake-x"), intent: "intake", report: showReport{Intake: "it broke\nrun hc ls\nbye\n"}})
 	if m.popup == nil || m.popup.text != "it broke\nbye\n(some lines are left out)\n" {
 		t.Errorf("%+v", m.popup)
-	}
-	next, cmd := press(m, "x")
-	if cmd != nil || next.actErr != "x does not work on another machine yet (vps)" {
-		t.Error(next.actErr)
 	}
 }
 
