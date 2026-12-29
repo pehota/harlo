@@ -1,12 +1,14 @@
 // Command harlo is the delegation harness CLI: `harlo board`, the interactive kanban board of the
-// delegated tasks (docs/delegation/board.md), `harlo version` and `harlo install`
+// delegated tasks (docs/delegation/board.md), and `harlo version`, `install`, `update` and `machine`
 // (docs/delegation/machines.md).
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,38 +17,130 @@ import (
 )
 
 const usage = `usage: harlo board
-       harlo version [--json]
-       harlo install [--check] [--json]`
+       harlo version [--machine <name>] [--json]
+       harlo install [--check] [--yes] [--machine <name>] [--json]
+       harlo update [--yes] [--machine <name>] [--json]
+       harlo machine add <name|target> [--json]
+       harlo machine ls [--json]
+       harlo machine login <name> [--json]
+       harlo machine rm <name|id> [--json]`
 
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
+// commandLine is a parsed command line.
+type commandLine struct {
+	Command string // "machine add" and the like are one command
+	Flags   map[string]bool
+	Machine string // --machine
+	Operand string // the machine a `machine` command is about
+}
+
+// commands is what each command takes: its flags and whether it needs an operand.
+var commands = map[string]struct {
+	flags   []string
+	operand bool
+}{
+	"board":         {},
+	"version":       {flags: []string{"--json", "--machine"}},
+	"install":       {flags: []string{"--check", "--yes", "--json", "--machine"}},
+	"update":        {flags: []string{"--yes", "--json", "--machine"}},
+	"machine add":   {flags: []string{"--json"}, operand: true},
+	"machine ls":    {flags: []string{"--json"}},
+	"machine login": {flags: []string{"--json"}, operand: true},
+	"machine rm":    {flags: []string{"--json"}, operand: true},
+}
+
+// parseArgs reads a command line; flags may come in any order.
+func parseArgs(args []string) (commandLine, error) {
+	line := commandLine{Flags: map[string]bool{}}
+	var words, flags []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--machine":
+			if i++; i == len(args) {
+				return line, errors.New("--machine needs a name")
+			}
+			line.Machine = args[i]
+			flags = append(flags, a)
+		case strings.HasPrefix(a, "-"):
+			line.Flags[a] = true
+			flags = append(flags, a)
+		default:
+			words = append(words, a)
+		}
+	}
+	if len(words) == 0 {
+		return line, errors.New("no command")
+	}
+	line.Command, words = words[0], words[1:]
+	if line.Command == "machine" && len(words) > 0 {
+		line.Command, words = line.Command+" "+words[0], words[1:]
+	}
+	takes, known := commands[line.Command]
+	if !known {
+		return line, fmt.Errorf("unknown command %q", line.Command)
+	}
+	for _, f := range flags {
+		if !slices.Contains(takes.flags, f) {
+			return line, fmt.Errorf("unknown argument %q", f)
+		}
+	}
+	if takes.operand && len(words) > 0 {
+		line.Operand, words = words[0], words[1:]
+	}
+	if takes.operand && line.Operand == "" {
+		return line, fmt.Errorf("%s needs a machine", line.Command)
+	}
+	if len(words) > 0 {
+		return line, fmt.Errorf("unknown argument %q", words[0])
+	}
+	return line, nil
+}
+
+func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
+
 // run is one command line. Its exit code is 2 for a usage error.
 func run(args []string) int {
-	var command string
-	if len(args) > 0 {
-		command, args = args[0], args[1:]
-	}
-	if command != "board" && command != "version" && command != "install" {
-		return badUsage(fmt.Sprintf("unknown command %q", command))
-	}
-	flags := map[string]bool{}
-	for _, a := range args {
-		if a == "--json" && command != "board" || a == "--check" && command == "install" {
-			flags[a] = true
-			continue
-		}
-		return badUsage(fmt.Sprintf("unknown argument %q", a))
+	line, err := parseArgs(args)
+	if err != nil {
+		return badUsage(err.Error())
 	}
 	// Piped output is JSON: its reader is a program.
-	asJSON := flags["--json"] || !term.IsTerminal(int(os.Stdout.Fd()))
-	switch command {
+	asJSON := line.Flags["--json"] || !isTerminal(os.Stdout)
+	// hc asks its questions when stdin and stderr are a terminal; a terminal to attach to needs stdout too.
+	tty := isTerminal(os.Stdin) && isTerminal(os.Stderr) &&
+		(line.Command != "machine login" || isTerminal(os.Stdout))
+	c := console{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, TTY: tty, JSON: asJSON}
+	switch line.Command {
 	case "version":
+		if line.Machine != "" {
+			return remoteVersion(c, line.Machine)
+		}
 		printVersion(os.Stdout, asJSON)
 		return 0
 	case "install":
-		return runInstall(flags["--check"], asJSON)
+		switch {
+		case line.Machine != "" && line.Flags["--check"]:
+			return installCheckOn(c, line.Machine)
+		case line.Machine != "":
+			return installOn(c, line.Machine, line.Flags["--yes"])
+		}
+		return runInstall(installArgs{Check: line.Flags["--check"], Yes: line.Flags["--yes"], JSON: asJSON})
+	case "update":
+		if line.Machine != "" {
+			return updateOn(c, line.Machine, line.Flags["--yes"])
+		}
+		return runUpdate(updateArgs{Yes: line.Flags["--yes"], JSON: asJSON})
+	case "machine add":
+		return machineAdd(c, line.Operand)
+	case "machine ls":
+		return machineList(c)
+	case "machine login":
+		return machineLogin(c, line.Operand)
+	case "machine rm":
+		return machineRemove(c, line.Operand)
 	}
 	cfg, err := loadConfig()
 	if err == nil {

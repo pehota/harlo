@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 func put(t *testing.T, path, content string) {
@@ -33,6 +34,7 @@ func read(t *testing.T, path string) string {
 func fakeCheckout(t *testing.T, root string) {
 	t.Helper()
 	put(t, root+"/skills/delegate/SKILL.md", "skill")
+	put(t, root+"/skills/delegate/hc-session.sh", `echo "${HARLO_LEADS_SESSION:-leads}"`+"\n")
 	put(t, root+"/skills/ticket/SKILL.md", "skill")
 	put(t, root+"/agents/lead.md", "lead")
 	put(t, root+"/hooks/env-guard.sh", "#!/bin/bash\n# harlo-hook: PreToolUse Bash\n")
@@ -53,6 +55,9 @@ func scratch(t *testing.T) machine {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wait, pause := settleWait, settlePause
+	settleWait, settlePause = 100*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { settleWait, settlePause = wait, pause })
 	m := machine{Home: tmp + "/home", Root: tmp + "/harlo", In: strings.NewReader(""), Log: io.Discard}
 	fakeCheckout(t, m.Root)
 	bin := tmp + "/bin"
@@ -73,6 +78,9 @@ func scratch(t *testing.T) machine {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", m.Home)
+	for _, name := range []string{"XDG_STATE_HOME", "HARLO_LEADS_SESSION", "HARLO_MACHINES_SESSION", "HARLO_ELSEWHERE"} {
+		t.Setenv(name, "")
+	}
 	t.Setenv("PATH", bin+":/bin")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	if out, err := exec.Command("git", "init", "-q", m.Root).CombinedOutput(); err != nil {

@@ -59,6 +59,21 @@ missing or different, changes nothing and exits 1 when something is.
 
 Run `/delegate` from inside an hc terminal: the lead pings that terminal.
 
+`harlo update` shows the missing commits, asks, pulls fast-forward only and installs.
+
+## Other machines
+
+```
+harlo machine add me@vps               # add it; harlo's list is ~/.harlo/machines.json
+harlo machine ls                       # state, harlo version, logins
+harlo machine login vps                # opens only the SSH, Claude or GitHub login that is needed
+harlo install --machine vps            # install there, cloning only when there is no checkout
+harlo install --check --machine vps
+harlo update --machine vps             # push harlo first: machines get it from GitHub
+```
+
+See [`machines.md`](docs/delegation/machines.md).
+
 ## Release
 
 ```

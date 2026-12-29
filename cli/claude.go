@@ -370,6 +370,19 @@ func addGroup(doc *node, at hookAt, entry *node) {
 	event.elems = append(event.elems, group)
 }
 
+// claudeLoggedIn reads the JSON of `claude auth status`. It only says that a credential is configured,
+// so a login past its end date counts as logged out. The JSON holds the user's email: never print it.
+func claudeLoggedIn(status []byte, now time.Time) bool {
+	var login struct {
+		LoggedIn       bool       `json:"loggedIn"`
+		LoginExpiresAt *time.Time `json:"loginExpiresAt"`
+	}
+	if json.Unmarshal(status, &login) != nil || !login.LoggedIn {
+		return false
+	}
+	return login.LoginExpiresAt == nil || login.LoginExpiresAt.After(now)
+}
+
 // claudeChecks reports whether Claude Code is there and logged in.
 func claudeChecks(p *plan) {
 	if !p.tool("claude", claudeInstaller) {
@@ -377,10 +390,7 @@ func claudeChecks(p *plan) {
 	}
 	login := installItem{Part: "login", Name: "claude", State: stateOK}
 	out, err := output("claude", "auth", "status")
-	var status struct {
-		LoggedIn bool `json:"loggedIn"`
-	}
-	if err != nil || json.Unmarshal(out, &status) != nil || !status.LoggedIn {
+	if err != nil || !claudeLoggedIn(out, time.Now()) {
 		login.State, login.Detail, login.Fix = stateMissing, "not logged in", "claude auth login"
 	}
 	p.add(login)

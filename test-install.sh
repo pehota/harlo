@@ -36,6 +36,8 @@ stub curl 'exit 22'
 for tool in git go jq; do ln -s "$(command -v "$tool")" "$TOOLS/$tool"; done
 
 export HOME="$TMP/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+# No hc session of the caller is asked about: the state folder is the one under the scratch HOME.
+unset XDG_STATE_HOME HARLO_LEADS_SESSION HARLO_MACHINES_SESSION HARLO_ELSEWHERE
 export PATH="$STUBS:$TOOLS:/usr/bin:/bin"
 
 # A copy of the tracked and the new files, committed in its own repo.
@@ -113,6 +115,20 @@ assert_eq 1 "$RC" "foreign file: exit 1"
 assert_has "$HOME/.claude/agents/lead.md" "$ERR" "the blocker is named on stderr"
 assert_eq "$before" "$(state)" "nothing changed, the other missing link too"
 rm "$HOME/.claude/agents/lead.md"
+
+# ---- confirmed elsewhere: --yes, and words that do not name hc -----------------------------
+mkdir -p "$HOME/.local/state/herdr-core/leads"
+export HARLO_ELSEWHERE=1
+stub hc 'case "$1" in --version) echo "hc 0.1.9" ;; ls) echo "{\"terminals\": [{\"state\": \"live\"}]}" ;; *) exit 9 ;; esac'
+inst --yes
+assert_eq 0 "$RC" "--yes with a live lead: exit 0 ($ERR)"
+assert_eq "harlo setup:different" \
+  "$(printf '%s' "$OUT" | jq -r '.items[] | select(.part == "harlo setup") | "\(.name):\(.state)"')" "the setup waits"
+assert_has "waits for the 1 running leads" "$OUT" "it says what it waits for"
+assert_eq "" "$(printf '%s %s' "$OUT" "$ERR" | grep -ciwE 'hc|herdr' | grep -v '^0$')" "nothing names hc"
+unset HARLO_ELSEWHERE
+rm -r "$HOME/.local/state"
+stub hc "echo 'hc 0.1.23'"
 
 # ---- a symlink to install.sh, and unknown arguments --------------------------------------
 ln -s "$REPO/install.sh" "$TMP/setup"

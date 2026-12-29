@@ -51,6 +51,11 @@ func printVersion(w io.Writer, asJSON bool) {
 		json.NewEncoder(w).Encode(info)
 		return
 	}
+	writeVersion(w, info)
+}
+
+// writeVersion is the line for a person.
+func writeVersion(w io.Writer, info versionInfo) {
 	commit := info.Commit
 	if commit == "" {
 		commit = "unknown"

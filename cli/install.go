@@ -4,12 +4,14 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,7 +28,13 @@ import (
 // hcPin is the hc version harlo is tested with. Raising it is its own commit.
 const hcPin = "0.1.23"
 
+// How long a version may take to be the pin after an hc restart, and how often it is read.
+var settleWait, settlePause = 30 * time.Second, time.Second
+
 const hcInstallerURL = "https://releases.herdr.dev/core/install.sh"
+
+// setupPart is what another machine is told in place of hc.
+const setupPart = "harlo setup"
 
 // The states of an item.
 const (
@@ -45,6 +53,10 @@ type machine struct {
 	In   io.Reader
 	Log  io.Writer // questions and the output of installers
 	Ask  bool      // a user is there to confirm
+	// Yes: the user confirmed already, maybe at another machine. hc then changes only with no live lead.
+	Yes bool
+	// Elsewhere: the output is shown on another machine, so it does not name hc.
+	Elsewhere bool
 }
 
 type installItem struct {
@@ -108,7 +120,7 @@ func install(m machine, checkOnly bool) report {
 		}
 	}
 	// Last, so that a failing hc installer leaves none of harlo's own parts undone.
-	if err := hc.apply(m); err != nil {
+	if err := hc.apply(); err != nil {
 		r.errs = append(r.errs, err)
 	}
 	r.OK, r.Items = len(r.errs) == 0, p.items
@@ -394,84 +406,309 @@ func compareHc(out, pin string) string {
 	return "ok"
 }
 
-// hcInstall is what install has to do about hc.
+// hcInstall is what install has to do about hc: the program and the running cores, one per session.
 type hcInstall struct {
+	m       machine
 	item    *installItem
 	install bool   // run hc's installer
 	dir     string // where it installs
+	program string // the hc to ask, "" when there is none
 	confirm bool   // it restarts hc, so the user says yes first
+	// sessions are the hc sessions harlo uses here; unknown says why that list may be incomplete.
+	sessions []string
+	unknown  error
+	cores    []string // sessions whose running core has to end up at the pin
+}
+
+// word picks the words for this machine or for another one, where hc is never named.
+func (hc *hcInstall) word(here, elsewhere string) string {
+	if hc.m.Elsewhere {
+		return elsewhere
+	}
+	return here
+}
+
+const onThatMachine = "run `harlo install` on that machine itself to see the cause"
+
+// failed is an error about hc; elsewhere it only says where to see it.
+func (hc *hcInstall) failed(cause error) error {
+	if hc.m.Elsewhere {
+		return errors.New("the harlo setup is not done: " + onThatMachine)
+	}
+	return cause
+}
+
+// hcSessions are the hc sessions harlo uses on this machine: default, the leads session and the one it
+// keeps its machines in.
+func hcSessions(root string) ([]string, error) {
+	leads, err := output("bash", filepath.Join(root, "skills", "delegate", "hc-session.sh"))
+	sessions := []string{"default"}
+	for _, s := range []string{strings.TrimSpace(string(leads)), machinesSession()} {
+		if s != "" && !slices.Contains(sessions, s) {
+			sessions = append(sessions, s)
+		}
+	}
+	if err != nil {
+		err = fmt.Errorf("no leads session name: %s", commandError(err))
+	}
+	return sessions, err
+}
+
+// sessionDir is where hc keeps a session's state. harlo only asks about sessions that have one, since a
+// call about another one would create it.
+func sessionDir(home, session string) string {
+	state := cmp.Or(os.Getenv("XDG_STATE_HOME"), filepath.Join(home, ".local", "state"))
+	return filepath.Join(state, "herdr-core", session)
+}
+
+// coreRuns says whether the session's core takes connections, on the socket its lock file names. Asking
+// a stopped core through hc would start it.
+func coreRuns(home, session string) bool {
+	socket, err := os.ReadFile(filepath.Join(sessionDir(home, session), "core.lock"))
+	if err != nil {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", strings.TrimSpace(string(socket)), time.Second)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+// ask runs the hc program in one session, with 20 seconds to answer.
+func (hc *hcInstall) ask(session string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, hc.program, args...)
+	cmd.Env = append(os.Environ(), "HC_SESSION="+session)
+	cmd.WaitDelay = time.Second
+	return cmd.Output()
+}
+
+// coreAtPin reads the version of a session's running core.
+func (hc *hcInstall) coreAtPin(session string) error {
+	out, err := hc.ask(session, "server", "status", "--json")
+	var status struct {
+		Version string `json:"version"`
+	}
+	if err == nil {
+		err = json.Unmarshal(out, &status)
+	}
+	if err != nil {
+		return fmt.Errorf("cannot read the core of hc session %s: %s", session, commandError(err))
+	}
+	if c := compareHc("hc "+status.Version, hcPin); c != "ok" && c != "newer" {
+		return fmt.Errorf("the core of hc session %s still says %q", session, status.Version)
+	}
+	return nil
+}
+
+// liveLeads counts the live leads in the sessions harlo uses here.
+func (hc *hcInstall) liveLeads() (int, error) {
+	if hc.unknown != nil {
+		return 0, hc.unknown
+	}
+	var leads int
+	for _, session := range hc.sessions {
+		if _, err := os.Stat(sessionDir(hc.m.Home, session)); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		out, err := hc.ask(session, "ls", "--json", "--label", "role=lead")
+		if err != nil {
+			return 0, fmt.Errorf("hc session %s: %s", session, commandError(err))
+		}
+		terms, err := parseHCList(string(out))
+		if err != nil {
+			return 0, fmt.Errorf("hc session %s: %w", session, err)
+		}
+		for _, t := range terms {
+			if t.State == "live" && t.Machine == "" {
+				leads++
+			}
+		}
+	}
+	return leads, nil
 }
 
 func planHc(m machine, p *plan) *hcInstall {
 	dir := filepath.Join(m.Home, ".local", "bin")
 	own := filepath.Join(dir, "hc")
-	hc := &hcInstall{dir: dir}
-	it := installItem{Part: "hc", Name: "hc", State: stateOK}
+	hc := &hcInstall{m: m, dir: dir}
+	hc.sessions, hc.unknown = hcSessions(m.Root)
+	var running []string
+	for _, s := range hc.sessions {
+		if coreRuns(m.Home, s) {
+			running = append(running, s)
+		}
+	}
+	name := hc.word("hc", setupPart)
+	it := installItem{Part: name, Name: name, State: stateOK}
+	add := func() *hcInstall {
+		if m.Elsewhere {
+			it.Path, it.Fix = "", ""
+		}
+		hc.item = p.add(it)
+		return hc
+	}
 	path, err := exec.LookPath("hc")
 	if err != nil {
 		path, err = exec.LookPath(own)
 	}
 	if err != nil {
-		it.State, it.Path, it.Detail = stateMissing, own, "not installed"
+		it.State, it.Path, it.Detail = stateMissing, own, hc.word("not installed", "not set up")
 		it.Fix = filepath.Join(m.Root, "install.sh")
-		hc.install = true
+		hc.install, hc.cores = true, running
 		// The installer updates an hc program it finds in the folder, and an update restarts hc.
-		_, err := os.Stat(filepath.Join(dir, "herdr-core"))
-		hc.confirm = err == nil
-		hc.item = p.add(it)
-		return hc
+		program := filepath.Join(dir, "herdr-core")
+		if _, err := os.Stat(program); err == nil {
+			hc.confirm, hc.program = true, program
+		}
+		return add()
 	}
-	it.Path = path
+	it.Path, hc.program = path, path
 	out, _ := output(path, "--version")
 	found := strings.TrimSpace(string(out))
 	tested := fmt.Sprintf("%s, harlo is tested with %s", found, hcPin)
+	const behind = "behind this harlo"
 	switch compareHc(found, hcPin) {
 	case "ok":
-		it.Detail = found
+		it.Detail = hc.word(found, "")
+		for _, s := range running {
+			if hc.coreAtPin(s) != nil {
+				hc.cores = append(hc.cores, s)
+			}
+		}
+		if len(hc.cores) > 0 {
+			hc.confirm = true
+			it.State = stateDifferent
+			it.Detail = hc.word(fmt.Sprintf("%s, but hc still runs an older one in session %s", found, strings.Join(hc.cores, ", ")), behind)
+			it.Fix = "run " + filepath.Join(m.Root, "install.sh") + " on a terminal and confirm the restart"
+		}
 	case "newer":
-		it.State, it.Detail = stateNewer, tested
+		it.State, it.Detail = stateNewer, hc.word(tested, "newer than this harlo is tested with")
 	case "older":
-		it.State, it.Detail = stateDifferent, tested
+		it.State, it.Detail = stateDifferent, hc.word(tested, behind)
 		it.Fix = "run " + filepath.Join(m.Root, "install.sh") + " on a terminal and confirm the update"
-		hc.install, hc.confirm, hc.dir = true, true, filepath.Dir(path)
+		hc.install, hc.confirm, hc.dir, hc.cores = true, true, filepath.Dir(path), running
 	default:
-		it.State, it.Detail = stateDifferent, fmt.Sprintf("cannot read a version from `hc --version` (%q)", found)
+		it.State = stateDifferent
+		it.Detail = hc.word(fmt.Sprintf("cannot read a version from `hc --version` (%q)", found), "cannot be checked: "+onThatMachine)
 		it.Fix = "check that " + path + " is hc " + hcPin
 	}
-	hc.item = p.add(it)
-	return hc
+	return add()
 }
 
-// apply runs hc's installer for the pinned version, over an older hc in that one's folder, else into
-// ~/.local/bin. It is the only way to get exactly that version: `hc update --version` means at least.
-func (hc *hcInstall) apply(m machine) error {
-	if !hc.install || hc.confirm && !confirmUpdate(m) {
+// confirmed says whether hc may be restarted. With Yes the user confirmed already, so only a live lead
+// stands in the way; the item then says so.
+func (hc *hcInstall) confirmed() bool {
+	if !hc.m.Yes {
+		return confirmUpdate(hc.m)
+	}
+	leads, err := hc.liveLeads()
+	switch {
+	case err != nil:
+		cause := hc.word(err.Error(), onThatMachine)
+		hc.item.Detail += fmt.Sprintf("; cannot tell whether a lead is running, so %s is left as it is: %s", hc.word("hc", "this"), cause)
+	case leads > 0:
+		hc.item.Detail += fmt.Sprintf("; the rest waits for the %d running leads", leads)
+	default:
+		return true
+	}
+	if !hc.m.Elsewhere {
+		hc.item.Fix = "run " + filepath.Join(hc.m.Root, "install.sh") + " again once no lead is running"
+	}
+	return false
+}
+
+// settle tries until it works or the wait is over: after a restart, hc takes a moment to answer.
+func settle(try func() error) error {
+	deadline := time.Now().Add(settleWait)
+	for {
+		err := try()
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(settlePause)
+	}
+}
+
+// apply brings the program and then every running core to the pin. Exit codes do not count, since hc
+// restarts under the terminal this may run in; only the versions read afterwards do.
+func (hc *hcInstall) apply() error {
+	if !hc.install && len(hc.cores) == 0 || hc.confirm && !hc.confirmed() {
 		return nil
 	}
+	path := hc.item.Path
+	done := "restarted hc at " + hcPin
+	if hc.install {
+		done = "installed hc " + hcPin
+		path = filepath.Join(hc.dir, "hc")
+		if err := hc.runInstaller(path); err != nil {
+			return hc.failed(err)
+		}
+		hc.program = path
+	}
+	for _, session := range hc.cores {
+		err := settle(func() error {
+			err := hc.coreAtPin(session)
+			if err != nil {
+				// Restarts a running core that is older than the program; it starts no stopped one.
+				hc.ask(session, "update", "--version", hcPin, "--json")
+			}
+			return err
+		})
+		if err != nil {
+			return hc.failed(err)
+		}
+	}
+	hc.item.State, hc.item.Detail, hc.item.Fix = stateChanged, hc.word(done, "brought up to date"), ""
+	if !hc.m.Elsewhere {
+		hc.item.Path = path
+	}
+	return nil
+}
+
+// runInstaller runs hc's installer for the pinned version, over an older hc in that one's folder, else
+// into ~/.local/bin. It is the only way to get exactly that version: `hc update --version` means at least.
+func (hc *hcInstall) runInstaller(path string) error {
+	log := hc.m.Log
+	if hc.m.Elsewhere {
+		log = io.Discard
+	}
 	cmd := exec.Command("sh", "-c", "curl -fsSL "+hcInstallerURL+" | sh")
-	cmd.Env = append(os.Environ(), "HC_VERSION="+hcPin, "HC_INSTALL_DIR="+hc.dir)
-	cmd.Stdout, cmd.Stderr = m.Log, m.Log
+	cmd.Env = append(os.Environ(), "HC_VERSION="+hcPin, "HC_INSTALL_DIR="+hc.dir, "HC_SESSION="+hc.sessions[0])
+	cmd.Stdout, cmd.Stderr = log, log
 	runErr := cmd.Run()
 	// The pipe hides a failed download, so only the version counts.
-	path := filepath.Join(hc.dir, "hc")
-	out, _ := output(path, "--version")
-	if compareHc(string(out), hcPin) != "ok" {
+	return settle(func() error {
+		out, _ := output(path, "--version")
+		if compareHc(string(out), hcPin) == "ok" {
+			return nil
+		}
 		cause := fmt.Sprintf("`%s --version` says %q", path, strings.TrimSpace(string(out)))
 		if runErr != nil {
 			cause = runErr.Error() + "; " + cause
 		}
 		return fmt.Errorf("hc %s is not installed: %s (installer: %s)", hcPin, cause, hcInstallerURL)
-	}
-	hc.item.State, hc.item.Path, hc.item.Detail, hc.item.Fix = stateChanged, path, "installed hc "+hcPin, ""
-	return nil
+	})
 }
 
 func confirmUpdate(m machine) bool {
 	if !m.Ask {
 		return false
 	}
-	fmt.Fprintf(m.Log, "Update hc to %s? hc restarts; its terminals keep running. [y/N] ", hcPin)
-	answer, _ := bufio.NewReader(m.In).ReadString('\n')
+	question := fmt.Sprintf("Update hc to %s? hc restarts; its terminals keep running.", hcPin)
+	if m.Elsewhere {
+		question = "Finish the harlo setup? Its terminals keep running."
+	}
+	fmt.Fprint(m.Log, question+" [y/N] ")
+	return yes(m.In)
+}
+
+// yes reads the answer to a [y/N] question.
+func yes(in io.Reader) bool {
+	answer, _ := bufio.NewReader(in).ReadString('\n')
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return answer == "y" || answer == "yes"
 }
@@ -492,22 +729,32 @@ func checkoutRoot() (string, error) {
 	return root, nil
 }
 
-func runInstall(checkOnly, asJSON bool) int {
+type installArgs struct{ Check, Yes, JSON bool }
+
+// localMachine is this machine, for a command that the user or another machine runs.
+func localMachine(asJSON bool) (machine, error) {
 	root, err := checkoutRoot()
 	home, homeErr := os.UserHomeDir()
-	if err := errors.Join(err, homeErr); err != nil {
+	ask := !asJSON && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
+	m := machine{Home: home, Root: root, In: os.Stdin, Log: os.Stderr, Ask: ask, Elsewhere: os.Getenv("HARLO_ELSEWHERE") == "1"}
+	return m, errors.Join(err, homeErr)
+}
+
+func runInstall(args installArgs) int {
+	m, err := localMachine(args.JSON)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "harlo install:", err)
 		return 1
 	}
-	ask := !asJSON && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
-	r := install(machine{Home: home, Root: root, In: os.Stdin, Log: os.Stderr, Ask: ask}, checkOnly)
-	if asJSON {
+	m.Yes = args.Yes
+	r := install(m, args.Check)
+	if args.JSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetEscapeHTML(false)
 		enc.SetIndent("", "  ")
 		enc.Encode(r)
 	}
-	printReport(os.Stdout, os.Stderr, reportView{report: r, checkOnly: checkOnly, asJSON: asJSON})
+	printReport(os.Stdout, os.Stderr, reportView{report: r, checkOnly: args.Check, asJSON: args.JSON})
 	if r.OK {
 		return 0
 	}
@@ -545,7 +792,10 @@ func printReport(stdout, stderr io.Writer, v reportView) {
 		if (v.asJSON || stopped) && it.State != stateBlocked {
 			continue
 		}
-		line := fmt.Sprintf("%-9s %s %s", it.State, it.Part, it.Name)
+		line := fmt.Sprintf("%-9s %s", it.State, it.Part)
+		if it.Name != it.Part {
+			line += " " + it.Name
+		}
 		if it.Path != "" {
 			line += " (" + it.Path + ")"
 		}

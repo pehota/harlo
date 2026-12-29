@@ -1,0 +1,743 @@
+// Everything harlo does with another machine goes through here: hc, and plain ssh when the two hc
+// cannot talk to each other (docs/delegation/machines.md §1, §5). No message from here names hc.
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var (
+	// readTimeout is the time a read gets on the other machine; a var so tests can shorten it.
+	readTimeout = 20 * time.Second
+	// execSlack is what hc itself may add to it: waiting for the connection and ending the program.
+	execSlack = 40 * time.Second
+)
+
+// hcMachine is one entry of `hc machine ls`.
+type hcMachine struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	State  string `json:"state"`
+	Target string `json:"target"`
+	Via    bool   `json:"via"`
+}
+
+type failureKind string
+
+const (
+	notReachable failureKind = "not_reachable" // nothing was sent
+	mayHaveRun   failureKind = "may_have_run"
+	notInstalled failureKind = "not_installed"
+	notBuilt     failureKind = "not_built"
+	needsUpdate  failureKind = "needs_update" // the two hc cannot talk; nothing was sent
+)
+
+// remoteError is why a call to another machine gave no result of the command.
+type remoteError struct {
+	Kind    failureKind
+	Machine string
+	Cause   string
+	Root    string // notBuilt: the checkout there
+}
+
+func (e *remoteError) Error() string {
+	switch e.Kind {
+	case notReachable:
+		return fmt.Sprintf("%s: not reachable, nothing was sent: %s", e.Machine, e.Cause)
+	case mayHaveRun:
+		return fmt.Sprintf("%s: the command may have run, check before you repeat it: %s", e.Machine, e.Cause)
+	case notInstalled:
+		return e.Machine + ": harlo is not installed there"
+	case notBuilt:
+		return fmt.Sprintf("%s: harlo there is not built (checkout %s)", e.Machine, e.Root)
+	}
+	return fmt.Sprintf("%s: harlo there and harlo here cannot talk to each other: run `harlo version --machine %s`", e.Machine, e.Machine)
+}
+
+// exitCode is what a command for another machine exits with when it failed this way.
+func (e *remoteError) exitCode() int {
+	switch e.Kind {
+	case mayHaveRun:
+		return 4
+	case notInstalled, notBuilt:
+		return 5
+	}
+	return 3
+}
+
+// remoteResult is a command that ran there and ended by itself.
+type remoteResult struct {
+	Code   int
+	Stdout []byte
+	Stderr []byte
+}
+
+// harloFind is the sh function that looks for harlo on the machine it runs on (machines.md §1). It sets
+// harlo_bin to the program and harlo_root to the checkout; either can stay empty.
+const harloFind = `harlo_checkout() {
+	[ -f "$1/skills/delegate/SKILL.md" ] && harlo_root=$(cd "$1" && pwd -P)
+}
+harlo_find() {
+	harlo_bin= harlo_root=
+	harlo_link=$HOME/.local/bin/harlo
+	if [ -L "$harlo_link" ]; then
+		harlo_to=$(readlink "$harlo_link")
+		case $harlo_to in /*) ;; *) harlo_to=$HOME/.local/bin/$harlo_to ;; esac
+		case $harlo_to in */cli/harlo) harlo_checkout "${harlo_to%/cli/harlo}" ;; esac
+	fi
+	if [ -f "$harlo_link" ] && [ -x "$harlo_link" ]; then
+		harlo_bin=$harlo_link
+	fi
+	[ -n "$harlo_root" ] && return
+	harlo_skill=$(cd "$HOME/.claude/skills/delegate" 2>/dev/null && pwd -P) || return 0
+	harlo_checkout "${harlo_skill%/skills/delegate}"
+	if [ -z "$harlo_bin" ] && [ -n "$harlo_root" ] && [ -x "$harlo_root/cli/harlo" ]; then
+		harlo_bin=$harlo_root/cli/harlo
+	fi
+}
+`
+
+// What a script of ours says on stdout, with scriptExit, when it could not start the program.
+const (
+	scriptExit      = 97
+	saysNoHarlo     = "harlo-remote: not installed\n"
+	saysNotBuilt    = "harlo-remote: not built "
+	saysToolMissing = "harlo-remote: no such program\n"
+)
+
+const harloRun = harloFind + `harlo_run() {
+	harlo_find
+	if [ -n "$harlo_bin" ]; then
+		PATH=$HOME/.local/bin:$PATH
+		HARLO_ELSEWHERE=1
+		export PATH HARLO_ELSEWHERE
+		exec "$harlo_bin" "$@"
+	fi
+	if [ -n "$harlo_root" ]; then
+		printf 'harlo-remote: not built %s\n' "$harlo_root"
+	else
+		echo 'harlo-remote: not installed'
+	fi
+	exit 97
+}
+`
+
+// harloOutcome turns what harloRun said instead of running harlo into its failure.
+func harloOutcome(m hcMachine, res remoteResult, err error) (remoteResult, error) {
+	if err != nil || res.Code != scriptExit {
+		return res, err
+	}
+	said := string(res.Stdout)
+	if said == saysNoHarlo {
+		return remoteResult{}, &remoteError{Kind: notInstalled, Machine: m.Name}
+	}
+	if root, ok := strings.CutPrefix(said, saysNotBuilt); ok {
+		return remoteResult{}, &remoteError{Kind: notBuilt, Machine: m.Name, Root: strings.TrimSuffix(root, "\n")}
+	}
+	return res, nil
+}
+
+// runHarlo runs `harlo <args>` on m. A command that ran and failed is a result with its code and no error.
+func runHarlo(m hcMachine, args []string, timeout time.Duration) (remoteResult, error) {
+	res, err := execOn(m, append([]string{"sh", "-c", harloRun + `harlo_run "$@"`, "harlo"}, args...), timeout)
+	return harloOutcome(m, res, err)
+}
+
+// toolOn is the argument list that runs a program there with ~/.local/bin in front of PATH, or says
+// that there is no such program.
+func toolOn(argv ...string) []string {
+	const script = `PATH=$HOME/.local/bin:$PATH
+export PATH
+command -v "$1" >/dev/null 2>&1 || { echo 'harlo-remote: no such program'; exit 97; }
+exec "$@"`
+	return append([]string{"sh", "-c", script, "harlo"}, argv...)
+}
+
+// execOn runs argv on m without a terminal. hc ends it after timeout, at most 600 s.
+func execOn(m hcMachine, argv []string, timeout time.Duration) (remoteResult, error) {
+	seconds := max(1, int(timeout.Seconds()))
+	args := append([]string{"exec", "--on", m.Name, "--json", "--timeout", strconv.Itoa(seconds), "--"}, argv...)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout+execSlack)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	cmd := hcCommandContext(ctx, machinesSession(), args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	lost := func(cause string) (remoteResult, error) {
+		return remoteResult{}, &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: cause}
+	}
+	switch {
+	case ctx.Err() != nil:
+		return lost("no answer in time")
+	case errors.Is(err, exec.ErrNotFound):
+		return remoteResult{}, &remoteError{Kind: notReachable, Machine: m.Name, Cause: setupIncomplete}
+	case err != nil:
+		return remoteResult{}, hcFailure(m.Name, stderr.Bytes())
+	}
+	var out struct {
+		Code           *int
+		Stdout, Stderr []byte // base64 in the JSON
+		TimedOut       bool   `json:"timed_out"`
+	}
+	switch {
+	case json.Unmarshal(stdout.Bytes(), &out) != nil:
+		return lost("the answer could not be read")
+	case out.TimedOut:
+		return lost(fmt.Sprintf("it did not finish within %d s", seconds))
+	case out.Code == nil:
+		return lost("it was stopped by a signal")
+	}
+	return remoteResult{Code: *out.Code, Stdout: out.Stdout, Stderr: out.Stderr}, nil
+}
+
+const setupIncomplete = "harlo's setup on this machine is incomplete: run `harlo install`"
+
+// namesHc finds text that would show the user what harlo hides.
+var namesHc = regexp.MustCompile(`(?i)(^|[^a-z])hc([^a-z]|$)|herdr|protocol generation`)
+
+// hcError is what hc writes to stderr when it fails.
+type hcError struct{ Kind, Message string }
+
+func readHcError(stderr []byte) hcError {
+	text := bytes.TrimSpace(stderr)
+	// The error is the last line; progress may stand before it.
+	last := text[bytes.LastIndexByte(text, '\n')+1:]
+	for _, candidate := range [][]byte{text, last} {
+		var out struct{ Error hcError }
+		if json.Unmarshal(candidate, &out) == nil && out.Error != (hcError{}) {
+			return out.Error
+		}
+	}
+	return hcError{Message: strings.Join(strings.Fields(string(stderr)), " ")}
+}
+
+// neutral passes a cause on when it names nothing hidden, else says only that the connection failed.
+func neutral(name, kind, cause string) string {
+	if cause != "" && !namesHc.MatchString(cause) {
+		return cause
+	}
+	text := "the connection to " + name + " failed"
+	if kind != "" && !namesHc.MatchString(strings.ReplaceAll(kind, "_", " ")) {
+		text += " (" + kind + ")"
+	}
+	return text
+}
+
+// hcFailure words hc's own error. Only what hc says was not sent counts as not sent.
+func hcFailure(name string, stderr []byte) *remoteError {
+	e := readHcError(stderr)
+	f := &remoteError{Kind: mayHaveRun, Machine: name, Cause: neutral(name, e.Kind, e.Message)}
+	why, unreachable := strings.CutPrefix(e.Message, name+" is unreachable")
+	switch {
+	case e.Kind == "needs_update":
+		f.Kind, f.Cause = needsUpdate, ""
+	case e.Kind == "machine_unknown":
+		f.Kind, f.Cause = notReachable, "no machine is known as "+name
+	case e.Kind == "unreachable":
+		f.Kind = notReachable
+	case e.Kind == "needs_login" || e.Kind == "unavailable" && strings.HasPrefix(e.Message, name+" needs a login"):
+		f.Kind, f.Cause = notReachable, "it needs a login: run `harlo machine login "+name+"`"
+	case e.Kind == "unavailable" && unreachable:
+		f.Kind, f.Cause = notReachable, neutral(name, "unreachable", strings.TrimPrefix(why, ": "))
+	case e.Kind == "unavailable" && strings.HasPrefix(e.Message, "still connecting to "):
+		f.Kind, f.Cause = notReachable, "still connecting; try again in a moment"
+	}
+	return f
+}
+
+// sshTarget is a target with a port in the form ssh takes it, as hc does it.
+func sshTarget(target string) string {
+	_, host, found := strings.Cut(target, "@")
+	if !found {
+		host = target
+	}
+	name, port, found := strings.Cut(host, ":")
+	if _, err := strconv.ParseUint(port, 10, 16); !found || name == "" || err != nil || strings.HasPrefix(target, "ssh://") {
+		return target
+	}
+	return "ssh://" + target
+}
+
+// shellWords quotes arguments for a script that a shell reads.
+func shellWords(args []string) string {
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(quoted, " ")
+}
+
+// runHarloSSH runs `harlo <args>` on m over plain ssh, to the address hc has for it. With tty, ssh may
+// ask the user for a password or show a link, and what comes on stderr is shown as it comes. The script
+// goes on stdin, so nothing is quoted for the shell the user logs in with there.
+func runHarloSSH(m hcMachine, args []string, tty bool) (remoteResult, error) {
+	script := harloRun + "harlo_run " + shellWords(args) + " </dev/null\n"
+	res, err := overSSH(m, sshScript{Script: script, TTY: tty})
+	return harloOutcome(m, res, err)
+}
+
+type sshScript struct {
+	Script  string
+	TTY     bool
+	Timeout time.Duration // 0: the usual one for a read, or for a user who types
+}
+
+func overSSH(m hcMachine, s sshScript) (remoteResult, error) {
+	timeout := readTimeout
+	options := []string{"-T"}
+	if s.TTY {
+		timeout = 5 * time.Minute
+	} else {
+		options = append(options, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
+	}
+	timeout = cmp.Or(s.Timeout, timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	var cmd *exec.Cmd
+	if m.Via {
+		cmd = exec.CommandContext(ctx, "sh", "-c", m.Target+` "$1"`, "via", "sh -s")
+	} else {
+		cmd = exec.CommandContext(ctx, "ssh", append(options, sshTarget(m.Target), "sh -s")...)
+	}
+	cmd.WaitDelay = cmdWaitDelay
+	cmd.Stdin = strings.NewReader(s.Script)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if s.TTY {
+		cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
+	}
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return remoteResult{}, &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: "no answer in time"}
+	case err != nil && !errors.As(err, &exit):
+		return remoteResult{}, &remoteError{Kind: notReachable, Machine: m.Name, Cause: neutral(m.Name, "", err.Error())}
+	case cmd.ProcessState.ExitCode() == 255:
+		lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+		return remoteResult{}, &remoteError{Kind: notReachable, Machine: m.Name, Cause: neutral(m.Name, "ssh", lines[len(lines)-1])}
+	case cmd.ProcessState.ExitCode() < 0:
+		return remoteResult{}, &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: "the connection was stopped by a signal"}
+	}
+	res := remoteResult{Code: cmd.ProcessState.ExitCode(), Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	if s.TTY {
+		res.Stderr = nil // already shown
+	}
+	return res, nil
+}
+
+// route is the way to one machine: through hc, or over plain ssh when the two hc cannot talk.
+type route struct {
+	m        hcMachine
+	ssh, tty bool
+}
+
+// harlo runs `harlo <args>` there.
+func (r route) harlo(args ...string) (remoteResult, error) {
+	if r.ssh {
+		return runHarloSSH(r.m, args, r.tty)
+	}
+	return runHarlo(r.m, args, readTimeout)
+}
+
+// sh runs a sh script there with these arguments.
+func (r route) sh(script string, timeout time.Duration, args ...string) (remoteResult, error) {
+	if r.ssh {
+		// sh reads the script from stdin, so the arguments are set in the script.
+		return overSSH(r.m, sshScript{Script: "set -- " + shellWords(args) + "\n" + script, TTY: r.tty, Timeout: timeout})
+	}
+	return execOn(r.m, append([]string{"sh", "-c", script, "harlo"}, args...), timeout)
+}
+
+// Long work runs in a terminal there with a fixed name per action, so a second caller finds it.
+const (
+	installRun = "harlo-install"
+	updateRun  = "harlo-update"
+)
+
+var (
+	// waitCheckIn is how long one wait lasts before it reports that the program still runs.
+	waitCheckIn = time.Minute
+	// waitPause stands between two waits, or two tries while the line is down.
+	waitPause = time.Second
+	// lineWait is how long the line may stay down: the other side restarts its connections in a run.
+	lineWait = 2 * time.Minute
+)
+
+// longPrelude is what a script of long work starts with.
+const longPrelude = `PATH=$HOME/.local/bin:$PATH
+HARLO_ELSEWHERE=1
+export PATH HARLO_ELSEWHERE
+cd "$HOME"
+`
+
+// longRun is one run of long work on a machine. Its text goes to out. ctx ends when the user
+// interrupts, which leaves the run there going.
+type longRun struct {
+	ctx  context.Context
+	out  io.Writer
+	m    hcMachine
+	name string
+}
+
+// longResult is how a long run ended: Code is nil when a signal ended it.
+type longResult struct{ Code *int }
+
+func (r longResult) ok() bool { return r.Code != nil && *r.Code == 0 }
+
+// interruptible runs long work that ctrl+c stops watching, not running.
+func interruptible(out io.Writer, m hcMachine, name string, do func(longRun) error) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	return do(longRun{ctx: ctx, out: out, m: m, name: name})
+}
+
+func (r longRun) address() string { return r.m.Name + "/" + r.name }
+
+// call runs one hc command about a run.
+func (r longRun) call(timeout time.Duration, args ...string) ([]byte, *hcError) {
+	ctx, cancel := context.WithTimeout(r.ctx, timeout)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	cmd := hcCommandContext(ctx, machinesSession(), args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	switch {
+	case ctx.Err() != nil:
+		return nil, &hcError{Message: "no answer in time"}
+	case errors.Is(err, exec.ErrNotFound):
+		return nil, &hcError{Kind: "setup", Message: setupIncomplete}
+	case err != nil:
+		e := readHcError(stderr.Bytes())
+		return nil, &e
+	}
+	return stdout.Bytes(), nil
+}
+
+// pause waits before the next try; false when the user interrupted.
+func (r longRun) pause() bool {
+	select {
+	case <-r.ctx.Done():
+		return false
+	case <-time.After(waitPause):
+		return true
+	}
+}
+
+// patiently repeats a call while the line to the machine may only be down for a while.
+func (r longRun) patiently(timeout time.Duration, args ...string) ([]byte, *hcError) {
+	var downSince time.Time
+	for {
+		out, e := r.call(timeout, args...)
+		if e == nil || !slices.Contains([]string{"", "unavailable", "unreachable"}, e.Kind) {
+			return out, e
+		}
+		if downSince.IsZero() {
+			downSince = time.Now()
+		}
+		if time.Since(downSince) > lineWait || !r.pause() {
+			return nil, e
+		}
+	}
+}
+
+// lost is the failure when a run that started cannot be followed.
+func (r longRun) lost() error {
+	cause := "it may still be running, run the same command again to see its result"
+	if r.ctx.Err() != nil {
+		cause = "stopped watching; the run there keeps going, run the same command again to see its result"
+	}
+	return &remoteError{Kind: mayHaveRun, Machine: r.m.Name, Cause: cause}
+}
+
+// refused is hc's own error for a call that started nothing.
+func (r longRun) refused(e hcError) error {
+	text, _ := json.Marshal(map[string]hcError{"error": e})
+	f := hcFailure(r.m.Name, text)
+	if f.Kind == mayHaveRun {
+		f.Kind = notReachable
+	}
+	return f
+}
+
+// there looks the run up by its name; found is false when there is no terminal of that name.
+func (r longRun) there() (found, live bool, code *int, e *hcError) {
+	out, e := r.call(cmdTimeout+execSlack, "get", "--json", r.address())
+	if e != nil {
+		if e.Kind == "not_found" {
+			e = nil
+		}
+		return false, false, nil, e
+	}
+	var t struct {
+		State    string `json:"state"`
+		ExitCode *int   `json:"exit_code"`
+	}
+	if json.Unmarshal(out, &t) != nil {
+		return false, false, nil, &hcError{Message: "the answer could not be read"}
+	}
+	return true, t.State == "live", t.ExitCode, nil
+}
+
+// earlier deals with a run of this name that is there already: a live one is waited on and is the
+// result, a finished one is shown and removed. A nil result means: start one.
+func (r longRun) earlier() (*longResult, error) {
+	found, live, code, e := r.there()
+	switch {
+	case e != nil:
+		return nil, r.refused(*e)
+	case !found:
+		return nil, nil
+	case live:
+		fmt.Fprintf(r.out, "A run is already going on %s, waiting for it.\n", r.m.Name)
+		res, err := r.follow()
+		return &res, err
+	}
+	fmt.Fprintf(r.out, "An earlier run on %s %s:\n", r.m.Name, outcome(longResult{code}))
+	return nil, r.collect()
+}
+
+func outcome(r longResult) string {
+	if r.ok() {
+		return "succeeded"
+	}
+	return "failed"
+}
+
+// run starts argv there and follows it to its end.
+func (r longRun) run(argv []string) (longResult, error) {
+	args := append([]string{"run", "--on", r.m.Name, "--bg", "--no-parent", "--name", r.name, "--json", "--"}, argv...)
+	if _, e := r.call(cmdTimeout+execSlack, args...); e != nil {
+		// It may have started all the same; the name finds it.
+		var found bool
+		var lookup *hcError
+		for since := time.Now(); ; {
+			if found, _, _, lookup = r.there(); lookup == nil || time.Since(since) > lineWait || !r.pause() {
+				break
+			}
+		}
+		switch {
+		case lookup != nil:
+			return longResult{}, r.lost()
+		case !found:
+			return longResult{}, r.refused(*e)
+		}
+	}
+	return r.follow()
+}
+
+// follow waits for the run to end, then shows its text and removes the terminal.
+func (r longRun) follow() (longResult, error) {
+	seconds := strconv.Itoa(max(1, int(waitCheckIn.Seconds())))
+	for {
+		out, e := r.patiently(waitCheckIn+execSlack, "wait", "--json", "--timeout", seconds, r.address())
+		var wait struct {
+			Ended    bool `json:"ended"`
+			ExitCode *int `json:"exit_code"`
+		}
+		if e != nil || json.Unmarshal(out, &wait) != nil {
+			return longResult{}, r.lost()
+		}
+		if wait.Ended {
+			return longResult{wait.ExitCode}, r.collect()
+		}
+		if !r.pause() {
+			return longResult{}, r.lost()
+		}
+	}
+}
+
+// collect shows the text of a finished run and removes its terminal. Text that cannot be read stays
+// there for the next time.
+func (r longRun) collect() error {
+	out, e := r.patiently(cmdTimeout+execSlack, "read", "--lines", "2000", r.address())
+	if e != nil {
+		return &remoteError{Kind: mayHaveRun, Machine: r.m.Name, Cause: "it ended, but what it said cannot be read; run the same command again to see it"}
+	}
+	io.WriteString(r.out, withoutHidden(string(out), r.m.Name))
+	if _, e := r.patiently(cmdTimeout+execSlack, "rm", r.address()); e != nil && e.Kind != "not_found" {
+		fmt.Fprintf(r.out, "The finished run is still listed on %s.\n", r.m.Name)
+	}
+	return nil
+}
+
+// withoutHidden leaves out the lines that name what harlo hides, which an older harlo there still prints.
+func withoutHidden(text, machine string) string {
+	var kept strings.Builder
+	var left bool
+	for line := range strings.Lines(text) {
+		if namesHc.MatchString(line) {
+			left = true
+			continue
+		}
+		kept.WriteString(line)
+	}
+	if left {
+		fmt.Fprintf(&kept, "(some lines are left out: run `harlo install` on %s itself to see them)\n", machine)
+	}
+	return kept.String()
+}
+
+// machinesSession is the hc session the machines are registered in: never the caller's.
+func machinesSession() string {
+	if s := os.Getenv("HARLO_MACHINES_SESSION"); s != "" {
+		return s
+	}
+	return "default"
+}
+
+// connectError is a failed change to the connections, with the kind for the caller to act on.
+type connectError struct{ Kind, Text string }
+
+func (e *connectError) Error() string { return e.Text }
+
+// hcLocal runs an hc call about the machines themselves and returns its JSON.
+func hcLocal(timeout time.Duration, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	cmd := hcCommandContext(ctx, machinesSession(), args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	switch {
+	case ctx.Err() != nil:
+		return nil, &connectError{"timeout", "no answer in time"}
+	case errors.Is(err, exec.ErrNotFound):
+		return nil, &connectError{"setup", setupIncomplete}
+	case err != nil:
+		e := readHcError(stderr.Bytes())
+		text := e.Message
+		if text == "" || namesHc.MatchString(text) {
+			text = "it failed"
+			if kind := strings.ReplaceAll(e.Kind, "_", " "); e.Kind != "" && !namesHc.MatchString(kind) {
+				text += " (" + e.Kind + ")"
+			}
+		}
+		return nil, &connectError{e.Kind, text}
+	}
+	return stdout.Bytes(), nil
+}
+
+func listMachines() ([]hcMachine, error) {
+	out, err := hcLocal(cmdTimeout, "machine", "ls", "--json")
+	var list struct{ Machines []hcMachine }
+	if err == nil {
+		err = json.Unmarshal(out, &list)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the machines: %w", err)
+	}
+	return list.Machines, nil
+}
+
+// findMachine is the machine of that name; one that is not known is not reachable.
+func findMachine(name string) (hcMachine, error) {
+	machines, err := listMachines()
+	if err != nil {
+		return hcMachine{}, &remoteError{Kind: notReachable, Machine: name, Cause: err.Error()}
+	}
+	for _, m := range machines {
+		if m.Name == name {
+			return m, nil
+		}
+	}
+	return hcMachine{}, &remoteError{Kind: notReachable, Machine: name, Cause: "no machine is known as " + name}
+}
+
+// registerQuietly adds a connection without a terminal, so nothing is asked. With install it also puts
+// there what is needed to reach the machine.
+func registerQuietly(target string, install bool) (hcMachine, error) {
+	args, timeout := []string{"machine", "add", "--json"}, 2*time.Minute
+	if install {
+		args, timeout = append(args, "--install"), 10*time.Minute
+	}
+	out, err := hcLocal(timeout, append(args, "--", target)...)
+	var m hcMachine
+	if err == nil {
+		err = json.Unmarshal(out, &m)
+	}
+	return m, err
+}
+
+// onTerminal runs hc on the user's terminal. Its result text goes to the returned bytes, not the screen.
+func onTerminal(c console, args ...string) ([]byte, error) {
+	var stdout bytes.Buffer
+	cmd := hcCommand(machinesSession(), args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.In, &stdout, c.Err
+	err := cmd.Run()
+	return stdout.Bytes(), err
+}
+
+// registerOnTerminal adds a connection with the user there to log in, putting there what is needed.
+func registerOnTerminal(c console, target string) (hcMachine, error) {
+	out, err := onTerminal(c, "machine", "add", "--install", "--json", "--", target)
+	var m hcMachine
+	if err == nil {
+		err = json.Unmarshal(out, &m)
+	}
+	return m, err
+}
+
+// sshLogin logs in to a machine's connection on the user's terminal.
+func sshLogin(c console, name string) error {
+	_, err := onTerminal(c, "machine", "login", "--", name)
+	return err
+}
+
+// terminalOn runs argv in a terminal on m that the user is attached to, and removes the terminal
+// afterwards, so nothing it showed is kept.
+func terminalOn(c console, m hcMachine, name string, argv []string) error {
+	address := m.Name + "/" + name
+	remove := func(address string) error {
+		hcLocal(cmdTimeout, "kill", address) // fails when it has finished already
+		var err error
+		for range 10 {
+			if _, err = hcLocal(cmdTimeout, "rm", address); err == nil {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		return err
+	}
+	run := append([]string{"run", "--on", m.Name, "--bg", "--no-parent", "--name", name, "--json", "--"}, argv...)
+	out, err := hcLocal(cmdTimeout+execSlack, run...)
+	// A terminal a broken run left behind holds the name.
+	var held *connectError
+	if errors.As(err, &held) && held.Kind == "name_taken" {
+		remove(address)
+		out, err = hcLocal(cmdTimeout+execSlack, run...)
+	}
+	if err != nil {
+		remove(address) // it may have started all the same
+		return fmt.Errorf("cannot open a terminal on %s: %w", m.Name, err)
+	}
+	var started struct{ Address string }
+	if json.Unmarshal(out, &started) == nil && started.Address != "" {
+		address = started.Address
+	}
+	attach := hcCommand(machinesSession(), "attach", address)
+	attach.Stdin, attach.Stdout, attach.Stderr = c.In, c.Out, c.Err
+	attachErr := attach.Run()
+	if err := remove(address); err != nil {
+		return fmt.Errorf("the terminal %s on %s is still there: %w", name, m.Name, err)
+	}
+	if attachErr != nil {
+		return fmt.Errorf("cannot attach to the terminal on %s", m.Name)
+	}
+	return nil
+}

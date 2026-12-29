@@ -47,6 +47,10 @@ agent ─────────  harlo new --machine ──► harlo new ─�
   or still runs. Success is `ended` true with `exit_code` 0 in its JSON; a program ended by a signal has `exit_code`
   null and failed. The text comes from `hc read` and is only shown, never parsed. The terminal is removed after that.
 
+A command with `--machine` exits with the code of the command that ran there, else with 3 (nothing was sent),
+4 (it may have run) or 5 (no usable harlo there). The machines are registered in the `default` hc session,
+whatever session harlo is called from; `HARLO_MACHINES_SESSION` names another one.
+
 ### Finding harlo on a machine
 
 `~/.local/bin/harlo`, else `~/.claude/skills/delegate`, resolved to the root of its checkout. Only when
@@ -196,6 +200,10 @@ the push command in a form that runs from here: `hc run --on big-mac git -C <rep
 - `add <name|target>`: registers the machine in hc when hc does not know it, then adds it to the list.
 - `ls`: each machine with its state, harlo version, whether it needs an update, and Claude and GitHub logins.
 - `rm <name>`: removes it from harlo's list only. hc keeps it, since the user may use it for other things.
+- A machine on the list that hc no longer knows shows as `unknown` under its id, with `harlo machine rm <id>` as fix.
+- `add` on a new machine asks one question on the terminal, only when the quiet try needs a login, cannot reach
+  it, or finds nothing there to connect to. In the last case the setup from here is put there, only since there is
+  none, and without output from hc unless that needs a login.
 - Machines are never registered in the leads hc session (see ADR 0005); §3 Cards says how a
   remote lead's chat opens instead.
 
@@ -209,6 +217,9 @@ terminal. harlo never sees or stores a password, code or token.
 | SSH | the state in `hc machine ls`: `needs_login` or `unreachable` | `hc machine login <name>` |
 | Claude | `claude auth status` there | `claude auth login` there |
 | GitHub | `gh auth status` there | `gh auth login` there |
+
+A login runs in a terminal there that is removed afterwards, so nothing it showed is kept. The first SSH login
+of a machine shows ssh's own text.
 
 hc reports an SSH login that waits for a browser check (Tailscale) as `unreachable`, so the login is opened for that
 state too: there ssh shows the link, or the reason why the machine cannot be reached.
@@ -246,7 +257,15 @@ which is safe to run again and repairs a broken setup.
 - `--check` prints what is missing or different, changes nothing and exits 1 when something is.
 - `--machine <name>`: runs `install.sh` in the checkout found there (§1). When there is none, it first clones
   `https://github.com/pehota/harlo.git` to `~/.local/share/harlo`; the public address needs no key.
-- Questions are asked on the machine the user sits at, before anything runs on the other one.
+- Questions are asked on the machine the user sits at, before anything runs on the other one. `--yes` answers
+  them; without a terminal and without it nothing changes.
+- When the folder to clone into exists, the install fails and names it. A checkout there that does not know
+  `--yes` yet is installed without it, so it changes nothing that needs a confirm.
+- The run is waited on in a terminal named `harlo-install` (`harlo-update` for an update). Interrupting harlo
+  leaves it going; the same command then waits for it, or shows the earlier run and removes it. Lines that name
+  hc, printed by an older harlo there, are left out of its text.
+- `--check --machine <name>` shows the report of the harlo there under the machine's name; what is behind
+  there reads as `harlo setup`, fixed with `harlo update --machine <name>`.
 - System packages are never installed and logins never changed by install.
 - All steps specific to Claude Code sit in one place in the code, so another agent can be added beside them.
 
@@ -306,6 +325,7 @@ two machines with the same harlo version have the same hc. No machine copies its
 - It uses plain git and Go in an hc terminal on another machine, so it also updates a harlo too old to
   update itself.
 - It stops and changes nothing when that checkout has local edits, commits of its own or another branch.
+- `--yes` answers the confirm; without a terminal and without it nothing changes.
 - When this machine has unpushed harlo commits it says `push harlo first`: machines get harlo from GitHub.
 - `install.sh` alone is the rebuild after local commits: a land updates the scripts at once, but not the binary.
 - When this machine is the older one, `u` updates this machine and asks the user to reopen the board.

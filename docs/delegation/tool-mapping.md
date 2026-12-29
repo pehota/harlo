@@ -224,6 +224,7 @@ All files, no scripts. Smallest shape.
 | Task file template | `~/Work/mine/harlo/skills/delegate/task-template.md` | Sections as in the sample above |
 | Role files (5) | `~/Work/mine/harlo/agents/{lead,researcher,refuter,implementor,verifier}.md` | See table below. `~/.claude/agents` is empty today |
 | Links into `~/.claude` | `./install.sh`, which runs `harlo install`: every folder of `skills/`, every file of `agents/` and every hook of `hooks/`, plus `~/.local/bin/harlo` ([machines.md](machines.md) §5) | Sources stay in the harlo repo; Claude Code reads the links |
+| Other machines | `harlo machine add\|ls\|login\|rm`, `harlo version\|install\|update --machine <name>` ([machines.md](machines.md)) | `hc exec` for short calls, a named hc terminal there for long work and logins, plain ssh when the two hc cannot talk |
 | State folder | `~/.harlo/delegations/<id>/` (task.md, report.md, scratch) | All delegation state and temp files, nothing elsewhere |
 | Trusted folder | `~/.harlo/delegations` | Trust once (open question 2); `/delegate` checks it before every launch |
 | hc templates | optional | Skip: `hc run` with `claude --agent <role>` is one line |
