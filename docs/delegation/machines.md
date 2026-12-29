@@ -57,12 +57,15 @@ repeat: every `pr.sh` command can be rerun.
   after the type; a card of this machine does not. Row 4 keeps `<machine>/<lead>`. The name is the one
   in harlo's list, not the host name.
 
-  | Machine | Row 3 | Name colour | Rest of the card |
+  | Machine | Row 3 | Symbol and name colour | Rest of the card |
   |---|---|---|---|
   | this machine | `build` | | as today |
   | connected | `build · big-mac` | cyan | as today |
-  | reconnecting | `build · big-mac reconnecting` | yellow | as today, actions off |
-  | offline | `build · big-mac offline` | red | dim, actions off |
+  | reconnecting | `build · ↻ big-mac` | yellow | as today, actions off |
+  | offline | `build · ○ big-mac` | red | dim, actions off |
+
+  The symbol (`↻` reconnecting, `○` offline) stands before the name, so a narrow column cuts the name
+  and not the symbol. No other card sign uses them.
 
 - A card is identified by its task address `<machine>/<id>`: two machines can hold the same id.
 - `After:` and `Blocked by:` name tasks of the same machine.
@@ -77,7 +80,7 @@ repeat: every `pr.sh` command can be rerun.
 │ ▸ all                    9 tasks · 3 need you   │
 │   laptop                 4 tasks · 1 needs you  │
 │   big-mac                5 tasks · 2 need you   │
-│   small-mack             offline (unreachable)  │
+│ ○ small-mack             unreachable            │
 │ j/k choose · Enter show · esc close             │
 └─────────────────────────────────────────────────┘
 ```
@@ -101,14 +104,14 @@ repeat: every `pr.sh` command can be rerun.
 ### Machine lines
 
 A machine that needs attention gets one line above the footer; a healthy one gets none. Its name has the
-colour of the card table above, here and in the machine popup.
+symbol and colour of the card table above, here and in the machine popup.
 
 | Case | Line | Cards |
 |---|---|---|
-| reconnecting | `big-mac: reconnecting` | the last known ones of this board run, marked reconnecting, actions off |
-| unreachable | `small-mack: offline (unreachable)` | the last known ones of this board run, marked offline, actions off |
-| SSH login expired | `big-mac: offline (needs login) · a log in` | same |
-| harlo not installed | `vps: offline (harlo not installed) · u install` | none |
+| reconnecting | `↻ big-mac` | the last known ones of this board run, marked `↻`, actions off |
+| unreachable | `○ small-mack: unreachable` | the last known ones of this board run, marked `○`, actions off |
+| SSH login expired | `○ big-mac: needs login · a log in` | same |
+| harlo not installed | `○ vps: harlo not installed · u install` | none |
 | older, compatible | `big-mac: harlo runs an older version (1.2.0 d2bae16 → 1.3.0 1481a49) · u update` | shown, actions work |
 | newer, compatible | `big-mac: harlo runs a newer version (1.4.0 … ← 1.3.0 …) · u update this machine` | shown, actions work |
 | incompatible | `big-mac: incompatible harlo (1.3.0 → 2.0.0) · u update` | none |
