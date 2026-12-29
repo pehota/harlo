@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,6 +58,7 @@ type remoteError struct {
 	Cause   string
 	Root    string // notBuilt: the checkout there
 	Code    string // the connection's own error kind, "" when the failure is not one of it
+	Said    string // everything plain ssh wrote, when it did not get through
 }
 
 func (e *remoteError) Error() string {
@@ -103,8 +105,16 @@ const usageExit = 2
 
 // askThere runs `harlo <args> --json` on m and returns what it printed. A failure is a *remoteError when
 // the command gave no result, else a *thereError with its code and cause.
-func askThere(m hcMachine, args ...string) ([]byte, error) {
-	res, err := runHarlo(m, append(slices.Clip(args), "--json"), readTimeout)
+func askThere(m hcMachine, args ...string) ([]byte, error) { return askWithin(m, readTimeout, args...) }
+
+// askWithin is askThere with the time the command gets there. --json goes before a `--`, after which
+// nothing is a flag any more.
+func askWithin(m hcMachine, timeout time.Duration, args ...string) ([]byte, error) {
+	flagsEnd := slices.Index(args, "--")
+	if flagsEnd < 0 {
+		flagsEnd = len(args)
+	}
+	res, err := runHarlo(m, slices.Insert(slices.Clone(args), flagsEnd, "--json"), timeout)
 	switch {
 	case err != nil:
 		return nil, err
@@ -424,7 +434,7 @@ func overSSH(m hcMachine, s sshScript) (remoteResult, error) {
 		return remoteResult{}, &remoteError{Kind: notReachable, Machine: m.Name, Cause: neutral(m.Name, "", err.Error())}
 	case cmd.ProcessState.ExitCode() == 255:
 		lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
-		return remoteResult{}, &remoteError{Kind: notReachable, Machine: m.Name, Cause: neutral(m.Name, "ssh", lines[len(lines)-1])}
+		return remoteResult{}, &remoteError{Kind: notReachable, Machine: m.Name, Cause: neutral(m.Name, "ssh", lines[len(lines)-1]), Said: stderr.String()}
 	case cmd.ProcessState.ExitCode() < 0:
 		return remoteResult{}, &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: "the connection was stopped by a signal"}
 	}
@@ -490,7 +500,11 @@ type longRun struct {
 }
 
 // longResult is how a long run ended: Code is nil when a signal ended it.
-type longResult struct{ Code *int }
+type longResult struct {
+	Code *int
+	Text string // what it wrote, "" when another caller read it first
+	Gone bool   // another caller read and removed it first
+}
 
 func (r longResult) ok() bool { return r.Code != nil && *r.Code == 0 }
 
@@ -602,8 +616,9 @@ func (r longRun) earlier() (*longResult, error) {
 		res, err := r.follow()
 		return &res, err
 	}
-	fmt.Fprintf(r.out, "An earlier run on %s %s:\n", r.m.Name, outcome(longResult{code}))
-	return nil, r.collect()
+	res := longResult{Code: code}
+	fmt.Fprintf(r.out, "An earlier run on %s %s:\n", r.m.Name, outcome(res))
+	return nil, r.collect(&res)
 }
 
 func outcome(r longResult) string {
@@ -628,8 +643,12 @@ func (r longRun) run(argv []string) (longResult, error) {
 		switch {
 		case lookup != nil:
 			return longResult{}, r.lost()
+		case !found && e.Kind == "name_taken":
+			return longResult{}, &remoteError{Kind: mayHaveRun, Machine: r.m.Name, Cause: "another caller ran it just now: look at the task"}
 		case !found:
 			return longResult{}, r.refused(*e)
+		case e.Kind == "name_taken":
+			fmt.Fprintf(r.out, "A run is already going on %s, waiting for it.\n", r.m.Name)
 		}
 	}
 	return r.follow()
@@ -644,11 +663,16 @@ func (r longRun) follow() (longResult, error) {
 			Ended    bool `json:"ended"`
 			ExitCode *int `json:"exit_code"`
 		}
+		if e != nil && e.Kind == "not_found" {
+			return longResult{}, &remoteError{Kind: mayHaveRun, Machine: r.m.Name, Cause: "another caller saw it end before its result came here: look at the task"}
+		}
 		if e != nil || json.Unmarshal(out, &wait) != nil {
 			return longResult{}, r.lost()
 		}
 		if wait.Ended {
-			return longResult{wait.ExitCode}, r.collect()
+			res := longResult{Code: wait.ExitCode}
+			err := r.collect(&res)
+			return res, err
 		}
 		if !r.pause() {
 			return longResult{}, r.lost()
@@ -656,14 +680,26 @@ func (r longRun) follow() (longResult, error) {
 	}
 }
 
-// collect shows the text of a finished run and removes its terminal. Text that cannot be read stays
-// there for the next time.
-func (r longRun) collect() error {
+// collect shows the text of a finished run, keeps it in res and removes its terminal. Text that cannot
+// be read stays there for the next time.
+func (r longRun) collect(res *longResult) error {
 	out, e := r.patiently(cmdTimeout+execSlack, "read", "--lines", "2000", r.address())
+	if e != nil && e.Kind == "not_found" {
+		res.Gone = true
+		fmt.Fprintln(r.out, "The text of this run was shown to the other caller that waited for it.")
+		return nil
+	}
 	if e != nil {
 		return &remoteError{Kind: mayHaveRun, Machine: r.m.Name, Cause: "it ended, but what it said cannot be read; run the same command again to see it"}
 	}
-	io.WriteString(r.out, withoutHidden(string(out), r.m.Name))
+	res.Text = string(out)
+	var shown strings.Builder
+	for line := range strings.Lines(res.Text) {
+		if !strings.HasPrefix(line, "harlo-remote: ") {
+			shown.WriteString(line)
+		}
+	}
+	io.WriteString(r.out, withoutHidden(shown.String(), r.m.Name))
 	if _, e := r.patiently(cmdTimeout+execSlack, "rm", r.address()); e != nil && e.Kind != "not_found" {
 		fmt.Fprintf(r.out, "The finished run is still listed on %s.\n", r.m.Name)
 	}
@@ -988,4 +1024,184 @@ func terminalOn(c console, t remoteTerminal) error {
 		return t.after(cleanUp)
 	}
 	return cleanUp()
+}
+
+// refusedTerminal words the connection's refusal to open a terminal.
+func refusedTerminal(m hcMachine, err error) error {
+	var refused *connectError
+	if !errors.As(err, &refused) {
+		return err
+	}
+	kind := notReachable
+	if refused.Kind == "needs_update" {
+		kind = needsUpdate
+	}
+	return &remoteError{Kind: kind, Machine: m.Name, Cause: refused.Text}
+}
+
+type terminalEnd struct {
+	State    string `json:"state"`
+	ExitCode *int   `json:"exit_code"`
+}
+
+func terminalState(address string) (t terminalEnd, err error) {
+	out, err := hcLocal(cmdTimeout+execSlack, "get", "--json", address)
+	if err == nil {
+		err = json.Unmarshal(out, &t)
+	}
+	return t, err
+}
+
+// thereEnd is how harlo ended in a terminal there: its exit code and what it wrote.
+type thereEnd struct {
+	Code      int
+	Text      string
+	Otherwise string // the cause when it gave none
+}
+
+// failedThere is the failure of a harlo that ran in a terminal there and did not exit 0.
+func failedThere(m hcMachine, end thereEnd) error {
+	switch end.Code {
+	case scriptExit:
+		if _, err := harloOutcome(m, remoteResult{Code: scriptExit, Stdout: []byte(strings.TrimSpace(end.Text) + "\n")}, nil); err != nil {
+			return err
+		}
+	case usageExit:
+		return &remoteError{Kind: tooOld, Machine: m.Name}
+	}
+	cause := end.Otherwise
+	for line := range strings.Lines(end.Text) {
+		if text, ok := strings.CutPrefix(line, "harlo: "); ok {
+			cause = plain(text)
+		}
+	}
+	if end.Code == mayHaveRunExit {
+		return &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: cause}
+	}
+	return &thereError{Machine: m.Name, Code: end.Code, Cause: withLoginFix(cause, m.Name)}
+}
+
+// mayHaveRunExit is what harlo exits with when what it was to do may have happened.
+const mayHaveRunExit = 4
+
+// writeTimeout is the time a short write gets there: the login check and the script behind it.
+var writeTimeout = 50 * time.Second
+
+// writeThere runs a short write on a machine. A *remoteError of kind mayHaveRun says that it may have
+// happened; after any other failure nothing was changed.
+func writeThere(machine string, args ...string) ([]byte, error) {
+	m, err := findMachine(machine)
+	if err != nil {
+		return nil, err
+	}
+	out, err := askWithin(m, writeTimeout, args...)
+	var there *thereError
+	if errors.As(err, &there) {
+		if there.Code == mayHaveRunExit {
+			return nil, &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: there.Cause}
+		}
+		there.Cause = withLoginFix(there.Cause, m.Name)
+	}
+	return out, err
+}
+
+// remoteWork is long work for a task on another machine: the harlo command there and its task.
+type remoteWork struct {
+	Machine string
+	Words   []string // the command, without its operand
+	ID      string
+}
+
+// shortHash is the number of hash bytes that end a shortened id.
+const shortHash = 4
+
+// workName is the terminal name of one action on one task: the same for every caller, at most 32
+// characters of a-z0-9-_, and never that of another action or task. A shortened id is set off with _.
+func workName(action, id string) string {
+	if name := action + "-" + id; len(name) <= 32 && !notInAName.MatchString(id) {
+		return name
+	}
+	sum := sha256.Sum256([]byte(id))
+	hash := fmt.Sprintf("_%x", sum[:shortHash])
+	task := notInAName.ReplaceAllString(strings.ToLower(id), "-")
+	room := 32 - len(action) - 1 - len(hash)
+	return action + "_" + task[:min(len(task), room)] + hash
+}
+
+// follow runs the work there as `harlo <words> -- <id>` in a terminal, or follows the run of it that is
+// there already, and writes its text to out. Ending ctx stops the watching, not the run.
+func (w remoteWork) follow(ctx context.Context, out io.Writer) error {
+	m, err := findMachine(w.Machine)
+	if err != nil {
+		return err
+	}
+	run := longRun{ctx: ctx, out: out, m: m, name: workName(strings.Join(w.Words, "-"), w.ID)}
+	result, err := run.earlier()
+	if err == nil && result == nil {
+		argv := append([]string{"sh", "-c", longPrelude + harloRun + `harlo_run "$@"`, "harlo"}, w.Words...)
+		var started longResult
+		started, err = run.run(append(argv, "--", w.ID))
+		result = &started
+	}
+	switch {
+	case err != nil:
+		return err
+	case result.Code == nil:
+		return &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: "it was stopped by a signal there: look at the task"}
+	case *result.Code != 0:
+		otherwise := "it failed"
+		if result.Gone {
+			otherwise = "it failed, its text was shown to the other caller"
+		}
+		return failedThere(m, thereEnd{Code: *result.Code, Text: result.Text, Otherwise: otherwise})
+	case w.Words[0] == "land":
+		fmt.Fprintf(out, "Push with: harlo push %s --machine %s\n", w.ID, m.Name)
+	}
+	return nil
+}
+
+// trustOn runs `harlo trust <id>` there in a terminal the user is attached to.
+func trustOn(c console, machine, id string) error {
+	m, err := findMachine(machine)
+	if err != nil {
+		return err
+	}
+	return refusedTerminal(m, terminalOn(c, remoteTerminal{
+		m:    m,
+		name: workName("trust", id),
+		argv: []string{"sh", "-c", harloRun + `harlo_run "$@"`, "harlo", "trust", "--", id},
+		left: "the trust question",
+		ended: func(address string) error {
+			state, err := terminalState(address)
+			switch {
+			case err != nil:
+				return &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: "cannot tell how it ended: " + err.Error()}
+			case state.State == "live":
+				return &thereError{Machine: m.Name, Code: 1, Cause: "the trust question was not finished"}
+			case state.ExitCode == nil:
+				return &thereError{Machine: m.Name, Code: 1, Cause: "the trust question was stopped by a signal"}
+			case *state.ExitCode == 0:
+				return nil
+			}
+			said, _ := hcLocal(cmdTimeout+execSlack, "read", "--lines", "50", address)
+			return failedThere(m, thereEnd{Code: *state.ExitCode, Text: string(said), Otherwise: "the trust was not accepted"})
+		},
+	}))
+}
+
+// answersSSH says whether plain ssh gets through to a machine. With a user there, ssh may ask. What
+// ssh says when it does not get through is shown as it is: a changed host key is the user's to deal with.
+func answersSSH(c console, m hcMachine) bool {
+	res, err := overSSH(m, sshScript{Script: "true\n", TTY: c.TTY})
+	var remote *remoteError
+	if errors.As(err, &remote) && !c.TTY { // with one, it was shown as it came
+		io.WriteString(c.Err, remote.Said)
+	}
+	return err == nil && res.Code == 0
+}
+
+// removeConnection forgets a machine's connection.
+func removeConnection(name string) error {
+	_, err := hcLocal(cmdTimeout, "machine", "rm", "--json", "--", name)
+	return err
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -88,9 +89,10 @@ func runSkillScript(cfg Config, script string, args ...string) (string, error) {
 type newRequest struct {
 	Cwd, Text, ID string
 	Answer        bool
+	Source        string // the Request's Source header, "" for the board
 }
 
-// requestArgs is the request.sh argument list of a newRequest; the source is always the board.
+// requestArgs is the request.sh argument list of a newRequest.
 func requestArgs(r newRequest) []string {
 	args := []string{r.Text}
 	if r.ID != "" {
@@ -102,7 +104,7 @@ func requestArgs(r newRequest) []string {
 	if r.Cwd != "" {
 		args = append(args, "--repo", r.Cwd)
 	}
-	return append(args, "--source", "board")
+	return append(args, "--source", cmp.Or(r.Source, "board"))
 }
 
 // watcherName is the terminal name of delegation-watch.sh in the leads session.

@@ -4,8 +4,6 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -71,16 +69,7 @@ func (c *chat) there() error {
 	if c.patience > 0 {
 		t.after = c.within
 	}
-	err = terminalOn(quiet, t)
-	var refused *connectError
-	if errors.As(err, &refused) {
-		kind := notReachable
-		if refused.Kind == "needs_update" {
-			kind = needsUpdate
-		}
-		return &remoteError{Kind: kind, Machine: m.Name, Cause: refused.Text}
-	}
-	return err
+	return refusedTerminal(m, terminalOn(quiet, t))
 }
 
 // within runs the clean-up and waits for it no longer than the patience; what takes longer goes on, and
@@ -111,29 +100,10 @@ func chatName(id string) string {
 // whyChatFailed is the failure of `harlo attach` in the terminal at address: nil when it still runs, as
 // after the user detached, or ended well.
 func whyChatFailed(m hcMachine, address string) error {
-	out, err := hcLocal(cmdTimeout+execSlack, "get", "--json", address)
-	var t struct {
-		State    string `json:"state"`
-		ExitCode *int   `json:"exit_code"`
-	}
-	if err != nil || json.Unmarshal(out, &t) != nil || t.State == "live" || t.ExitCode == nil || *t.ExitCode == 0 {
+	state, err := terminalState(address)
+	if err != nil || state.State == "live" || state.ExitCode == nil || *state.ExitCode == 0 {
 		return nil
 	}
 	said, _ := hcLocal(cmdTimeout+execSlack, "read", "--lines", "50", address) // without it the code still counts
-	switch *t.ExitCode {
-	case scriptExit:
-		_, err = harloOutcome(m, remoteResult{Code: scriptExit, Stdout: []byte(strings.TrimSpace(string(said)) + "\n")}, nil)
-		if err != nil {
-			return err
-		}
-	case usageExit:
-		return &remoteError{Kind: tooOld, Machine: m.Name}
-	}
-	cause := "the chat could not be opened"
-	for line := range strings.Lines(string(said)) {
-		if text, ok := strings.CutPrefix(line, "harlo: "); ok {
-			cause = plain(text)
-		}
-	}
-	return &thereError{Machine: m.Name, Code: *t.ExitCode, Cause: cause}
+	return failedThere(m, thereEnd{Code: *state.ExitCode, Text: string(said), Otherwise: "the chat could not be opened"})
 }

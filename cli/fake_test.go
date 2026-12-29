@@ -45,6 +45,8 @@ type fakeHc struct {
 	Version    string                // what `--version` says; the pin when empty
 	Detach     bool                  // the user detaches from an attached terminal: its program runs on
 	Ending     int                   // `rm` calls that find the program not ended yet
+	Removed    bool                  // a connection was removed, so the next one gets another id
+	Pty        bool                  // an attached terminal is a real one for its program
 }
 
 // fakeTerm is one terminal of `hc ls`.
@@ -71,6 +73,9 @@ type fakeNext struct {
 	ExitNull        bool // ended by a signal
 	RunLost         bool // run fails although it started
 	RunRefused      bool // run fails and nothing started
+	Taken           bool // another caller's run took the name just before this one
+	WaitGone        bool // another caller removed the run before the wait
+	ReadGone        bool // another caller removed it between the wait and the read
 }
 
 type world struct {
@@ -244,6 +249,35 @@ func exitCode(cmd *exec.Cmd) int {
 	return cmd.ProcessState.ExitCode()
 }
 
+// exitCodeOnTerminal runs cmd with a terminal of its own and keeps what it shows.
+func exitCodeOnTerminal(cmd *exec.Cmd, said *strings.Builder) int {
+	master, slave, err := openPty()
+	if err != nil {
+		return 1
+	}
+	defer master.Close()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	shown := make(chan struct{})
+	go func() {
+		defer close(shown)
+		buf := make([]byte, 4096)
+		for {
+			n, err := master.Read(buf)
+			said.WriteString(strings.ReplaceAll(string(buf[:n]), "\r", ""))
+			if err != nil {
+				return
+			}
+		}
+	}()
+	code := exitCode(cmd)
+	slave.Close()
+	select {
+	case <-shown:
+	case <-time.After(time.Second):
+	}
+	return code
+}
+
 // fakeSSH runs the last argument as the remote shell would; `via` commands end with `me@vps <line>`.
 func fakeSSH(f *fakeHc, args []string) int {
 	line, target := args[len(args)-1], args[len(args)-2]
@@ -351,7 +385,7 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 			return 0
 		}
 	case "run":
-		if name == "harlo-install" || name == "harlo-update" {
+		if isLongWork(name) {
 			return fakeLongRun(dir, f, f.find(on), name, argv)
 		}
 	}
@@ -403,10 +437,19 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 			}
 			_, host, _ := strings.Cut("@"+target, "@")
 			host = host[strings.LastIndex(host, "@")+1:]
-			m := &fakeMachine{ID: "id-" + host, Name: host, State: "connected", Target: target, Home: f.Boxes[target]}
+			id := "id-" + host
+			if f.Removed {
+				id += "-new"
+			}
+			m := &fakeMachine{ID: id, Name: host, State: "connected", Target: target, Home: f.Boxes[target]}
 			f.Machines = append(f.Machines, m)
 			saveFake(dir, f)
 			return printJSON(view(m))
+		case "rm":
+			f.Machines = slices.DeleteFunc(f.Machines, func(m *fakeMachine) bool { return m.Name == argv[0] })
+			f.Removed = true
+			saveFake(dir, f)
+			return printJSON(map[string]any{"removed": argv[0]})
 		case "login":
 			if kind := f.LoginErr; kind != "" {
 				return hcFail(kind, argv[0]+" is unreachable: no route")
@@ -469,7 +512,12 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 			cmd := there(m.Home, f.Terminals[address])
 			var said strings.Builder
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, &said, &said
-			code := exitCode(cmd)
+			var code int
+			if f.Pty {
+				code = exitCodeOnTerminal(cmd, &said)
+			} else {
+				code = exitCode(cmd)
+			}
 			run.Code, run.Output = &code, said.String()
 		}
 		if f.Runs == nil {
@@ -492,12 +540,23 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 	return hcFail("usage", "fake hc does not know "+strings.Join(args, " "))
 }
 
+func isLongWork(name string) bool {
+	return slices.ContainsFunc([]string{"harlo-install", "harlo-update", "land-", "land_", "pr-", "push-", "push_"}, func(prefix string) bool {
+		return strings.HasPrefix(name, prefix)
+	})
+}
+
 func fakeLongRun(dir string, f *fakeHc, m *fakeMachine, name string, argv []string) int {
 	address := m.Name + "/" + name
 	switch {
 	case f.Next.RunRefused:
 		return hcFail("unavailable", m.Name+" is unreachable: no route")
 	case f.Runs[address] != nil && f.Runs[address].Live:
+		return hcFail("name_taken", "a live terminal is already named "+name)
+	case f.Next.Taken:
+		code := 0
+		f.Runs = map[string]*fakeRun{address: {Live: true, Code: &code, Output: "the other caller's run\n"}}
+		saveFake(dir, f)
 		return hcFail("name_taken", "a live terminal is already named "+name)
 	}
 	cmd := there(m.Home, argv)
@@ -541,10 +600,15 @@ func fakeFollow(dir string, f *fakeHc, args []string) int {
 		}
 		return printJSON(map[string]any{"address": address, "state": state, "exit_code": run.Code})
 	case "read":
+		if f.Next.ReadGone {
+			return hcFail("not_found", "no terminal "+address)
+		}
 		fmt.Print(run.Output)
 		return 0
 	}
 	switch {
+	case f.Next.WaitGone:
+		return hcFail("not_found", "no terminal "+address)
 	case run.Drops > 0:
 		run.Drops--
 		saveFake(dir, f)

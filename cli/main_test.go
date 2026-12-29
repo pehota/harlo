@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // TestMain points the skills directory at this repo's skills/delegate, so the tests do not
@@ -11,6 +12,12 @@ import (
 func TestMain(m *testing.M) {
 	if name := filepath.Base(os.Args[0]); name == "hc" || name == "ssh" {
 		os.Exit(runFake(name, os.Args[1:]))
+	}
+	// The test binary as harlo itself, with the scripts a test put in place of the real ones.
+	if os.Getenv("HARLO_AS_CLI") == "1" {
+		skillsDirOverride = os.Getenv("HARLO_TEST_SKILLS")
+		waitPause, lineWait = time.Millisecond, 500*time.Millisecond
+		os.Exit(run(os.Args[1:]))
 	}
 	if dir, err := filepath.Abs("../skills/delegate"); err == nil {
 		skillsDirOverride = dir

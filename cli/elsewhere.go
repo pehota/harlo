@@ -456,7 +456,7 @@ func apply(c console, r route, root, target string) (result longResult, err erro
 		return result, err
 	}
 	io.WriteString(c.text(), withoutHidden(string(res.Stdout), r.m.Name))
-	return longResult{&res.Code}, nil
+	return longResult{Code: &res.Code}, nil
 }
 
 // reportUpdate reads the version there again and says how the run ended.

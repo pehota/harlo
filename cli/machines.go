@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bufio"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -122,7 +121,11 @@ func machineAdd(c console, nameOrTarget string) int {
 	})
 	if i >= 0 {
 		m = known[i]
-	} else if m, err = register(c, nameOrTarget); err != nil {
+		// A reinstalled computer keeps its old connection, which stays unreachable.
+		if m.State == "unreachable" && answersSSH(c, m) {
+			return replaceMachine(c, m, nameOrTarget)
+		}
+	} else if m, err = register(c, registration{target: nameOrTarget}); err != nil {
 		return c.fail(err)
 	}
 	added := !slices.Contains(ids, m.ID)
@@ -137,9 +140,56 @@ func machineAdd(c console, nameOrTarget string) int {
 	return 0
 }
 
+// replaceMachine puts a new connection in place of one that no longer works, after the user agreed.
+func replaceMachine(c console, old hcMachine, asked string) int {
+	ids, err := readMachineList()
+	if err != nil {
+		return c.fail(err)
+	}
+	found := fmt.Sprintf("%s cannot be reached, but %s answers over ssh: it was probably reinstalled.", old.Name, old.Target)
+	if !c.TTY {
+		return c.fail(fmt.Errorf("%s Run `harlo machine add %s` on a terminal to replace its entry; nothing changed", found, asked))
+	}
+	fmt.Fprint(c.Err, found+" Replace its entry? [y/N] ")
+	if !yes(c.In) {
+		return c.fail(errors.New("nothing changed"))
+	}
+	if err := removeConnection(old.Name); err != nil {
+		return c.fail(fmt.Errorf("cannot remove the old entry of %s, nothing changed: %w", old.Name, err))
+	}
+	i := slices.Index(ids, old.ID)
+	if i >= 0 {
+		ids = slices.Delete(ids, i, i+1)
+	} else {
+		i = len(ids)
+	}
+	m, err := register(c, registration{target: old.Target, agreed: true})
+	if err != nil {
+		if listErr := writeMachineList(ids); listErr != nil {
+			err = errors.Join(err, listErr)
+		}
+		return c.fail(fmt.Errorf("%w; the old entry of %s is removed: run `harlo machine add %s` to try again", err, old.Name, old.Target))
+	}
+	if !slices.Contains(ids, m.ID) {
+		ids = slices.Insert(ids, i, m.ID)
+	}
+	if err := writeMachineList(ids); err != nil {
+		return c.fail(err)
+	}
+	c.print(map[string]any{"id": m.ID, "name": m.Name, "added": true}, "added "+m.Name)
+	return 0
+}
+
+// registration is a connection to make; agreed says that the user has said yes to it already.
+type registration struct {
+	target string
+	agreed bool
+}
+
 // register makes the connection to a new machine: quietly first, else with the user's consent on the
 // terminal.
-func register(c console, target string) (hcMachine, error) {
+func register(c console, r registration) (hcMachine, error) {
+	target := r.target
 	m, err := registerQuietly(target, false)
 	var failed *connectError
 	if !errors.As(err, &failed) {
@@ -163,10 +213,11 @@ func register(c console, target string) (hcMachine, error) {
 	if !c.TTY {
 		return m, fmt.Errorf("cannot add %s: %s; %s", target, why, again)
 	}
-	fmt.Fprintf(c.Err, "Connect to %s now? It may ask you to log in, and what harlo needs to reach it is put there if missing. [y/N] ", target)
-	answer, _ := bufio.NewReader(c.In).ReadString('\n')
-	if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
-		return m, fmt.Errorf("%s was not added: %s; %s", target, why, again)
+	if !r.agreed {
+		fmt.Fprintf(c.Err, "Connect to %s now? It may ask you to log in, and what harlo needs to reach it is put there if missing. [y/N] ", target)
+		if !yes(c.In) {
+			return m, fmt.Errorf("%s was not added: %s; %s", target, why, again)
+		}
 	}
 	bare, err := prepareThere(c, target)
 	if err != nil {

@@ -1,6 +1,7 @@
 // Command harlo is the delegation harness CLI: `harlo board`, the interactive kanban board of the
 // delegated tasks (docs/delegation/board.md), and the commands of docs/delegation/machines.md: `ls`, `show`,
-// `attach`, `pings seen`, `watcher start`, `version`, `install`, `update` and `machine`.
+// `attach`, `pings seen`, `watcher start`, `new`, `answer`, `retry`, `request`, `intake`, `land`, `pr`,
+// `push`, `trust`, `version`, `install`, `update` and `machine`.
 package main
 
 import (
@@ -22,6 +23,15 @@ const usage = `usage: harlo board
        harlo attach <id> [--machine <name>]
        harlo pings seen <count> [--machine <name>] [--json]
        harlo watcher start [--machine <name>] [--json]
+       harlo new [--repo <path>] [--machine <name>] [--json] [--] "<text>"
+       harlo answer <id> [--machine <name>] [--json] [--] "<text>"
+       harlo retry <id> [--machine <name>] [--json]
+       harlo request rm|requeue <name> [--machine <name>] [--json]
+       harlo intake rm <id> [--machine <name>] [--json]
+       harlo land <id> [--machine <name>] [--json]
+       harlo pr open|merge <id> [--machine <name>] [--json]
+       harlo push <id> [--machine <name>] [--json]
+       harlo trust <id> [--machine <name>]
        harlo version [--machine <name>] [--json]
        harlo install [--check] [--yes] [--machine <name>] [--json]
        harlo update [--yes] [--machine <name>] [--json]
@@ -39,35 +49,59 @@ type commandLine struct {
 	Command string // "machine add" and the like are one command
 	Flags   map[string]bool
 	Machine string // --machine
-	Operand string // what the command is about: a machine, a task id or a count
+	Repo    string // --repo
+	Operand string // what the command is about: a machine, a task id, a Request or a count
+	Text    string // the user's words
 }
 
-// commands is what each command takes: its flags and what its operand is, "" when it has none.
+// commands is what each command takes: its flags, what its operand is, "" when it has none, and whether
+// the user's words follow.
 var commands = map[string]struct {
 	flags   []string
 	operand string
+	text    bool
 }{
-	"board":         {},
-	"ls":            {flags: []string{"--json", "--machine"}},
-	"show":          {flags: []string{"--json", "--machine"}, operand: "a task id"},
-	"attach":        {flags: []string{"--machine"}, operand: "a task id"},
-	"pings seen":    {flags: []string{"--json", "--machine"}, operand: "a count"},
-	"watcher start": {flags: []string{"--json", "--machine"}},
-	"version":       {flags: []string{"--json", "--machine"}},
-	"install":       {flags: []string{"--check", "--yes", "--json", "--machine"}},
-	"update":        {flags: []string{"--yes", "--json", "--machine"}},
-	"machine add":   {flags: []string{"--json"}, operand: "a machine"},
-	"machine ls":    {flags: []string{"--json"}},
-	"machine login": {flags: []string{"--json"}, operand: "a machine"},
-	"machine rm":    {flags: []string{"--json"}, operand: "a machine"},
+	"board":           {},
+	"ls":              {flags: []string{"--json", "--machine"}},
+	"show":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"attach":          {flags: []string{"--machine"}, operand: "a task id"},
+	"pings seen":      {flags: []string{"--json", "--machine"}, operand: "a count"},
+	"watcher start":   {flags: []string{"--json", "--machine"}},
+	"new":             {flags: []string{"--repo", "--json", "--machine"}, text: true},
+	"answer":          {flags: []string{"--json", "--machine"}, operand: "a task id", text: true},
+	"retry":           {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"request rm":      {flags: []string{"--json", "--machine"}, operand: "a Request"},
+	"request requeue": {flags: []string{"--json", "--machine"}, operand: "a Request"},
+	"intake rm":       {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"land":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"pr open":         {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"pr merge":        {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"push":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"trust":           {flags: []string{"--machine"}, operand: "a task id"},
+	"version":         {flags: []string{"--json", "--machine"}},
+	"install":         {flags: []string{"--check", "--yes", "--json", "--machine"}},
+	"update":          {flags: []string{"--yes", "--json", "--machine"}},
+	"machine add":     {flags: []string{"--json"}, operand: "a machine"},
+	"machine ls":      {flags: []string{"--json"}},
+	"machine login":   {flags: []string{"--json"}, operand: "a machine"},
+	"machine rm":      {flags: []string{"--json"}, operand: "a machine"},
 }
 
-// parseArgs reads a command line; flags may come in any order.
+// parseArgs reads a command line; flags may come in any order, up to a `--`.
 func parseArgs(args []string) (commandLine, error) {
 	line := commandLine{Flags: map[string]bool{}}
 	var words, flags []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
+		case a == "--":
+			words = append(words, args[i+1:]...)
+			i = len(args)
+		case a == "--repo":
+			if i++; i == len(args) || args[i] == "" {
+				return line, errors.New("--repo needs a path")
+			}
+			line.Repo = args[i]
+			flags = append(flags, a)
 		case a == "--machine":
 			if i++; i == len(args) || args[i] == "" {
 				return line, errors.New("--machine needs a name")
@@ -85,7 +119,7 @@ func parseArgs(args []string) (commandLine, error) {
 		return line, errors.New("no command")
 	}
 	line.Command, words = words[0], words[1:]
-	if slices.Contains([]string{"machine", "pings", "watcher"}, line.Command) && len(words) > 0 {
+	if slices.Contains([]string{"machine", "pings", "watcher", "request", "intake", "pr"}, line.Command) && len(words) > 0 {
 		line.Command, words = line.Command+" "+words[0], words[1:]
 	}
 	takes, known := commands[line.Command]
@@ -102,6 +136,12 @@ func parseArgs(args []string) (commandLine, error) {
 			return line, fmt.Errorf("%s needs %s", line.Command, takes.operand)
 		}
 		line.Operand, words = words[0], words[1:]
+	}
+	if takes.text {
+		if len(words) == 0 || words[0] == "" {
+			return line, fmt.Errorf("%s needs a text", line.Command)
+		}
+		line.Text, words = words[0], words[1:]
 	}
 	if len(words) > 0 {
 		return line, fmt.Errorf("unknown argument %q", words[0])
@@ -131,6 +171,15 @@ func run(args []string) int {
 		return see(c, line)
 	case "ls", "show", "pings seen", "watcher start":
 		return see(c, line)
+	case "trust":
+		if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
+			return c.fail(errors.New("trust needs a terminal"))
+		}
+		return act(c, line)
+	case "new", "answer", "retry", "request rm", "request requeue", "intake rm", "land", "pr open", "pr merge", "push":
+		// What another machine runs in a terminal for its user is shown to them there.
+		c.JSON = installReportsJSON(line.Flags["--json"], !isTerminal(os.Stdout))
+		return act(c, line)
 	case "version":
 		if line.Machine != "" {
 			return remoteVersion(c, line.Machine)

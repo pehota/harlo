@@ -23,6 +23,7 @@ var (
 type action struct {
 	script  string
 	command []string // arguments before the task id
+	words   []string // the harlo command that runs it
 	name    string   // in errors and titles of a failure
 	running string   // the footer while it runs
 	success string   // the title of its result
@@ -30,9 +31,9 @@ type action struct {
 }
 
 var (
-	landAction   = action{script: "land.sh", name: "land", running: "landing", success: "landed", timeout: &landTimeout}
-	openPRAction = action{script: "pr.sh", command: []string{"open"}, name: "open PR", running: "opening PR for", success: "opening PR", timeout: &openPRTimeout}
-	mergeAction  = action{script: "pr.sh", command: []string{"merge"}, name: "merge", running: "merging", success: "merged", timeout: &mergeTimeout}
+	landAction   = action{script: "land.sh", words: []string{"land"}, name: "land", running: "landing", success: "landed", timeout: &landTimeout}
+	openPRAction = action{script: "pr.sh", command: []string{"open"}, words: []string{"pr", "open"}, name: "open PR", running: "opening PR for", success: "opening PR", timeout: &openPRTimeout}
+	mergeAction  = action{script: "pr.sh", command: []string{"merge"}, words: []string{"pr", "merge"}, name: "merge", running: "merging", success: "merged", timeout: &mergeTimeout}
 )
 
 // runningAction is the action in flight; a zero id means none.
@@ -73,8 +74,9 @@ func canMerge(c Card) bool {
 	return c.Kind == cardTask && c.Task.Row.Phase == "pr" && readyToMerge(c.Task.Row.Now)
 }
 
-// runAction runs the action's script for a task and returns its combined output.
-func runAction(cfg Config, a action, id string) (string, error) {
+// runAction runs the action's script for a task, with env on top of the usual one, and returns its
+// combined output.
+func runAction(cfg Config, a action, id string, env ...string) (string, error) {
 	dir, err := skillsDir()
 	if err != nil {
 		return "", err
@@ -83,7 +85,7 @@ func runAction(cfg Config, a action, id string) (string, error) {
 	defer cancel()
 	args := append([]string{filepath.Join(dir, a.script)}, a.command...)
 	cmd := exec.CommandContext(ctx, "bash", append(args, id)...)
-	cmd.Env = skillEnv(cfg)
+	cmd.Env = append(skillEnv(cfg), env...)
 	cmd.WaitDelay = cmdWaitDelay
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
