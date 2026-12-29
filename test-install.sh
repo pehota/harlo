@@ -118,16 +118,23 @@ rm "$HOME/.claude/agents/lead.md"
 
 # ---- confirmed elsewhere: --yes, and words that do not name hc -----------------------------
 mkdir -p "$HOME/.local/state/herdr-core/leads"
+# Leads are counted only in a session whose core takes connections. A socket path must be short.
+sock="$(mktemp -d /tmp/hti.XXXXXX)"
+/usr/bin/perl -MIO::Socket::UNIX -e '$s = IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 5) or die; while ($s->accept) {}' "$sock/s" &
+core=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$sock/s" ] && break; sleep 0.2; done
+printf '%s\n' "$sock/s" >"$HOME/.local/state/herdr-core/leads/core.lock"
 export HARLO_ELSEWHERE=1
 stub hc 'case "$1" in --version) echo "hc 0.1.9" ;; ls) echo "{\"terminals\": [{\"state\": \"live\"}]}" ;; *) exit 9 ;; esac'
-inst --yes
+inst --yes --json
 assert_eq 0 "$RC" "--yes with a live lead: exit 0 ($ERR)"
 assert_eq "harlo setup:different" \
   "$(printf '%s' "$OUT" | jq -r '.items[] | select(.part == "harlo setup") | "\(.name):\(.state)"')" "the setup waits"
 assert_has "waits for the 1 running leads" "$OUT" "it says what it waits for"
 assert_eq "" "$(printf '%s %s' "$OUT" "$ERR" | grep -ciwE 'hc|herdr' | grep -v '^0$')" "nothing names hc"
 unset HARLO_ELSEWHERE
-rm -r "$HOME/.local/state"
+kill "$core"; wait "$core" 2>/dev/null
+rm -r "$HOME/.local/state" "$sock"
 stub hc "echo 'hc 0.1.23'"
 
 # ---- a symlink to install.sh, and unknown arguments --------------------------------------

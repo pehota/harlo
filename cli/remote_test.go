@@ -217,7 +217,7 @@ func TestAPromptWithoutNewlineIsShownWhileTheProgramWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	said, ended := make(heard, 8), make(chan error, 1)
-	go func() { ended <- runShowing(cmd, said) }()
+	go func() { ended <- runShowing(cmd, said, nil) }()
 	select {
 	case text := <-said:
 		if text != "open https://x.test " {

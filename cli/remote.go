@@ -677,11 +677,12 @@ func registerQuietly(target string, install bool) (hcMachine, error) {
 }
 
 // onTerminal runs hc on the user's terminal. Its result text goes to the returned bytes, not the screen.
-func onTerminal(c console, args ...string) ([]byte, error) {
+// asked is called for a question that is not shown; nil when there is none to expect.
+func onTerminal(c console, asked func(), args ...string) ([]byte, error) {
 	var stdout bytes.Buffer
 	cmd := hcCommand(machinesSession(), args...)
 	cmd.Stdin, cmd.Stdout = c.In, &stdout
-	err := runShowing(cmd, c.Err)
+	err := runShowing(cmd, c.Err, asked)
 	return stdout.Bytes(), err
 }
 
@@ -689,8 +690,9 @@ func onTerminal(c console, args ...string) ([]byte, error) {
 const shownWait = 100 * time.Millisecond
 
 // runShowing runs cmd and passes what it writes to stderr on to out, without what harlo hides. Its
-// stderr is a terminal of our own: without one hc does not ask for a login.
-func runShowing(cmd *exec.Cmd, out io.Writer) error {
+// stderr is a terminal of our own: without one hc does not ask for a login. asked is called when text
+// that is left out waits without a newline: a question the user cannot see.
+func runShowing(cmd *exec.Cmd, out io.Writer, asked func()) error {
 	master, slave, err := openPty()
 	if err != nil {
 		return err
@@ -728,6 +730,9 @@ func runShowing(cmd *exec.Cmd, out io.Writer) error {
 		}
 		if len(pending) > 0 {
 			show(pending)
+			if asked != nil && namesHc.Match(pending) {
+				asked()
+			}
 			pending = nil
 		}
 		if over {
@@ -751,13 +756,22 @@ func isHcError(line []byte) bool {
 // what is needed to reach the machine.
 func registerOnTerminal(c console, target string, install bool) (hcMachine, error) {
 	args := []string{"machine", "add", "--json"}
+	var asked func()
 	if install {
 		args = append(args, "--install")
 	} else {
-		// hc would ask to put itself there. ssh asks on the terminal itself, so a login needs no input here.
-		c.In = nil
+		// hc offers to put itself there when it finds none it can use, in words the user would not see.
+		// This terminal answers no, and only once asked: hc drops what was typed before its question.
+		// ssh reads a password from the user's own terminal.
+		master, slave, err := openPty()
+		if err != nil {
+			return hcMachine{}, err
+		}
+		defer master.Close()
+		defer slave.Close()
+		c.In, asked = slave, func() { master.WriteString("n\n") }
 	}
-	out, err := onTerminal(c, append(args, "--", target)...)
+	out, err := onTerminal(c, asked, append(args, "--", target)...)
 	var m hcMachine
 	if err == nil {
 		err = json.Unmarshal(out, &m)
@@ -767,7 +781,7 @@ func registerOnTerminal(c console, target string, install bool) (hcMachine, erro
 
 // sshLogin logs in to a machine's connection on the user's terminal.
 func sshLogin(c console, name string) error {
-	_, err := onTerminal(c, "machine", "login", "--", name)
+	_, err := onTerminal(c, nil, "machine", "login", "--", name)
 	return err
 }
 

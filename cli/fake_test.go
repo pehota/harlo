@@ -31,6 +31,7 @@ type fakeMachine struct {
 type fakeHc struct {
 	Machines []*fakeMachine
 	Boxes    map[string]string // target -> HOME of a machine that is not registered yet
+	Unusable bool              // hc finds none it can use there, whatever the box holds
 	AddErr   map[string]string // target -> error kind of a quiet add
 	// InstallErr is the error kind of the first add with --install, as a quiet one gets it.
 	InstallErr string
@@ -325,8 +326,15 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 			switch {
 			case install:
 			case kind != "hc_missing" && term.IsTerminal(2):
-				if noHc != nil {
-					fmt.Fprint(os.Stderr, "Copy this hc there? [y/N]")
+				if !term.IsTerminal(0) {
+					return hcFail("needs_login", "cannot add "+target)
+				}
+				if noHc != nil || f.Unusable {
+					fmt.Fprint(os.Stderr, "Copy this hc there? [Y/n]")
+					var answer string
+					if fmt.Scanln(&answer); answer != "n" {
+						fmt.Fprintln(os.Stderr, "copied")
+					}
 					return hcFail("hc_missing", "cannot add "+target)
 				}
 				fmt.Fprint(os.Stderr, "open the link to go on")

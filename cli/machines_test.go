@@ -447,27 +447,30 @@ func TestMachineAddPutsWhatIsMissingThereWithoutTheTerminal(t *testing.T) {
 func TestMachineAddLeavesTheSetupToTheHarloThere(t *testing.T) {
 	const installs = `echo "hc 0.1.23 installed"; echo "$*" >> "$HOME/ran"; mkdir -p "$HOME/.local/bin"; printf x > "$HOME/.local/bin/hc"; chmod +x "$HOME/.local/bin/hc"; exit 1`
 	for name, c := range map[string]struct {
-		kind    string
-		harlo   string // what its install.sh does; "" when harlo is not there
-		hc      bool
-		noSSH   bool
-		foreign bool // a harlo outside a checkout
-		code    int
-		ran     bool
-		copied  bool
-		says    string
+		kind     string
+		harlo    string // what its install.sh does; "" when harlo is not there
+		hc       bool
+		noSSH    bool
+		unusable bool // hc offers to put itself there, unseen
+		foreign  bool // a harlo outside a checkout
+		code     int
+		ran      bool
+		copied   bool
+		says     string
 	}{
-		"harlo there":                      {kind: "hc_missing", harlo: installs, ran: true},
-		"harlo there, needs a login":       {kind: "needs_login", harlo: installs, ran: true, says: "open the link"},
-		"harlo and its setup, a login":     {kind: "needs_login", harlo: installs, hc: true, says: "open the link"},
-		"only the setup there, a login":    {kind: "needs_login", hc: true, says: "open the link"},
-		"neither, a login":                 {kind: "needs_login", copied: true, says: "open the link"},
-		"the install there fails":          {kind: "hc_missing", harlo: "echo no space left; exit 1", code: 1, says: "no space left"},
-		"the look fails":                   {kind: "hc_missing", harlo: installs, noSSH: true, code: 3, says: "not reachable"},
-		"harlo there is not in a checkout": {kind: "hc_missing", foreign: true, code: 1, says: "not in a harlo checkout"},
+		"harlo there":                                {kind: "hc_missing", harlo: installs, ran: true},
+		"harlo there, needs a login":                 {kind: "needs_login", harlo: installs, ran: true, says: "open the link"},
+		"harlo and its setup, a login":               {kind: "needs_login", harlo: installs, hc: true, says: "open the link"},
+		"only the setup there, a login":              {kind: "needs_login", hc: true, says: "open the link"},
+		"neither, a login":                           {kind: "needs_login", copied: true, says: "open the link"},
+		"a setup there that cannot be used, a login": {kind: "needs_login", hc: true, unusable: true, code: 1, says: "the connection was not made"},
+		"the install there fails":                    {kind: "hc_missing", harlo: "echo no space left; exit 1", code: 1, says: "no space left"},
+		"the look fails":                             {kind: "hc_missing", harlo: installs, noSSH: true, code: 3, says: "not reachable"},
+		"harlo there is not in a checkout":           {kind: "hc_missing", foreign: true, code: 1, says: "not in a harlo checkout"},
 	} {
 		w := newWorld(t)
 		w.AddErr = map[string]string{"me@box": c.kind}
+		w.Unusable = c.unusable
 		home := w.addBox("me@box")
 		if c.harlo != "" {
 			root := installHarlo(t, home, "#!/bin/sh\n")
@@ -494,7 +497,7 @@ func TestMachineAddLeavesTheSetupToTheHarloThere(t *testing.T) {
 		if (string(ran) == "--yes\n") != c.ran || strings.Contains(w.log(), "--install") != c.copied {
 			t.Errorf("%s: its install ran with %q, calls: %s", name, ran, w.log())
 		}
-		if namesHc.MatchString(said) {
+		if namesHc.MatchString(said) || strings.Contains(said, "copied") {
 			t.Errorf("%s names what is hidden: %q", name, said)
 		}
 	}
