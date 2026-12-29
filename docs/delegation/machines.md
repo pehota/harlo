@@ -59,6 +59,26 @@ repeat: every `pr.sh` command can be rerun.
 - `After:` and `Blocked by:` name tasks of the same machine.
 - Every key works on a remote card as on a local one.
 
+### Machine popup
+
+`m` opens a popup to choose whose cards show: all machines or one.
+
+```
+┌ Machines ───────────────────────────────────────┐
+│ ▸ all                    9 tasks · 3 need you   │
+│   laptop                 4 tasks · 1 needs you  │
+│   big-mac                5 tasks · 2 need you   │
+│   small-mack             offline (unreachable)  │
+│ j/k choose · Enter show · esc close             │
+└─────────────────────────────────────────────────┘
+```
+
+- The board always starts on all, so a task that needs the user is not missed. The choice is not stored.
+- While one machine is chosen, its name shows at the top of the board.
+- Machine lines and pings of hidden machines still show. Jumping to a ping's task on a hidden machine
+  switches back to all.
+- `n` starts with the chosen machine in its machine field.
+
 ### Refresh
 
 - Local tasks refresh as in [board.md](board.md) (folder watch and `hc events`).
