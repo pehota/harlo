@@ -5,7 +5,7 @@
 #
 #   intake.sh new <id> --type research|build [options] < contract
 #   intake.sh update <id> [same options] < partial contract (or nothing)
-#   intake.sh start <id>... [--base <ref>] [--setup "<cmd>"]
+#   intake.sh start <id>... [--base <ref>] [--setup "<cmd>"] [--only-setup]
 #   intake.sh decline <id>
 #   intake.sh cancel-chain <first id>
 #   intake.sh launch-line <id> research|build
@@ -50,7 +50,7 @@ SEND_SUFFIX=". Publish nothing else; send only the pings to me."
 
 usage() {
   [ -z "${1:-}" ] || echo "intake: $1" >&2
-  echo "usage: intake.sh new <id> --type research|build [--repo p] [--after id] [--setup cmd] [--meeting yes|no] [--cap n] [--ticket KEY] [--send action] [--unblocks id] [--pause now --next next] < contract | update <id> [same options] < contract | start <id>... [--base ref] [--setup cmd] | decline <id> | cancel-chain <id> | launch-line <id> research|build" >&2
+  echo "usage: intake.sh new <id> --type research|build [--repo p] [--after id] [--setup cmd] [--meeting yes|no] [--cap n] [--ticket KEY] [--send action] [--unblocks id] [--pause now --next next] < contract | update <id> [same options] < contract | start <id>... [--base ref] [--setup cmd] [--only-setup] | decline <id> | cancel-chain <id> | launch-line <id> research|build" >&2
   exit 2
 }
 refuse() { echo "intake: $1" >&2; exit 1; }
@@ -265,7 +265,8 @@ repo_scan() {
   [ ! -s "$TMPD/node.err" ] || echo "- $(cat "$TMPD/node.err")"
   for f in settings.json settings.local.json; do
     j="$(jq -c '{deny: .permissions.deny, ask: .permissions.ask, stop: .hooks.Stop} | with_entries(select(.value != null and .value != []))' "$1/.claude/$f" 2>/dev/null)" \
-      && [ "$j" != "{}" ] && echo "- .claude/$f: $j (warn the user if a rule or hook could block $CLI, writes under ~/.harlo, or git)"
+      || { [ ! -e "$1/.claude/$f" ] || echo "- .claude/$f: not valid JSON, read it yourself for deny, ask and Stop entries"; continue; }
+    [ "$j" = "{}" ] || echo "- .claude/$f: $j (warn the user if a rule or hook could block $CLI, writes under ~/.harlo, or git)"
   done
   find "$1/.claude/agents" -name '*.md' 2>/dev/null | sort | while IFS= read -r f; do
     name="$(awk '/^name:/ { sub(/^name:[ \t]*/, ""); gsub(/["\047 \t\r]/, ""); print; exit }' "$f")"
@@ -620,6 +621,7 @@ prepare_worktree() {
       return 1
     fi
   fi
+  grep -q '^- Intake: setup: ok (' "$DD/$id/task.md" && return 0   # done by an earlier --only-setup or try
   out="$(bash "$HERE/worktree-setup.sh" "$repo" "$wt" "$log" 2>&1)" || rc=1
   if [ "$out" = "setup: none" ] && [ -n "$S_setup" ]; then
     report_setup "$repo" "$wt" "$log" "$S_setup" > "$TMPD/setup.out" 2>&1 || rc=1
@@ -681,6 +683,7 @@ start_one() {
   check_start_trust "$id" "$repo" || return 1
   if [ -n "$repo" ]; then
     prepare_worktree "$id" "$repo" "$(task_field "$md" Worktree)" || return 1
+    [ -z "$S_only" ] || { echo "$id: worktree ready, $(sed -n 's/^- Intake: \(setup: .*\)/\1/p' "$md" | tail -n 1). Now: intake.sh start $id"; return 0; }
     node="$(node_path "$repo")"
   fi
   [ "$status" = launching ] || set_status "$md" "Status: launching | Now: setting up | Next: launch | Blocked on: -"
@@ -693,6 +696,7 @@ start_one() {
     chain_hint "$id"
     return 1
   fi
+  [ -n "$HINTED" ] || old_watcher_hint; HINTED=yes
   # the pin: the task's own copy of this folder; a restart or a successor reuses it
   if ! out="$(bash "$HERE/pin.sh" "$tdir" 2>&1)"; then
     echo "launch failed: $id: could not pin the harness; do not run the launch line without it"
@@ -726,17 +730,18 @@ start_one() {
     chain_hint "$id"
     return 1
   fi
-  warnings="$([ -z "$repo" ] || repo_scan "$repo"; [ -n "$HINTED" ] || old_watcher_hint)"
-  HINTED=yes
+  [ -z "$repo" ] || warnings="$(repo_scan "$repo")"
   print_block "$tdir" "$warnings"
 }
 
 cmd_start() {
   local id rc=0 ids=""
-  S_base="" S_setup="" FETCHED="" HINTED=""
+  S_base="" S_setup="" S_only="" FETCHED="" HINTED=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --base|--setup) [ $# -ge 2 ] || usage "$1 needs a value"; printf -v "S_${1#--}" '%s' "$2"; shift 2 ;;
+      # a setup may take 540 s, so it gets a call of its own: with the launch it would pass the Bash tool's 600 s
+      --only-setup) S_only=yes; shift ;;
       -*) usage "unknown option $1" ;;
       *) ids="$ids $1"; shift ;;
     esac
@@ -780,6 +785,7 @@ intake_main() {
   [ $# -ge 2 ] || usage   # every command takes at least one argument
   shift
   DD="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
+  case "$DD" in /*) ;; *) DD="$PWD/$DD" ;; esac   # it goes into goal.txt, read from another cwd
   TMPD="$(mktemp -d "${TMPDIR:-/tmp}/intake.XXXXXX")" || refuse "cannot make a temp folder"
   trap 'rm -rf "$TMPD"' EXIT
   case "$cmd" in

@@ -16,7 +16,7 @@ lead. Decide how they run; never ask:
 
 Run `bash <skill folder>/intake.sh new` once per task (step 5; each build's table is linted), then one
 `bash <skill folder>/intake.sh start <id> <id>...` with every task that launches now: one call updates
-origin/main once, before the first worktree.
+origin/main once, before the first worktree. Builds whose repo has a setup: SKILL.md's `--only-setup` calls first.
 
 **Chained.** The first task launches as today. Each later task is set up without a lead or a worktree:
 `intake.sh new <id> ... --after <previous id>`, never `start`. It is written as `queued` with `Lead:` empty, plus

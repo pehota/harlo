@@ -56,7 +56,8 @@ hand without `Id:`, this skill is exactly as written in the steps below.
     changes the code in a worktree and stops at the commit; push stays the user's.
 
   If the user asks for anything else (triage, design, comms, review), tell the user only research and build
-  are supported for now, and stop. The other roles do not exist yet.
+  are supported for now, and stop (intake mode: the stop in intake-mode.md, never a message to the user). The
+  other roles do not exist yet.
 - Ping target: `echo "${DELEGATIONS_DIR:-$HOME/.harlo/delegations} | $HC_TERMINAL_ID"`. The terminal id is this
   session's hc terminal, so the lead's pings land here. If it is empty, tell the user /delegate must run inside
   an hc terminal, and stop: without it the lead has nowhere to send the done ping. `intake.sh` records it with
@@ -196,7 +197,8 @@ A build's Done means table is linted by `new`. On `fail:` lines (each names the 
 launch) fix the table in the same turn with `intake.sh update <id>` (stdin: `## Done means` with the whole table),
 which lints again; ask the user only if the fix changes what a row proves. `warn:` lines need no fix.
 
-With nothing to ask (step 6), chain `new` and `start` (steps 7-8) with `&&` in one Bash call.
+With nothing to ask (step 6), chain `new` and `start` (steps 7-8) with `&&` in one Bash call (a repo with a setup:
+`new` and `start --only-setup`).
 
 ## 6. Ask only what only the user can settle
 
@@ -209,7 +211,8 @@ stops the lead if they are wrong. Ask one AskUserQuestion only when step 4 found
 Shape: a 1-2 line brief with the context the user needs, the question, and exactly one recommended
 option, safe to accept. Batch both kinds into that one question. A recommendation about a document follows step 3's checked-reason rule.
 
-Ask after `new`, before `start`. Then append the user's answer verbatim under the Goal section (the refuter reads
+Ask after `new`, before `start` (a build with no repo: before `new`, which needs one; the answer then goes
+verbatim under the user's words in the Goal). Then append the user's answer verbatim under the Goal section (the refuter reads
 that section, not Decisions) and re-derive Done when and Done means:
 
 ```
@@ -239,6 +242,9 @@ makes sure the watcher is live, pins the harness, launches the lead and confirms
 
 - `--base <ref>`: only when the repo's CLAUDE.md or docs, or the user's words, name another base.
 - `--setup "<cmd>"`: the setup the repo docs name (install deps), when its CLAUDE.md has no `## Worktree setup`.
+- `--only-setup`: a build whose repo has a setup (either kind) first gets a call of its own, one id per call:
+  `start <id> --only-setup`, with its `--base` and `--setup`, same timeout. Then `start` as above launches. Why: a
+  setup may take 540 s, and the tool would kill a call that also launches.
 
 A failure prints what happened and what to tell the user: pass it on, with the script output it asks you to show,
 and stop. Leave task.md as the script left it. Never run `launch-checks.sh accept` or edit `~/.claude.json` yourself: trust is the user's decision.

@@ -485,7 +485,7 @@ assert_eq 1 "$RC" "start: a launched task is refused"
 : > "$HC_STATE/watch-default"
 intake "$TMP/c.md" new r-0101-old --type research
 intake "" start r-0101-old
-assert_has "warnings:" "$OUT" "old watcher: a warning"
+assert_has "- an old delegation-watch" "$OUT" "old watcher: a warning"
 assert_has "HC_SESSION=default hc kill delegation-watch" "$OUT" "old watcher: how to stop it"
 assert_has "Ping-session:" "$OUT" "old watcher: when to stop it"
 
@@ -549,7 +549,25 @@ assert_has "- Intake: setup: ok (" "$(body b-0101-b "Decisions I made")" "--setu
 sed -i.bak 's/^Status: plan.*/Status: done | Now: worktree setup failed, never launched/' "$D/b-0101-b/task.md"
 intake "" start b-0101-b
 assert_eq 0 "$RC" "retry: reuses its own worktree ($OUT)"
-assert_has "- Intake: setup: none" "$(body b-0101-b "Decisions I made")" "setup: none recorded"
+assert_not "setup: none" "$(body b-0101-b "Decisions I made")" "retry: a setup recorded ok is not run again"
+
+# a setup gets a call of its own, so its time limit fits the Bash tool's
+reset; trust_all
+intake "$TMP/b.md" new b-0101-o --type build --repo "$TMP/repo"
+intake "" start b-0101-o --only-setup --setup 'echo ran >> n.txt'
+assert_eq 0 "$RC" "--only-setup: exit 0 ($OUT)"
+assert_eq "Status: launching" "$(status_of b-0101-o | cut -d'|' -f1 | sed 's/ *$//')" "--only-setup: still launching"
+assert_not "run --bg" "$(cat "$HC_LOG")" "--only-setup: nothing launched"
+intake "" start b-0101-o
+assert_eq 0 "$RC" "after --only-setup: launched ($OUT)"
+assert_eq ran "$(cat "$D/b-0101-o/worktree/n.txt")" "after --only-setup: the setup ran once"
+mkdir -p "$TMP/repo/.claude"; echo '{ // not json' > "$TMP/repo/.claude/settings.local.json"
+: > "$HC_STATE/watch-default"
+intake "$TMP/b.md" new b-0101-n --type build --repo "$TMP/repo"
+intake "" start b-0101-n
+assert_has "- Intake: setup: none" "$(body b-0101-n "Decisions I made")" "setup: none recorded"
+assert_has "settings.local.json: not valid JSON" "$OUT" "scan: a settings file jq cannot read is named"
+rm "$TMP/repo/.claude/settings.local.json"
 
 # setup failures
 reset; trust_all

@@ -37,7 +37,8 @@ is the folder this file is in. SKILL.md's steps apply, with these changes:
   a split makes none.
 - **Unblocks**: when the first line ends with `| Unblocks: <task-id>`, the task you create is what that paused
   task waits for: pass `--unblocks <task-id>` to `intake.sh new`. It writes `Blocked by: <new id>` there and
-  records that in your decisions; a task that is gone or no longer paused gets only the decision.
+  records that in your decisions; a task that is gone or no longer paused gets only the decision. A split passes it
+  to the `update` of the given id (or the `new` that pauses it).
 - **`resume Id: <id>`**: the task folder exists, paused on a question. Read its task.md. Then
   `intake.sh update <id>` with the answer verbatim under `## Answer`, the last section of its stdin (it is appended to the Goal section, and the
   open question is cleared). The answer may name the repo (an absolute path or a repo name

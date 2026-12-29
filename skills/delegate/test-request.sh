@@ -81,7 +81,7 @@ assert_eq 8 "$(cat "$INTAKE_DIR"/*.md | grep -c '^parallel')" "every parallel re
 # ---- the watcher ------------------------------------------------------------------------------
 reset
 run "start the watcher" > /dev/null
-assert_eq 1 "$(grep -c 'run --bg --no-parent --name delegation-watch env .* bash ' "$STUB/calls")" "a missing watcher is started with the SKILL.md line plus env"
+assert_eq 1 "$(grep -c 'run --bg --no-parent --name delegation-watch env .* bash ' "$STUB/calls")" "a missing watcher is started as a --bg --no-parent terminal with env"
 assert_eq "scratch-leads run" "$(grep ' run ' "$STUB/calls" | cut -d' ' -f1,2)" "the watcher starts in the leads session"
 case "$(grep ' run ' "$STUB/calls")" in *"/delegation-watch.sh") ok "the watcher runs delegation-watch.sh next to request.sh" ;; *) bad "the watcher runs delegation-watch.sh" ;; esac
 : > "$STUB/calls"
