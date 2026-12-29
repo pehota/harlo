@@ -270,6 +270,31 @@ func TestSymlinkedSettingsAreWrittenThroughWithModeAndBackup(t *testing.T) {
 	}
 }
 
+func TestASettingsChangeWhileInstallRunsIsKept(t *testing.T) {
+	for name, before := range map[string]string{"changed": "{\"model\": \"opus\"}\n", "created": ""} {
+		t.Run(name, func(t *testing.T) {
+			m := scratch(t)
+			settings := m.Home + "/.claude/settings.json"
+			os.MkdirAll(filepath.Dir(settings), 0o755)
+			if before != "" {
+				put(t, settings, before)
+			}
+			// gh is checked after settings.json is read and before it is written.
+			put(t, filepath.Dir(m.Home)+"/bin/gh", "#!/bin/sh\necho '{\"added\": 1}' >\"$HOME/.claude/settings.json\"\n")
+			if r := install(m, false); r.OK || len(r.errs) != 1 {
+				t.Errorf("ok %v, errors %v", r.OK, r.errs)
+			}
+			if got := read(t, settings); got != "{\"added\": 1}\n" {
+				t.Errorf("settings.json is %q", got)
+			}
+			r := install(m, false)
+			if got := read(t, settings); !r.OK || !strings.Contains(got, "added") || !strings.Contains(got, "env-guard.sh") {
+				t.Errorf("second run: errors %v, settings.json %q", r.errs, got)
+			}
+		})
+	}
+}
+
 func TestUnexpectedSettingsShapeBlocks(t *testing.T) {
 	for _, content := range []string{`[]`, `{"hooks": []}`, `{"hooks": {"Stop": {}}}`, `{"hooks": {"Stop": [{"hooks": "x"}]}}`, ``} {
 		m := scratch(t)
@@ -477,7 +502,7 @@ func TestOlderHc(t *testing.T) {
 		"confirmed":           {true, true, "y\n", "changed"},
 		"declined":            {true, true, "\n", "different"},
 		"no terminal":         {true, false, "y\n", "different"},
-		"installed elsewhere": {false, true, "y\n", "different"},
+		"installed elsewhere": {false, true, "y\n", "changed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := scratch(t)

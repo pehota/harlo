@@ -44,9 +44,8 @@ which:
 - adds each hook's entry to `~/.claude/settings.json`, after a backup; your own
   entries stay,
 - sets the checkout's `include.path` (see Tests),
-- installs the pinned hc when it is missing; updates an older one in
-  `~/.local/bin` after you confirm (elsewhere it prints the fix); only warns
-  about a newer one,
+- installs the pinned hc when it is missing; updates an older one after you
+  confirm; only warns about a newer one,
 - prints the fix for a missing jq, gh, Claude Code or login. It installs no
   system package and changes no login.
 

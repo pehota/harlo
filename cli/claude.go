@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -172,8 +173,16 @@ func readSettings(path string) (*settingsFile, error) {
 	return f, nil
 }
 
-// write backs the file up next to settings.json, then replaces it in one step.
+// write backs the file up next to settings.json, then replaces it in one step. The checks of the plan
+// run between the read and this, so a file that another program changed meanwhile stays as it is.
 func (f *settingsFile) write() error {
+	now, err := os.ReadFile(f.target)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if (err == nil) != (f.original != nil) || !bytes.Equal(now, f.original) {
+		return errors.New("changed while install ran, left as it is: run install again")
+	}
 	if f.original != nil {
 		if err := f.backup(); err != nil {
 			return err

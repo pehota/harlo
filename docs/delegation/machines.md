@@ -245,8 +245,8 @@ It reads `core/<version>/manifest.json` (without `HC_VERSION`: `core/latest.json
 `~/.local/bin` (`HC_INSTALL_DIR`), checks the sha256 and on macOS the code signature, and needs `curl`,
 `tar` and `sha256sum` or `shasum`. Over an existing hc in that folder it goes through `hc update --from`,
 which restarts hc, so install asks first, and only on a terminal: a piped run just reports it.
-The pin is `hcPin` in `cli/install.go`. An older hc outside `~/.local/bin` (package manager, system) is not
-updated: install prints the fix.
+An older hc is updated in the folder it is in. When the version there is not the pin afterwards, install
+fails and names it. The pin is `hcPin` in `cli/install.go`.
 
 ### hc on another machine
 

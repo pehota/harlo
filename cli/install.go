@@ -397,14 +397,15 @@ func compareHc(out, pin string) string {
 // hcInstall is what install has to do about hc.
 type hcInstall struct {
 	item    *installItem
-	install bool // run hc's installer
-	confirm bool // it restarts hc, so the user says yes first
+	install bool   // run hc's installer
+	dir     string // where it installs
+	confirm bool   // it restarts hc, so the user says yes first
 }
 
 func planHc(m machine, p *plan) *hcInstall {
 	dir := filepath.Join(m.Home, ".local", "bin")
 	own := filepath.Join(dir, "hc")
-	hc := &hcInstall{}
+	hc := &hcInstall{dir: dir}
 	it := installItem{Part: "hc", Name: "hc", State: stateOK}
 	path, err := exec.LookPath("hc")
 	if err != nil {
@@ -431,12 +432,8 @@ func planHc(m machine, p *plan) *hcInstall {
 		it.State, it.Detail = stateNewer, tested
 	case "older":
 		it.State, it.Detail = stateDifferent, tested
-		if sameFile(filepath.Dir(path), dir) {
-			it.Fix = "run " + filepath.Join(m.Root, "install.sh") + " on a terminal and confirm the update"
-			hc.install, hc.confirm = true, true
-		} else {
-			it.Fix = "update it the way it was installed"
-		}
+		it.Fix = "run " + filepath.Join(m.Root, "install.sh") + " on a terminal and confirm the update"
+		hc.install, hc.confirm, hc.dir = true, true, filepath.Dir(path)
 	default:
 		it.State, it.Detail = stateDifferent, fmt.Sprintf("cannot read a version from `hc --version` (%q)", found)
 		it.Fix = "check that " + path + " is hc " + hcPin
@@ -445,19 +442,18 @@ func planHc(m machine, p *plan) *hcInstall {
 	return hc
 }
 
-// apply runs hc's installer for the pinned version into ~/.local/bin. It is the only way to get exactly
-// that version: `hc update --version` means at least.
+// apply runs hc's installer for the pinned version, over an older hc in that one's folder, else into
+// ~/.local/bin. It is the only way to get exactly that version: `hc update --version` means at least.
 func (hc *hcInstall) apply(m machine) error {
 	if !hc.install || hc.confirm && !confirmUpdate(m) {
 		return nil
 	}
-	dir := filepath.Join(m.Home, ".local", "bin")
 	cmd := exec.Command("sh", "-c", "curl -fsSL "+hcInstallerURL+" | sh")
-	cmd.Env = append(os.Environ(), "HC_VERSION="+hcPin, "HC_INSTALL_DIR="+dir)
+	cmd.Env = append(os.Environ(), "HC_VERSION="+hcPin, "HC_INSTALL_DIR="+hc.dir)
 	cmd.Stdout, cmd.Stderr = m.Log, m.Log
 	runErr := cmd.Run()
 	// The pipe hides a failed download, so only the version counts.
-	path := filepath.Join(dir, "hc")
+	path := filepath.Join(hc.dir, "hc")
 	out, _ := output(path, "--version")
 	if compareHc(string(out), hcPin) != "ok" {
 		cause := fmt.Sprintf("`%s --version` says %q", path, strings.TrimSpace(string(out)))
