@@ -596,6 +596,8 @@ redirect. No lead needs them: the user, the board and the watcher run them, and 
 them passes (`cat`, `grep`, `git diff`, `shellcheck`, `bash -n`), and so do their tests (`test-pr.sh`). It goes by the
 file name, so a script of the repo that is called `pr.sh` or `land.sh` is denied too. Known limits: those of the GitHub
 fence, a copy under another name, and the script fed to a shell on stdin (`bash < pr.sh`).
+`harlo land`, `pr`, `push` and `trust` are denied the same way, here and with `--machine`, also through `go run`: they
+run these scripts, push main or grant trust ([machines.md](machines.md) §2).
 Proof: `test-handoff-gate.sh`.
 
 **Accepted risks of the repo cwd** (he accepted them 2026-12-06):

@@ -13,8 +13,8 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
 - This machine and the other machines on harlo's list (`harlo machine add`). The other machines' part of
   the board (cards, machine lines, refresh, pings) is specified in [machines.md](machines.md) §3; this
   document says how it shows here. With no other machine on the list the board reads only this one.
-- On a card of another machine you can look and open the chat. The keys that change something (`L`, `P`, `M`,
-  `x`, `r`, an answer) say `<key> does not work on another machine yet (<name>)` and do nothing.
+- Every key works on a card of another machine and acts there. While that machine is reconnecting, offline or its
+  `harlo ls` fails, the keys that act say why and do nothing.
 - No herdr app calls, so no workspace or tab placement.
 
 ## Stack and layout
@@ -239,10 +239,15 @@ the result popup is as for `L`: `<id> · opening PR` or `<id> · merged` on exit
 or `<id> · merge failed` otherwise. A land is cut off after 2 minutes, opening a PR after 5, a merge
 after 10.
 
-`L`, `P` and `M` share one guard: one of them runs at a time (the footer shows `landing <id>…`,
+`L`, `P` and `M` share one guard per machine: one of them runs at a time there (the footer shows `landing <id>…`,
 `opening PR for <id>…` or `merging <id>…` meanwhile, and another press says it is already running). The
 result popup replaces any popup open when the script ends; a new task or answer form keeps its text and
 gets the result as a footer line.
+
+On a card of another machine they run `harlo land` or `harlo pr` there. Closing the board leaves the run going, and a
+second board that presses the same key waits for the same run. Its popup names the machine: `<id> · landed · <machine>`,
+`… failed` (it ran and failed), `… not confirmed` (the line was lost, it may have run) or `… not started` (nothing was
+sent). A land there shows `harlo push <id> --machine <machine>`.
 
 `u` and `a` run `harlo update`, `harlo install` or `harlo machine login` in the whole terminal, wait for
 `Press Enter to return to the board.` and read that machine again. When several lines offer the key, a popup asks
@@ -261,7 +266,7 @@ action from the user. A task with no live lead (launching, queued, dead, done,
 landed) opens its Summary popup instead. On another machine the board opens a terminal there that runs
 `harlo attach <id>`, attaches to it, and removes it when the user is back, or once the machine can be read again when the line was lost; the lead keeps running. Summary, task.md
 and the output of a failed intake there come from `harlo show <id>`. While that machine cannot be read, Enter
-says why. A fix that must run there shows as `on <machine>: <command>`. A Request card (see New task) opens its text in a text popup instead.
+says why. A fix that must run there shows as `on <machine>: <command>`, a missing repo trust as `run: harlo trust <id> --machine <machine>`. A Request card (see New task) opens its text in a text popup instead.
 
 ## State
 
@@ -385,6 +390,13 @@ intake and the ping inbox are specified in [`intake-queue.md`](intake-queue.md).
    build it cannot place.
 2. Submit runs `request.sh "<text>" [--repo <abs cwd>] --source board`; the popup
    closes. A failure shows on the bottom line and the popup keeps the text.
+   With other machines on the list the popup has a `Machine:` line: `tab` and `shift+tab` change it while the repo is
+   chosen, the repos are those of that machine's tasks, and `shift+tab` goes back from the text. It starts with the
+   machine chosen in `m`, else this one.
+   Sending to another machine shows `sending to <machine>…` in the open popup. `nothing was sent: <cause>` keeps the
+   text, and `Enter` tries again. `may have been sent` keeps it too and blocks sending to that machine until it was read;
+   then the popup lists what is new there, and `Enter` works again. Closing the popup keeps such a text: `n` brings it back,
+   `ctrl+n` in it starts another task. An answer and a retry follow the same rule.
 3. A pending Request (a file in `INTAKE_DIR`) is a Plan card: `· requested`, the first
    words, `request`, the repo folder name; Enter or `i` shows its text, `x` there deletes
    it while it is still pending.

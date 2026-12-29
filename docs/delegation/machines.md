@@ -31,8 +31,8 @@ agent ─────────  harlo new --machine ──► harlo new ─�
 
 | Kind | Commands | Way |
 |---|---|---|
-| reads and short writes | `ls`, `show`, `version`, `new`, `answer`, `retry`, the smaller board actions | `hc exec --on m` |
-| long work | `land`, `pr`, `install`, `update`, a push | an hc terminal there: `hc run --on m --bg --no-parent`, then `hc wait` and `hc read` |
+| reads and short writes | `ls`, `show`, `version`, `new`, `answer`, `retry`, `request`, `intake` | `hc exec --on m` |
+| long work | `land`, `pr`, `push`, `install`, `update` | an hc terminal there: `hc run --on m --bg --no-parent`, then `hc wait` and `hc read` |
 | needs the user's keyboard | `attach`, logins, accepting a repo's trust | an hc terminal there that the user attaches to |
 | the two hc cannot talk to each other | `version`, `update` | plain ssh in the user's terminal, to the address hc has for `m` |
 | hc is not there yet | the first `machine add` | plain ssh in the user's terminal, to the target given |
@@ -48,10 +48,13 @@ agent ─────────  harlo new --machine ──► harlo new ─�
 - `hc wait` returning after its check-in time means still running, not failed. It exits 0 also when the program failed
   or still runs. Success is `ended` true with `exit_code` 0 in its JSON; a program ended by a signal has `exit_code`
   null and failed. The text comes from `hc read` and is only shown, never parsed. The terminal is removed after that.
+  Two callers can wait on one run: the one that comes too late for the text still gets its exit code.
+- Nobody is there to type in a long-work terminal, so git and ssh fail in it instead of asking.
 
 A command with `--machine` exits with the code of the command that ran there (`install` and `update`: 1 when it
 failed), else with 3 (nothing was sent),
-4 (it may have run) or 5 (no usable harlo there). The machines are registered in the `default` hc session,
+4 (it may have run) or 5 (no usable harlo there). Exit 2 is kept for a wrong command line, so a script's refusal
+is 1. The machines are registered in the `default` hc session,
 whatever session harlo is called from; `HARLO_MACHINES_SESSION` names another one.
 
 ### Finding harlo on a machine
@@ -63,7 +66,7 @@ incompatible harlo: `u` updates that checkout and never makes a second one.
 ## 2. Commands
 
 All take `--machine <name>`, except `board` and `machine`. Without it they act on this machine.
-All but `board` and `attach` print JSON with `--json` and when piped. A `harlo install` that another machine runs for its user
+All but `board`, `attach` and `trust` print JSON with `--json` and when piped. A `harlo install` that another machine runs for its user
 prints text also when piped.
 
 | Command | Does | Wraps |
@@ -80,13 +83,24 @@ prints text also when piped.
 | `harlo retry <id>` | retries a task that could not launch | `request.sh --id` |
 | `harlo land <id>` | lands a done build | `land.sh` |
 | `harlo pr open\|merge <id>` | delivers through a pull request | `pr.sh` |
+| `harlo push <id>` | pushes the local main of a landed task's repo, never forced (§3, Landing) | `git push` |
 | `harlo trust <id>` | accepts the repo's trust for a paused task, in a terminal | `launch-checks.sh accept` |
 | `harlo install [--check]` | installs or repairs harlo (§5) | |
 | `harlo update` | pulls, rebuilds, installs (§6) | |
 | `harlo machine add\|ls\|login\|rm` | manages machines (§4) | `hc machine` |
 
-The board's smaller actions (delete or re-queue a Request, remove a failed intake)
-also get commands, since the board needs them on other machines.
+The board's smaller actions also have commands, since the board needs them on other machines:
+
+| Command | Does |
+|---|---|
+| `harlo request rm [--failed] <name>` | deletes a pending Request, with `--failed` one that could not start |
+| `harlo request requeue <name>` | queues a failed Request again |
+| `harlo intake rm <id>` | removes the finished intake terminals of that id; a live one is refused |
+
+- A text goes last; `--` before it lets it start with a `-`.
+- `--repo` with `--machine` is a path there: a full one, or one from `~/`.
+- A lead and its roles are denied `land`, `pr`, `push` and `trust`, here and with `--machine`
+  ([build-tasks.md](build-tasks.md) §9, Delivery fence).
 
 Times in `harlo ls --json` carry their UTC offset, so machines in different time zones agree on ages.
 
@@ -111,7 +125,7 @@ Times in `harlo ls --json` carry their UTC offset, so machines in different time
 
 - A card is identified by its task address `<machine>/<id>`: two machines can hold the same id.
 - `After:` and `Blocked by:` name tasks of the same machine.
-- Every key works on a remote card as on a local one.
+- Every key works on a remote card as on a local one. One land, pull request or merge runs at a time per machine.
 - A fix the user must run (`Next: run: …`, a script's "finish with …") is shown in the form that runs on the
   card's machine.
 - Enter on a remote card opens a terminal on that machine that runs `harlo attach <id>` (`hc attach` in its leads
@@ -178,13 +192,15 @@ cards are held in memory only.
 ### New task
 
 The form gets a machine field, this machine by default. Repo suggestions come from that machine's
-tasks. A repo that is not on that machine is refused; nothing is cloned.
+tasks. A repo that is not on that machine is refused; nothing is cloned. With no other machine on the list the form
+has no such field.
 
 When hc's error is `unavailable` or the command timed out while a Request is sent, it may have arrived. Only when hc
 says that the machine is unreachable, still connecting or needs a login was nothing sent; any text harlo does not know
 counts as may have been sent. The form keeps the text, says
 `may have been sent`, and blocks sending again until that machine was read successfully and the user can see
-whether the Request is there. `harlo new --machine` reports this case with its own exit code and
+whether the Request is there: the form then lists what is new there since the send. Closing the form keeps the text
+and the block. An answer and a retry are Requests too and follow the same rule. `harlo new --machine` reports this case with its own exit code and
 `may have been sent, check harlo ls --machine <m>`, so an agent does not simply retry.
 
 ### Pings
@@ -197,13 +213,20 @@ the ping waits.
 ### Landing
 
 `L` lands on the local main of the machine that holds the task. Nothing is pushed. The result shows
-the push command in a form that runs from here: `hc run --on big-mac git -C <repo> push`.
+the push command in a form that runs from here: `harlo push <id> --machine big-mac`. On this machine it shows the
+`git push` of `land.sh`.
+
+`harlo push <id>` runs a plain `git push` in the task's repo on the machine that holds it. It refuses when the task is
+not landed or when main is not checked out there. Only the user runs it: no board, lead, script or skill does.
 
 ## 4. Machines
 
 - harlo's list holds only which hc machines it uses: their hc ids, in `~/.harlo/machines.json`. The name shown
   is hc's current one, so a rename in hc needs nothing here.
 - `add <name|target>`: registers the machine in hc when hc does not know it, then adds it to the list.
+- `add` on a computer that was reinstalled: its old entry stays unreachable although it answers over ssh. `add` asks
+  one question, then replaces the entry and keeps its place in the list. A reachable machine, and one that does not
+  answer over ssh, keeps its entry.
 - `ls`: each machine with its state, harlo version, whether it needs an update, and Claude and GitHub logins.
 - `rm <name>`: removes it from harlo's list only. hc keeps it, since the user may use it for other things.
 - A machine on the list that hc no longer knows shows as `unknown` under its id, with `harlo machine rm <id>` as fix.
@@ -234,7 +257,8 @@ state too: there ssh shows the link, or the reason why the machine cannot be rea
 
 SSH state is read on every refresh. Claude is checked on `harlo machine ls`, when the board opens and before
 `harlo new`: a new task on a machine with Claude logged out is refused. GitHub is checked on
-`harlo machine ls` and before `harlo pr`.
+`harlo machine ls` and before `harlo pr`. The command that needs the login checks it on the machine it runs on;
+a check that gives no answer does not block.
 `claude auth status` only says that a credential is configured; it does not ask the server. Claude counts as logged out
 when it reports `loggedIn: false` or a `loginExpiresAt` in the past. That time is the latest one: the login can end
 earlier, and it is null when unknown. A login that the server rejects shows only when a lead fails to authenticate.
@@ -348,7 +372,8 @@ harlo nor hc. Where harlo is installed, the harlo there installs its own hc.
 "Delegate this on big-mac" in a Claude session becomes one `harlo new --machine big-mac`. The intake
 runs there and pings the board, not the chat. It cannot see the chat, local files or unpushed commits,
 so the session writes a self-contained text, and stops and says so when the task needs something that
-exists only on this machine.
+exists only on this machine. The steps are in `skills/delegate/on-machine.md`, which the `/delegate` skill reads when
+the user names another machine. The session sends once: after `may have been sent` the user looks first.
 
 ## 8. Build steps
 

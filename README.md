@@ -69,12 +69,19 @@ harlo machine ls                       # state, harlo version, logins
 harlo machine login vps                # opens only the SSH, Claude or GitHub login that is needed
 harlo install --machine vps            # install there, cloning only when there is no checkout
 harlo install --check --machine vps
-harlo ls --machine vps                # its tasks; also show <id> and attach <id>
+harlo ls --machine vps                 # its tasks; also show <id> and attach <id>
+harlo new "<task>" --repo ~/work/app --machine vps   # start a task there; also answer <id> "<text>", retry <id>
+harlo land <id> --machine vps          # also pr open|merge <id> and trust <id>
+harlo push <id> --machine vps          # push the main it landed on; a land pushes nothing
 harlo update --machine vps             # push harlo first: machines get it from GitHub
 ```
 
 `harlo board` shows the tasks of all of them on one board: `m` chooses a machine, `u` updates and `a` logs
-in to one that has a line above the footer. Answering, landing and the other actions there come later.
+in to one that has a line above the footer. Every key works on their cards, and `n` asks which machine. In a Claude
+chat, "delegate this on vps" does the same as `harlo new --machine vps`.
+
+Without `--machine` these commands act on this computer. Exit 3 means nothing was sent, 4 that it may have been:
+look with `harlo ls --machine vps` before you send again.
 
 See [`machines.md`](docs/delegation/machines.md).
 
