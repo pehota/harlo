@@ -107,7 +107,11 @@ it cannot be undone, or when it reaches beyond the task folders and the local re
 - a critical problem you cannot resolve.
 
 Everything else: decide, check, act, and list it under the decisions you made. When something you did causes harm and
-has a clean undo, undo it first, then report. Batch what is ready to ask at the same time, with one recommendation each.
+has a clean undo, undo it first, then report.
+
+Read a rule of the user by what it protects: "never stop X without asking" guards the user's X, not a test copy this
+work made, so check that it is yours and clean it up. Each question interrupts the user's other work: ask only when
+work stands still without the answer, collect the rest for the next report, and give one recommendation each.
 
 A question to the user holds back only the chunks that depend on it.
 
