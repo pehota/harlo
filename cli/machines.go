@@ -121,9 +121,18 @@ func machineAdd(c console, nameOrTarget string) int {
 	})
 	if i >= 0 {
 		m = known[i]
-		// A reinstalled computer keeps its old connection, which stays unreachable.
-		if m.State == "unreachable" && answersSSH(c, m) {
-			return replaceMachine(c, m, nameOrTarget)
+		// A reinstalled computer keeps its old connection, which stays unreachable: one more try to
+		// connect tells it from a computer that is only back, or waits for a login.
+		if (m.State == "unreachable" || m.State == "needs_login") && answersSSH(c, m) {
+			if _, err = connect(c, m); err != nil {
+				return c.fail(err)
+			}
+			if m, err = findMachine(m.Name); err != nil {
+				return c.fail(err)
+			}
+			if m.State == "unreachable" || !c.TTY {
+				return replaceMachine(c, m, nameOrTarget)
+			}
 		}
 	} else if m, err = register(c, registration{target: nameOrTarget}); err != nil {
 		return c.fail(err)

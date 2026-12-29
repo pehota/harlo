@@ -452,6 +452,10 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 			return printJSON(map[string]any{"removed": argv[0]})
 		case "login":
 			if kind := f.LoginErr; kind != "" {
+				if m := f.find(argv[0]); m != nil && m.State == "needs_login" {
+					m.State = kind
+					saveFake(dir, f)
+				}
 				return hcFail(kind, argv[0]+" is unreachable: no route")
 			}
 			m := f.find(argv[0])

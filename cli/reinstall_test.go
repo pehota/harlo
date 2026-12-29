@@ -4,6 +4,7 @@ package main
 // ssh reaches the computer.
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -14,6 +15,7 @@ func reinstalled(t *testing.T) (*world, *fakeMachine) {
 	w := newWorld(t)
 	m := w.addMachine("vps")
 	m.State = "unreachable"
+	w.LoginErr = "unreachable"
 	m.Target = "me@vps"
 	w.Boxes = map[string]string{"me@vps": m.Home}
 	w.save()
@@ -27,7 +29,18 @@ const before = `["id-a","id-vps","id-b"]`
 
 func addVps(t *testing.T, tty bool, input, name string) ran {
 	t.Helper()
-	return onMachine(t, tty, input, func(c console) int { return machineAdd(c, name) })
+	return onMachine(t, tty, "", func(c console) int {
+		// A file like a terminal: the try to connect before the question does not read the answer.
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		w.WriteString(input)
+		w.Close()
+		c.In = r
+		return machineAdd(c, name)
+	})
 }
 
 func TestAReinstalledComputerIsReplacedAfterOneQuestion(t *testing.T) {
@@ -44,6 +57,19 @@ func TestAReinstalledComputerIsReplacedAfterOneQuestion(t *testing.T) {
 		if !strings.Contains(w.log(), "hc machine rm --json -- vps") || !strings.Contains(w.log(), "hc machine add --json -- me@vps") {
 			t.Errorf("calls: %s", w.log())
 		}
+	}
+}
+
+// The first try to reach a reinstalled computer can end in a state that asks for a login.
+func TestAReinstalledComputerThatSeemsToNeedALoginIsReplaced(t *testing.T) {
+	w, m := reinstalled(t)
+	m.State = "needs_login"
+	w.save()
+	wants(t, addVps(t, false, "y\n", "vps"), 1, "on a terminal", "harlo machine add vps")
+	r := addVps(t, true, "y\n", "vps")
+	wants(t, r, 0, "[y/N]", "reinstalled", "added")
+	if w.list() != `["id-a","id-vps-new","id-b"]` {
+		t.Errorf("list %s", w.list())
 	}
 }
 
@@ -76,7 +102,9 @@ func TestAnOfflineOrReachableComputerIsNotReplaced(t *testing.T) {
 	w.save()
 	r := addVps(t, false, "y\n", "vps")
 	wants(t, r, 0, "already in harlo's list", "Connection refused")
-	for _, state := range []string{"connected", "needs_login", "reconnecting"} {
+	// One that is back, or waited for a login only, is reachable after the next try to connect.
+	w.LoginErr = ""
+	for _, state := range []string{"connected", "needs_login", "unreachable", "reconnecting"} {
 		m.State, m.SSHDown = state, false
 		w.save()
 		r := addVps(t, true, "y\n", "vps")

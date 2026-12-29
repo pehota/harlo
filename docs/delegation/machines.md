@@ -224,8 +224,8 @@ not landed or when main is not checked out there. Only the user runs it: no boar
 - harlo's list holds only which hc machines it uses: their hc ids, in `~/.harlo/machines.json`. The name shown
   is hc's current one, so a rename in hc needs nothing here.
 - `add <name|target>`: registers the machine in hc when hc does not know it, then adds it to the list.
-- `add` on a computer that was reinstalled: its old entry stays unreachable although it answers over ssh. `add` asks
-  one question, then replaces the entry and keeps its place in the list. A reachable machine, and one that does not
+- `add` on a computer that was reinstalled: its old entry stays unreachable although it answers over ssh. `add`
+  tries to connect once more, since a computer that is only back answers too, then asks one question, then replaces the entry and keeps its place in the list. A reachable machine, and one that does not
   answer over ssh, keeps its entry.
 - `ls`: each machine with its state, harlo version, whether it needs an update, and Claude and GitHub logins.
 - `rm <name>`: removes it from harlo's list only. hc keeps it, since the user may use it for other things.
