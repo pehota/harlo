@@ -411,8 +411,11 @@ assert_has "| After: -" "$(line_of b-0101-root Repo:)" "after -: header"
 assert_has "| Lead: | Ping:" "$(line_of b-0101-root Type:)" "after -: Lead empty"
 assert_eq "Status: queued | Now: waiting for a lead slot | Next: plan | Blocked on: -" "$(status_of b-0101-root)" "after -: Status"
 assert_has "rebased onto local main" "$(cat "$D/b-0101-root/goal.txt")" "after -: goal"
-assert_has "Starts when a lead slot is free." "$OUT" "after -: stop line"
-assert_not "after -" "$OUT" "after -: no 'after -' in the block"
+assert_has "$(bash "$SKILL/info-block.sh" "$D/b-0101-root")" "$OUT" "after -: the block is info-block.sh's, unchanged"
+# the watcher's own rule decides the chain: a trailing / is the same repo
+sed -i.bak "s#^Repo: $TMP/repo |#Repo: $TMP/repo/ |#" "$D/b-0101-one/task.md"
+intake "$TMP/b.md" new b-0101-slash --type build --repo "$TMP/repo" --after b-0101-one
+assert_has "rebased onto build/b-0101-one" "$(cat "$D/b-0101-slash/goal.txt")" "after: a trailing / in the predecessor's Repo is the same repo"
 [ -f "$D/b-0101-root/launch.sh" ] && ok "after -: launch.sh" || bad "after -: no launch.sh"
 intake "" start b-0101-root
 assert_has "b-0101-root is queued: the watcher starts it once a lead slot is free" "$OUT" "after -: start leaves it to the watcher"
@@ -458,6 +461,12 @@ intake "$TMP/c.md" new r-0101-a --type research
 intake "" decline r-0101-a
 assert_eq 0 "$RC" "decline: exit 0"
 assert_eq "Status: done | Now: declined, never launched" "$(status_of r-0101-a | cut -d'|' -f1-2 | sed 's/ *$//')" "decline: Status"
+for line in "paused | Now: need you: which db" "done | Now: report ready"; do
+  mkdir -p "$D/r-0101-led"
+  printf '# r-0101-led x\n\nStatus: %s | Next: -\nType: research | Lead: t-r-0101-led-2\n' "$line" > "$D/r-0101-led/task.md"
+  intake "" decline r-0101-led
+  assert_eq "1 Status: $line | Next: -" "$RC $(status_of r-0101-led)" "decline: a task that had a lead is refused ($line)"
+done
 intake "$TMP/c.md" new r-0101-f --type research
 intake "$TMP/c.md" new r-0101-g --type research --after r-0101-f
 intake "$TMP/c.md" new r-0101-h --type research --after r-0101-g

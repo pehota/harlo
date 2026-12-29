@@ -240,22 +240,6 @@ write_findings() {
   fi
 }
 
-# ---- chain ---------------------------------------------------------------------------
-# The predecessor whose branch a build task rebases onto: the one build predecessor of the same repo, unless
-# it is landed and its branch is gone. Prints nothing otherwise. Args: <task.md> <repo> <delegations folder>
-chain_pred() {
-  local id md found="" n=0
-  for id in $(pred_ids "$1"); do
-    md="$3/$id/task.md"
-    [ -f "$md" ] && [ "$(task_field "$md" Type)" = build ] && [ "$(task_field "$md" Repo)" = "$2" ] || continue
-    n=$((n + 1)); found="$id"
-  done
-  [ "$n" -eq 1 ] || return 0
-  [ "$(task_field "$3/$found/task.md" Status)" != landed ] \
-    || git -C "$2" rev-parse -q --verify "refs/heads/build/$found" >/dev/null 2>&1 || return 0
-  echo "$found"
-}
-
 # ---- repo scan and node ----------------------------------------------------------------
 # The PATH="..." of the repo's Node, or nothing; its warning is kept for repo_scan. Args: <repo>
 node_path() { bash "$HERE/node-path.sh" "$1" 2>"$TMPD/node.err"; }
@@ -281,8 +265,7 @@ repo_scan() {
 print_block() { # <task dir> <warnings>
   [ -z "$2" ] || printf 'warnings:\n%s\n' "$2"
   echo "--- show the user verbatim ---"
-  # a root (`After: -`) waits for no task, only for the watcher
-  bash "$HERE/info-block.sh" "$1" | sed 's/^Starts after - is done\. Stopping - cancels it\.$/Starts when a lead slot is free./'
+  bash "$HERE/info-block.sh" "$1"
 }
 
 # ---- new and update -------------------------------------------------------------------
@@ -316,6 +299,14 @@ check_hand_id() {
   base="${1%-[2-9]}"
   while [ -e "$DD/$base-$n" ]; do n=$((n + 1)); done
   refuse "task $1 already exists; the next free id is $base-$n"
+}
+
+# Refuses a task that has, or had, a lead. Args: <id> <status> <now>
+check_no_lead() {
+  case "$2:$3" in
+    launching:*|queued:*|"paused:intake question"|"paused:can't launch"*|done:*"never launched") ;;
+    *) refuse "task $1 is Status: $2 | Now: $3. A lead owns a running task's files: two writers break resume. Nothing written" ;;
+  esac
 }
 
 # The head of a new task.md. `launching`: no lead terminal exists yet, so the board shows it as setting up and the
@@ -425,10 +416,7 @@ write_task() {
   else
     [ -f "$md" ] || refuse "no task.md at $md (use new)"
     old_status="$(task_field "$md" Status)"; old_now="$(task_field "$md" Now)"
-    case "$old_status:$old_now" in
-      launching:*|queued:*|"paused:intake question"|"paused:can't launch"*|done:*"never launched") ;;
-      *) refuse "task $id is Status: $old_status | Now: $old_now. A lead owns a running task's files: two writers break resume. Nothing written" ;;
-    esac
+    check_no_lead "$id" "$old_status" "$old_now"
     split_sections "$md" "$TMPD/old" task
     old_type="$(task_field "$TMPD/old/head" Type)"
     type="${O_type:-$old_type}"
@@ -493,7 +481,7 @@ write_task() {
 
   # ---- regenerated: goal, Stop point, Restart
   if [ "$type" = build ] && [ "$repo" != - ]; then
-    pred="$(chain_pred "$t/head" "$repo" "$DD")"
+    pred="$(chain_pred "$t/head" "$DD")"
     node="$(node_path "$repo")"
   fi
   goal="$(goal_text "$type" "$id" "$DD" "$pred" "$send")" || refuse "cannot read goal-$type.txt"
@@ -758,13 +746,9 @@ cmd_start() {
 
 # ---- small ones ------------------------------------------------------------------------
 cmd_decline() { # <id>
-  local md="$DD/$1/task.md" status
+  local md="$DD/$1/task.md"
   [ -f "$md" ] || refuse "no task.md at $md"
-  status="$(task_field "$md" Status)"
-  case "$status" in
-    launching|queued|paused|done) ;;
-    *) refuse "task $1 has a lead (Status $status): nothing written" ;;
-  esac
+  check_no_lead "$1" "$(task_field "$md" Status)" "$(task_field "$md" Now)"
   set_status "$md" "Status: done | Now: declined, never launched | Next: - | Blocked on: -"
   echo "declined: $1"
   chain_hint "$1"

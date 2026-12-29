@@ -8,7 +8,8 @@
 # call about a lead goes through hc_leads / hc_for_task and every ping to the
 # user goes through ping.sh.
 #
-# Sourced: defines HARLO_LEADS_SESSION, INTAKE_DIR, task_field, pred_ids, write_atomic, hc_leads, watcher_state,
+# Sourced: defines HARLO_LEADS_SESSION, INTAKE_DIR, task_field, pred_ids, other_repo,
+# repo_preds, chain_pred, write_atomic, hc_leads, watcher_state,
 # wait_watcher, session_for_task, hc_for_task.
 # Executed: prints the leads session name, for launch lines:
 #   HC_SESSION="$(bash <dir>/hc-session.sh)" hc run ...
@@ -33,6 +34,37 @@ task_field() {
 # The ids of a queued task's predecessors (After: list, `-` gives none), one per line. Args: <task.md>
 pred_ids() {
   task_field "$1" After | tr -d ' ' | tr ',' '\n' | grep -v -e '^-$' -e '^$'
+}
+
+# True when a build task and its predecessor are in different repos. Args: <task.md> <predecessor's task.md>
+other_repo() {
+  local mine theirs
+  [ "$(task_field "$1" Type)" = build ] || return 1
+  mine="$(task_field "$1" Repo)"; theirs="$(task_field "$2" Repo)"
+  mine="${mine/#\~/$HOME}"; theirs="${theirs/#\~/$HOME}"
+  [ -n "$mine" ] && [ -n "$theirs" ] && [ "${mine%/}" != "${theirs%/}" ]
+}
+
+# The build predecessors in the task's own repo, one id per line; one in another repo only orders the task.
+# Args: <task.md> <delegations folder>
+repo_preds() {
+  local id md
+  for id in $(pred_ids "$1"); do
+    md="$2/$id/task.md"
+    [ ! -f "$md" ] || [ "$(task_field "$md" Type)" != build ] || other_repo "$1" "$md" || echo "$id"
+  done
+}
+
+# The one predecessor whose branch a build task starts from and rebases onto. Nothing with none or several, or
+# when it is landed and its branch is deleted: its commits are on local main. Args: as repo_preds
+chain_pred() {
+  local pred repo
+  pred="$(repo_preds "$1" "$2")"
+  case "$pred" in ''|*[[:space:]]*) return 0 ;; esac
+  repo="$(task_field "$1" Repo)"
+  [ "$(task_field "$2/$pred/task.md" Status)" != landed ] \
+    || git -C "${repo/#\~/$HOME}" rev-parse -q --verify "refs/heads/build/$pred" >/dev/null 2>&1 || return 0
+  echo "$pred"
 }
 
 # Write stdin to a file through a temp file in its folder and mv it over. Arg: <file>

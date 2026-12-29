@@ -382,15 +382,6 @@ read_task() {
   return 0
 }
 
-# True when <pred> is in another repo than the build task in <task dir>. Args: <task dir> <pred id>
-other_repo() {
-  local mine theirs
-  [ "$(header_field Type < "$1/task.md")" = build ] || return 1
-  mine="$(task_field "$1/task.md" Repo)"; theirs="$(task_field "$DELEGATIONS_DIR/$2/task.md" Repo)"
-  mine="${mine/#\~/$HOME}"; theirs="${theirs/#\~/$HOME}"
-  [ -n "$mine" ] && [ -n "$theirs" ] && [ "${mine%/}" != "${theirs%/}" ]
-}
-
 # Gathers the facts of every predecessor of a queued task (After: on its Repo line, a comma-separated list
 # of ids or `-`): T_PRED_ARGS (one classify `pred=` arg each), T_PRED_ROOT (yes for `-`), and the single-pred
 # T_PRED* facts of the first predecessor that cancels the chain, else of the first one. Args: <task dir>
@@ -402,7 +393,7 @@ read_preds() {
   for id in $(printf '%s' "$list" | tr ',' ' '); do
     [ -n "$first" ] || first="$id"
     read_pred_id "$id"
-    [ "$T_PRED_TYPE" != build ] || ! other_repo "$1" "$id" || T_PRED_TYPE=foreign
+    [ "$T_PRED_TYPE" != build ] || ! other_repo "$1/task.md" "$DELEGATIONS_DIR/$id/task.md" || T_PRED_TYPE=foreign
     facts="$T_PRED_EXISTS|$T_PRED_STATUS|$T_PRED_WORKING|$T_PRED_TYPE|$T_PRED_NOW"
     T_PRED_ARGS+=("pred=$facts")
     [ "$T_PRED_TYPE" != build ] || nbuild=$((nbuild + 1))
@@ -560,27 +551,23 @@ add_input() {
 # a build task gets its worktree from base_ref (§4.3) and the repo's worktree setup (worktree-setup.sh; a
 # failure pauses the task, no launch), then Lead: and Status are written and launch.sh runs.
 start_next() {
-  local type repo worktree out base id ptype nbuild=0 only="" origin_ref=""
+  local type repo worktree out base id preds nbuild origin_ref=""
   type="$(header_field Type < "$T_DIR/task.md")"
   for id in $(pred_ids "$T_DIR/task.md"); do
-    ptype="$(header_field Type < "$DELEGATIONS_DIR/$id/task.md")"
-    if [ "$ptype" = research ]; then
-      add_input "$T_DIR/task.md" "$id" || { chain_failed "could not write ## Inputs in task.md"; return; }
-    elif ! other_repo "$T_DIR" "$id"; then nbuild=$((nbuild + 1)); only="$id"; fi
+    [ "$(header_field Type < "$DELEGATIONS_DIR/$id/task.md")" != research ] || add_input "$T_DIR/task.md" "$id" \
+      || { chain_failed "could not write ## Inputs in task.md"; return; }
   done
   if [ "$type" = build ]; then
     repo="$(task_field "$T_DIR/task.md" Repo)"; worktree="$(task_field "$T_DIR/task.md" Worktree)"
+    preds="$(repo_preds "$T_DIR/task.md" "$DELEGATIONS_DIR")"; nbuild="$(printf '%s' "$preds" | grep -c .)"
     if [ "$nbuild" -eq 0 ]; then
       out="$(bash "$(dirname "${BASH_SOURCE[0]}")/launch-checks.sh" main "$repo" 2>&1)" \
         || { chain_failed "fetch main: $out"; return; }
       origin_ref="$(printf '%s\n' "$out" | sed -n 's/^base: //p' | tail -n 1)"
     fi
-    base="$(base_ref "$nbuild" "$only" "$origin_ref")"
+    base="$(base_ref "$nbuild" "$preds" "$origin_ref")"
     # a landed predecessor whose branch is deleted already: its commits are on local main
-    if [ "$base" = "build/$only" ] && ! git -C "$repo" rev-parse -q --verify "refs/heads/$base" >/dev/null 2>&1 \
-      && [ "$(status_word "$(status_line < "$DELEGATIONS_DIR/$only/task.md")")" = landed ]; then
-      base=main
-    fi
+    [ "$nbuild" -ne 1 ] || [ -n "$(chain_pred "$T_DIR/task.md" "$DELEGATIONS_DIR")" ] || base=main
     out="$(git -C "$repo" worktree add -b "build/$T_ID" "$worktree" "$base" 2>&1)" \
       || { chain_failed "worktree add: $out"; return; }
     out="$(bash "$(dirname "${BASH_SOURCE[0]}")/worktree-setup.sh" "$repo" "$worktree" "$T_DIR/setup.log" 2>&1)" \
