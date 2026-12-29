@@ -197,7 +197,7 @@ func TestUpdateAndLoginActOnTheLinesMachine(t *testing.T) {
 	}{
 		{name: "older", key: "u", msg: remoteReadMsg{id: "id-vps", version: versionInfo{Version: "1.2.0", Compatibility: 1}, snap: tasksThere()}, args: "update --machine vps"},
 		{name: "not installed", key: "u", msg: readFailed("vps", &remoteError{Kind: notInstalled}), args: "install --machine vps"},
-		{name: "not built", key: "u", msg: readFailed("vps", &remoteError{Kind: notBuilt}), args: "install --machine vps"},
+		{name: "not built", key: "u", msg: readFailed("vps", &remoteError{Kind: notBuilt}), args: "update --machine vps"},
 		{name: "this is older", key: "u", msg: remoteReadMsg{id: "id-vps", version: versionInfo{Version: "1.4.0", Compatibility: 1}, snap: tasksThere()}, args: "update", here: true},
 		{name: "claude", key: "a", msg: claudeMsg{id: "id-vps", state: loggedOut}, args: "machine login vps"},
 	} {
@@ -222,6 +222,45 @@ func TestUpdateAndLoginActOnTheLinesMachine(t *testing.T) {
 			}
 			if c.here != strings.Contains(m.footer(), "open the board again") {
 				t.Errorf("footer %q", m.footer())
+			}
+		})
+	}
+}
+
+func TestUpdateOfTwoThatCannotTalkTakesTheOlderSide(t *testing.T) {
+	for _, c := range []struct {
+		name, version, ran string
+		here               bool
+	}{
+		{name: "this is older", version: `echo '{"behind":"this machine"}'`,
+			ran: "This machine is behind: updating it first.\nran update\n", here: true},
+		{name: "that is older", version: `echo '{"behind":"vps"}'`, ran: "ran update --machine vps\n"},
+		{name: "not told", version: "exit 3", ran: "ran update --machine vps\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeExe(t, filepath.Join(dir, "harlo"), "#!/bin/sh\nif [ \"$*\" = 'version --machine vps --json' ]; then "+c.version+"; else echo \"ran $*\"; fi\n")
+			old := ownBinary
+			ownBinary = func() (string, error) { return filepath.Join(dir, "harlo"), nil }
+			t.Cleanup(func() { ownBinary = old })
+			m := fleetModel(t, onList("vps", "connected"))
+			m, _ = send(m, readFailed("vps", &remoteError{Kind: needsUpdate}))
+			own := m.ownCommandFor("u", "id-vps")
+			seed(t, filepath.Join(dir, "typed"), "\n")
+			in, err := os.Open(filepath.Join(dir, "typed"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			var out bytes.Buffer
+			own.SetStdin(in)
+			own.SetStdout(&out)
+			own.SetStderr(&out)
+			if err := own.Run(); err != nil {
+				t.Fatal(err)
+			}
+			if got := out.String(); got != c.ran+"\nPress Enter to return to the board." || own.updatesHere() != c.here {
+				t.Errorf("here %v: %q", own.updatesHere(), got)
 			}
 		})
 	}

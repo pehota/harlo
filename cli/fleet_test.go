@@ -51,6 +51,36 @@ func readFailed(name string, err error) remoteReadMsg {
 	return remoteReadMsg{id: "id-" + name, err: err, at: testNow}
 }
 
+// localTasks is a read of this machine that has these tasks.
+func localTasks(tasks ...TaskInfo) loadedMsg {
+	in := BuildInput{Tasks: tasks, Now: testNow, Host: "laptop"}
+	return loadedMsg{cols: buildBoard(in, testCfg), input: in, tasks: tasks, at: testNow}
+}
+
+func TestAPingOfARemoteTaskOnAFoldedDateOpensIt(t *testing.T) {
+	m := fleetModel(t, onList("big-mac", "connected"))
+	s := tasksThere(task("c", "landed", "2026-12-11 14:00"), task("d", "landed", "2026-12-12 14:00"))
+	s.Pings = []Ping{{Time: "2026-12-12 13:00:00", ID: "c", Text: "done: c"}}
+	m, _ = send(m, answered("big-mac", s))
+	m, _ = press(m, "enter")
+	if c, _ := m.selected(); c.address() != "id-big-mac/c" || m.actErr != "" {
+		t.Errorf("card %q, %q", c.address(), m.actErr)
+	}
+}
+
+func TestAFoldedTaskIsFoundBesideItsIdOnAnotherMachine(t *testing.T) {
+	m := fleetModel(t, onList("big-mac", "connected"))
+	m, _ = send(m, answered("big-mac", tasksThere(task("c", "landed", "2026-12-12 14:00"))))
+	m, _ = send(m, localTasks(task("c", "landed", "2026-12-11 14:00")))
+	if got := addresses(m.cols[ColDone]); !slices.Equal(got, []string{"id-big-mac/c"}) {
+		t.Fatalf("open date: %v", got)
+	}
+	found := m.follow("c")
+	if c, _ := m.selected(); !found || c.address() != "c" {
+		t.Errorf("found %v, card %q", found, c.address())
+	}
+}
+
 // fleetModel is the board with these machines listed and this machine's two tasks.
 func fleetModel(t *testing.T, machines ...hcMachine) model {
 	t.Helper()

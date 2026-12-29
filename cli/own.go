@@ -3,6 +3,9 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -21,6 +24,8 @@ type ownCommand struct {
 	in     io.Reader
 	out    io.Writer
 	errOut io.Writer
+	// olderSide: the two cannot talk, so it is first asked which one is older, and that one is updated.
+	olderSide bool
 }
 
 func (c *ownCommand) SetStdin(r io.Reader)  { c.in = r }
@@ -31,6 +36,10 @@ func (c *ownCommand) Run() error {
 	self, err := ownBinary()
 	if err != nil {
 		return err
+	}
+	if c.olderSide && c.behindHere(self) {
+		fmt.Fprintln(c.out, "This machine is behind: updating it first.")
+		c.args = []string{"update"}
 	}
 	cmd := exec.Command(self, c.args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errOut
@@ -43,6 +52,19 @@ func (c *ownCommand) Run() error {
 		}
 	}
 }
+
+// behindHere asks over ssh, through the harlo at self, whether this machine is the older one of the
+// two. Without an answer the update of the other one goes ahead and words the cause.
+func (c *ownCommand) behindHere(self string) bool {
+	var out bytes.Buffer
+	ask := exec.Command(self, "version", "--machine", c.args[len(c.args)-1], "--json")
+	ask.Stdin, ask.Stdout, ask.Stderr = c.in, &out, c.errOut
+	var said struct{ Behind string }
+	return ask.Run() == nil && json.Unmarshal(out.Bytes(), &said) == nil && said.Behind == "this machine"
+}
+
+// updatesHere says whether the command updated this machine.
+func (c *ownCommand) updatesHere() bool { return strings.Join(c.args, " ") == "update" }
 
 // ownDoneMsg is the end of u or a; here: it updated this machine.
 type ownDoneMsg struct {
@@ -61,7 +83,7 @@ func (m model) ownArgsFor(key, id string) []string {
 	line, _ := r.line()
 	switch {
 	case r.conn == connOffline && r.offline != string(notInstalled): // the two cannot talk
-	case r.missing == notInstalled || r.missing == notBuilt:
+	case r.missing == notInstalled:
 		return []string{"install", "--machine", name}
 	case line.here:
 		return []string{"update"}
@@ -69,14 +91,20 @@ func (m model) ownArgsFor(key, id string) []string {
 	return []string{"update", "--machine", name}
 }
 
+// ownCommandFor is what u or a runs for a machine's line.
+func (m model) ownCommandFor(key, id string) *ownCommand {
+	r := m.remote(id)
+	cannotTalk := key == "u" && r.conn == connOffline && r.offline == "needs_update"
+	return &ownCommand{args: m.ownArgsFor(key, id), olderSide: cannotTalk}
+}
+
 // runOwn hands the terminal to the command of u or a.
 func (m model) runOwn(key, id string) tea.Cmd {
 	if m.remote(id) == nil {
 		return nil // it left the list while the choice was open
 	}
-	args := m.ownArgsFor(key, id)
-	here := strings.Join(args, " ") == "update"
-	return tea.Exec(&ownCommand{args: args}, func(err error) tea.Msg { return ownDoneMsg{key: key, id: id, here: here, err: err} })
+	c := m.ownCommandFor(key, id)
+	return tea.Exec(c, func(err error) tea.Msg { return ownDoneMsg{key: key, id: id, here: c.updatesHere(), err: err} })
 }
 
 // ownDone reads the machine again, so that its line goes when it worked.

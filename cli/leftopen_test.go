@@ -70,6 +70,56 @@ func TestAChatThatCouldNotBeOpenedSentNothing(t *testing.T) {
 	}
 }
 
+func TestAChatThatMayHaveStartedExitsFour(t *testing.T) {
+	for _, c := range []struct {
+		name, errKind, said string
+		left                int
+	}{
+		{name: "removed", said: "harlo: vps: the command may have run, check before you repeat it: lost the line to vps during the call\n"},
+		{name: "not removed", errKind: "unavailable", said: "harlo: the line to vps was lost: its end of the chat may still be open there\n", left: 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w, there := chatWorld(t)
+			there.ErrKind, there.ErrMessage = c.errKind, "lost the line to vps during the call"
+			w.Next.RunLost = true
+			w.save()
+			code, said := attachThere(t)
+			w.load()
+			if code != 4 || said != c.said || len(w.Terminals) != c.left {
+				t.Errorf("code %d: %q, there %v", code, said, w.Terminals)
+			}
+		})
+	}
+}
+
+func TestTheBoardRemovesAChatTerminalThatStartedOnALostLine(t *testing.T) {
+	w, there := chatWorld(t)
+	there.ErrKind, there.ErrMessage = "unavailable", "lost the line to vps during the call"
+	w.Next.RunLost = true
+	w.save()
+	m := fleetModel(t, onList("vps", "connected"))
+	r := m.remote("id-vps")
+	c := m.boardChat(r, "b-x")
+	var s session
+	c.console = s.io(true, "")
+	m, _ = m.chatDone(c.done(r.id, c.Run()))
+	if len(r.leftOpen) != 1 || !strings.HasPrefix(r.leftOpen[0], "chat-b-x-") {
+		t.Fatalf("kept %q, %q", r.leftOpen, m.actErr)
+	}
+	r.loading = false
+	there.ErrKind = ""
+	w.save()
+	m, tried := removal(m)
+	if len(tried) != 1 {
+		t.Fatalf("%+v", tried)
+	}
+	m, _ = send(m, tried[0])
+	w.load()
+	if len(r.leftOpen) != 0 || len(w.Terminals) != 0 {
+		t.Errorf("kept %q, there %v", r.leftOpen, w.Terminals)
+	}
+}
+
 func TestAChatWithAStalledLineGivesTheBoardBack(t *testing.T) {
 	w, there := chatWorld(t)
 	there.ErrKind, there.ErrMessage = "unavailable", "lost the line to vps during the call"

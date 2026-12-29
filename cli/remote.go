@@ -696,7 +696,10 @@ func machinesSession() string {
 }
 
 // connectError is a failed change to the connections, with the kind for the caller to act on.
-type connectError struct{ Kind, Text string }
+type connectError struct {
+	Kind, Text string
+	stderr     []byte // what a failed call wrote
+}
 
 func (e *connectError) Error() string { return e.Text }
 
@@ -710,9 +713,9 @@ func hcLocal(timeout time.Duration, args ...string) ([]byte, error) {
 	err := cmd.Run()
 	switch {
 	case ctx.Err() != nil:
-		return nil, &connectError{"timeout", "no answer in time"}
+		return nil, &connectError{Kind: "timeout", Text: "no answer in time"}
 	case errors.Is(err, exec.ErrNotFound):
-		return nil, &connectError{"setup", setupIncomplete}
+		return nil, &connectError{Kind: "setup", Text: setupIncomplete}
 	case err != nil:
 		e := readHcError(stderr.Bytes())
 		text := readable(e.Message)
@@ -722,7 +725,7 @@ func hcLocal(timeout time.Duration, args ...string) ([]byte, error) {
 				text += " (" + e.Kind + ")"
 			}
 		}
-		return nil, &connectError{e.Kind, text}
+		return nil, &connectError{e.Kind, text, stderr.Bytes()}
 	}
 	return stdout.Bytes(), nil
 }
@@ -925,6 +928,12 @@ func removeThere(address string) error {
 	return err
 }
 
+// mayHaveStarted says whether a failed run of a terminal may have started it all the same.
+func mayHaveStarted(machine string, err error) bool {
+	var failed *connectError
+	return errors.As(err, &failed) && failed.Kind != "setup" && hcFailure(machine, failed.stderr).Kind == mayHaveRun
+}
+
 // terminalOn runs t's program in a terminal on its machine, attaches the user to it and removes the
 // terminal afterwards, so nothing it showed is kept. An interrupt ends the attach, not harlo, so that the
 // terminal is still removed.
@@ -942,7 +951,13 @@ func terminalOn(c console, t remoteTerminal) error {
 		out, err = hcLocal(cmdTimeout+execSlack, run...)
 	}
 	if err != nil {
-		removeThere(address) // it may have started all the same
+		removed := removeThere(address) // it may have started all the same
+		if mayHaveStarted(m.Name, err) {
+			if removed != nil {
+				return &leftOpenError{Machine: m.Name, Name: name, What: t.left}
+			}
+			return &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: err.Error()}
+		}
 		return fmt.Errorf("cannot open a terminal on %s: %w", m.Name, err)
 	}
 	var started struct{ Address string }

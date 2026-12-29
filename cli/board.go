@@ -540,10 +540,10 @@ func foldDone(full []Card, open string) ([]Card, string) {
 	return out, open
 }
 
-// foldedDoneDate returns the date of the task id when it is in full but not in shown.
-func foldedDoneDate(full, shown []Card, id string) (string, bool) {
+// foldedDoneDate returns the date of the card with this address when it is in full but not in shown.
+func foldedDoneDate(full, shown []Card, address string) (string, bool) {
 	for _, c := range shown {
-		if c.ID == id {
+		if c.address() == address {
 			return "", false
 		}
 	}
@@ -551,7 +551,7 @@ func foldedDoneDate(full, shown []Card, id string) (string, bool) {
 	for _, c := range full {
 		if c.Kind == cardDateHeader {
 			date = strings.TrimPrefix(c.ID, dateHeaderPrefix)
-		} else if c.ID == id {
+		} else if c.address() == address {
 			return date, true
 		}
 	}

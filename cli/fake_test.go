@@ -453,6 +453,9 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 		}
 		f.Terminals[address] = argv
 		saveFake(dir, f)
+		if f.Next.RunLost {
+			return hcFail("unavailable", "lost the line to "+on+" during the call")
+		}
 		return printJSON(map[string]any{"address": address})
 	case "attach":
 		address := args[1]
