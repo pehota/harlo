@@ -69,8 +69,12 @@ harlo machine ls                       # state, harlo version, logins
 harlo machine login vps                # opens only the SSH, Claude or GitHub login that is needed
 harlo install --machine vps            # install there, cloning only when there is no checkout
 harlo install --check --machine vps
+harlo ls --machine vps                # its tasks; also show <id> and attach <id>
 harlo update --machine vps             # push harlo first: machines get it from GitHub
 ```
+
+`harlo board` shows the tasks of all of them on one board: `m` chooses a machine, `u` updates and `a` logs
+in to one that has a line above the footer. Answering, landing and the other actions there come later.
 
 See [`machines.md`](docs/delegation/machines.md).
 

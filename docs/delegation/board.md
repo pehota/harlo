@@ -1,6 +1,6 @@
 # harlo board
 
-An interactive kanban board of the delegated tasks on this machine, in the
+An interactive kanban board of the delegated tasks of all your machines, in the
 terminal, where you select a task and act on it: open its lead's chat, read its
 summary, or start a new task. Build and run:
 `cd cli && go build -o harlo . && ./harlo board` (needs Go, `bash`, `hc`; `q` quits).
@@ -9,12 +9,13 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
 
 ## Scope
 
-- The board is `harlo board`. The binary's other commands are `harlo install` and `harlo version`
-  ([machines.md](machines.md) §2).
-- This machine only, through `hc` only. No herdr app calls, so no workspace or tab
-  placement.
-- Parked, not in v1: tasks on other machines (see
-  [ADR 0001](../adr/0001-task-state-lives-with-its-lead.md)).
+- The board is `harlo board`. The binary's other commands are in [machines.md](machines.md) §2.
+- This machine and the other machines on harlo's list (`harlo machine add`). The other machines' part of
+  the board (cards, machine lines, refresh, pings) is specified in [machines.md](machines.md) §3; this
+  document says how it shows here. With no other machine on the list the board reads only this one.
+- On a card of another machine you can look and open the chat. The keys that change something (`L`, `P`, `M`,
+  `x`, `r`, an answer) say `<key> does not work on another machine yet (<name>)` and do nothing.
+- No herdr app calls, so no workspace or tab placement.
 
 ## Stack and layout
 
@@ -126,9 +127,9 @@ own state, and the card reads `Next:` and `Blocked on:` from the `Status:` line 
 |---|---|
 | 1 | `<sign> <text>` in the urgency colour, the time right-aligned; the text is cut with `…` where the time needs the room; a closed card's `<total> (<agent time>)` wins over the whole text, leaving the sign alone, and where even that does not fit the total shows alone |
 | 2 | the title (the H1 after the id; the id when empty), indented 2 |
-| 3 | the type, `build` or `research`, grey 244, indented 2 |
+| 3 | the type, `build` or `research`, grey 244, indented 2; a card of another machine adds ` · <machine>`, with the symbol and colour of [machines.md](machines.md) §3 (Cards), and is dim when that machine is offline |
 | 4 | a task under way whose plan has steps: its progress, `▰▰▱▱▱ 2/5`, in the urgency colour, indented 2 (see Plan progress) |
-| 4, every other card | `<machine>/<lead>` dim, indented 2: the live lead's machine (this host when no live lead), the `Lead:` name, `–` when none |
+| 4, every other card | `<machine>/<lead>` dim, indented 2: the live lead's machine (this host, or the other machine's name, when no live lead), the `Lead:` name, `–` when none |
 
 Every row is cut with `…` at the column width; nothing wraps. Time on row 1: age since `Updated:` as
 one unit (`12m`, `3h`, `2d`), then the total in two units (`45m`, `2h05`, `1d3h`): `12m (2h05)`. The
@@ -188,7 +189,13 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
   barely visible grey, the same for every urgency. Row 1 keeps its normal urgency colour.
 - A column taller than the screen scrolls on its own to keep the selected card visible: a column
   that does not fit shows `↑ N more` and `↓ N more` rows (blank when nothing is hidden).
-- With no tty it prints the board once, every card uncut (rows wrap to the column width instead of
+- With other machines on the list: each one that needs attention has one line above the footer
+  ([machines.md](machines.md) §3, Machine lines), and the footer names `m machines`. While one machine is chosen,
+  the top line reads `Showing <name> · m to change`. A machine has one line even with several causes, the first of:
+  unknown to this machine (`<id>: unknown · harlo machine rm <id>`), offline, reconnecting, `harlo ls` failed,
+  incompatible, Claude logged out, `cannot start the watcher: <cause>`, needs an update, another version, a read that
+  worked only in part.
+- With no tty it prints the board of this machine once, every card uncut (rows wrap to the column width instead of
   being cut), without colour, selection or bar; `hc` errors go to stderr.
 
 ## Keys
@@ -208,6 +215,9 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 | `M` | merge the selected PR that is ready, on the second press | the same for this PR | |
 | `x` | | | Request popup: delete it; failed intake: remove it; failed Request: delete it |
 | `r` | | | can't-launch popup: retry the task; failed Request: re-queue it |
+| `m` | with other machines on the list: choose whose cards show, all or one machine | | |
+| `u` | update or install harlo on the machine of a machine line (this machine when it is the older one) | | |
+| `a` | log in to the machine of a machine line | | |
 | `esc` | | close the popup | back to the previous popup, or the board |
 | `q` | quit | close the popup | close the popup |
 
@@ -234,6 +244,10 @@ after 10.
 result popup replaces any popup open when the script ends; a new task or answer form keeps its text and
 gets the result as a footer line.
 
+`u` and `a` run `harlo update`, `harlo install` or `harlo machine login` in the whole terminal, wait for
+`Press Enter to return to the board.` and read that machine again. When several lines offer the key, a popup asks
+which machine. After an update of this machine the footer asks to press `q` and open the board again.
+
 A popup fits inside the terminal (at most 80 % of its width and height) and scrolls
 when its content is longer. It is as wide as its longest row needs (the whole body, so
 scrolling does not resize it, the title with its right-hand header, and the footer),
@@ -244,7 +258,10 @@ Attach is `HC_SESSION=<leads session> hc attach <current lead>`; `ctrl+\` detach
 and returns to the board. The current lead is the live terminal labelled
 `task=<id>` (`hc ls --json --label task=<id>`), so a handoff (`t-<id>-<n>`) needs no
 action from the user. A task with no live lead (launching, queued, dead, done,
-landed) opens its Summary popup instead. A Request card (see New task) opens its text in a text popup instead.
+landed) opens its Summary popup instead. On another machine the board opens a terminal there that runs
+`harlo attach <id>`, attaches to it, and removes it when the user is back; the lead keeps running. Summary, task.md
+and the output of a failed intake there come from `harlo show <id>`. While that machine cannot be read, Enter
+says why. A fix that must run there shows as `on <machine>: <command>`. A Request card (see New task) opens its text in a text popup instead.
 
 ## State
 
@@ -258,7 +275,8 @@ once after an attach returns or a Request is written:
    `hc-session.sh`, plus `default` for legacy leads).
 3. Column and card state: the rules of the Screen section, in Go.
 
-Nothing is cached on disk; every load reads the files again.
+Nothing is cached on disk; every load reads the files again. `harlo ls` prints the same read for another board,
+which computes the cards from it with its own rules.
 
 ### Refresh
 
@@ -282,7 +300,8 @@ The board reloads on change, not on a short tick. Two sources feed one signal:
 
 Signals merge, and the first one of a burst starts a 100 ms wait; when it ends, one load runs (a
 `task.md` replace is about five events in 50 ms). A signal during a load joins the reload that
-follows it, as any action does. If the folder watch cannot start, the board runs on the tick alone,
+follows it, as any action does. Other machines are read on their own, every 15 s and after an action there
+([machines.md](machines.md) §3, Refresh). If the folder watch cannot start, the board runs on the tick alone,
 and without `hc events` the folder watch still works.
 
 ## Summary
@@ -402,11 +421,13 @@ seen (`DELEGATIONS_DIR/.pings.seen` holds that line count) ring the terminal bel
 open a pings popup listing only the unseen lines, newest first (`<id> · <text>`); a seen count
 above the inbox's line count means it was truncated and counts as 0; Enter on one jumps to that task
 (attach when its lead is live, else its Summary), `esc` closes it and marks all seen. On
-start, unseen pings open the popup the same way.
+start, unseen pings open the popup the same way. Pings of other machines join the same popup as
+`<machine>/<id> · <text>`; each machine stores its own seen count, and closing marks on each the count that was shown.
 
 A task in `pr` needs the watcher, which alone polls the PR: when a load finds one and no
 `delegation-watch` terminal is live in the leads session, the board starts it through `request.sh`'s
-`ensure_watcher`. The print-once mode (no tty) starts nothing.
+`ensure_watcher`. On another machine it does so for a queued task too, with `harlo watcher start` there, and
+tries again after 5 minutes when that failed. The print-once mode (no tty) starts nothing.
 
 A failed `hc` or `request.sh` call shows its error quoted on the bottom line; the board
 keeps running and never retries on its own.

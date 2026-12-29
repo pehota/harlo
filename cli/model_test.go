@@ -609,6 +609,7 @@ func TestPingsRingOnceOpenThePopupAndEscMarksSeen(t *testing.T) {
 	m := boardModel()
 	m.cfg = cfg
 	pings := []Ping{{"t1", "b-1-a", "done: one"}, {"t2", "b-2-b", "need you: two"}}
+	os.WriteFile(filepath.Join(dir, ".pings"), []byte("t1\tb-1-a\tdone: one\nt2\tb-2-b\tneed you: two\n"), 0o644)
 	next, ring := m.applyLoad(loadedMsg{cols: m.cols, pings: pings, seen: 0, at: testNow})
 	m = next
 	if ring == nil {
@@ -1001,7 +1002,7 @@ func TestDoneOpenDateSurvivesRefresh(t *testing.T) {
 func TestJumpToOpensTheFoldedDoneDateOfItsTarget(t *testing.T) {
 	m := doneModel() // 12-12 open; d sits on the folded 12-10
 	m.col = 0
-	next, cmd := m.jumpTo("d")
+	next, cmd := m.jumpTo("", "d")
 	got := next.(model)
 	if got.actErr != "" || cmd == nil {
 		t.Fatalf("jumpTo a task on a folded date: actErr=%q cmd=%v", got.actErr, cmd)

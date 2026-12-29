@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ type loadedMsg struct {
 	at    time.Time
 	// unwatched: a task is in pr and no watcher is live
 	unwatched bool
+	input     BuildInput // what cols were made from
 }
 
 // watcherDoneMsg is the end of starting the watcher.
@@ -67,8 +69,10 @@ const (
 	popupSummary popupKind = iota
 	popupText
 	popupNewTask
-	popupAnswer // the answer to a task's intake question
-	popupPings  // the board's inbox
+	popupAnswer   // the answer to a task's intake question
+	popupPings    // the board's inbox
+	popupMachines // whose cards show
+	popupPick     // which machine u or a acts on
 )
 
 // popup is the view drawn over the board. A text popup opened from a Summary keeps
@@ -87,7 +91,12 @@ type popup struct {
 	from    *popup  // text: the Summary it was opened from
 	form    newTask // new task
 	answer  answerForm
-	sel     int // pings: the selected line, newest first
+	sel     int // pings and machine lists: the selected line
+
+	refused []string // text of a card of another machine: the keys that do not work there yet
+	taskMD  string   // summary of a card of another machine: its task.md, for o
+	key     string   // pick: u or a
+	ids     []string // pick: the machines to choose from
 }
 
 type model struct {
@@ -120,15 +129,23 @@ type model struct {
 
 	events     <-chan struct{} // change signals from the watchers; nil: the tick is the only refresh
 	debouncing bool            // a debounce wait is running: more events join its reload
+
+	local    BuildInput       // the last load of this machine
+	fleet    []*remoteMachine // the other machines, in the order of harlo's list
+	listing  bool             // harlo's list is being read
+	fleetErr string           // why the list cannot be read
+	filter   string           // the machine whose cards show: "" all, thisMachine, or an id
+	now      time.Time        // the time of the last load or read: cards age by it
+	reopen   bool             // harlo on this machine was updated from here
 }
 
 // newModel starts with its first load in flight (Init starts it).
 func newModel(cfg Config, host string) model {
-	return model{cfg: cfg, host: host, width: 80, height: 24, loading: true}
+	return model{cfg: cfg, host: host, width: 80, height: 24, loading: true, listing: true}
 }
 
 func (m model) Init() tea.Cmd {
-	cmds := []tea.Cmd{loadCmd(m.cfg, m.host), tickCmd(m.cfg)}
+	cmds := []tea.Cmd{loadCmd(m.cfg, m.host), tickCmd(m.cfg), listCmd(), fleetTickCmd()}
 	if m.events != nil {
 		cmds = append(cmds, waitForEvent(m.events))
 	}
@@ -155,52 +172,22 @@ func loadCmd(cfg Config, host string) tea.Cmd {
 	return func() tea.Msg { return loadBoard(cfg, host) }
 }
 
-// loadBoard reads the tasks, the intake queue, the headless intakes, the ping inbox and hc once.
+// loadBoard reads this machine once and makes its cards.
 func loadBoard(cfg Config, host string) loadedMsg {
 	now := time.Now()
-	var errs []string
-	tasks, err := loadTasks(cfg, now)
-	if err != nil {
-		errs = append(errs, err.Error())
-	}
-	live, liveErrs := listAllLive(cfg)
-	for _, e := range liveErrs {
-		errs = append(errs, e.Error())
-	}
-	requests, err := readRequests(cfg.IntakeDir)
-	if err != nil {
-		errs = append(errs, err.Error())
-	}
-	failed, err := readRequests(filepath.Join(cfg.IntakeDir, "failed"))
-	if err != nil {
-		errs = append(errs, err.Error())
-	}
-	intakes, err := listIntakes(cfg)
-	if err != nil {
-		errs = append(errs, err.Error())
-	}
-	pings, seen, err := readPings(cfg.DelegationsDir)
-	if err != nil {
-		errs = append(errs, err.Error())
-	}
-	cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Requests: requests, Failed: failed, Intakes: intakes, Now: now, Host: host}, cfg)
-	return loadedMsg{cols: cols, tasks: tasks, pings: pings, seen: seen, errs: errs, at: now,
-		unwatched: needsWatcher(cfg, tasks, live) && len(liveErrs) == 0}
+	s, _ := readSnapshot(cfg, now) // the error is among its Errors
+	in := s.buildInput(now, host)
+	return loadedMsg{input: in, cols: buildBoard(in, cfg), tasks: s.Tasks, pings: s.Pings, seen: s.Seen,
+		errs: s.Errors, at: now, unwatched: s.unwatched()}
 }
 
-// needsWatcher: a task waits in pr, which only the watcher polls, and no watcher is live.
-func needsWatcher(cfg Config, tasks []TaskInfo, live []LiveLead) bool {
-	for _, l := range live {
-		if l.Name == watcherName && l.Session == cfg.LeadsSession {
-			return false
-		}
-	}
-	for _, t := range tasks {
-		if t.Row.Phase == "pr" {
-			return true
-		}
-	}
-	return false
+func watcherLive(cfg Config, live []LiveLead) bool {
+	return slices.ContainsFunc(live, func(l LiveLead) bool { return l.Name == watcherName && l.Session == cfg.LeadsSession })
+}
+
+// waitsForWatcher: a task waits in pr, which only the watcher polls.
+func waitsForWatcher(tasks []TaskInfo) bool {
+	return slices.ContainsFunc(tasks, func(t TaskInfo) bool { return t.Row.Phase == "pr" })
 }
 
 func watcherCmd(cfg Config) tea.Cmd {
@@ -263,7 +250,7 @@ func (m *model) clampSelection() {
 	}
 }
 
-// follow moves the selection to the card with this id, wherever it is now. A Done
+// follow moves the selection to the card with this address, wherever it is now. A Done
 // task on a folded date opens that date first (the open one folds).
 func (m *model) follow(id string) bool {
 	if date, ok := foldedDoneDate(m.done, m.cols[ColDone], id); ok {
@@ -271,7 +258,7 @@ func (m *model) follow(id string) bool {
 	}
 	for col, cards := range m.cols {
 		for i, c := range cards {
-			if c.ID == id {
+			if c.address() == id {
 				m.col, m.sel[col] = col, i
 				return true
 			}
@@ -280,7 +267,14 @@ func (m *model) follow(id string) bool {
 	return false
 }
 
-func (m model) bodyRows() int { return max(3, m.height-3) }
+// bodyRows are the rows of the columns: all but the header, the rule, the footer and the machines' lines.
+func (m model) bodyRows() int {
+	rows := m.height - 3 - len(m.machineLines())
+	if m.filterLine() != "" {
+		rows--
+	}
+	return max(3, rows)
+}
 
 // syncScroll moves the selected column's offset so the selected card shows.
 func (m *model) syncScroll() {
@@ -308,39 +302,41 @@ func (m model) popupBox(p *popup) box {
 	switch p.kind {
 	case popupPings:
 		var body []string
-		for i, ping := range newestFirst(m.unseenPings()) {
+		for i, ping := range m.unseenAll() {
 			mark := "  "
 			if i == p.sel {
 				mark = "▶ "
 			}
-			body = append(body, mark+pingLine(ping))
+			body = append(body, mark+ping.line())
 		}
 		return newBox(body, boxSpec{Left: "pings", Footer: "j/k choose · Enter jump to the task · esc close, all seen", Width: min(w, 100)})
 	case popupSummary:
 		footer := "o task.md · j/k scroll · esc close"
-		if canMerge(p.card) {
+		here := p.card.Machine == "" // the deliveries do not work on another machine yet
+		if here && canMerge(p.card) {
 			footer = "M merge · " + footer
 		}
-		if canOpenPR(p.card) {
+		if here && canOpenPR(p.card) {
 			key := "P open PR · "
 			if t := p.card.Task; resumesPR(t.Row.Phase, t.Row.Now, t.PR != "") {
 				key = "P resume the PR · "
 			}
 			footer = key + footer
 		}
-		if canLand(p.card) {
+		if here && canLand(p.card) {
 			footer = "L land · " + footer
 		}
 		if p.card.LeadLive {
 			footer = "Enter attach · " + footer
 		}
-		if m.confirmMerge == p.card.ID {
+		if m.confirmMerge == p.card.address() {
 			footer = confirmText(p.card.ID)
 		}
 		return summaryBox(p.summary, footer, min(w, 100))
 	default:
 		footer := "j/k scroll · esc back · q close"
 		switch {
+		case p.card.Machine != "": // nothing is offered there yet
 		case p.request != "":
 			footer = "j/k scroll · x delete the request · esc back · q close"
 		case p.failed != "":
@@ -361,6 +357,10 @@ func (m model) popupView(p *popup) string {
 		return p.form.view()
 	case popupAnswer:
 		return p.answer.view()
+	case popupMachines:
+		return m.machinesView(p)
+	case popupPick:
+		return m.pickView(p)
 	}
 	_, h := m.popupMax()
 	box := m.popupBox(p)
@@ -384,7 +384,25 @@ func (m model) scrollPopup(delta int) model {
 // ---- update ---------------------------------------------------------------------
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if next, cmd, handled := m.updateFleet(msg); handled {
+		return next, cmd
+	}
 	switch msg := msg.(type) {
+	case remoteShowMsg:
+		if m.formOpen() {
+			return m, nil
+		}
+		return m.openShown(msg), nil
+	case chatDoneMsg:
+		if msg.err != nil {
+			m.actErr = msg.err.Error()
+		}
+		if r := m.remote(msg.machine); r != nil {
+			return m.readNow(r)
+		}
+		return m, nil
+	case ownDoneMsg:
+		return m.ownDone(msg)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.syncScroll()
@@ -507,7 +525,7 @@ func (m model) answeredText(in SummaryInput) string {
 		question = "(no question found in task.md)"
 	}
 	sent := c.Request.Body
-	if sent == "" {
+	if sent == "" && c.Machine == "" {
 		sent = lastSentAnswer(m.cfg.IntakeDir, c.ID)
 	}
 	if sent == "" {
@@ -542,23 +560,15 @@ func (m model) openFromSummary(msg summaryMsg) model {
 }
 
 func (m model) applyLoad(msg loadedMsg) (model, tea.Cmd) {
-	selID := ""
-	if c, ok := m.selected(); ok {
-		selID = c.ID
-	}
-	m.cols, m.tasks, m.updated = msg.cols, msg.tasks, msg.at
-	m.done = m.cols[ColDone]
-	m.cols[ColDone], m.openDate = foldDone(m.done, m.openDate)
+	m.tasks, m.updated, m.local = msg.tasks, msg.at, msg.input
+	m.tick(msg.at)
 	m.pings, m.seen = msg.pings, msg.seen
 	m.loadErr = strings.Join(msg.errs, "; ")
-	m.clampSelection()
-	if selID != "" {
-		m.follow(selID)
+	if len(m.fleet) > 0 {
+		m.rebuild()
+	} else {
+		m.setCards(msg.cols)
 	}
-	if m.confirmMerge != "" && !m.stillMergeable(m.confirmMerge) {
-		m.confirmMerge = ""
-	}
-	m.syncScroll()
 	var ring tea.Cmd
 	if len(m.pings) < m.rung { // the inbox was truncated: start counting again
 		m.rung = 0
@@ -567,12 +577,27 @@ func (m model) applyLoad(msg loadedMsg) (model, tea.Cmd) {
 		m.rung = len(m.pings)
 		ring = tea.Raw("\a")
 	}
-	// Unseen pings open the popup, unless a popup is open (typed text is never replaced); the next
-	// refresh tries again.
-	if len(m.pings) > m.seen && m.popup == nil {
-		m.popup = &popup{kind: popupPings}
-	}
+	m.openPings()
 	return m, ring
+}
+
+// setCards shows these columns; the selection stays on its card.
+func (m *model) setCards(cols [5][]Card) {
+	selected := ""
+	if c, ok := m.selected(); ok {
+		selected = c.address()
+	}
+	m.cols = cols
+	m.done = m.cols[ColDone]
+	m.cols[ColDone], m.openDate = foldDone(m.done, m.openDate)
+	m.clampSelection()
+	if selected != "" {
+		m.follow(selected)
+	}
+	if m.confirmMerge != "" && !m.stillMergeable(m.confirmMerge) {
+		m.confirmMerge = ""
+	}
+	m.syncScroll()
 }
 
 func (m model) onLead(msg leadMsg) (tea.Model, tea.Cmd) {
@@ -633,8 +658,11 @@ func (m model) closePopup(back bool) model {
 }
 
 func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
-	if m.popup.kind == popupPings {
+	switch m.popup.kind {
+	case popupPings:
 		return m.pingsKey(k)
+	case popupMachines, popupPick:
+		return m.listKey(k)
 	}
 	switch k {
 	case "esc":
@@ -647,6 +675,11 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 		return m.scrollPopup(-1), nil
 	}
 	p := m.popup
+	if p.card.Machine != "" {
+		if next, cmd, done := m.remoteKey(k); done {
+			return next, cmd
+		}
+	}
 	if p.kind == popupText && p.failed != "" && (k == "r" || k == "x") {
 		var err error
 		if k == "r" {
@@ -704,9 +737,20 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 }
 
 func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
+	if c, ok := m.selected(); ok && c.Machine != "" && (k == "L" || k == "P" || k == "M") {
+		return m.notYet(k, c), nil
+	}
 	switch k {
 	case "q":
 		return m, tea.Quit
+	case "m", "u", "a":
+		switch {
+		case len(m.fleet) == 0: // with this machine alone there is nothing to choose or to fix
+		case k == "m":
+			return m.openMachines(), nil
+		default:
+			return m.onLineKey(k)
+		}
 	case "h", "left":
 		m.col = max(0, m.col-1)
 	case "l", "right":
@@ -741,10 +785,10 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "b":
 		if c, ok := m.selected(); ok && c.Kind == cardTask {
-			if preds := unfinishedPreds(c.Task.After, m.tasks); c.Task.Row.Phase == "queued" && len(preds) > 0 {
-				m.follow(preds[0])
+			if preds := unfinishedPreds(c.Task.After, m.cardTasks(c.Machine)); c.Task.Row.Phase == "queued" && len(preds) > 0 {
+				m.follow(address(c.Machine, preds[0]))
 			} else if c.Task.BlockedBy != "" {
-				m.follow(c.Task.BlockedBy)
+				m.follow(address(c.Machine, c.Task.BlockedBy))
 			}
 		}
 	}
@@ -775,6 +819,8 @@ func (m model) openSelected(attach bool) (tea.Model, tea.Cmd) {
 	switch {
 	case c.Kind == cardDateHeader:
 		return m, nil // a date header holds no task: Enter folds it, see boardKey
+	case c.Machine != "":
+		return m.openRemote(c, attach)
 	case c.Kind == cardRequest:
 		return m.openRequest(c.Request)
 	case c.Kind == cardFailedRequest:
@@ -848,8 +894,15 @@ func (m model) boardView() string {
 		in.Columns[i], _, _ = columnLines(cardViews(m.cols[i]), columnOpts{Width: colw, Selected: sel})
 	}
 	lines := layoutBoard(in).Lines
-	for len(lines) < m.height-1 { // the footer sits on the last row
+	if top := m.filterLine(); top != "" {
+		lines = append([]string{cutEllipsis(top, m.width)}, lines...)
+	}
+	machines := m.machineLines()
+	for len(lines) < m.height-1-len(machines) { // the footer sits on the last row
 		lines = append(lines, "")
+	}
+	for _, l := range machines {
+		lines = append(lines, l.view(m.width))
 	}
 	return strings.Join(append(lines, m.footer()), "\n")
 }
@@ -864,9 +917,17 @@ func (m model) footer() string {
 		return dimStyle.Render(cutRunes(m.running.action.running+" "+m.running.id+"…", m.width))
 	case m.loadErr != "":
 		return errStyle.Render(quoteLine(m.loadErr, m.width))
+	case m.fleetErr != "":
+		return errStyle.Render(quoteLine(m.fleetErr, m.width))
+	case m.reopen:
+		return errStyle.Render(cutRunes("harlo on this machine was updated: press q and open the board again", m.width))
 	}
 	hint := "h/l column · j/k card · Enter open · i summary · n new task · L land · P open PR · M merge · b blocker · q quit"
-	if unseen := len(m.pings) - m.seen; unseen > 0 {
+	if len(m.fleet) > 0 {
+		// early in the line, which a narrow terminal cuts
+		hint = strings.Replace(hint, "n new task", "n new task · m machines", 1)
+	}
+	if unseen := len(m.unseenAll()); unseen > 0 {
 		hint += fmt.Sprintf(" · %d unseen pings", unseen)
 	}
 	if !m.updated.IsZero() {
@@ -911,44 +972,4 @@ func (m model) markSeen() model {
 	}
 	m.seen = len(m.pings)
 	return m
-}
-
-// pingsKey handles a key in the pings popup: j/k choose, Enter jumps to the task of the ping, esc or q
-// close. Closing marks every ping seen.
-func (m model) pingsKey(k string) (tea.Model, tea.Cmd) {
-	list := newestFirst(m.unseenPings())
-	p := *m.popup
-	switch k {
-	case "j", "down":
-		p.sel = min(max(0, len(list)-1), p.sel+1)
-		m.popup = &p
-	case "k", "up":
-		p.sel = max(0, p.sel-1)
-		m.popup = &p
-	case "esc", "q":
-		m.popup = nil
-		return m.markSeen(), nil
-	case "enter":
-		m.popup = nil
-		m = m.markSeen()
-		if len(list) == 0 {
-			return m, nil
-		}
-		return m.jumpTo(list[p.sel].ID)
-	}
-	return m, nil
-}
-
-// jumpTo selects the card of a task and opens it: attach when its lead is live, else its Summary.
-func (m model) jumpTo(id string) (tea.Model, tea.Cmd) {
-	if !m.follow(id) {
-		m.actErr = "no card for " + id + " on the board"
-		return m, nil
-	}
-	m.syncScroll()
-	c, _ := m.selected()
-	if c.Kind == cardTask && c.LeadLive {
-		return m, leadCmd(m.cfg, c)
-	}
-	return m, summaryCmd(m.cfg, c, "")
 }

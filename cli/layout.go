@@ -164,7 +164,15 @@ func styleLine(l Line, width int) string {
 		}
 		bar = style.Render(selBar)
 	}
-	return bar + lineStyle(l).Render(padRunes(l.Text, width))
+	if l.Mark == "" {
+		return bar + lineStyle(l).Render(padRunes(l.Text, width))
+	}
+	mark := lipgloss.NewStyle().Foreground(lipgloss.Color(l.MarkColour))
+	if l.Selected {
+		mark = mark.Background(lipgloss.Color(selectionBG))
+	}
+	rest := strings.Repeat(" ", max(0, width-runeLen(l.Text+l.Mark)))
+	return bar + lineStyle(l).Render(l.Text) + mark.Render(l.Mark) + lineStyle(l).Render(rest)
 }
 
 func layoutBoard(in BoardInput) BoardOutput {
@@ -202,7 +210,7 @@ func layoutBoard(in BoardInput) BoardOutput {
 				l = cols[i][r]
 			}
 			if in.Plain {
-				cells[i] = " " + padRunes(l.Text, colw)
+				cells[i] = " " + padRunes(l.Text+l.Mark, colw)
 			} else {
 				cells[i] = styleLine(l, colw)
 			}

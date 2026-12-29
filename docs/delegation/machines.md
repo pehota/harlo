@@ -71,8 +71,10 @@ prints text also when piped.
 | `harlo board` | the interactive board, all machines | |
 | `harlo version` | version, commit and compatibility number | |
 | `harlo ls` | everything the board needs from one machine, in one call: the same version fields, whether that machine needs an update, whether the watcher is live, tasks, Requests (pending and failed), intakes, live leads, pings and the seen count | `task_rows`, `hc ls` |
-| `harlo show <id>` | Summary data, `task.md` and, for research, `report.md` | |
+| `harlo show <id>` | Summary data, `task.md`, for research `report.md`, and the output of a failed intake | |
 | `harlo attach <id>` | opens the current lead's chat | `hc attach` |
+| `harlo pings seen <count>` | marks the first `<count>` lines of the inbox as seen | |
+| `harlo watcher start` | starts the watcher when it is not live | `request.sh` |
 | `harlo new "<text>" [--repo <path>]` | writes a Request | `request.sh` |
 | `harlo answer <id> "<text>"` | answers a paused task | `request.sh --id --answer` |
 | `harlo retry <id>` | retries a task that could not launch | `request.sh --id` |
@@ -83,8 +85,8 @@ prints text also when piped.
 | `harlo update` | pulls, rebuilds, installs (§6) | |
 | `harlo machine add\|ls\|login\|rm` | manages machines (§4) | `hc machine` |
 
-The board's smaller actions (delete or re-queue a Request, remove a failed intake, mark pings
-seen, start the watcher) also get commands, since the board needs them on other machines.
+The board's smaller actions (delete or re-queue a Request, remove a failed intake)
+also get commands, since the board needs them on other machines.
 
 Times in `harlo ls --json` carry their UTC offset, so machines in different time zones agree on ages.
 

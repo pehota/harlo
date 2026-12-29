@@ -406,6 +406,17 @@ func compareHc(out, pin string) string {
 	return "ok"
 }
 
+// setupIsBehind says whether this machine's hc is older than the pin; a missing one is. It asks the
+// program for its version only, so nothing is started.
+func setupIsBehind() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "hc", "--version")
+	cmd.WaitDelay = cmdWaitDelay
+	out, err := cmd.Output()
+	return errors.Is(err, exec.ErrNotFound) || compareHc(string(out), hcPin) == "older"
+}
+
 // hcInstall is what install has to do about hc: the program and the running cores, one per session.
 type hcInstall struct {
 	m       machine

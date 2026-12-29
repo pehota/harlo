@@ -368,8 +368,12 @@ func TestWatcherIsStartedForATaskInPRWhenNoneIsLive(t *testing.T) {
 	cfg := testCfg
 	inPR := []TaskInfo{prTask("a", "pr", "waiting for review", "")}
 	watcher := []LiveLead{{Name: watcherName, Session: cfg.LeadsSession}}
-	if !needsWatcher(cfg, inPR, nil) || needsWatcher(cfg, inPR, watcher) || needsWatcher(cfg, nil, nil) {
-		t.Error("needsWatcher")
+	starts := func(tasks []TaskInfo, live []LiveLead) bool {
+		found := watcherLive(cfg, live)
+		return snapshot{Tasks: tasks, WatcherLive: &found}.unwatched()
+	}
+	if !starts(inPR, nil) || starts(inPR, watcher) || starts(nil, nil) || (snapshot{Tasks: inPR}).unwatched() {
+		t.Error("unwatched")
 	}
 	m := boardModel()
 	next, cmd := m.Update(loadedMsg{unwatched: true, at: testNow})

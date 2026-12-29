@@ -4,10 +4,10 @@ package main
 // machine is a scratch HOME where the sh scripts harlo sends really run.
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,8 +37,22 @@ type fakeHc struct {
 	InstallErr string
 	LoginErr   string // the error kind of a login on the terminal
 	Terminals  map[string][]string
-	Runs       map[string]*fakeRun // address -> a long run
-	Next       fakeNext            // how the next long runs behave
+	Runs       map[string]*fakeRun   // address -> a long run
+	Next       fakeNext              // how the next long runs behave
+	Listed     map[string][]fakeTerm // hc session -> what `ls` shows there
+	Broken     string                // `ls` fails with this on stderr
+	Version    string                // what `--version` says; the pin when empty
+	Detach     bool                  // the user detaches from an attached terminal: its program runs on
+}
+
+// fakeTerm is one terminal of `hc ls`.
+type fakeTerm struct {
+	Address  string   `json:"address,omitempty"`
+	Name     string   `json:"name"`
+	State    string   `json:"state"`
+	Status   string   `json:"status,omitempty"`
+	ExitCode *int     `json:"exit_code,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
 }
 
 // fakeRun is one terminal of long work. Its program has run already; wait tells when it "ends".
@@ -294,13 +308,30 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 	name, args := flagValue(args, "--name")
 	_, args = flagValue(args, "--timeout")
 	_, args = flagValue(args, "--lines")
+	label, args := flagValue(args, "--label")
 	switch args[0] {
+	case "--version":
+		fmt.Println(cmp.Or(f.Version, "hc "+hcPin))
+		return 0
+	case "ls":
+		if f.Broken != "" {
+			fmt.Fprintln(os.Stderr, f.Broken)
+			return 1
+		}
+		list := []fakeTerm{}
+		for _, t := range f.Listed[os.Getenv("HC_SESSION")] {
+			if label == "" || slices.Contains(t.Labels, label) {
+				list = append(list, t)
+			}
+		}
+		return printJSON(map[string]any{"terminals": list})
 	case "get", "wait", "read":
 		return fakeFollow(dir, f, args)
 	case "rm", "kill":
 		if run := f.Runs[args[1]]; run != nil {
 			if args[0] == "rm" {
 				delete(f.Runs, args[1])
+				delete(f.Terminals, args[1])
 				saveFake(dir, f)
 			}
 			return 0
@@ -409,9 +440,23 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 	case "attach":
 		address := args[1]
 		machine, _, _ := strings.Cut(address, "/")
-		cmd := there(f.find(machine).Home, f.Terminals[address])
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, io.Discard, os.Stderr
-		cmd.Run()
+		m := f.find(machine)
+		if m == nil {
+			return 0 // a terminal of this machine, attached by name
+		}
+		run := &fakeRun{Live: f.Detach}
+		if !f.Detach {
+			cmd := there(m.Home, f.Terminals[address])
+			var said strings.Builder
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, &said, &said
+			code := exitCode(cmd)
+			run.Code, run.Output = &code, said.String()
+		}
+		if f.Runs == nil {
+			f.Runs = map[string]*fakeRun{}
+		}
+		f.Runs[address] = run
+		saveFake(dir, f)
 		return 0
 	case "kill", "rm":
 		address := args[1]

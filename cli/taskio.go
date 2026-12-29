@@ -252,7 +252,10 @@ type planStep struct {
 }
 
 // planProgress is how many of a plan's steps are done; the zero value is no steps.
-type planProgress struct{ Done, Total int }
+type planProgress struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
 
 // planSteps are the steps of the `## Plan` section: the lines that start `- [ ] ` (open) or
 // `- [x] ` (done), not indented. Every other line is a note.

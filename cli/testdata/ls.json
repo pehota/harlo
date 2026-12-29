@@ -1,0 +1,135 @@
+{
+  "commit": "abc1234",
+  "compatibility": 1,
+  "errors": [],
+  "failed_requests": [
+    {
+      "answer": "",
+      "body": "Do it.",
+      "content": "Source: board\nCreated: 2026-12-12 12:00\nError: no name fits\n\nDo it.\n",
+      "created": "2026-12-12T12:00:00+02:00",
+      "error": "no name fits",
+      "id": "",
+      "name": "20261212-120000-1.md",
+      "path": "$DIR/intake/failed/20261212-120000-1.md",
+      "repo": "",
+      "source": "board"
+    }
+  ],
+  "intakes": [
+    {
+      "address": "t3",
+      "exit_code": 1,
+      "id": "1212-theme",
+      "live": false,
+      "no_task": false
+    }
+  ],
+  "leads": [
+    {
+      "machine": "",
+      "name": "t-b-1212-login",
+      "session": "scratch-leads",
+      "status": "working"
+    },
+    {
+      "machine": "",
+      "name": "delegation-watch",
+      "session": "scratch-leads",
+      "status": ""
+    }
+  ],
+  "needs_update": false,
+  "pings": [
+    {
+      "id": "r-1212-hosts",
+      "text": "done: r-1212-hosts read it",
+      "time": "2026-12-12T10:00:05+02:00"
+    },
+    {
+      "id": "b-1212-login",
+      "text": "need you: which one",
+      "time": "2026-12-12T14:00:00+02:00"
+    }
+  ],
+  "pings_seen": 1,
+  "requests": [
+    {
+      "answer": "",
+      "body": "Add a dark theme.",
+      "content": "Source: cli\nCreated: 2026-12-12 14:30\n\nAdd a dark theme.\n",
+      "created": "2026-12-12T14:30:00+02:00",
+      "error": "",
+      "id": "",
+      "name": "20261212-143000-1.md",
+      "path": "$DIR/intake/20261212-143000-1.md",
+      "repo": "",
+      "source": "cli"
+    }
+  ],
+  "tasks": [
+    {
+      "after": "",
+      "agent_seconds": null,
+      "blocked_by": "",
+      "blocker_now": "",
+      "blocker_phase": "",
+      "created": "2026-12-12T11:55:00+02:00",
+      "goal_mod": "2026-12-12T11:56:00+02:00",
+      "no_triage": false,
+      "on_unblock": "",
+      "plan": {
+        "done": 1,
+        "total": 2
+      },
+      "pr": "",
+      "pr_round": "",
+      "repo": "/home/fixture/app",
+      "row": {
+        "blocked_on": "-",
+        "id": "b-1212-login",
+        "lead": "t-b-1212-login",
+        "next": "code",
+        "now": "writing the test",
+        "phase": "implement",
+        "question": "",
+        "rec": "",
+        "title": "Fix the login",
+        "type": "build",
+        "updated": "2026-12-12T14:50:00+02:00"
+      }
+    },
+    {
+      "after": "",
+      "agent_seconds": 600,
+      "blocked_by": "",
+      "blocker_now": "",
+      "blocker_phase": "",
+      "created": "2026-12-12T09:00:00+02:00",
+      "no_triage": false,
+      "on_unblock": "",
+      "plan": {
+        "done": 0,
+        "total": 0
+      },
+      "pr": "",
+      "pr_round": "",
+      "repo": "-",
+      "row": {
+        "blocked_on": "-",
+        "id": "r-1212-hosts",
+        "lead": "t-r-1212-hosts",
+        "next": "-",
+        "now": "report written",
+        "phase": "done",
+        "question": "",
+        "rec": "",
+        "title": "Compare hosts",
+        "type": "research",
+        "updated": "2026-12-12T10:00:00+02:00"
+      }
+    }
+  ],
+  "version": "1.2.0",
+  "watcher_live": true
+}

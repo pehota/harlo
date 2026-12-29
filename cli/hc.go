@@ -52,7 +52,29 @@ type failedCall struct {
 	Command string
 }
 
-// failure words a failed call: the cause first, then the command in brackets.
+// callError is a failed command: its text is the cause first, then the command in brackets.
+type callError struct {
+	Cause, Command string
+	Err            error
+}
+
+func (e *callError) Error() string { return fmt.Sprintf("%s (%s)", e.Cause, e.Command) }
+
+func (e *callError) Unwrap() error { return e.Err }
+
+// causeOf is why a call on this machine failed, fit for the reader on another one: no command, no hc.
+func causeOf(err error) string {
+	if errors.Is(err, exec.ErrNotFound) {
+		return setupIncomplete
+	}
+	var call *callError
+	if errors.As(err, &call) {
+		return plain(readHcError([]byte(call.Cause)).Message)
+	}
+	return plain(err.Error())
+}
+
+// failure words a failed call.
 func failure(ctx context.Context, f failedCall) error {
 	msg := strings.Join(strings.Fields(f.Stderr), " ")
 	switch {
@@ -61,7 +83,7 @@ func failure(ctx context.Context, f failedCall) error {
 	case msg == "":
 		msg = f.Err.Error()
 	}
-	return fmt.Errorf("%s (%s)", msg, f.Command)
+	return &callError{Cause: msg, Command: f.Command, Err: f.Err}
 }
 
 // runHC runs an hc call and returns its stdout. A failure's error says the cause first.
@@ -166,11 +188,11 @@ func currentLead(cfg Config, id string) (LiveLead, bool, error) {
 
 // IntakeTerm is one headless intake terminal (`intake-<id>`, role=intake) of the leads session.
 type IntakeTerm struct {
-	ID       string // the task id: the terminal name without `intake-`
-	Address  string // by address: rm and read never go by name
-	Live     bool
-	ExitCode int  // -1 when hc gives none (a killed terminal)
-	NoTask   bool // exited 0 but left no task.md: nothing took its place on the board
+	ID       string `json:"id"`      // the task id: the terminal name without `intake-`
+	Address  string `json:"address"` // by address: rm and read never go by name
+	Live     bool   `json:"live"`
+	ExitCode int    `json:"exit_code"` // -1 when hc gives none (a killed terminal)
+	NoTask   bool   `json:"no_task"`   // exited 0 but left no task.md: nothing took its place on the board
 }
 
 // listIntakes returns the live and finished intake terminals of the leads session in one hc call. One

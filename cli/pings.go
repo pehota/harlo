@@ -11,7 +11,9 @@ import (
 // Ping is one line of the board's inbox, DELEGATIONS_DIR/.pings: `<YYYY-MM-DD HH:MM:SS><TAB><id><TAB><text>`,
 // appended by ping.sh for tasks whose `Ping:` is `board`.
 type Ping struct {
-	Time, ID, Text string
+	Time string `json:"time"`
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 // parsePings reads the inbox: one ping per line. A line that does not split into three fields is still a
@@ -49,9 +51,15 @@ func readPings(dir string) (pings []Ping, seen int, err error) {
 	return pings, max(0, seen), nil
 }
 
-// markPingsSeen records that the first n lines of the inbox were seen.
+// markPingsSeen records that the first n lines of the inbox were seen. The count never goes down (another
+// board may have seen more) and never passes the lines there are.
 func markPingsSeen(dir string, n int) error {
-	return os.WriteFile(filepath.Join(dir, ".pings.seen"), []byte(strconv.Itoa(n)+"\n"), 0o644)
+	pings, seen, err := readPings(dir) // seen is 0 when the inbox was truncated
+	if err != nil {
+		return err
+	}
+	seen = max(seen, min(n, len(pings)))
+	return os.WriteFile(filepath.Join(dir, ".pings.seen"), []byte(strconv.Itoa(seen)+"\n"), 0o644)
 }
 
 // newestFirst returns the pings newest first, without changing the input.

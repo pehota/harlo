@@ -5,10 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -143,11 +140,7 @@ func machineLogin(c console, name string) int {
 	return 1
 }
 
-// openLogin runs `<tool> auth login` there in a terminal of the user. An interrupt ends the login, not
-// harlo, so that the terminal is still removed.
+// openLogin runs `<tool> auth login` there in a terminal of the user.
 func openLogin(c console, m hcMachine, terminal, tool string) error {
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	defer signal.Stop(signals)
-	return terminalOn(c, m, terminal, toolOn(tool, "auth", "login"))
+	return terminalOn(c, remoteTerminal{m: m, name: terminal, argv: toolOn(tool, "auth", "login")})
 }

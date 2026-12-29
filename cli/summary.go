@@ -24,23 +24,24 @@ type Summary struct {
 	Items      []SummaryItem
 }
 
-// SummaryInput is what projectSummary reads.
+// SummaryInput is what projectSummary reads. `harlo show` sends it, all but the Card, which the reading
+// board has: its json names are part of the contract between machines.
 type SummaryInput struct {
-	Card       Card
-	TaskMD     string
-	ChecksMD   string
-	FullMD     string // full.md, the last full check
-	DonePing   string // text of the last `done:` ping of the task, without `done: <id> `
-	ReportPath string // report.md of the task when it exists
-	Next       string // Next: of the Status line
-	Blocked    string // Blocked on:
-	Iter       string // Iteration:
-	Lead       string // Lead:
-	Repo       string // Repo:
-	Home       string // replaced by ~ in the Repo
+	Card       Card   `json:"-"`
+	TaskMD     string `json:"task_md"`
+	ChecksMD   string `json:"checks_md"`
+	FullMD     string `json:"full_md"`     // full.md, the last full check
+	DonePing   string `json:"done_ping"`   // text of the last `done:` ping of the task, without `done: <id> `
+	ReportPath string `json:"report_path"` // report.md of the task when it exists
+	Next       string `json:"next"`        // Next: of the Status line
+	Blocked    string `json:"blocked_on"`  // Blocked on:
+	Iter       string `json:"iteration"`   // Iteration:
+	Lead       string `json:"lead"`        // Lead:
+	Repo       string `json:"repo"`        // Repo:
+	Home       string `json:"home"`        // replaced by ~ in the Repo
 
-	PRStateJSON string    // <task dir>/pr/state.json
-	Rounds      []PRRound // <task dir>/pr/round-<n>.json, oldest first
+	PRStateJSON string    `json:"pr_state"`  // <task dir>/pr/state.json
+	Rounds      []PRRound `json:"pr_rounds"` // <task dir>/pr/round-<n>.json, oldest first
 }
 
 // section is one `## ` section of a task.md: its heading (after "## ") and body lines.

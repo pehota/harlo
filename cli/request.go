@@ -13,7 +13,16 @@ import (
 // INTAKE_DIR with `Key: value` header lines, a blank line, then the user's words. It is a plain
 // file written by request.sh, not a task.md, so Go reads it itself.
 type Request struct {
-	Path, Name, Repo, Source, Created, Error, ID, Answer, Body string
+	Path    string `json:"path"`
+	Name    string `json:"name"`
+	Repo    string `json:"repo"`
+	Source  string `json:"source"`
+	Created string `json:"created"`
+	Error   string `json:"error"`
+	ID      string `json:"id"`
+	Answer  string `json:"answer"`
+	Body    string `json:"body"`
+	Content string `json:"content"` // the whole file, as the board's popup shows it
 }
 
 // parseRequest reads a Request file's content. Only lines before the first blank line are headers.
@@ -65,7 +74,7 @@ func readRequests(dir string) ([]Request, error) {
 			continue // dispatched or deleted since the listing
 		}
 		r := parseRequest(e.Name(), string(content))
-		r.Path = path
+		r.Path, r.Content = path, string(content)
 		requests = append(requests, r)
 	}
 	sort.Slice(requests, func(i, j int) bool { return requests[i].Name < requests[j].Name })

@@ -32,10 +32,10 @@ type prReply struct {
 
 // PRRound is one <task dir>/pr/round-<n>.json. Broken: the file is there and cannot be read.
 type PRRound struct {
-	N       int
+	N       int               `json:"n"`
 	Replies []prReply         `json:"replies"`
 	Rerun   []json.RawMessage `json:"rerun"`
-	Broken  bool              `json:"-"`
+	Broken  bool              `json:"broken,omitempty"`
 }
 
 // replyClasses is the order of the classes on a round's line.

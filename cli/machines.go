@@ -42,8 +42,14 @@ func (c console) print(v any, plain string) {
 func (c console) fail(err error) int {
 	fmt.Fprintln(c.Err, "harlo:", err)
 	var remote *remoteError
-	if errors.As(err, &remote) {
+	var there *thereError
+	switch {
+	case errors.As(err, &remote):
 		return remote.exitCode()
+	case errors.As(err, &there):
+		return there.Code
+	case errors.Is(err, errIncompatible):
+		return 5
 	}
 	return 1
 }

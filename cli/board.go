@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -10,33 +12,46 @@ import (
 
 // TaskRow is one line of the shared task_rows parser (see taskio.go).
 type TaskRow struct {
-	ID, Title, Type, Lead, Phase, Updated, Now, Question, Rec, Next, BlockedOn string
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Type      string `json:"type"`
+	Lead      string `json:"lead"`
+	Phase     string `json:"phase"`
+	Updated   string `json:"updated"`
+	Now       string `json:"now"`
+	Question  string `json:"question"`
+	Rec       string `json:"rec"`
+	Next      string `json:"next"`
+	BlockedOn string `json:"blocked_on"`
 }
 
 // TaskInfo is a task row plus what the card needs beyond it.
 type TaskInfo struct {
-	Row      TaskRow
-	After    string    // After: of a queued task
-	Created  string    // Created: stamp
-	Repo     string    // Repo:
-	GoalMod  time.Time // goal.txt mtime, the start of a legacy task with no Created; zero when unknown
-	NoTriage bool
-	Plan     planProgress
+	Row      TaskRow      `json:"row"`
+	After    string       `json:"after"`             // After: of a queued task
+	Created  string       `json:"created"`           // Created: stamp
+	Repo     string       `json:"repo"`              // Repo:
+	GoalMod  time.Time    `json:"goal_mod,omitzero"` // goal.txt mtime, the start of a legacy task with no Created; zero when unknown
+	NoTriage bool         `json:"no_triage"`
+	Plan     planProgress `json:"plan"`
 
-	AgentSeconds *int // agent_seconds of a closed task's scorecard.md; nil when unknown
+	AgentSeconds *int `json:"agent_seconds"` // agent_seconds of a closed task's scorecard.md; nil when unknown
 
-	PR      string // PR: the pull request's URL
-	PRRound string // PR round: set while a round of the pull request runs
+	PR      string `json:"pr"`       // PR: the pull request's URL
+	PRRound string `json:"pr_round"` // PR round: set while a round of the pull request runs
 
-	BlockedBy    string // Blocked by: the task a paused task waits on
-	OnUnblock    string // On unblock: `resume "<message>"` or `ask`
-	BlockerPhase string // Status and Now of the blocker, read from its task.md when its row is not on the board
-	BlockerNow   string
+	BlockedBy    string `json:"blocked_by"`    // Blocked by: the task a paused task waits on
+	OnUnblock    string `json:"on_unblock"`    // On unblock: `resume "<message>"` or `ask`
+	BlockerPhase string `json:"blocker_phase"` // Status and Now of the blocker, read from its task.md when its row is not on the board
+	BlockerNow   string `json:"blocker_now"`
 }
 
 // LiveLead is one live named hc terminal.
 type LiveLead struct {
-	Name, Session, HCStatus, Machine string
+	Name     string `json:"name"`
+	Session  string `json:"session"`
+	HCStatus string `json:"status"`
+	Machine  string `json:"machine"`
 }
 
 type cardKind int
@@ -52,6 +67,7 @@ const (
 // Card is one card of the board.
 type Card struct {
 	Kind     cardKind
+	Machine  string // the id of the other machine that holds it, "" for this one
 	ID       string // task id, or the Request file name
 	Task     TaskInfo
 	Request  Request
@@ -74,8 +90,20 @@ type BuildInput struct {
 	Intakes  []IntakeTerm
 	Failed   []Request // Requests in INTAKE_DIR/failed/, with their Error
 	Now      time.Time
-	Host     string
+	Host     string    // this machine's host name, or hc's name of another one
+	Machine  string    // the id of another machine, "" for this one
+	Conn     connState // of another machine
 }
+
+// address is what a card is known by: two machines can hold the same id.
+func address(machine, id string) string {
+	if machine == "" {
+		return id
+	}
+	return machine + "/" + id
+}
+
+func (c Card) address() string { return address(c.Machine, c.ID) }
 
 const stampLayout = "2006-01-02 15:04"
 
@@ -107,18 +135,20 @@ func minutesSince(stamp string, now time.Time) int {
 	return min
 }
 
+// updatedKey sorts by Updated; a missing or malformed one is the oldest.
+func updatedKey(t TaskInfo) string {
+	if _, ok := parseStamp(t.Row.Updated); ok {
+		return t.Row.Updated
+	}
+	return "0"
+}
+
 // sortRows orders tasks newest Updated first; ties by id, A to Z. A missing or
 // malformed Updated sorts last.
 func sortRows(tasks []TaskInfo) []TaskInfo {
-	key := func(t TaskInfo) string {
-		if _, ok := parseStamp(t.Row.Updated); ok {
-			return t.Row.Updated
-		}
-		return "0"
-	}
 	sorted := append([]TaskInfo(nil), tasks...)
 	sort.SliceStable(sorted, func(i, j int) bool {
-		ki, kj := key(sorted[i]), key(sorted[j])
+		ki, kj := updatedKey(sorted[i]), updatedKey(sorted[j])
 		if ki != kj {
 			return ki > kj
 		}
@@ -258,7 +288,7 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 		totalText = fmtTotal(total)
 	}
 	machine := lead.Machine
-	if machine == "" {
+	if machine == "" || in.Machine != "" {
 		machine = in.Host
 	}
 	leadName := row.Lead
@@ -381,47 +411,68 @@ func failedRequestCard(r Request) Card {
 	return c
 }
 
-// buildBoard returns the cards of each column: red, magenta, yellow, green, dim,
+// buildBoard returns the cards of each column of one machine.
+func buildBoard(in BuildInput, cfg Config) [5][]Card { return buildFleet([]BuildInput{in}, cfg) }
+
+// buildFleet returns the cards of each column over all these machines: red, magenta, yellow, green, dim,
 // each group newest Updated first; intake cards, then Request cards (oldest first), after the tasks of their rank.
-func buildBoard(in BuildInput, cfg Config) [5][]Card {
+func buildFleet(inputs []BuildInput, cfg Config) [5][]Card {
 	var buckets [5][5][]Card // column, rank
-	for _, t := range sortRows(in.Tasks) {
-		c := taskCard(t, in, cfg)
-		if c.Col == ColHidden {
-			continue
+	add := func(cards ...Card) {
+		for _, c := range cards {
+			if c.Col != ColHidden {
+				buckets[c.Col][c.View.State.Rank] = append(buckets[c.Col][c.View.State.Rank], c)
+			}
 		}
-		buckets[c.Col][c.View.State.Rank] = append(buckets[c.Col][c.View.State.Rank], c)
 	}
-	hasTask := map[string]bool{}
-	for _, t := range in.Tasks {
-		hasTask[t.Row.ID] = true
-	}
-	for _, t := range in.Intakes {
-		if t.Live && hasTask[t.ID] {
-			continue // once task.md exists the task's own card takes its place
+	var tasks, intakes, failed, requests []Card
+	for _, in := range inputs {
+		of := func(c Card) Card {
+			if in.Machine != "" {
+				c.Machine, c.View.Machine, c.View.Conn = in.Machine, in.Host, in.Conn
+			}
+			return c
 		}
-		c := intakeCard(t)
-		buckets[ColPlan][c.View.State.Rank] = append(buckets[ColPlan][c.View.State.Rank], c)
-	}
-	failed := append([]Request(nil), in.Failed...)
-	sort.Slice(failed, func(i, j int) bool { return failed[i].Name < failed[j].Name })
-	for _, r := range failed {
-		c := failedRequestCard(r)
-		buckets[ColPlan][0] = append(buckets[ColPlan][0], c)
-	}
-	requests := append([]Request(nil), in.Requests...)
-	for i := 0; i < len(requests); {
-		if requests[i].ID != "" && hasTask[requests[i].ID] { // a follow-up shows on its task card
-			requests = append(requests[:i], requests[i+1:]...)
-			continue
+		hasTask := map[string]bool{}
+		for _, t := range sortRows(in.Tasks) {
+			hasTask[t.Row.ID] = true
+			tasks = append(tasks, of(taskCard(t, in, cfg)))
 		}
-		i++
+		for _, t := range in.Intakes {
+			if t.Live && hasTask[t.ID] {
+				continue // once task.md exists the task's own card takes its place
+			}
+			intakes = append(intakes, of(intakeCard(t)))
+		}
+		for _, r := range in.Failed {
+			failed = append(failed, of(failedRequestCard(r)))
+		}
+		for _, r := range in.Requests {
+			if r.ID == "" || !hasTask[r.ID] { // a follow-up shows on its task card
+				requests = append(requests, of(requestCard(r)))
+			}
+		}
 	}
-	sort.Slice(requests, func(i, j int) bool { return requests[i].Name < requests[j].Name })
-	for _, r := range requests {
-		c := requestCard(r)
-		buckets[ColPlan][c.View.State.Rank] = append(buckets[ColPlan][c.View.State.Rank], c)
+	// A Request's name is its machine's local time, so those of several machines go by the converted one.
+	byAge := func(a, b Card) int {
+		if len(inputs) > 1 {
+			if c := cmp.Compare(a.Request.Created, b.Request.Created); c != 0 {
+				return c
+			}
+		}
+		return cmp.Compare(a.Request.Name, b.Request.Name)
 	}
+	if len(inputs) > 1 {
+		slices.SortStableFunc(tasks, func(a, b Card) int {
+			return cmp.Or(cmp.Compare(updatedKey(b.Task), updatedKey(a.Task)), cmp.Compare(a.ID, b.ID), cmp.Compare(a.Machine, b.Machine))
+		})
+	}
+	slices.SortStableFunc(failed, byAge)
+	slices.SortStableFunc(requests, byAge)
+	add(tasks...)
+	add(intakes...)
+	add(failed...)
+	add(requests...)
 	var cols [5][]Card
 	for col := range cols {
 		for rank := range buckets[col] {

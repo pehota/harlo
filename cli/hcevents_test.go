@@ -69,7 +69,7 @@ func countSignals(t *testing.T, script string, hold int, minSignals int32, minSt
 	return n.Load(), countStarts(log)
 }
 
-const snapshot = `{"channel":"c","seq":1,"terminals":[]}` + "\n"
+const hcSnapshot = `{"channel":"c","seq":1,"terminals":[]}` + "\n"
 
 func event(typ, terminal string) string {
 	return fmt.Sprintf(`{"jsonrpc":"2.0","method":"event","params":{"type":%q,"terminal":%q,"seq":2}}`+"\n", typ, terminal)
@@ -82,13 +82,13 @@ func TestHCEventsSignals(t *testing.T) {
 		script string
 		want   int32
 	}{
-		{"snapshot only", snapshot, 1},
-		{"status event", snapshot + event("status", "t1"), 2},
-		{"created event", snapshot + event("created", "t1"), 2},
-		{"machine-prefixed terminal ignored", snapshot + event("status", "mbp/t7"), 1},
-		{"heartbeat does not signal", snapshot + `{"jsonrpc":"2.0","method":"event","params":{"type":"heartbeat"}}` + "\n", 1},
-		{"turn does not signal", snapshot + event("turn", "t1"), 1},
-		{"missed then snapshot", snapshot + event("missed", "") + snapshot, 3},
+		{"snapshot only", hcSnapshot, 1},
+		{"status event", hcSnapshot + event("status", "t1"), 2},
+		{"created event", hcSnapshot + event("created", "t1"), 2},
+		{"machine-prefixed terminal ignored", hcSnapshot + event("status", "mbp/t7"), 1},
+		{"heartbeat does not signal", hcSnapshot + `{"jsonrpc":"2.0","method":"event","params":{"type":"heartbeat"}}` + "\n", 1},
+		{"turn does not signal", hcSnapshot + event("turn", "t1"), 1},
+		{"missed then snapshot", hcSnapshot + event("missed", "") + hcSnapshot, 3},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -105,11 +105,11 @@ func TestHCEventsSignals(t *testing.T) {
 
 func TestHCEventsRestartOnEOF(t *testing.T) {
 	fastTiming(t, time.Minute, 50*time.Millisecond)
-	got, starts := countSignals(t, snapshot, 0, 3, 2)
+	got, starts := countSignals(t, hcSnapshot, 0, 3, 2)
 	if starts < 2 {
 		t.Errorf("starts = %d, want a restart after EOF", starts)
 	}
-	// each run: one snapshot signal and one restart signal
+	// each run: one hcSnapshot signal and one restart signal
 	if got < 3 {
 		t.Errorf("signals = %d, want the restart to signal a reload", got)
 	}
@@ -117,7 +117,7 @@ func TestHCEventsRestartOnEOF(t *testing.T) {
 
 func TestHCEventsRestartOnSilence(t *testing.T) {
 	fastTiming(t, 150*time.Millisecond, 50*time.Millisecond)
-	got, starts := countSignals(t, snapshot, 30, 3, 2)
+	got, starts := countSignals(t, hcSnapshot, 30, 3, 2)
 	if starts < 2 {
 		t.Errorf("starts = %d, want a restart after the liveness timeout", starts)
 	}
@@ -128,7 +128,7 @@ func TestHCEventsRestartOnSilence(t *testing.T) {
 
 func TestHCEventsSessionAndArgs(t *testing.T) {
 	fastTiming(t, time.Minute, time.Minute)
-	log := fakeEventsHC(t, snapshot, 5)
+	log := fakeEventsHC(t, hcSnapshot, 5)
 	stop := startHCEvents([]string{"leads", "default"}, func() {})
 	waitFor(func() bool { return countStarts(log) >= 2 })
 	stop()

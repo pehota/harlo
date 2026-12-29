@@ -1,6 +1,6 @@
 // Command harlo is the delegation harness CLI: `harlo board`, the interactive kanban board of the
-// delegated tasks (docs/delegation/board.md), and `harlo version`, `install`, `update` and `machine`
-// (docs/delegation/machines.md).
+// delegated tasks (docs/delegation/board.md), and the commands of docs/delegation/machines.md: `ls`, `show`,
+// `attach`, `pings seen`, `watcher start`, `version`, `install`, `update` and `machine`.
 package main
 
 import (
@@ -17,6 +17,11 @@ import (
 )
 
 const usage = `usage: harlo board
+       harlo ls [--machine <name>] [--json]
+       harlo show <id> [--machine <name>] [--json]
+       harlo attach <id> [--machine <name>]
+       harlo pings seen <count> [--machine <name>] [--json]
+       harlo watcher start [--machine <name>] [--json]
        harlo version [--machine <name>] [--json]
        harlo install [--check] [--yes] [--machine <name>] [--json]
        harlo update [--yes] [--machine <name>] [--json]
@@ -34,22 +39,27 @@ type commandLine struct {
 	Command string // "machine add" and the like are one command
 	Flags   map[string]bool
 	Machine string // --machine
-	Operand string // the machine a `machine` command is about
+	Operand string // what the command is about: a machine, a task id or a count
 }
 
-// commands is what each command takes: its flags and whether it needs an operand.
+// commands is what each command takes: its flags and what its operand is, "" when it has none.
 var commands = map[string]struct {
 	flags   []string
-	operand bool
+	operand string
 }{
 	"board":         {},
+	"ls":            {flags: []string{"--json", "--machine"}},
+	"show":          {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"attach":        {flags: []string{"--machine"}, operand: "a task id"},
+	"pings seen":    {flags: []string{"--json", "--machine"}, operand: "a count"},
+	"watcher start": {flags: []string{"--json", "--machine"}},
 	"version":       {flags: []string{"--json", "--machine"}},
 	"install":       {flags: []string{"--check", "--yes", "--json", "--machine"}},
 	"update":        {flags: []string{"--yes", "--json", "--machine"}},
-	"machine add":   {flags: []string{"--json"}, operand: true},
+	"machine add":   {flags: []string{"--json"}, operand: "a machine"},
 	"machine ls":    {flags: []string{"--json"}},
-	"machine login": {flags: []string{"--json"}, operand: true},
-	"machine rm":    {flags: []string{"--json"}, operand: true},
+	"machine login": {flags: []string{"--json"}, operand: "a machine"},
+	"machine rm":    {flags: []string{"--json"}, operand: "a machine"},
 }
 
 // parseArgs reads a command line; flags may come in any order.
@@ -75,7 +85,7 @@ func parseArgs(args []string) (commandLine, error) {
 		return line, errors.New("no command")
 	}
 	line.Command, words = words[0], words[1:]
-	if line.Command == "machine" && len(words) > 0 {
+	if slices.Contains([]string{"machine", "pings", "watcher"}, line.Command) && len(words) > 0 {
 		line.Command, words = line.Command+" "+words[0], words[1:]
 	}
 	takes, known := commands[line.Command]
@@ -87,11 +97,11 @@ func parseArgs(args []string) (commandLine, error) {
 			return line, fmt.Errorf("unknown argument %q", f)
 		}
 	}
-	if takes.operand && len(words) > 0 {
+	if takes.operand != "" {
+		if len(words) == 0 || words[0] == "" {
+			return line, fmt.Errorf("%s needs %s", line.Command, takes.operand)
+		}
 		line.Operand, words = words[0], words[1:]
-	}
-	if takes.operand && line.Operand == "" {
-		return line, fmt.Errorf("%s needs a machine", line.Command)
 	}
 	if len(words) > 0 {
 		return line, fmt.Errorf("unknown argument %q", words[0])
@@ -114,6 +124,13 @@ func run(args []string) int {
 		(line.Command != "machine login" || isTerminal(os.Stdout))
 	c := console{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, TTY: tty, JSON: asJSON}
 	switch line.Command {
+	case "attach":
+		if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
+			return c.fail(errors.New("attach needs a terminal"))
+		}
+		return see(c, line)
+	case "ls", "show", "pings seen", "watcher start":
+		return see(c, line)
 	case "version":
 		if line.Machine != "" {
 			return remoteVersion(c, line.Machine)
@@ -214,19 +231,13 @@ func termWidth() int {
 // printBoard draws the board once, every card uncut and without colour (no tty).
 func printBoard(cfg Config) error {
 	now := time.Now()
-	tasks, err := loadTasks(cfg, now)
+	s, err := readSnapshot(cfg, now)
 	if err != nil {
 		return err
 	}
-	live, errs := listAllLive(cfg)
-	requests, err := readRequests(cfg.IntakeDir)
-	if err != nil {
-		errs = append(errs, err)
-	}
-	cols := buildBoard(BuildInput{Tasks: tasks, Live: live, Requests: requests, Now: now, Host: hostName()}, cfg)
-	fmt.Print(plainBoard(cols, termWidth()))
-	for _, e := range errs {
-		fmt.Fprintf(os.Stderr, "%q\n", e.Error())
+	fmt.Print(plainBoard(buildBoard(s.buildInput(now, hostName()), cfg), termWidth()))
+	for _, e := range s.Errors {
+		fmt.Fprintf(os.Stderr, "%q\n", e)
 	}
 	return nil
 }

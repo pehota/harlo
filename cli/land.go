@@ -150,7 +150,7 @@ func confirmText(id string) string { return "press M again to merge " + id + " (
 func (m model) stillMergeable(id string) bool {
 	for _, col := range m.cols {
 		for _, c := range col {
-			if c.ID == id {
+			if c.address() == id {
 				return canMerge(c)
 			}
 		}

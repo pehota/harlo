@@ -47,6 +47,7 @@ const (
 	notInstalled failureKind = "not_installed"
 	notBuilt     failureKind = "not_built"
 	needsUpdate  failureKind = "needs_update" // the two hc cannot talk; nothing was sent
+	tooOld       failureKind = "too_old"      // harlo there does not know the command
 )
 
 // remoteError is why a call to another machine gave no result of the command.
@@ -55,6 +56,7 @@ type remoteError struct {
 	Machine string
 	Cause   string
 	Root    string // notBuilt: the checkout there
+	Code    string // the connection's own error kind, "" when the failure is not one of it
 }
 
 func (e *remoteError) Error() string {
@@ -67,6 +69,8 @@ func (e *remoteError) Error() string {
 		return e.Machine + ": harlo is not installed there"
 	case notBuilt:
 		return fmt.Sprintf("%s: harlo there is not built (checkout %s)", e.Machine, e.Root)
+	case tooOld:
+		return fmt.Sprintf("%s: harlo there is older and cannot do this: run `harlo update --machine %s`", e.Machine, e.Machine)
 	}
 	return fmt.Sprintf("%s: harlo there and harlo here cannot talk to each other: run `harlo version --machine %s`", e.Machine, e.Machine)
 }
@@ -76,10 +80,62 @@ func (e *remoteError) exitCode() int {
 	switch e.Kind {
 	case mayHaveRun:
 		return 4
-	case notInstalled, notBuilt:
+	case notInstalled, notBuilt, tooOld:
 		return 5
 	}
 	return 3
+}
+
+// Is: a harlo too old for a command of the board is an incompatible one (machines.md §6).
+func (e *remoteError) Is(target error) bool { return target == errIncompatible && e.Kind == tooOld }
+
+// thereError is a command that ran on another machine and failed.
+type thereError struct {
+	Machine string
+	Code    int
+	Cause   string
+}
+
+func (e *thereError) Error() string { return e.Machine + ": " + e.Cause }
+
+// usageExit is what harlo exits with when it does not know the command line.
+const usageExit = 2
+
+// askThere runs `harlo <args> --json` on m and returns what it printed. A failure is a *remoteError when
+// the command gave no result, else a *thereError with its code and cause.
+func askThere(m hcMachine, args ...string) ([]byte, error) {
+	res, err := runHarlo(m, append(slices.Clip(args), "--json"), readTimeout)
+	switch {
+	case err != nil:
+		return nil, err
+	case res.Code == usageExit:
+		return nil, &remoteError{Kind: tooOld, Machine: m.Name}
+	case res.Code != 0:
+		cause := strings.TrimPrefix(strings.TrimSpace(string(res.Stderr)), "harlo: ")
+		return nil, &thereError{Machine: m.Name, Code: res.Code, Cause: plain(cause)}
+	}
+	return res.Stdout, nil
+}
+
+// fromThere is a command for another machine. Piped, what the command printed there passes through;
+// for a person, text words it.
+func (c console) fromThere(machine string, args []string, text func(stdout []byte) error) int {
+	m, err := findMachine(machine)
+	if err != nil {
+		return c.fail(err)
+	}
+	out, err := askThere(m, args...)
+	switch {
+	case err != nil:
+		return c.fail(err)
+	case c.JSON:
+		c.Out.Write(out)
+		return 0
+	}
+	if err := text(out); err != nil {
+		return c.fail(fmt.Errorf("%s: %w", machine, err))
+	}
+	return 0
 }
 
 // remoteResult is a command that ran there and ended by itself.
@@ -228,9 +284,39 @@ func readHcError(stderr []byte) hcError {
 	return hcError{Message: strings.Join(strings.Fields(string(stderr)), " ")}
 }
 
+// readable is a cause in words: a part that arrives as an error in JSON gives its message, and the
+// whole is "" when there is none to give.
+func readable(cause string) string {
+	i := strings.Index(cause, `{"`)
+	if i < 0 {
+		return cause
+	}
+	var out struct {
+		Message string
+		Error   struct{ Message string }
+	}
+	if json.NewDecoder(strings.NewReader(cause[i:])).Decode(&out) != nil {
+		return ""
+	}
+	message := readable(cmp.Or(out.Error.Message, out.Message))
+	if message == "" {
+		return ""
+	}
+	return cause[:i] + message
+}
+
+// plain is the cause of a failed command, fit to show: in words, on one line and naming nothing hidden.
+func plain(cause string) string {
+	cause = strings.Join(strings.Fields(readable(cause)), " ")
+	if cause == "" || namesHc.MatchString(cause) {
+		return "it failed"
+	}
+	return cause
+}
+
 // neutral passes a cause on when it names nothing hidden, else says only that the connection failed.
 func neutral(name, kind, cause string) string {
-	if cause != "" && !namesHc.MatchString(cause) {
+	if cause = readable(cause); cause != "" && !namesHc.MatchString(cause) {
 		return cause
 	}
 	text := "the connection to " + name + " failed"
@@ -243,7 +329,7 @@ func neutral(name, kind, cause string) string {
 // hcFailure words hc's own error. Only what hc says was not sent counts as not sent.
 func hcFailure(name string, stderr []byte) *remoteError {
 	e := readHcError(stderr)
-	f := &remoteError{Kind: mayHaveRun, Machine: name, Cause: neutral(name, e.Kind, e.Message)}
+	f := &remoteError{Kind: mayHaveRun, Machine: name, Cause: neutral(name, e.Kind, e.Message), Code: e.Kind}
 	why, unreachable := strings.CutPrefix(e.Message, name+" is unreachable")
 	switch {
 	case e.Kind == "needs_update":
@@ -623,7 +709,7 @@ func hcLocal(timeout time.Duration, args ...string) ([]byte, error) {
 		return nil, &connectError{"setup", setupIncomplete}
 	case err != nil:
 		e := readHcError(stderr.Bytes())
-		text := e.Message
+		text := readable(e.Message)
 		if text == "" || namesHc.MatchString(text) {
 			text = "it failed"
 			if kind := strings.ReplaceAll(e.Kind, "_", " "); e.Kind != "" && !namesHc.MatchString(kind) {
@@ -785,9 +871,22 @@ func sshLogin(c console, name string) error {
 	return err
 }
 
-// terminalOn runs argv in a terminal on m that the user is attached to, and removes the terminal
-// afterwards, so nothing it showed is kept.
-func terminalOn(c console, m hcMachine, name string, argv []string) error {
+// remoteTerminal is a terminal on another machine that the user is attached to.
+type remoteTerminal struct {
+	m    hcMachine
+	name string
+	argv []string
+	// ended, when set, says after the user is back why the program failed; the terminal is still there.
+	ended func(address string) error
+}
+
+// terminalOn runs t's program in a terminal on its machine, attaches the user to it and removes the
+// terminal afterwards, so nothing it showed is kept. An interrupt ends the attach, not harlo, so that the
+// terminal is still removed.
+func terminalOn(c console, t remoteTerminal) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	m, name := t.m, t.name
 	address := m.Name + "/" + name
 	remove := func(address string) error {
 		hcLocal(cmdTimeout, "kill", address) // fails when it has finished already
@@ -800,7 +899,7 @@ func terminalOn(c console, m hcMachine, name string, argv []string) error {
 		}
 		return err
 	}
-	run := append([]string{"run", "--on", m.Name, "--bg", "--no-parent", "--name", name, "--json", "--"}, argv...)
+	run := append([]string{"run", "--on", m.Name, "--bg", "--no-parent", "--name", name, "--json", "--"}, t.argv...)
 	out, err := hcLocal(cmdTimeout+execSlack, run...)
 	// A terminal a broken run left behind holds the name.
 	var held *connectError
@@ -816,11 +915,19 @@ func terminalOn(c console, m hcMachine, name string, argv []string) error {
 	if json.Unmarshal(out, &started) == nil && started.Address != "" {
 		address = started.Address
 	}
-	attach := hcCommand(machinesSession(), "attach", address)
+	attach := hcCommandContext(ctx, machinesSession(), "attach", address)
+	attach.Cancel = func() error { return attach.Process.Signal(syscall.SIGTERM) } // it restores the screen
 	attach.Stdin, attach.Stdout, attach.Stderr = c.In, c.Out, c.Err
 	attachErr := attach.Run()
+	var failed error
+	if t.ended != nil {
+		failed = t.ended(address)
+	}
 	if err := remove(address); err != nil {
 		return fmt.Errorf("the terminal %s on %s is still there: %w", name, m.Name, err)
+	}
+	if failed != nil {
+		return failed
 	}
 	if attachErr != nil {
 		return fmt.Errorf("cannot attach to the terminal on %s", m.Name)

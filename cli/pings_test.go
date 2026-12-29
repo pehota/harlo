@@ -4,6 +4,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -112,5 +113,27 @@ func TestTruncatedInboxRingsAgainAndShowsOnlyUnseen(t *testing.T) {
 	}
 	if i1, i2 := strings.Index(v, "a · three"), strings.Index(v, "b · two"); i1 > i2 {
 		t.Errorf("newest first:\n%s", v)
+	}
+}
+
+func TestMarkingPingsSeenNeverLowersTheCountNorPassesTheInbox(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, ".pings"), []byte("t\ta\t1\nt\ta\t2\nt\ta\t3\n"), 0o644)
+	for _, c := range []struct {
+		stored      string
+		count, want int
+	}{
+		{"", 2, 2},
+		{"2", 1, 2},  // never lowered
+		{"2", 9, 3},  // never more than the lines
+		{"99", 1, 1}, // the inbox was truncated, so the stored count does not hold
+	} {
+		os.WriteFile(filepath.Join(dir, ".pings.seen"), []byte(c.stored), 0o644)
+		if err := markPingsSeen(dir, c.count); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, ".pings.seen")); strings.TrimSpace(string(b)) != strconv.Itoa(c.want) {
+			t.Errorf("stored %q, marked %d: %q, want %d", c.stored, c.count, b, c.want)
+		}
 	}
 }

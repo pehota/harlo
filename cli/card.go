@@ -21,6 +21,8 @@ type Line struct {
 	Kind     Kind
 	Rank     Kind // the urgency of the card the line belongs to (its row 1 colour)
 	Selected bool
+
+	Mark, MarkColour string // a coloured end of the line: the sign and name of another machine
 }
 
 // cardIndent is how far rows 2-4 of a card sit in from the sign of row 1.
@@ -41,6 +43,9 @@ type CardView struct {
 	PRRound   bool   // a PR round runs: PR: goes before the Now
 	Header    string // a Done date header: its one row, "<date> (<count>)"
 	Open      bool   // a date header whose cards show
+
+	Machine string    // another machine's name, "" for this one
+	Conn    connState // of that machine
 }
 
 func runeLen(s string) int { return utf8.RuneCountInString(s) }
@@ -231,10 +236,17 @@ func cardLines(c CardView, width int, plain bool) []Line {
 		if c.Plan.Total > 0 {
 			last = Line{Text: cutEllipsis(planRow(c.Plan, width), width), Kind: rank}
 		}
-		return append(lines,
-			Line{Text: cut(c.Title), Kind: kindTitle},
-			Line{Text: cut(c.Type), Kind: kindType},
-			last)
+		typed := Line{Text: cut(c.Type), Kind: kindType}
+		if c.Machine != "" {
+			typed = typeRow(c, width)
+		}
+		lines = append(lines, Line{Text: cut(c.Title), Kind: kindTitle}, typed, last)
+		if c.Conn == connOffline { // all but the machine's name is dim
+			for i := range lines {
+				lines[i].Kind = kindDim
+			}
+		}
+		return lines
 	}
 	for _, t := range wrapText(c.Title, inner) {
 		lines = append(lines, Line{Text: indent + t, Kind: kindTitle})
@@ -260,4 +272,15 @@ func cutEllipsis(s string, width int) string {
 		return s
 	}
 	return cutRunes(s, width-1) + "…"
+}
+
+// typeRow is row 3 of a card of another machine: the type and the machine, its sign before the name. A
+// narrow column cuts the name, then the type, never the sign.
+func typeRow(c CardView, width int) Line {
+	const sep = " · "
+	sign := connSigns[c.Conn]
+	indent := strings.Repeat(" ", cardIndent)
+	kept := cardIndent + runeLen(sep+sign) + 1
+	head := indent + cutEllipsis(c.Type, max(1, width-kept)) + sep
+	return Line{Text: head, Kind: kindType, Mark: cutEllipsis(sign+c.Machine, width-runeLen(head)), MarkColour: connColours[c.Conn]}
 }

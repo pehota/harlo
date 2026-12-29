@@ -231,3 +231,22 @@ func TestAPromptWithoutNewlineIsShownWhileTheProgramWaits(t *testing.T) {
 	input.Close()
 	<-ended
 }
+
+func TestACauseThatArrivesAsJSONIsShownAsWords(t *testing.T) {
+	for message, says := range map[string]string{
+		`{"error":{"kind":"no_holder","message":"no holder answers"}}`: "no holder answers",
+		`remote: {"error":{"kind":"x","message":"disk on fire"}}`:      "remote: disk on fire",
+		`{"error":{"kind":"x","message":"{\"message\":\"deep\"}"}}`:    "deep",
+		`{"weird":{"thing":1}}`: "the connection to vps failed",
+		`{"error":{"kind":"x"`:  "the connection to vps failed",
+	} {
+		w := newWorld(t)
+		m := w.addMachine("vps")
+		m.ErrKind, m.ErrMessage = "surprise", message
+		w.save()
+		_, err := runHarlo(w.hcMachine("vps"), []string{"version"}, time.Minute)
+		if f := failureOf(t, err); !strings.HasPrefix(f.Cause, says) || strings.Contains(f.Cause, `{`) {
+			t.Errorf("%q: %q, want %q", message, f.Cause, says)
+		}
+	}
+}
