@@ -10,6 +10,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // chat opens a task's lead chat; machine is "" for this one. It is a tea.ExecCommand, so the board runs it
@@ -18,6 +19,9 @@ type chat struct {
 	cfg         Config
 	machine, id string
 	console
+	// patience is how long the clean-up after the chat may keep the user; 0 waits for its end.
+	patience time.Duration
+	late     <-chan error // the result of a clean-up that took longer
 }
 
 func (c *chat) SetStdin(r io.Reader)  { c.In = r }
@@ -57,12 +61,17 @@ func (c *chat) there() error {
 	}
 	quiet := c.console
 	quiet.Err = io.Discard // what is written there is not harlo's to show
-	err = terminalOn(quiet, remoteTerminal{
+	t := remoteTerminal{
 		m:     m,
 		name:  chatName(c.id),
 		argv:  []string{"sh", "-c", harloRun + `harlo_run "$@"`, "harlo", "attach", c.id},
 		ended: func(address string) error { return whyChatFailed(m, address) },
-	})
+		left:  "its end of the chat",
+	}
+	if c.patience > 0 {
+		t.after = c.within
+	}
+	err = terminalOn(quiet, t)
 	var refused *connectError
 	if errors.As(err, &refused) {
 		kind := notReachable
@@ -72,6 +81,20 @@ func (c *chat) there() error {
 		return &remoteError{Kind: kind, Machine: m.Name, Cause: refused.Text}
 	}
 	return err
+}
+
+// within runs the clean-up and waits for it no longer than the patience; what takes longer goes on, and
+// its result comes on late.
+func (c *chat) within(cleanUp func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- cleanUp() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(c.patience):
+		c.late = done
+		return nil
+	}
 }
 
 var notInAName = regexp.MustCompile(`[^a-z0-9_-]`)

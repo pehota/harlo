@@ -884,6 +884,45 @@ type remoteTerminal struct {
 	argv []string
 	// ended, when set, says after the user is back why the program failed; the terminal is still there.
 	ended func(address string) error
+	// left is what a terminal that could not be removed leaves open there, in the user's words.
+	left string
+	// after runs what is left to do once the user is back; nil runs it at once.
+	after func(cleanUp func() error) error
+}
+
+// leftOpenError is a terminal that was opened there and could not be removed, as when the line was lost.
+type leftOpenError struct{ Machine, Name, What string }
+
+func (e *leftOpenError) Error() string {
+	return fmt.Sprintf("the line to %s was lost: %s may still be open there", e.Machine, e.What)
+}
+
+// lineDown says whether a call about a terminal failed on the way there.
+func lineDown(err error) bool {
+	var failed *connectError
+	return errors.As(err, &failed) && slices.Contains(
+		[]string{"", "timeout", "unavailable", "unreachable", "needs_login", "needs_update", "setup"}, failed.Kind)
+}
+
+// removeThere ends the program of a terminal there and removes it; one that is not there any more counts
+// as removed. The repeats are for a program that is still ending, so a lost line ends them at once.
+func removeThere(address string) error {
+	_, err := hcLocal(cmdTimeout, "kill", address) // fails when it has finished already
+	if lineDown(err) {
+		return err
+	}
+	for range 10 {
+		_, err = hcLocal(cmdTimeout, "rm", address)
+		var failed *connectError
+		if err == nil || errors.As(err, &failed) && failed.Kind == "not_found" {
+			return nil
+		}
+		if lineDown(err) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return err
 }
 
 // terminalOn runs t's program in a terminal on its machine, attaches the user to it and removes the
@@ -894,27 +933,16 @@ func terminalOn(c console, t remoteTerminal) error {
 	defer stop()
 	m, name := t.m, t.name
 	address := m.Name + "/" + name
-	remove := func(address string) error {
-		hcLocal(cmdTimeout, "kill", address) // fails when it has finished already
-		var err error
-		for range 10 {
-			if _, err = hcLocal(cmdTimeout, "rm", address); err == nil {
-				break
-			}
-			time.Sleep(200 * time.Millisecond)
-		}
-		return err
-	}
 	run := append([]string{"run", "--on", m.Name, "--bg", "--no-parent", "--name", name, "--json", "--"}, t.argv...)
 	out, err := hcLocal(cmdTimeout+execSlack, run...)
 	// A terminal a broken run left behind holds the name.
 	var held *connectError
 	if errors.As(err, &held) && held.Kind == "name_taken" {
-		remove(address)
+		removeThere(address)
 		out, err = hcLocal(cmdTimeout+execSlack, run...)
 	}
 	if err != nil {
-		remove(address) // it may have started all the same
+		removeThere(address) // it may have started all the same
 		return fmt.Errorf("cannot open a terminal on %s: %w", m.Name, err)
 	}
 	var started struct{ Address string }
@@ -925,18 +953,24 @@ func terminalOn(c console, t remoteTerminal) error {
 	attach.Cancel = func() error { return attach.Process.Signal(syscall.SIGTERM) } // it restores the screen
 	attach.Stdin, attach.Stdout, attach.Stderr = c.In, c.Out, c.Err
 	attachErr := attach.Run()
-	var failed error
-	if t.ended != nil {
-		failed = t.ended(address)
+	cleanUp := func() error {
+		var failed error
+		if t.ended != nil {
+			failed = t.ended(address)
+		}
+		if removeThere(address) != nil {
+			return &leftOpenError{Machine: m.Name, Name: name, What: t.left}
+		}
+		if failed != nil {
+			return failed
+		}
+		if attachErr != nil {
+			return fmt.Errorf("cannot attach to the terminal on %s", m.Name)
+		}
+		return nil
 	}
-	if err := remove(address); err != nil {
-		return fmt.Errorf("the terminal %s on %s is still there: %w", name, m.Name, err)
+	if t.after != nil {
+		return t.after(cleanUp)
 	}
-	if failed != nil {
-		return failed
-	}
-	if attachErr != nil {
-		return fmt.Errorf("cannot attach to the terminal on %s", m.Name)
-	}
-	return nil
+	return cleanUp()
 }

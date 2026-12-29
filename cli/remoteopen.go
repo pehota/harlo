@@ -3,8 +3,10 @@
 package main
 
 import (
+	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -60,15 +62,54 @@ func (m model) reachable(c Card) (*remoteMachine, string) {
 	return r, ""
 }
 
+// chatPatience is how long the board stays away after a chat for the clean-up there; a var so tests can
+// shorten it.
+var chatPatience = 3 * time.Second
+
 // chatThere attaches to the lead of a task on another machine.
 func (m model) chatThere(r *remoteMachine, id string) tea.Cmd {
-	c := &chat{cfg: m.cfg, machine: r.hc.Name, id: id, console: console{TTY: true}}
-	return tea.Exec(c, func(err error) tea.Msg { return chatDoneMsg{machine: r.id, err: err} })
+	c := m.boardChat(r, id)
+	return tea.Exec(c, func(err error) tea.Msg { return c.done(r.id, err) })
 }
 
+func (m model) boardChat(r *remoteMachine, id string) *chat {
+	return &chat{cfg: m.cfg, machine: r.hc.Name, id: id, console: console{TTY: true}, patience: chatPatience}
+}
+
+func (c *chat) done(machine string, err error) chatDoneMsg {
+	return chatDoneMsg{machine: machine, err: err, late: c.late}
+}
+
+// chatDoneMsg is the user back from a chat, or what came of its clean-up later.
 type chatDoneMsg struct {
 	machine string
 	err     error
+	late    <-chan error // the clean-up still runs
+}
+
+func lateChatCmd(machine string, late <-chan error) tea.Cmd {
+	if late == nil {
+		return nil
+	}
+	return func() tea.Msg { return chatDoneMsg{machine: machine, err: <-late} }
+}
+
+// chatDone shows why a chat failed, keeps a terminal that is left there to be removed, and reads the machine.
+func (m model) chatDone(msg chatDoneMsg) (model, tea.Cmd) {
+	if msg.err != nil {
+		m.actErr = msg.err.Error()
+	}
+	late := lateChatCmd(msg.machine, msg.late)
+	r := m.remote(msg.machine)
+	if r == nil {
+		return m, late
+	}
+	var left *leftOpenError
+	if errors.As(msg.err, &left) {
+		r.leftOpen = append(r.leftOpen, left.Name)
+	}
+	m, read := m.readNow(r)
+	return m, tea.Batch(read, late)
 }
 
 // openRemote acts on a card of another machine, as openSelected does on one of this machine.

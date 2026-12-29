@@ -394,13 +394,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.openShown(msg), nil
 	case chatDoneMsg:
-		if msg.err != nil {
-			m.actErr = msg.err.Error()
-		}
-		if r := m.remote(msg.machine); r != nil {
-			return m.readNow(r)
-		}
-		return m, nil
+		return m.chatDone(msg)
 	case ownDoneMsg:
 		return m.ownDone(msg)
 	case tea.WindowSizeMsg:

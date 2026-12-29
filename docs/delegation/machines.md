@@ -114,9 +114,9 @@ Times in `harlo ls --json` carry their UTC offset, so machines in different time
 - Every key works on a remote card as on a local one.
 - A fix the user must run (`Next: run: …`, a script's "finish with …") is shown in the form that runs on the
   card's machine.
-- Enter on a remote card opens a terminal on that machine that runs `hc attach` in its leads session, and
-  attaches to it. When the user returns to the board, the board kills and removes that terminal; the lead
-  behind it keeps running.
+- Enter on a remote card opens a terminal on that machine that runs `harlo attach <id>` (`hc attach` in its leads
+  session), and attaches to it. When the user returns to the board, the board kills and removes that terminal; the
+  lead behind it keeps running. When the line was lost meanwhile, the board removes it once the machine can be read again.
 
 ### Machine popup
 
@@ -148,8 +148,8 @@ Times in `harlo ls --json` carry their UTC offset, so machines in different time
   offline machine stays offline until a read works, so hc's retries do not make its colour flicker.
 - Any other failed read (a missing tool, bad JSON, a timeout of the command, a hung hc on this machine) is not a
   connection problem: the machine gets a line with the cause.
-- When a machine has a `pr` or queued task and no live watcher, the board starts the watcher there, by the
-  same rule as on this machine.
+- When a machine has a `pr` or queued task and no live watcher, the board starts the watcher there. On this
+  machine only a `pr` task makes it do so ([board.md](board.md)).
 - Machines load independently. A slow or sleeping one never delays the others or the keys.
 
 ### Machine lines

@@ -96,12 +96,12 @@ func refuseUpdate(l lookResult, at checkoutAt) error {
 	return nil
 }
 
-// updateQuestion asks for the confirm; only about this machine does it name hc.
+// updateQuestion asks for the confirm. The board shows it too, so it never names hc.
 func updateQuestion(at checkoutAt) string {
 	if at.Machine != "" {
 		return "Update harlo? Its setup is finished only when no lead is running there; terminals keep running."
 	}
-	return "Update harlo? If hc needs an update it restarts (its terminals keep running), or waits for running leads."
+	return "Update harlo? If its setup needs an update too, it restarts (terminals keep running), or waits for running leads."
 }
 
 // builtFrom says whether the binary is a release or described build of this commit.

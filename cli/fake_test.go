@@ -26,6 +26,7 @@ type fakeMachine struct {
 	ErrKind, ErrMessage           string // every exec fails with this hc error
 	Exec                          string // timed_out, signal, garbage, hang
 	SSHDown                       bool
+	Stall                         time.Duration // `get`, `kill` and `rm` of a terminal there answer this late
 }
 
 type fakeHc struct {
@@ -43,6 +44,7 @@ type fakeHc struct {
 	Broken     string                // `ls` fails with this on stderr
 	Version    string                // what `--version` says; the pin when empty
 	Detach     bool                  // the user detaches from an attached terminal: its program runs on
+	Ending     int                   // `rm` calls that find the program not ended yet
 }
 
 // fakeTerm is one terminal of `hc ls`.
@@ -328,6 +330,18 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 	case "get", "wait", "read":
 		return fakeFollow(dir, f, args)
 	case "rm", "kill":
+		machine, _, _ := strings.Cut(args[1], "/")
+		if m := f.find(machine); m != nil {
+			time.Sleep(m.Stall)
+			if m.ErrKind != "" {
+				return hcFail(m.ErrKind, m.ErrMessage)
+			}
+		}
+		if args[0] == "rm" && f.Ending > 0 {
+			f.Ending--
+			saveFake(dir, f)
+			return hcFail("still_running", "the terminal is still running")
+		}
 		if run := f.Runs[args[1]]; run != nil {
 			if args[0] == "rm" {
 				delete(f.Runs, args[1])
@@ -431,6 +445,9 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 			f.Terminals = map[string][]string{}
 		}
 		address := on + "/" + name
+		if f.Next.RunRefused {
+			return hcFail("unavailable", on+" is unreachable: no route")
+		}
 		if f.Terminals[address] != nil {
 			return hcFail("name_taken", "a live terminal is already named "+name)
 		}
@@ -503,8 +520,11 @@ func fakeLongRun(dir string, f *fakeHc, m *fakeMachine, name string, argv []stri
 func fakeFollow(dir string, f *fakeHc, args []string) int {
 	address := args[1]
 	machine, _, _ := strings.Cut(address, "/")
-	if m := f.find(machine); m != nil && m.ErrKind != "" {
-		return hcFail(m.ErrKind, m.ErrMessage)
+	if m := f.find(machine); m != nil {
+		time.Sleep(m.Stall)
+		if m.ErrKind != "" {
+			return hcFail(m.ErrKind, m.ErrMessage)
+		}
 	}
 	run := f.Runs[address]
 	if run == nil {

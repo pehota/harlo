@@ -142,5 +142,5 @@ func machineLogin(c console, name string) int {
 
 // openLogin runs `<tool> auth login` there in a terminal of the user.
 func openLogin(c console, m hcMachine, terminal, tool string) error {
-	return terminalOn(c, remoteTerminal{m: m, name: terminal, argv: toolOn(tool, "auth", "login")})
+	return terminalOn(c, remoteTerminal{m: m, name: terminal, argv: toolOn(tool, "auth", "login"), left: "the " + tool + " login"})
 }

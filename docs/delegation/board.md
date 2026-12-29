@@ -28,7 +28,7 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
 
 ## Screen
 
-One card per task folder under `DELEGATIONS_DIR` that holds a task.md, in the column of its
+One card per task folder under `DELEGATIONS_DIR` (of every machine on the list) that holds a task.md, in the column of its
 `Status:` phase word. This section is the whole rule set of the board's look; the code is
 `cli/state.go` (columns, states), `cli/card.go` (card rows), `cli/board.go` (sort, times) and
 `cli/layout.go` (frame, scroll, colours).
@@ -259,7 +259,7 @@ and returns to the board. The current lead is the live terminal labelled
 `task=<id>` (`hc ls --json --label task=<id>`), so a handoff (`t-<id>-<n>`) needs no
 action from the user. A task with no live lead (launching, queued, dead, done,
 landed) opens its Summary popup instead. On another machine the board opens a terminal there that runs
-`harlo attach <id>`, attaches to it, and removes it when the user is back; the lead keeps running. Summary, task.md
+`harlo attach <id>`, attaches to it, and removes it when the user is back, or once the machine can be read again when the line was lost; the lead keeps running. Summary, task.md
 and the output of a failed intake there come from `harlo show <id>`. While that machine cannot be read, Enter
 says why. A fix that must run there shows as `on <machine>: <command>`. A Request card (see New task) opens its text in a text popup instead.
 

@@ -50,6 +50,9 @@ type remoteMachine struct {
 	watchFailed    string
 	watchAfter     time.Time
 
+	leftOpen []string // names of chat terminals there that could not be removed
+	removing bool     // a try to remove one runs
+
 	rung, dismissed int // pings the bell rang for, and those the popup was closed on
 }
 
@@ -86,6 +89,12 @@ type watchedMsg struct {
 	id  string
 	err error
 	at  time.Time
+}
+
+// removedMsg is one try to remove a chat terminal that was left on a machine.
+type removedMsg struct {
+	id, name string
+	err      error
 }
 
 // pingsMarkedMsg is the answer to marking the pings of a machine seen.
@@ -154,6 +163,12 @@ func markRemoteCmd(m hcMachine, count int) tea.Cmd {
 		}
 		msg.err = err
 		return msg
+	}
+}
+
+func removeChatCmd(m hcMachine, name string) tea.Cmd {
+	return func() tea.Msg {
+		return removedMsg{id: m.ID, name: name, err: removeThere(m.Name + "/" + name)}
 	}
 }
 
@@ -298,7 +313,8 @@ func (r *remoteMachine) answered(v versionInfo) {
 	r.conn, r.offline, r.failure, r.missing, r.other, r.version = connOK, "", "", "", false, v
 }
 
-// afterRead starts what a fresh read calls for: a queued read, the Claude check and the watcher there.
+// afterRead starts what a fresh read calls for: a queued read, the Claude check, the watcher there and the
+// removal of a chat terminal left there.
 func (m model) afterRead(r *remoteMachine, at time.Time) (model, []tea.Cmd) {
 	var cmds []tea.Cmd
 	readable := !r.actionsOff() && r.snap != nil
@@ -314,6 +330,10 @@ func (m model) afterRead(r *remoteMachine, at time.Time) (model, []tea.Cmd) {
 			r.watching = true
 			cmds = append(cmds, startWatcherCmd(r.hc))
 		}
+	}
+	if readable && len(r.leftOpen) > 0 && !r.removing {
+		r.removing = true
+		cmds = append(cmds, removeChatCmd(r.hc, r.leftOpen[0]))
 	}
 	if r.again {
 		r.again = false
@@ -381,6 +401,17 @@ func (m model) updateFleet(msg tea.Msg) (model, tea.Cmd, bool) {
 		r.watchFailed = ""
 		m, cmd := m.readNow(r)
 		return m, cmd, true
+	case removedMsg:
+		r := m.remote(msg.id)
+		if r == nil {
+			return m, nil, true
+		}
+		r.removing = false
+		r.leftOpen = slices.DeleteFunc(r.leftOpen, func(name string) bool { return name == msg.name })
+		if msg.err != nil {
+			r.leftOpen = append(r.leftOpen, msg.name) // behind the others, for a later read
+		}
+		return m, nil, true
 	case pingsMarkedMsg:
 		r := m.remote(msg.id)
 		if r == nil {

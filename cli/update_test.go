@@ -255,7 +255,8 @@ func TestUpdateWithoutAConfirm(t *testing.T) {
 			if _, code := r.run(updateArgs{}); code != 1 {
 				t.Errorf("code %d", code)
 			}
-			if r.head() != before || r.installs() != "" || !strings.Contains(r.out.String(), c.want) || !strings.Contains(r.out.String(), "feat: new") {
+			if r.head() != before || r.installs() != "" || !strings.Contains(r.out.String(), c.want) || !strings.Contains(r.out.String(), "feat: new") ||
+				namesHc.MatchString(r.out.String()) {
 				t.Errorf("installs %q, out: %s", r.installs(), r.out)
 			}
 		})

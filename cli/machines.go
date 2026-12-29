@@ -43,9 +43,12 @@ func (c console) fail(err error) int {
 	fmt.Fprintln(c.Err, "harlo:", err)
 	var remote *remoteError
 	var there *thereError
+	var left *leftOpenError
 	switch {
 	case errors.As(err, &remote):
 		return remote.exitCode()
+	case errors.As(err, &left):
+		return 4 // it may have run
 	case errors.As(err, &there):
 		return there.Code
 	case errors.Is(err, errIncompatible):
