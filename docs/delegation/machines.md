@@ -222,7 +222,8 @@ which is safe to run again and repairs a broken setup.
 - A hook file without that header line stops install.
 - `settings.json`: only harlo's entries are added or changed, after a backup; all else is kept. An entry is
   recognised by its command, never by its matcher group, which can also hold the user's own hooks.
-- A link is harlo's when it points into any harlo checkout.
+- A link is harlo's when it points into any harlo checkout. When that checkout is gone, only a link that
+  pointed into a folder named `harlo` still counts.
 - A file or link of the same name that is not harlo's stops install, which names it. It is never overwritten.
 - `--check` prints what is missing or different, changes nothing and exits 1 when something is.
 - `--machine <name>`: runs `install.sh` in the checkout found there (§1). When there is none, it first clones
@@ -243,7 +244,7 @@ curl -fsSL https://releases.herdr.dev/core/install.sh | HC_VERSION=<pin> sh
 It reads `core/<version>/manifest.json` (without `HC_VERSION`: `core/latest.json`), installs into
 `~/.local/bin` (`HC_INSTALL_DIR`), checks the sha256 and on macOS the code signature, and needs `curl`,
 `tar` and `sha256sum` or `shasum`. Over an existing hc in that folder it goes through `hc update --from`,
-which restarts hc.
+which restarts hc, so install asks first, and only on a terminal: a piped run just reports it.
 The pin is `hcPin` in `cli/install.go`. An older hc outside `~/.local/bin` (package manager, system) is not
 updated: install prints the fix.
 
@@ -256,7 +257,8 @@ lead is live there and only when this machine's hc is at the pin, because the co
 ## 6. Versions
 
 - harlo has one semantic version, tagged `vX.Y.Z` in git (annotated), starting at `v1.0.0`. The binary reports
-  `git describe --match 'v*'`, so commits after a release show: `1.2.0-4-g1481a49`.
+  `git describe --match 'v*'`, so commits after a release show: `1.2.0-4-g1481a49`. Before the first
+  release it is `0.0.0-<commits>-g<sha>`.
 - The major number is also a constant in the code: the compatibility number. It is raised in the same commit
   that breaks the output of `harlo ls --json`. `harlo ls` and `harlo version` send it as its own field, and
   compatibility compares only that field. Another number is incompatible, and so is a harlo without `harlo ls`.
@@ -264,7 +266,7 @@ lead is live there and only when this machine's hc is at the pin, because the co
   number of commits after it; when both are equal the warning names no direction. A standard semantic-version
   compare is wrong here, since it sorts `1.2.0-4-g…` before `1.2.0`.
 - A release script, run right before a push, tags the next version from the conventional commits since the last
-  tag: `fix` patch, `feat` and `!` minor; a raised constant gives `X.0.0`. `!` alone never raises the major,
+  tag: `fix` patch, `feat` and `!` (or a `BREAKING CHANGE:` footer) minor; a raised constant gives `X.0.0`. `!` alone never raises the major,
   since most breaking commits do not touch what machines say to each other. Commits never carry a version bump,
   since parallel builds would conflict on it. The tag is pushed with the commits.
 - A test compares the output of `harlo ls --json` with a saved sample, so a breaking change is noticed.
