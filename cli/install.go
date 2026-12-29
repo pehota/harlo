@@ -454,21 +454,20 @@ func hcSessions(root string) ([]string, error) {
 	return sessions, err
 }
 
-// sessionDir is where hc keeps a session's state. harlo only asks about sessions that have one, since a
-// call about another one would create it.
+// sessionDir is where hc keeps a session's state.
 func sessionDir(home, session string) string {
 	state := cmp.Or(os.Getenv("XDG_STATE_HOME"), filepath.Join(home, ".local", "state"))
 	return filepath.Join(state, "herdr-core", session)
 }
 
-// coreRuns says whether the session's core takes connections, on the socket its lock file names. Asking
-// a stopped core through hc would start it.
-func coreRuns(home, session string) bool {
-	socket, err := os.ReadFile(filepath.Join(sessionDir(home, session), "core.lock"))
-	if err != nil {
-		return false
-	}
-	conn, err := net.DialTimeout("unix", strings.TrimSpace(string(socket)), time.Second)
+// coreSocket is the socket of the session's core, which its lock file names; "" without one.
+func coreSocket(home, session string) string {
+	socket, _ := os.ReadFile(filepath.Join(sessionDir(home, session), "core.lock"))
+	return strings.TrimSpace(string(socket))
+}
+
+func accepts(socket string) bool {
+	conn, err := net.DialTimeout("unix", socket, time.Second)
 	if err != nil {
 		return false
 	}
@@ -476,12 +475,30 @@ func coreRuns(home, session string) bool {
 	return true
 }
 
+// coreRuns says whether the session's core takes connections. Asking a stopped core through hc would
+// start it.
+func coreRuns(home, session string) bool { return accepts(coreSocket(home, session)) }
+
+// holderRuns says whether a holder of the session is alive. It keeps the programs running when the core
+// dies; a clean stop ends it too.
+func holderRuns(home, session string) bool {
+	holders, _ := filepath.Glob(filepath.Join(filepath.Dir(coreSocket(home, session)), session+".holder.*.sock"))
+	return slices.ContainsFunc(holders, accepts)
+}
+
+// hcEnv is the environment for an hc call in one session. Such a call may start a core, which hands its
+// environment to every later terminal, so HARLO_ELSEWHERE stays out.
+func hcEnv(session string) []string {
+	env := slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "HARLO_ELSEWHERE=") })
+	return append(env, "HC_SESSION="+session)
+}
+
 // ask runs the hc program in one session, with 20 seconds to answer.
 func (hc *hcInstall) ask(session string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, hc.program, args...)
-	cmd.Env = append(os.Environ(), "HC_SESSION="+session)
+	cmd.Env = hcEnv(session)
 	cmd.WaitDelay = time.Second
 	return cmd.Output()
 }
@@ -511,7 +528,8 @@ func (hc *hcInstall) liveLeads() (int, error) {
 	}
 	var leads int
 	for _, session := range hc.sessions {
-		if _, err := os.Stat(sessionDir(hc.m.Home, session)); errors.Is(err, fs.ErrNotExist) {
+		// Asking a stopped core starts it, so only one whose holder still has programs is asked.
+		if !coreRuns(hc.m.Home, session) && !holderRuns(hc.m.Home, session) {
 			continue
 		}
 		out, err := hc.ask(session, "ls", "--json", "--label", "role=lead")
@@ -649,6 +667,12 @@ func (hc *hcInstall) apply() error {
 		}
 		hc.program = path
 	}
+	// A core that started since the plan was made has to reach the pin too.
+	for _, session := range hc.sessions {
+		if !slices.Contains(hc.cores, session) && coreRuns(hc.m.Home, session) {
+			hc.cores = append(hc.cores, session)
+		}
+	}
 	for _, session := range hc.cores {
 		err := settle(func() error {
 			err := hc.coreAtPin(session)
@@ -677,7 +701,7 @@ func (hc *hcInstall) runInstaller(path string) error {
 		log = io.Discard
 	}
 	cmd := exec.Command("sh", "-c", "curl -fsSL "+hcInstallerURL+" | sh")
-	cmd.Env = append(os.Environ(), "HC_VERSION="+hcPin, "HC_INSTALL_DIR="+hc.dir, "HC_SESSION="+hc.sessions[0])
+	cmd.Env = append(hcEnv(hc.sessions[0]), "HC_VERSION="+hcPin, "HC_INSTALL_DIR="+hc.dir)
 	cmd.Stdout, cmd.Stderr = log, log
 	runErr := cmd.Run()
 	// The pipe hides a failed download, so only the version counts.

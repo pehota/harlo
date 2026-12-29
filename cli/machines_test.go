@@ -390,13 +390,24 @@ func TestCommandLine(t *testing.T) {
 		{args: "update --machine vps", command: "update", machine: "vps"},
 		{args: "board --machine vps", bad: true},
 		{args: "version --machine", bad: true},
+		{args: `version --machine ""`, bad: true},
+		{args: `install --machine "" --yes`, bad: true},
+		{args: `install --check --machine ""`, bad: true},
+		{args: `update --yes --machine ""`, bad: true},
+		{args: "version --machine=", bad: true},
 		{args: "version --yes", bad: true},
 		{args: "machine add", bad: true},
 		{args: "machine ls extra", bad: true},
 		{args: "machine nope", bad: true},
 		{args: "board --json", bad: true},
 	} {
-		got, err := parseArgs(strings.Fields(c.args))
+		args := strings.Fields(c.args)
+		for i := range args {
+			if args[i] == `""` { // an empty argument, as an unset shell variable gives
+				args[i] = ""
+			}
+		}
+		got, err := parseArgs(args)
 		if (err != nil) != c.bad {
 			t.Errorf("%q: %v", c.args, err)
 			continue

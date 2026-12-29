@@ -59,7 +59,7 @@ func parseArgs(args []string) (commandLine, error) {
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "--machine":
-			if i++; i == len(args) {
+			if i++; i == len(args) || args[i] == "" {
 				return line, errors.New("--machine needs a name")
 			}
 			line.Machine = args[i]

@@ -46,6 +46,7 @@ const coreFakeScript = `#!/bin/sh
 d=%DIR%
 s=${HC_SESSION:-default}
 echo "$s $*" >>"$d/log"
+[ -z "$HARLO_ELSEWHERE" ] || [ "$1" = --version ] || echo "$s $*" >>"$d/elsewhere"
 case "$1 $2" in
   "--version ") echo "hc $(cat "$d/program")" ;;
   "server status") printf '{"version": "%s"}\n' "$(cat "$d/core.$s")" ;;
@@ -117,7 +118,8 @@ func (f coreFake) calls(word string) []string {
 func (f coreFake) newInstaller() {
 	put(f.t, filepath.Dir(f.m.Home)+"/bin/curl", `#!/bin/sh
 cat <<'END'
-echo "$HC_SESSION" >`+f.dir+`/installed-in
+echo "$HC_SESSION${HARLO_ELSEWHERE:+ elsewhere}" >`+f.dir+`/installed-in
+[ ! -e `+f.dir+`/starts ] || sh `+f.dir+`/starts
 echo "installer talks about hc"
 (sleep 0.1; printf '`+hcPin+`' >`+f.dir+`/program) >/dev/null 2>&1 &
 exit 1
@@ -160,11 +162,77 @@ func TestYesUpdatesHcAndRestartsEveryRunningCore(t *testing.T) {
 	if got := read(t, f.dir+"/installed-in"); got != "default\n" {
 		t.Errorf("installer ran in session %q", got)
 	}
-	if log := read(t, f.dir+"/log"); strings.Contains(log, "boxes server") || strings.Contains(log, "boxes update") || strings.Contains(log, "callers ls") || strings.Contains(log, "callers server") || strings.Contains(log, "callers update") {
+	if log := read(t, f.dir+"/log"); strings.Contains(log, "boxes ls") || strings.Contains(log, "boxes server") || strings.Contains(log, "boxes update") || strings.Contains(log, "callers ls") || strings.Contains(log, "callers server") || strings.Contains(log, "callers update") {
 		t.Errorf("a stopped or foreign session was called:\n%s", log)
 	}
-	if got := f.calls("ls "); len(got) != 3 || got[0] != "default ls --json --label role=lead" {
+	if got := f.calls("ls "); len(got) != 2 || got[0] != "default ls --json --label role=lead" {
 		t.Errorf("lead check: %q", got)
+	}
+}
+
+// A call to a session whose core is stopped starts it, on the old hc and with the caller's env.
+func TestCountingLeadsStartsNoStoppedCore(t *testing.T) {
+	m := scratch(t)
+	t.Setenv("HARLO_ELSEWHERE", "1")
+	m.Yes, m.Elsewhere = true, true
+	f := newCoreFake(t, m, "0.1.9")
+	f.newInstaller()
+	f.session("default", "0.1.9")
+	f.session("leads", "")
+	r := install(m, false)
+	wantState(t, r, "harlo setup harlo setup", "changed")
+	for _, call := range strings.Split(read(t, f.dir+"/log"), "\n") {
+		if strings.HasPrefix(call, "leads ") && call != "leads --version" {
+			t.Errorf("the stopped session was called: %q", call)
+		}
+	}
+	if _, err := os.Stat(f.dir + "/elsewhere"); err == nil {
+		t.Errorf("a core can start with HARLO_ELSEWHERE: %s", read(t, f.dir+"/elsewhere"))
+	}
+	if got := read(t, f.dir+"/installed-in"); got != "default\n" {
+		t.Errorf("installer ran with %q", got)
+	}
+}
+
+// A core that died leaves its holder and the programs in it running: its leads are still live.
+func TestALeadThatOutlivedItsCoreKeepsHc(t *testing.T) {
+	m := scratch(t)
+	m.Yes = true
+	f := newCoreFake(t, m, "0.1.9")
+	f.newInstaller()
+	f.session("leads", "")
+	short, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(short) })
+	put(t, m.Home+"/.local/state/herdr-core/leads/core.lock", short+"/leads.sock")
+	holder, err := net.Listen("unix", short+"/leads.holder.1.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { holder.Close() })
+	put(t, f.dir+"/leads.leads", "1")
+	it := itemOf(t, install(m, false), "hc")
+	if it.State != "different" || !strings.Contains(it.Detail, "waits for the 1 running leads") {
+		t.Errorf("%+v", it)
+	}
+}
+
+func TestACoreThatStartsDuringTheUpdateReachesThePin(t *testing.T) {
+	m := scratch(t)
+	m.Yes = true
+	f := newCoreFake(t, m, "0.1.9")
+	f.newInstaller()
+	f.session("leads", "0.1.9")
+	lock := m.Home + "/.local/state/herdr-core/leads/core.lock"
+	if err := os.Rename(lock, lock+".later"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, f.dir+"/starts", "mv "+lock+".later "+lock+"\n")
+	r := install(m, false)
+	if !r.OK || f.core("leads") != hcPin {
+		t.Errorf("ok %v %v, core %s", r.OK, r.errs, f.core("leads"))
 	}
 }
 
