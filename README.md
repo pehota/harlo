@@ -11,7 +11,7 @@ push stays yours).
 
 | Part | Path | Job |
 |---|---|---|
-| `/delegate` skill | `skills/delegate/SKILL.md` | Derives a Done when and Done means table from your words, launches the lead without an approval step, and shows you both |
+| `/delegate` skill | `skills/delegate/SKILL.md`, `intake.sh` | Derives a Done when and Done means table from your words, launches the lead without an approval step, and shows you both |
 | `/tech-lead` skill | `skills/tech-lead/SKILL.md` | Splits a large piece of work into chunks, runs each as a `/delegate` task and drives them to done; landing and pushing stay yours |
 | Task file template | `skills/delegate/task-template.md` | The lead's only memory (`task.md`) |
 | `delegation-watch` | `skills/delegate/delegation-watch.sh` | Watcher: nudges a stopped lead once, then pings you; closes finished lead terminals |

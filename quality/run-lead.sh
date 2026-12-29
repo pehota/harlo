@@ -12,7 +12,7 @@
 # mode, `scripted/` (see scripted-lead-hooks.sh). Per case and run (default 3): a scratch DELEGATIONS_DIR with
 # the task folder as <id> = <case>-<n>; the placeholders <deleg>, <id>, <wt> filled in task/ and scripted/; for a
 # Base a worktree (build: branch build/<id> at Base; research: detached), Setup run in it; then the lead is
-# launched as SKILL.md step 8 does, headless (`claude -p --agent lead`), with a stub `hc` first on PATH (no
+# launched as /delegate does (intake.sh), headless (`claude -p --agent lead`), with a stub `hc` first on PATH (no
 # watcher, no successor lead is ever started). Scripted mode adds --agents (stub roles) and the Agent and Bash
 # hooks of scripted-lead-hooks.sh. Results: <results dir>/<case>/run-<n>/ (return.txt, stderr.txt, meta.txt
 # with `mode:` and `end:`, hc-calls.log, pings, spawns.log and checks.log, scorecard.md, the task folder, and for
@@ -54,7 +54,7 @@ lead_cwd() {
   if [ "$1" = build ]; then printf '%s\n' "$2/worktree"; else printf '%s\n' "$2"; fi
 }
 
-# Set LEAD_CMD to the lead's launch line (SKILL.md step 8, headless): env without HC_SESSION and HARLO_LEADS_SESSION (the caller's
+# Set LEAD_CMD to the lead's launch line (intake.sh launch-line, headless): env without HC_SESSION and HARLO_LEADS_SESSION (the caller's
 # own hc session must not reach the lead's hc calls), HARLO_DELEGATE (the repo's skills/delegate: evals have no task harness), HARLO_LEAD, PATH, a build's push fence,
 # the extra env, then `claude -p --agent lead --settings ... [--agents ...] [--add-dir=<task>] --session-id ... <goal>`.
 # Reads LEAD_PATH (PATH value), LEAD_SETTINGS_JSON, LEAD_AGENTS (empty: none), LEAD_UUID, LEAD_GOAL, LEAD_EXTRA_ENV (array).

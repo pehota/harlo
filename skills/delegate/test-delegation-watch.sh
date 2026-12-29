@@ -533,14 +533,15 @@ STUB_PRED=gone chain_cycle
 assert_has "cancelled, b-1-first missing, never launched" "$(nxt_status)" "chain cancel: pred task.md missing"
 assert_eq 0 "$(git -C "$CH/repo" branch --list build/b-2-second | wc -l | tr -d ' ')" "chain cancel: no branch made"
 
-# ---- chained task goal: SKILL.md step 5's build goal.txt with the chained substitution rebases onto build/<pred-id>
-SKILL_MD="../../skills/delegate/SKILL.md"; LEAD_MD="../../agents/lead.md"
-BUILD_GOAL="$(awk '/^\/goal Deliver the build task/{f=1} f{print} f&&/^```/{exit}' "$SKILL_MD")"
-CH_GOAL_LINE="$(grep '^- \*\*Chained goal' "$SKILL_MD")"
-CH_OLD="$(printf '%s' "$CH_GOAL_LINE" | sed -n 's/.*with `\([^`]*\)` replaced by.*/\1/p')"
-CH_NEW="$(printf '%s' "$CH_GOAL_LINE" | sed -n 's/.*replaced by `\([^`]*\)`.*/\1/p')"
-CH_GOAL="${BUILD_GOAL//"$CH_OLD"/"$CH_NEW"}"
-CH_STOP="$(grep '^- \*\*Chained stop point' "$SKILL_MD")"
+# ---- chained task goal: intake.sh's goal for a chained build rebases onto build/<pred-id>
+INTAKE="$PWD/intake.sh"; LEAD_MD="../../agents/lead.md"
+BUILD_GOAL="$(cat goal-build.txt)"
+CH_GOAL="$( (. "$INTAKE" && goal_text build '<id>' '<delegations folder>' '<pred-id>' '') )"
+CH_STOP="$( (. "$INTAKE" && stop_point build '<id>' '<pred-id>' '') )"
+assert_has "rebased onto local main" "$BUILD_GOAL" "build goal: rebases onto local main"
+CH_NEW="rebased onto build/<pred-id>"
+CH_WANT=${BUILD_GOAL//rebased onto local main/$CH_NEW}
+assert_eq "$CH_WANT" "$CH_GOAL" "chained goal: nothing else changes"
 assert_has "rebased onto build/<pred-id>" "$CH_GOAL" "chained goal: rebases onto build/<pred-id>"
 assert_eq 0 "$(printf '%s' "$CH_GOAL" | grep -c 'current main\|origin/main')" "chained goal: no current main / origin/main"
 assert_eq 1 "$([ "${#CH_GOAL}" -lt 4000 ] && echo 1 || echo 0)" "chained goal: under 4000 chars"
@@ -549,28 +550,35 @@ assert_has "rebase onto" "$(tr '\n' ' ' < "$LEAD_MD" | tr -s ' ')" "lead.md: has
 assert_has 'rebase onto `build/<pred-id>` instead' "$(tr '\n' ' ' < "$LEAD_MD" | tr -s ' ')" "lead.md: chained rebase names build/<pred-id>"
 
 # ---- chained launch.sh: the setup runs in the worktree, not in the watcher's cwd (start_next runs `bash launch.sh` from its own cwd)
-LS_TPL="$(awk '/^- `~\/\.harlo\/delegations\/<id>\/launch\.sh`/{f=1} f&&/^ *```/{if(o)exit; o=1; next} o{sub(/^  /,""); print}' "$SKILL_MD")"
+# the launch.sh intake.sh writes for a queued build with a repo setup
+LS_D="$CH/ls-delegations"; mkdir -p "$LS_D/b-0101-pred" "$CH/ls-repo"
+printf '# b-0101-pred p\n\nStatus: plan | Now: x\nType: build | Lead: t-b-0101-pred\nRepo: %s | Worktree: x\n' "$CH/ls-repo" > "$LS_D/b-0101-pred/task.md"
+printf '# t\n## Goal (the user'"'"'s words)\ng\n## Done when\nd\n## Done means\n| Done means | Proves | Check |\n|---|---|---|\n| w | a | `true` |\n' \
+  | DELEGATIONS_DIR="$LS_D" HARLO_PING=board bash "$INTAKE" new b-0101-ls --type build --repo "$CH/ls-repo" --after b-0101-pred --setup 'repo setup "$x"' >/dev/null
+LS_TPL="$(cat "$LS_D/b-0101-ls/launch.sh" 2>/dev/null)"
 DELEG_EXPR='${DELEGATIONS_DIR:-$HOME/.harlo/delegations}'
 LS_WT="$CH/ls-worktree"; LS_REC="$CH/ls-setup-pwd"; mkdir -p "$LS_WT" "$CH/ls-elsewhere"
 LS_CD="$(printf '%s\n' "$LS_TPL" | sed -n '1p')"
 LS_SETUP="$(printf '%s\n' "$LS_TPL" | sed -n '2p')"
 LS_PIN="$(printf '%s\n' "$LS_TPL" | sed -n '3p')"
 LS_LAUNCH="$(printf '%s\n' "$LS_TPL" | sed -n '4p')"
-assert_has 'cd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree" || exit 1' "$LS_CD" "launch.sh template: first line cds into the worktree"
-assert_has "step 7" "$LS_SETUP" "launch.sh template: second line is the step 7 repo setup"
-assert_has 'pin.sh' "$LS_PIN" "launch.sh template: third line pins the harness"
-assert_has '|| exit 1' "$LS_PIN" "launch.sh template: a pin failure stops the launch"
-assert_has "step 8 launch line" "$LS_LAUNCH" "launch.sh template: fourth line is the step 8 launch line"
-assert_has '--cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/worktree"' "$(grep -- '--label type=build' "$SKILL_MD")" "step 8 build launch line: still has --cwd <worktree>"
-printf '%s\n' "${LS_CD%%#*}" | sed "s#\"$DELEG_EXPR/<id>/worktree\"#$LS_WT#" > "$CH/ls-launch.sh"
+assert_has 'cd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/b-0101-ls/worktree" || exit 1' "$LS_CD" "launch.sh: first line cds into the worktree"
+assert_eq 'repo setup "$x"' "$LS_SETUP" "launch.sh: second line is the repo setup"
+assert_has 'pin.sh' "$LS_PIN" "launch.sh: third line pins the harness"
+assert_has '|| exit 1' "$LS_PIN" "launch.sh: a pin failure stops the launch"
+LS_LINE="$(DELEGATIONS_DIR="$LS_D" bash "$INTAKE" launch-line b-0101-ls build)"
+assert_eq "${LS_LINE#HC_SESSION=*hc-session.sh*\" }" "${LS_LAUNCH#HC_SESSION=*hc-session.sh*\" }" "launch.sh: fourth line is the launch line"
+assert_has '--name t-b-0101-ls ' "$LS_LAUNCH" "launch.sh: fourth line launches this task's lead"
+assert_has '--cwd "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/b-0101-ls/worktree"' "$LS_LINE" "build launch line: still has --cwd <worktree>"
+printf '%s\n' "${LS_CD%%#*}" | sed "s#\"$DELEG_EXPR/b-0101-ls/worktree\"#$LS_WT#" > "$CH/ls-launch.sh"
 printf 'pwd -P > %s\ntrue\n' "$LS_REC" >> "$CH/ls-launch.sh"
 ( cd "$CH/ls-elsewhere" && bash "$CH/ls-launch.sh" )
 assert_eq "$(cd "$LS_WT" && pwd -P)" "$(cat "$LS_REC" 2>/dev/null)" "launch.sh: setup ran in the worktree, started from another cwd"
 
-# the pin runs before the launch line, and a failing pin stops the launch: the template's pin line with a stub pin.sh
+# the pin runs before the launch line, and a failing pin stops the launch: the written pin line with a stub pin.sh
 LS_HOME="$CH/ls-home"; mkdir -p "$LS_HOME/.claude/skills/delegate"
 printf '#!/bin/bash\necho pin >> "%s/order"\n[ -z "${PIN_FAIL:-}" ]\n' "$CH" > "$LS_HOME/.claude/skills/delegate/pin.sh"
-printf '%s\n' "${LS_PIN%%#*}" | sed "s#\"$DELEG_EXPR/<id>\"#\"$CH/ls-task\"#" > "$CH/ls-pin.sh"
+printf '%s\n' "${LS_PIN%%#*}" | sed "s#\"$DELEG_EXPR/b-0101-ls\"#\"$CH/ls-task\"#" > "$CH/ls-pin.sh"
 printf 'echo launch >> "%s/order"\n' "$CH" >> "$CH/ls-pin.sh"
 rm -f "$CH/order"; HOME="$LS_HOME" bash "$CH/ls-pin.sh"
 assert_eq "pin launch" "$(tr '\n' ' ' < "$CH/order" | sed 's/ $//')" "launch.sh: the pin runs before the launch line"

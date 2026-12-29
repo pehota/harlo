@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # launch-checks.sh — the two checks /delegate runs around a lead launch
-# (SKILL.md steps 7 and 8); `started` is also the lead's handoff step 5 check
+# (intake.sh start, SKILL.md steps 7-8); `started` is also the lead's handoff step 5 check
 # (agents/lead.md) on its successor. `trust` and `started` only read: they never answer a
 # dialog and never kill a terminal. `accept` is run by the user only. `main` is /delegate's step before the worktree is made;
 # it fetches origin/main, the one thing here that writes (refs/remotes only).
@@ -132,7 +132,7 @@ accept_trust() {
   local task_md="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/$1/task.md" repo line path
   [ -f "$task_md" ] || { echo "no task $1 ($task_md)" >&2; return 2; }
   repo="$(task_field "$task_md" Repo)"
-  # only a build starts in the repo, as SKILL.md step 7 checks it
+  # only a build starts in the repo, as intake.sh start checks it
   [ "$(task_field "$task_md" Type)" = build ] && [ "$repo" != - ] || repo=""
   while IFS= read -r line <&3; do
     path="${line#not trusted: }"

@@ -10,7 +10,7 @@ change in his repo, id `b-<MMDD>-<slug>`: done in a worktree, committed on
 
 - `skills/project-partner/` — the `/project-partner` skill (manual only): how the main session runs a multi-week project as the owner's chief of staff (plan ledger, boards, gates, build loop, rhythm). Independent of the delegation harness.
 - `skills/tech-lead/` — the `/tech-lead` skill: splits a large piece of work into chunks with a dependency graph, runs each as a `/delegate` task (`After:` chains, held chunks kept in `~/.harlo/plans/<MMDD>-<slug>.md`), answers routine lead questions as the tech lead and leaves landing and pushing to the user. Symlinked as `~/.claude/skills/tech-lead`.
-- `skills/delegate/` — the `/delegate` skill, the task file template, `hc-session.sh` (the one home of the
+- `skills/delegate/` — the `/delegate` skill (`SKILL.md`: what a manual research or build run needs; `intake-mode.md`, `split.md`, `several-units.md` and `pings.md` are read only by the runs that need them), `intake.sh` (the skill's mechanical part, `new|update|start|decline|cancel-chain|launch-line`: writes task.md, goal.txt from `goal-research.txt`/`goal-build.txt` and findings.md, checks trust, makes the worktree, starts the watcher, pins and launches), the task file template, `hc-session.sh` (the one home of the
   hc session leads and the watcher run in, `leads`, overridable via `HARLO_LEADS_SESSION`; sourced it gives
   `hc_leads`, `hc_for_task`, `task_field`, executed it prints the name), `house-rules.md` (the owner's House rules, read by the implementor and the reviewer before work; the repo's CLAUDE.md wins on a contradiction), `ping.sh` (`<task-id> <text>`: pings
   the user via `hc send`, reading `Ping` and `Ping-session` from task.md; leads never call `hc send` bare,

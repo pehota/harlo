@@ -423,7 +423,7 @@ Done
   finish only by removing each blocking claim or correcting it to the refuter's checked source, listed
   under "Decisions I made" (done ping: `no PASS after the last fix`); any other finding: need-you.
 - Polish on the lead's own report that does not change the answer: the lead applies it and logs it under "Decisions I made"; skipped polish goes under "Polish skipped" with the reason. Never asked, never in a ping.
-- His session relays a research done ping the same way (`skills/delegate/SKILL.md` §10): it reads task.md, reports the report path instead of a commit, applied polish under "Decisions I made" and skipped polish as a list, never asks about polish, and asks only for the same five (blocking finding the lead could not resolve, round cap hit with blockers left, scope change, push, credentials).
+- His session relays a research done ping the same way (`skills/delegate/pings.md`): it reads task.md, reports the report path instead of a commit, applied polish under "Decisions I made" and skipped polish as a list, never asks about polish, and asks only for the same five (blocking finding the lead could not resolve, round cap hit with blockers left, scope change, push, credentials).
 
 Stop
 - Stop exactly at the stop point. Push, deploy, merge and secrets are his: prepare it, then ask.
@@ -516,7 +516,7 @@ could land on a different terminal than the one meant.
   prints the name, for launch lines: `HC_SESSION="$(bash <skill dir>/hc-session.sh)" hc run ...`.
 - Pings to him go through `skills/delegate/ping.sh <task-id> <text>`. It reads `Ping:` (his terminal) and
   `Ping-session:` (his hc session) from the task.md header and runs `HC_SESSION=<session> hc send <target> <text>`.
-  `/delegate` captures both in step 1 (`$HC_TERMINAL_ID`, `${HC_SESSION:-default}`) and writes them to task.md.
+  `/delegate` checks the target in step 1, and `intake.sh` writes both (`$HC_TERMINAL_ID`, `${HC_SESSION:-default}`) to task.md.
   It exits non-zero, loud, when task.md or the target is missing or hc refuses.
 - The lead's PreToolUse hook (`handoff-gate.sh`) blocks a bare `hc send`: pings to him use `ping.sh`,
   lead-to-lead sends (re-arm, stop-forward) use `hc_leads send`. A ping is accepted only as the whole Bash
@@ -655,7 +655,8 @@ Research PoC built from §4 and §6.
 
 | File | Role |
 |---|---|
-| `skills/delegate/SKILL.md` | `/delegate`: research and build types, ids `r-<MMDD>-<slug>` / `b-<MMDD>-<slug>`, lookups, Done when + Done means from his words, fixed /goal into `goal.txt`, task.md, a question only on two readings or a his-only blocker, launch, info block |
+| `skills/delegate/SKILL.md` | `/delegate`: research and build types, ids `r-<MMDD>-<slug>` / `b-<MMDD>-<slug>`, lookups, Done when + Done means from his words, fixed /goal into `goal.txt`, task.md, a question only on two readings or a his-only blocker, launch, info block. `intake-mode.md` (headless intake), `split.md`, `several-units.md` and `pings.md` are read only by the runs that need them |
+| `skills/delegate/intake.sh` | The mechanical part of `/delegate`: writes task.md, goal.txt (from `goal-research.txt`, `goal-build.txt`) and findings.md, then checks trust, makes the worktree, starts the watcher, pins and launches |
 | `skills/delegate/task-template.md` | Task file sections as in the §4 sample, plus `Meeting: auto | Created: <YYYY-MM-DD HH:MM>` at the end of the `Type:` line and an empty `## Triage` after `## Plan` |
 | `cli/` (`harlo board`) | Terminal kanban board of the task files (`cd cli && go build -o harlo . && ./harlo board`, `q` quits): one card per task in the column of its `Status:` phase, selectable, with popups to read a task, answer its intake question, start a new task and read the ping inbox. Columns, card rows, signs, colours, sort, times, thresholds and the no-tty output are specified in [board.md](board.md) (Screen); the queue it writes to in [intake-queue.md](intake-queue.md). It reads every task file in one awk pass (`task_rows` in `handoff-gate.sh`) and every lead's liveness from one `hc ls --json` per session |
 | `agents/lead.md` | Lead (opus), research shape, the §6 lead instructions |

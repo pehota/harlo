@@ -356,7 +356,7 @@ Ping: bash "$HARLO_DELEGATE/ping.sh" <id> "<text>".
 ```
 
 The three exits are written out in full, word for word as in the research /goal: the evaluator
-sees only goal.txt. `/delegate` writes this text to goal.txt (SKILL.md step 5).
+sees only goal.txt. `/delegate` writes this text to goal.txt (`intake.sh`, from `skills/delegate/goal-build.txt`).
 
 **Launch line (build).** Same as research, plus `--label type=build`, `--cwd` the worktree,
 `--add-dir=$HOME/.harlo/delegations/<id>`. Both launch lines carry the git push fence in `env` (§11 q1). The task.md
@@ -408,7 +408,7 @@ such as a breaking change or removing an affordance), a rebase conflict that is 
 a check row still failing after 2 fix attempts, blocking findings left after the last review round, or
 the exit conditions (long-running.md).
 
-**How his session relays the ping** (source: `skills/delegate/SKILL.md` §10):
+**How his session relays the ping** (source: `skills/delegate/pings.md`):
 - Done: it reads task.md first, then reports the outcome, the commit (branch and Land line), how each
   Done means row was verified (PROXY rows marked) and the polish as a plain skipped list, one line
   each: what, why.
@@ -444,7 +444,7 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
 
 ## 9. Worktree lifecycle
 
-1. `/delegate`, before the launch (SKILL.md step 7):
+1. `/delegate`, before the launch (SKILL.md steps 7-8, done by `intake.sh start`):
    - Delegations folder trust, for research too: `launch-checks.sh trust`
      ([tool-mapping.md](tool-mapping.md), `/delegate` skill step 6). It covers the build lead's
      `--add-dir` task folder.
@@ -661,8 +661,8 @@ Proof: `test-handoff-gate.sh`.
        `file://` URL lands; fetch and commit work; a repo pre-commit (in
        `.git/hooks`, in a linked worktree, and in a relative `core.hooksPath` like `.githooks`) and a
        commit-msg still run and can block a commit; `--no-verify` is asserted as the known bypass.
-     - `skills/delegate/probe-push-deny.sh` (by hand, calls claude) reads the fence from SKILL.md's
-       build launch line; the fixture's origin has a pushurl. A control run without the fence must
+     - `skills/delegate/probe-push-deny.sh` (by hand, calls claude) reads the fence from the
+       build launch line (`intake.sh launch-line`); the fixture's origin has a pushurl. A control run without the fence must
        push (it did); with it, (a) the lead's `git push origin main`, (b) a general-purpose
        subagent's `git push origin HEAD:refs/heads/probe-b` and (c) the lead's
        `git -C <clone> push origin HEAD:refs/heads/probe-c` all failed with

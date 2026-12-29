@@ -213,8 +213,8 @@ failure is exit 2 and may leave the earlier units written.
 ### After split.sh: the intake
 
 On exit 0 the intake fills each unit's contract exactly as for a single task (Done
-when, Done means with Check column, goal.txt, Stop point, `launch.sh` as in `/delegate`
-Several units, the info block) and records `- Intake: split into <ids> (<why>)` in each
+when, Done means with Check column, goal.txt, Stop point, `launch.sh` as for a chained task of
+`/delegate`'s several units, the info block) and records `- Intake: split into <ids> (<why>)` in each
 unit's `## Decisions I made`. It launches nothing: the watcher starts every unit (§4).
 
 On exit 1 it reads the `error:` lines, fixes the plan once and reruns `split.sh`. A
@@ -325,7 +325,7 @@ Each step is test-first for its logic and leaves the suite green.
    from them.
 5. **Cap** (§4.4) and the slot `Now:`.
 6. **Land wait** (§4.5) and **cancel propagation** (§4.6).
-7. **Intake rules** in `skills/delegate/SKILL.md` (Intake mode: when to split, contract
+7. **Intake rules** in `skills/delegate/intake-mode.md` (when to split) and `split.md` (contract
    task, type edges, the repair loop) and `agents/lead.md` (read `## Inputs`).
 8. **Board** (§5), Go tests in `cli/`.
 9. **Evals** (§6) and the docs listed below.

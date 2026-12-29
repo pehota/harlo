@@ -9,8 +9,8 @@
 # Usage: bash skills/delegate/probe-push-deny.sh
 #
 # It reads the fence (the GIT_CONFIG_* vars in the `env` of the build launch line, evaluated as
-# the launching shell would) and the --settings file from SKILL.md, so it tests what /delegate
-# really launches. His user settings, hooks and CLAUDE.md stay loaded on purpose: they are the
+# the launching shell would) and the --settings file from `intake.sh launch-line`, so it tests what
+# /delegate really launches. His user settings, hooks and CLAUDE.md stay loaded on purpose: they are the
 # environment a real lead runs in (his rtk hook rewrites `git push` to `rtk git push`, which is how
 # a permissions.deny rule was bypassed).
 #
@@ -41,9 +41,9 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 die() { echo "probe-push-deny: $1" >&2; exit 2; }
 
-# Print the build launch line from SKILL.md.
+# Print the build launch line of a task `probe`, as intake.sh runs it.
 build_line() {
-  grep -e '--label type=build' "$SKILL_DIR/SKILL.md" | grep -e '--agent lead' | head -1
+  bash "$SKILL_DIR/intake.sh" launch-line probe build
 }
 
 # Print the --settings argument of a launch line (stdin), still shell-quoted (eval it as the
@@ -98,11 +98,10 @@ main() {
 
   local line settings fence
   line="$(build_line)"
-  [ -n "$line" ] || die "no build launch line in $SKILL_DIR/SKILL.md"
+  [ -n "$line" ] || die "no build launch line from $SKILL_DIR/intake.sh"
   # The launch line runs <task dir>/harness: pin one into a throwaway task dir, as /delegate does before the launch.
   export DELEGATIONS_DIR; DELEGATIONS_DIR="$(mktemp -d)" || die "mktemp failed"
   mkdir "$DELEGATIONS_DIR/probe" && bash "$SKILL_DIR/pin.sh" "$DELEGATIONS_DIR/probe" >/dev/null || die "pin failed"
-  line="${line//<id>/probe}"
   eval "settings=$(line_settings <<<"$line")" || die "cannot evaluate the --settings argument"
   [ -n "$settings" ] || die "build launch line has no --settings"
   [ -f "$settings" ] || die "settings file not found: $settings"

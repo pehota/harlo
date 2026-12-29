@@ -25,7 +25,7 @@ EVAL_SUBJECT=intake
 # ---- pure ---------------------------------------------------------------------------------
 
 # Export HARLO_SPLIT as quality/<name>.sh when the Request has a `Stub: <name>` header, else unset it
-# (SKILL.md, Split: HARLO_SPLIT swaps the split script). Arg: <request file>
+# (skills/delegate/split.md: HARLO_SPLIT swaps the split script). Arg: <request file>
 stub_env() {
   local stub
   stub="$(request_field "$1" Stub)"

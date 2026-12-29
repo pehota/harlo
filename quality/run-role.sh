@@ -77,7 +77,7 @@ case_problem() {
   fi
 }
 
-# Set STUB_CMD to the command line of the stub lead, launched like a real lead (SKILL.md step 8): an implementor
+# Set STUB_CMD to the command line of the stub lead, launched like a real lead (intake.sh launch-line): an implementor
 # gets the push fence (core.hooksPath on skills/delegate/git-hooks) and --add-dir for its task folder, as do a
 # reviewer and a verifier; a researcher and a refuter run in their task folder and need neither. A build role
 # also gets the repo's Node assignment (node_assignment), as a real build lead's launch line does. Args: <role> <task dir> <prompt> <settings json> <uuid> [<PATH=... or empty>]

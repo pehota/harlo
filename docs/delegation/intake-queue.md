@@ -146,7 +146,7 @@ Unchanged when the user runs it in his own session. When its prompt starts with
   and one review. It splits only when the words name several units that are separable, each with
   its own Done when and Done means, and splitting buys something (a unit can start sooner or run in
   parallel). The watcher computes the id in code before the intake runs and an intake never invents
-  one. (The Several units section of the skill is for a hand-run `/delegate` only.)
+  one. (The skill's `several-units.md` is for a hand-run `/delegate` only; the intake's own rules are in `intake-mode.md` and `split.md`.)
 - **Split**: the intake writes `split.json` (the split plan, [task-graph.md](task-graph.md) §2) in the
   given id's folder and runs `split.sh` on it (`HARLO_SPLIT` swaps the script, for evals), which
   writes one queued task folder per unit with its `After:` list and `## Inputs`. On exit 1 it

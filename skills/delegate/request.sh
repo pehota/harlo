@@ -12,7 +12,7 @@
 # is accepted, the header is ignored.
 # The file is written under a temp name and published under its final name
 # `<YYYYMMDD-HHMMSS>-<n>.md`, so a reader never sees half a file. Then it makes sure the watcher is
-# live in the leads session (the start line of SKILL.md step 8, with the env the watcher needs), since
+# live in the leads session (intake.sh's watcher start line, with the env the watcher needs), since
 # only the watcher dispatches Requests. --repo is stored as an absolute path. The intake lock
 # (hc-session.sh) covers publish and watcher check, so a watcher about to exit cannot strand the
 # Request. Prints the Request's path.
@@ -88,7 +88,7 @@ place_request() {
 
 # Start the watcher with the env it needs: `hc run` starts it without ours, and a watcher that does
 # not see INTAKE_DIR, the leads session and the rest would strand the Request or dispatch through
-# the wrong session. Same start line as SKILL.md step 8, plus `env`. Returns 1 when it fails.
+# the wrong session. Same start line as intake.sh, plus `env`. Returns 1 when it fails.
 start_watcher() {
   set_env_args INTAKE_DIR HARLO_LEADS_SESSION DISPATCH_EVERY_SEC DELEGATIONS_DIR CHECK_EVERY_MIN MAX_INTAKES PATH
   hc_leads run --bg --no-parent --name delegation-watch env ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} bash "$HERE/delegation-watch.sh" >/dev/null
