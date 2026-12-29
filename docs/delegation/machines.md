@@ -53,8 +53,17 @@ repeat: every `pr.sh` command can be rerun.
 
 ### Cards
 
-- Cards of all machines share the columns and the sort. The card row `<machine>/<lead>` tells them
-  apart, with the machine's name in harlo's list, not its host name.
+- Cards of all machines share the columns and the sort. A card of another machine names it on row 3,
+  after the type; a card of this machine does not. Row 4 keeps `<machine>/<lead>`. The name is the one
+  in harlo's list, not the host name.
+
+  | Machine | Row 3 | Name colour | Rest of the card |
+  |---|---|---|---|
+  | this machine | `build` | | as today |
+  | connected | `build · big-mac` | cyan | as today |
+  | reconnecting | `build · big-mac reconnecting` | yellow | as today, actions off |
+  | offline | `build · big-mac offline` | red | dim, actions off |
+
 - A card is identified by its task address `<machine>/<id>`: two machines can hold the same id.
 - `After:` and `Blocked by:` name tasks of the same machine.
 - Every key works on a remote card as on a local one.
@@ -84,14 +93,19 @@ repeat: every `pr.sh` command can be rerun.
 - Local tasks refresh as in [board.md](board.md) (folder watch and `hc events`).
 - Each other machine gets one `harlo ls` every 15 s, and at once after an action on it. At most one
   call per machine runs at a time. A call's cost is one pass over that machine's task folders.
+- Reconnecting: hc reports `connecting`, or a read failed while hc still reports the machine as
+  connected. Offline: hc reports `unreachable` or `needs_login`, or the machine has no harlo. An offline
+  machine stays offline until a read works, so hc's retries do not make its colour flicker.
 - Machines load independently. A slow or sleeping one never delays the others or the keys.
 
 ### Machine lines
 
-A machine that needs attention gets one line above the footer; a healthy one gets none.
+A machine that needs attention gets one line above the footer; a healthy one gets none. Its name has the
+colour of the card table above, here and in the machine popup.
 
 | Case | Line | Cards |
 |---|---|---|
+| reconnecting | `big-mac: reconnecting` | the last known ones of this board run, marked reconnecting, actions off |
 | unreachable | `small-mack: offline (unreachable)` | the last known ones of this board run, marked offline, actions off |
 | SSH login expired | `big-mac: offline (needs login) · a log in` | same |
 | harlo not installed | `vps: offline (harlo not installed) · u install` | none |
