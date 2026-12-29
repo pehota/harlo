@@ -35,7 +35,7 @@ p="$(stub_prompt researcher 'THE BRIEF')"
 assert_eq 'Spawn the researcher subagent (Agent tool, subagent_type "researcher") with exactly the brief below, then reply with its return verbatim and nothing else. Do no other work.' "$(printf '%s\n' "$p" | sed -n 1p)" "stub prompt: the fixed first line"
 assert_eq "THE BRIEF" "$(printf '%s\n' "$p" | sed -n 3p)" "stub prompt: the brief follows after a blank line"
 
-# ---- the stub command: the launch of a real lead (SKILL.md step 8) -----------------------------------------
+# ---- the stub command: the launch of a real lead (`intake.sh launch-line`) -----------------------------------------
 HOOKS="$(cd "$SKILL_DIR" && pwd -P)/git-hooks"
 stub_command implementor /t/task PROMPT '{"s":1}' U1
 CMD=" ${STUB_CMD[*]} "
