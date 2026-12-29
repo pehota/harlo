@@ -99,7 +99,14 @@ func sideOverSSH(r route) (string, error) {
 	if res.Code != 0 || json.Unmarshal(res.Stdout, &info) != nil {
 		return "", fmt.Errorf("%s: cannot read the version of harlo there", r.m.Name)
 	}
-	return sideBehind(compareVersions(info, buildVersion()), setupBehindThere(r.m, r.harlo))
+	return sideBehind(compareVersions(info, buildVersion()), setupBehindThere(r.m, r.quietly))
+}
+
+// quietly is r.harlo over ssh without what it writes to stderr, which would be shown as it comes: for a
+// check of ours that the user did not ask to see.
+func (r route) quietly(args ...string) (remoteResult, error) {
+	res, err := r.sh("exec 2>/dev/null\n"+harloRun+`harlo_run "$@" </dev/null`+"\n", 0, args...)
+	return harloOutcome(r.m, res, err)
 }
 
 // installCheckOn is `harlo install --check --machine m`.
@@ -125,9 +132,12 @@ func installCheckOn(c console, name string) int {
 	var check report
 	switch {
 	case res.Code == 2:
-		return c.fail(fmt.Errorf("%s: harlo there is too old to check itself: run `harlo update --machine %s`", name, name))
+		c.fail(fmt.Errorf("%s: harlo there is too old to check itself: run `harlo update --machine %s`", name, name))
+		return res.Code
 	case json.Unmarshal(res.Stdout, &check) != nil:
-		return c.fail(fmt.Errorf("%s: cannot read the check of harlo there", name))
+		io.WriteString(c.Err, withoutHidden(string(res.Stderr), name))
+		c.fail(fmt.Errorf("%s: cannot read the check of harlo there", name))
+		return cmp.Or(res.Code, 1)
 	}
 	wordSetup(check.Items, name)
 	if c.JSON {
@@ -282,6 +292,19 @@ const (
 	applyTimeout = 30 * time.Minute
 )
 
+// neutralCommits keeps every missing commit, but not a subject that names what harlo hides.
+func neutralCommits(commits []string) []string {
+	shown := make([]string, len(commits))
+	for i, commit := range commits {
+		sha, subject, _ := strings.Cut(commit, " ")
+		if namesHc.MatchString(subject) {
+			commit = sha + " (a change to harlo's own setup)"
+		}
+		shown[i] = commit
+	}
+	return shown
+}
+
 // updateOn is `harlo update --machine m`: look there, ask here, apply there, read the version again.
 func updateOn(c console, name string, yesGiven bool) int {
 	m, err := findMachine(name)
@@ -344,7 +367,7 @@ func updateOn(c console, name string, yesGiven bool) int {
 	if err != nil {
 		return c.fail(fmt.Errorf("%s: %w", name, err))
 	}
-	res.Commits = append(res.Commits, look.Commits...)
+	res.Commits = append(res.Commits, neutralCommits(look.Commits)...)
 	if err := refuseUpdate(look, checkoutAt{Machine: name, Root: res.Root}); err != nil {
 		return c.fail(err)
 	}
@@ -364,7 +387,7 @@ func updateOn(c console, name string, yesGiven bool) int {
 	if len(look.Commits) == 0 {
 		fmt.Fprintf(c.text(), "No commits are missing on %s (%s), but harlo is not fully installed from them.\n", name, current)
 	} else {
-		fmt.Fprintf(c.text(), "Missing commits on %s (now %s):\n  %s\n", name, current, strings.Join(look.Commits, "\n  "))
+		fmt.Fprintf(c.text(), "Missing commits on %s (now %s):\n  %s\n", name, current, strings.Join(res.Commits, "\n  "))
 	}
 	question := updateQuestion(checkoutAt{Machine: name, Root: res.Root})
 	if err := confirm(c, yesGiven, question); err != nil {

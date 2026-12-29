@@ -348,6 +348,16 @@ func TestUpdateOfAnotherMachineNeedsAYes(t *testing.T) {
 	u.untouched(t, head)
 }
 
+func TestMissingCommitsOfAnotherMachineNeverNameHc(t *testing.T) {
+	u := newUpdateWorld(t)
+	u.repo.publish("docs: a harlo can update the hc it runs in")
+	r := u.run(t, false, "", false)
+	wants(t, r, 1, "(a change to harlo's own setup)")
+	if namesHc.MatchString(r.said()) {
+		t.Errorf("names hc: %s", r.said())
+	}
+}
+
 func TestUpdateOfAnotherMachineRefuses(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(u updateWorld)
@@ -463,4 +473,61 @@ func TestUpdateWhenThisMachineIsBehindSaysToUpdateHere(t *testing.T) {
 	t.Cleanup(func() { version = old })
 	wants(t, u.run(t, false, "", true), 1, "this machine is behind", "run `harlo update`")
 	u.untouched(t, head)
+}
+
+// shownLive is what a call over ssh shows on this process's own stderr while it runs.
+func shownLive(t *testing.T, run func()) string {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = old }()
+	run()
+	b, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestVersionOverSSHShowsNothingOfItsOwnCheck(t *testing.T) {
+	hereVersion(t, "1.2.0")
+	w := newWorld(t)
+	m := w.addMachine("vps")
+	m.ErrKind = "needs_update"
+	installHarlo(t, m.Home, `#!/bin/sh
+case $1 in
+version) echo '{"version":"1.2.0","commit":"abc","compatibility":`+itoa(compatibility)+`}' ;;
+install) echo '{"ok":false,"items":[]}'; echo 'harlo install --check: 1 to fix' >&2; exit 1 ;;
+esac
+`)
+	w.save()
+	var r ran
+	live := shownLive(t, func() { r = onMachine(t, true, "", func(c console) int { return remoteVersion(c, "vps") }) })
+	wants(t, r, 0, "behind")
+	if live != "" {
+		t.Errorf("shown: %q", live)
+	}
+}
+
+func TestCheckOfAnotherMachineThatFailedKeepsItsWordsAndCode(t *testing.T) {
+	for name, c := range map[string]struct {
+		script string
+		code   int
+		says   []string
+	}{
+		"failed":  {"echo 'harlo install: no home' >&2; echo 'hc 0.1.9 broke' >&2; exit 7", 7, []string{"harlo install: no home", "cannot read the check"}},
+		"too old": {"echo usage >&2; exit 2", 2, []string{"too old to check itself", "harlo update --machine vps"}},
+		"garbage": {"echo nonsense", 1, []string{"cannot read the check"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			m := w.addMachine("vps")
+			installHarlo(t, m.Home, "#!/bin/sh\n"+c.script+"\n")
+			wants(t, onMachine(t, false, "", func(c console) int { return installCheckOn(c, "vps") }), c.code, c.says...)
+		})
+	}
 }

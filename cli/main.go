@@ -127,6 +127,7 @@ func run(args []string) int {
 		case line.Machine != "":
 			return installOn(c, line.Machine, line.Flags["--yes"])
 		}
+		asJSON = installReportsJSON(line.Flags["--json"], !isTerminal(os.Stdout))
 		return runInstall(installArgs{Check: line.Flags["--check"], Yes: line.Flags["--yes"], JSON: asJSON})
 	case "update":
 		if line.Machine != "" {
@@ -151,6 +152,12 @@ func run(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// installReportsJSON is the output rule of `harlo install`: what a harlo on another machine started is
+// shown to its user, so a pipe there does not make it JSON.
+func installReportsJSON(asked, piped bool) bool {
+	return asked || piped && os.Getenv("HARLO_ELSEWHERE") != "1"
 }
 
 func badUsage(cause string) int {

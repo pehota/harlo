@@ -60,7 +60,8 @@ incompatible harlo: `u` updates that checkout and never makes a second one.
 ## 2. Commands
 
 All take `--machine <name>`, except `board` and `machine`. Without it they act on this machine.
-All but `board` and `attach` print JSON with `--json` and when piped.
+All but `board` and `attach` print JSON with `--json` and when piped. A `harlo install` that another machine runs for its user
+prints text also when piped.
 
 | Command | Does | Wraps |
 |---|---|---|
@@ -326,6 +327,7 @@ two machines with the same harlo version have the same hc. No machine copies its
   update itself.
 - It stops and changes nothing when that checkout has local edits, commits of its own or another branch.
 - `--yes` answers the confirm; without a terminal and without it nothing changes.
+- For another machine a missing commit whose subject names hc shows as its id and `a change to harlo's own setup`.
 - When this machine has unpushed harlo commits it says `push harlo first`: machines get harlo from GitHub.
 - `install.sh` alone is the rebuild after local commits: a land updates the scripts at once, but not the binary.
 - When this machine is the older one, `u` updates this machine and asks the user to reopen the board.

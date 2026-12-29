@@ -112,9 +112,11 @@ func TestMachineAddAsksOnlyAUserAtATerminal(t *testing.T) {
 		if asked != c.asks || installed != c.added || (w.list() != "") != c.added || (code == 0) != c.added || !strings.Contains(said, c.says) {
 			t.Errorf("%+v: code %d list %q said %q", c, code, w.list(), said)
 		}
-		// A login typed on the terminal shows what the connection says.
-		loginTyped := c.kind == "needs_login" && c.added
-		if !loginTyped && (namesHc.MatchString(said) || strings.Contains(said, "0.1.23")) {
+		// What the connection says on the terminal is passed on, but not what names what is hidden.
+		if c.kind == "needs_login" && c.added && !strings.Contains(said, "open the link to go on") {
+			t.Errorf("the login's own text is lost: %q", said)
+		}
+		if namesHc.MatchString(said) || strings.Contains(said, "0.1.23") || strings.Contains(said, `"error"`) {
 			t.Errorf("%s names what is hidden: %q", c.kind, said)
 		}
 	}
@@ -424,8 +426,31 @@ func TestMachineAddPutsWhatIsMissingThereWithoutTheTerminal(t *testing.T) {
 		w.save()
 		var s session
 		code := machineAdd(s.io(true, "y\n"), "me@box")
-		if code != 0 || strings.Contains(s.err.String(), "noise") != c.terminal {
+		if code != 0 || strings.Contains(s.err.String(), "open the link") != c.terminal {
 			t.Errorf("%+v: code %d, said %q", c, code, s.err.String())
 		}
+	}
+}
+
+func TestAFailedAddOrLoginOnTheTerminalShowsNoRawError(t *testing.T) {
+	w := newWorld(t)
+	w.AddErr, w.InstallErr = map[string]string{"me@box": "needs_login"}, "needs_login"
+	w.addMachine("vps").State = "unreachable"
+	w.LoginErr = "unreachable"
+	short(t, &connectWait, time.Millisecond)
+	w.save()
+	for name, run := range map[string]func(console) int{
+		"add":   func(c console) int { return machineAdd(c, "me@box") },
+		"login": func(c console) int { return machineLogin(c, "vps") },
+	} {
+		var s session
+		code := run(s.io(true, "y\n"))
+		said := s.out.String() + s.err.String()
+		if code != 1 || strings.Contains(said, `"error"`) || namesHc.MatchString(said) {
+			t.Errorf("%s: %d %q", name, code, said)
+		}
+	}
+	if !strings.Contains(w.log(), "machine login") {
+		t.Errorf("calls: %s", w.log())
 	}
 }

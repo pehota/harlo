@@ -493,7 +493,7 @@ func remoteVersion(c console, name string) int {
 	}
 	var behind, note string
 	if cannotTalk {
-		side, err := sideBehind(compareVersions(info, buildVersion()), setupBehindThere(m, overSSH.harlo))
+		side, err := sideBehind(compareVersions(info, buildVersion()), setupBehindThere(m, overSSH.quietly))
 		if err != nil {
 			return c.fail(err)
 		}

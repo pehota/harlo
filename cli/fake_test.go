@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/term"
 )
 
 type fakeMachine struct {
@@ -31,6 +33,7 @@ type fakeHc struct {
 	AddErr   map[string]string // target -> error kind of a quiet add
 	// InstallErr is the error kind of the first add with --install, as a quiet one gets it.
 	InstallErr string
+	LoginErr   string // the error kind of a login on the terminal
 	Terminals  map[string][]string
 	Runs       map[string]*fakeRun // address -> a long run
 	Next       fakeNext            // how the next long runs behave
@@ -309,6 +312,13 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 					saveFake(dir, f)
 					return hcFail(kind, "cannot add "+target)
 				}
+				// The real one asks for a login only with a terminal to report on.
+				switch {
+				case term.IsTerminal(2):
+					fmt.Fprint(os.Stderr, "open the link to go on")
+				case f.AddErr[target] == "needs_login":
+					return hcFail("needs_login", "cannot add "+target)
+				}
 			}
 			_, host, _ := strings.Cut("@"+target, "@")
 			host = host[strings.LastIndex(host, "@")+1:]
@@ -317,6 +327,9 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 			saveFake(dir, f)
 			return printJSON(view(m))
 		case "login":
+			if kind := f.LoginErr; kind != "" {
+				return hcFail(kind, argv[0]+" is unreachable: no route")
+			}
 			m := f.find(argv[0])
 			m.State = "connected"
 			saveFake(dir, f)

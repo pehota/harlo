@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var (
@@ -678,9 +680,71 @@ func registerQuietly(target string, install bool) (hcMachine, error) {
 func onTerminal(c console, args ...string) ([]byte, error) {
 	var stdout bytes.Buffer
 	cmd := hcCommand(machinesSession(), args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.In, &stdout, c.Err
-	err := cmd.Run()
+	cmd.Stdin, cmd.Stdout = c.In, &stdout
+	err := runShowing(cmd, c.Err)
 	return stdout.Bytes(), err
+}
+
+// shownWait is how long text without a newline, such as a prompt or a link, waits for the rest.
+const shownWait = 100 * time.Millisecond
+
+// runShowing runs cmd and passes what it writes to stderr on to out, without what harlo hides. Its
+// stderr is a terminal of our own: without one hc does not ask for a login.
+func runShowing(cmd *exec.Cmd, out io.Writer) error {
+	master, slave, err := openPty()
+	if err != nil {
+		return err
+	}
+	defer master.Close()
+	// Held open to the end, so that nothing of what was written is lost.
+	defer slave.Close()
+	cmd.Stderr = slave
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+
+	show := func(line []byte) {
+		if !namesHc.Match(line) && !isHcError(line) {
+			out.Write(line)
+		}
+	}
+	var pending []byte
+	var over bool
+	buf := make([]byte, 4096)
+	fd := int(master.Fd())
+	for {
+		ready, _ := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, int(shownWait.Milliseconds()))
+		if ready > 0 {
+			if n, _ := unix.Read(fd, buf); n > 0 {
+				pending = append(pending, buf[:n]...)
+				for end := bytes.IndexByte(pending, '\n'); end >= 0; end = bytes.IndexByte(pending, '\n') {
+					show(pending[:end+1])
+					pending = pending[end+1:]
+				}
+				continue
+			}
+		}
+		if len(pending) > 0 {
+			show(pending)
+			pending = nil
+		}
+		if over {
+			return err
+		}
+		select {
+		case err = <-ended:
+			over = true // one more round takes what is still there
+		default:
+		}
+	}
+}
+
+// isHcError says whether a line is hc's own error, which the caller words itself.
+func isHcError(line []byte) bool {
+	var out struct{ Error hcError }
+	return json.Unmarshal(bytes.TrimSpace(line), &out) == nil && out.Error != (hcError{})
 }
 
 // registerOnTerminal adds a connection with the user there to log in, putting there what is needed.

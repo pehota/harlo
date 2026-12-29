@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -200,4 +201,33 @@ func TestHarloRunForAnotherMachineIsToldItIsShownElsewhere(t *testing.T) {
 			t.Errorf("ssh %v: %q %v", overPlainSSH, res.Stdout, err)
 		}
 	}
+}
+
+type heard chan string
+
+func (h heard) Write(b []byte) (int, error) {
+	h <- string(b)
+	return len(b), nil
+}
+
+func TestAPromptWithoutNewlineIsShownWhileTheProgramWaits(t *testing.T) {
+	cmd := exec.Command("sh", "-c", `[ -t 2 ] || exit 9; printf 'open https://x.test ' >&2; read answer`)
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, ended := make(heard, 8), make(chan error, 1)
+	go func() { ended <- runShowing(cmd, said) }()
+	select {
+	case text := <-said:
+		if text != "open https://x.test " {
+			t.Errorf("shown %q", text)
+		}
+	case err := <-ended:
+		t.Fatalf("ended without showing it: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Error("held back")
+	}
+	input.Close()
+	<-ended
 }
