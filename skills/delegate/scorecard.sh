@@ -60,10 +60,12 @@
 #          ~/.harlo/delegations/<id>); the exact dir, never a prefix glob
 #   roles  <root>/<escaped>/*/subagents/agent-*.jsonl, role = agentType in the
 #          sibling agent-*.meta.json
-#   intake the session that launched the lead: a Bash `hc run` with
-#          `role=lead` naming the lead t-<id>, in a project dir without
-#          `-harlo-delegations` in its name; --intake overrides. A chained task
-#          is started by the watcher, so its intake is not found (n/a)
+#   intake the session that launched the lead: a Bash `intake.sh start <id>...` (runs
+#          without intake.sh: `hc run` with `role=lead` naming the lead t-<id>), in
+#          a project dir without `-harlo-delegations` in its name; --intake
+#          overrides. A queued task is started by the watcher: its intake is the one
+#          whose `intake.sh new|update` wrote it queued and printed its info block
+#          (without intake.sh: not found, n/a)
 # Diff: --diff <file>, else `git -C <Repo> diff --name-only <Base>..build/<id>`
 # with Base from checks.md; once build/<id> is deleted, `<Base>..<Landed:>` of task.md. Transcripts are kept 30 days, so the hook
 # close-done-leads.sh scores each task right after it is done.
@@ -373,19 +375,60 @@ intake_facts() {
       and ((.origin.kind // "human") == "human")
       and ((.message.content | type) == "string" or ((.message.content | type) == "array" and all(.message.content[]; .type != "tool_result")))
       and ((.message.content | content_text | test("^\\s*<(command-name|command-message|local-command|task-notification|system-reminder)")) | not);
+    # ---- runs through intake.sh: the launch and the info block happen inside the script
+    # a command without its heredoc bodies (the contract holds the user\u0027s words, which may quote commands) and
+    # with quoted text that could read as shell syntax blanked
+    def unheredoc: reduce split("\n")[] as $l ({end: null, out: []};
+        if .end != null then (if ($l | sub("^\t+"; "")) == .end then .end = null else . end)
+        else .out += [$l]
+          | (([$l | capture("(^|[^<])<<-?[ \t]*[\"\u0027]?(?<d>[A-Za-z_][A-Za-z0-9_]*)")] | first) as $m
+             | if $m then .end = $m.d else . end)
+        end) | .out | join("\n");
+    def shellcmd: unheredoc | gsub("\\\\\n"; " ")
+      | gsub("\"(?<s>[^\"]*)\"|\u0027(?<t>[^\u0027]*)\u0027"; (.s // .t // "") | if test("[ ;&|<>\n]") then "Q" else . end);
+    def is_intake: shellcmd | test("intake\\.sh +(new|update|start|decline|cancel-chain)( |$)");
+    # does `intake.sh <sub> ...` name this id, literally or as $ID set in the same command
+    def intake_names($sub):
+      shellcmd as $s
+      | ($s | test("(^|[^A-Za-z0-9_])ID=" + $id + "([^A-Za-z0-9-]|$)")) as $assigned
+      | [$s | scan("intake\\.sh +(?:" + $sub + ") +([^;&|\n)]*)") | .[0] | splits(" +")]
+      | any(.[]; . == $id or ($assigned and (. == "$ID" or . == "${ID}")));
+    def marker: "--- show the user verbatim ---\n";
+    # this task\u0027s info block in a result of intake.sh: from its first line to what info-block.sh prints after the
+    # stop line; the warnings of the next task in the same output are not part of it
+    def block:
+      [split(marker)[1:][] | select(startswith("Delegated " + $id + ":"))] | first // empty
+      | split("\n") as $l
+      | ([range(0; $l | length) | select($l[.] | test("^(Wrong\\? Stop it:|Starts after |Starts when )"))] | first) as $stop
+      | if $stop == null then $l
+        else $l[:$stop + 1] + (reduce $l[$stop + 1:][] as $x ({on: true, out: []};
+               if .on and ($x | test("^(Worktree setup:|full check:|Before the verifier runs|cp -n |No cp -n lines)"))
+               then .out += [$x] else .on = false end) | .out)
+        end
+      | join("\n");
     # the id as a whole word: b-1 must not match inside b-1-ui
     ("(^|[^A-Za-z0-9-])" + $id + "([^A-Za-z0-9-]|$)") as $idb
     | [inputs | select(.type == "user" or .type == "assistant")] as $L
-    # the launch: `hc run ... role=lead` for this id. The Restart line the intake
-    # writes into task.md matches too, but names the lead t-<id>-<n>; prefer t-<id>.
     | [$L[] | select(.type == "assistant") | .timestamp as $t | .message.content[]?
         | select(.type == "tool_use" and .name == "Bash")
-        | (.input.command // "") as $c
+        | {t: $t, id: .id, c: (.input.command // "")}] as $bash
+    | ([$L[] | select(.type == "user") | .timestamp as $t | .message.content | select(type == "array") | .[]
+        | select(.type == "tool_result") | {t: $t, id: .tool_use_id, out: (.content | content_text)}]) as $results
+    | [$bash[] | select(.c | is_intake)] as $intake
+    # the launch: `intake.sh start` naming the id, else (runs without intake.sh) `hc run ... role=lead` for it.
+    # The Restart line such an intake writes into task.md matches too, but names the lead t-<id>-<n>; prefer t-<id>.
+    | [$intake[] | select(.c | intake_names("start")) | {t, exact: true}] as $starts
+    # a queued task is not started by the intake: its launch is the write that printed its launch.sh block
+    | [$intake[] | select(.c | intake_names("new|update")) | . as $call
+        | select(any($results[]; .id == $call.id and (.out | contains("/" + $id + "/task.md (Status: queued") and contains(marker))))
+        | .t] as $queued
+    | [$bash[] | select(.c | is_intake | not) | .t as $t | .c as $c
         | select($c | test($idb) and test("\\bhc\\s+run\\b") and contains("role=lead"))
         | {t: $t, exact: (($c | test("--name t-" + $id + "[\"'"'"' ]"))
             or (($c | test("--name t-(\\$ID|\\$\\{ID\\})[\"'"'"' ]"))
                 and ($c | test("(^|[^A-Za-z0-9_])ID=[\"'"'"']?" + $id + "([^A-Za-z0-9-]|$)"))))}] as $runs
-    | (($runs | map(select(.exact)) | map(.t) | min) // ($runs | map(.t) | max)) as $launch
+    | ($starts + $runs) as $runs
+    | (($runs | map(select(.exact)) | map(.t) | min) // ($runs | map(.t) | max) // ($queued | max)) as $launch
     | select($launch != null)
     | ([$L[] | select(.type == "user" and .timestamp <= $launch)
         | select(.message.content | content_text | contains("<command-name>/delegate</command-name>")) | .timestamp] | max) as $from
@@ -394,11 +437,12 @@ intake_facts() {
     | ([$L[] | select(.type == "assistant" and .timestamp >= $from and .timestamp <= $launch) | .message.content[]?
         | select(.type == "tool_use" and .name == "AskUserQuestion")] | length) as $asks
     | ([$L[] | select(human and .timestamp > $from and .timestamp <= $launch)] | length) as $typed
-    | ([$L[] | select(.type == "assistant" and .timestamp >= $from and .timestamp < $end) | .message.content[]?
-        | select(.type == "tool_use" and .name == "Bash" and (.input.command // "" | contains("info-block.sh") and test($idb))) | .id] | first) as $ib
-    | ([$L[] | select(.type == "user") | .timestamp as $t | .message.content | select(type == "array") | .[]
-        | select(.type == "tool_result" and .tool_use_id == $ib) | {t: $t, out: (.content | content_text)}] | first) as $res
-    | (if $ib == null or $res == null then "not run"
+    # the block intake.sh printed last for this id, else the first `info-block.sh` run for it
+    | def in_window: select(.t >= $from and .t < $end);
+      ([$intake[] | in_window | . as $call | $results[] | select(.id == $call.id) | {t, out: (.out | block)}] | last) as $printed
+    | ([$bash[] | in_window | select(.c | (is_intake | not) and contains("info-block.sh") and test($idb))] | first) as $ib
+    | ($printed // ([$results[] | select(.id == $ib.id)] | first)) as $res
+    | (if $res == null then "not run"
        else ([$L[] | select(.type == "assistant" and .timestamp > $res.t and .timestamp < $end) | .message.content[]?
               | select(.type == "text") | .text] | join("\n")) as $shown
          | ($res.out | norm) as $x

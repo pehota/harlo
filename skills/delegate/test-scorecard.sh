@@ -480,4 +480,103 @@ usum4="$(bash "$SCORECARD" --summary "$TMP/u/re" "$TMP/u/rf" "$TMP/u/rg" "$TMP/u
 assert_eq "cache_read 99000000 > 2x median 8054960" "$(ucell "$usum4" rh)" "a large median of an even count prints as a whole number, not 8.05496e+06"
 
 echo "# pass=$PASS fail=$FAIL"
+
+# ---- intake through intake.sh ------------------------------------------------------
+# The launch and the info block now run inside intake.sh: the transcript shows `intake.sh start|new|update`
+# and the block is in that call's result, after the marker (the warnings above it are not part of it).
+IS="$TMP/intake-sh"; mkdir -p "$IS/projects/-x-repo"
+IJ="$IS/projects/-x-repo/s.jsonl"
+tline() { jq -cn --arg t "2026-12-01T$1.000Z" "${@:2}"; }
+typed() { tline "$1" --arg c "$2" '{type:"user",timestamp:$t,message:{role:"user",content:$c}}' >> "$IJ"; }
+bash_call() { tline "$1" --arg id "$2" --arg c "$3" '{type:"assistant",timestamp:$t,message:{id:$id,role:"assistant",content:[{type:"tool_use",id:$id,name:"Bash",input:{command:$c}}],usage:{input_tokens:1,output_tokens:1}}}' >> "$IJ"; }
+returns() { tline "$1" --arg id "$2" --arg c "$3" '{type:"user",timestamp:$t,message:{role:"user",content:[{type:"tool_result",tool_use_id:$id,content:$c}]}}' >> "$IJ"; }
+shows() { tline "$1" --arg c "$2" '{type:"assistant",timestamp:$t,message:{id:("s"+$t),role:"assistant",content:[{type:"text",text:$c}],usage:{input_tokens:1,output_tokens:1}}}' >> "$IJ"; }
+info_of() { printf 'Delegated %s: Title %s\nDone when: you can.\n| Done means | Proves |\n|---|---|\n| w | a |\nWrong? Stop it: send t-%s the word stop.' "$1" "$1" "$1"; }
+queued_of() { printf 'Delegated %s: Title %s\nDone when: you can.\n| Done means | Proves |\n|---|---|\n| w | a |\nStarts after b-0 is done. Stopping b-0 cancels it.\nfull check: the repo declares none' "$1" "$1"; }
+block_of() { printf -- '--- show the user verbatim ---\n%s' "$1"; }
+written() { printf 'written: /d/%s/task.md (Status: %s)' "$1" "$2"; }
+# Args: <id>; prints "<info> <launch hh:mm:ss>", or "none"
+facts() { local j; j="$(intake_facts "$IJ" "$1")"; [ -n "$j" ] || { echo none; return; }; jq -r '"\(.info) \(.launch[11:19])"' <<< "$j"; }
+fresh() { : > "$IJ"; typed 10:00:00 '<command-name>/delegate</command-name> words'; }
+
+# start of one id, with warnings above the block; a `new ... && ... start` chain whose contract names other ids
+fresh
+bash_call 10:01:00 c1 "bash /s/intake.sh new b-1 --type build --repo /r <<'CONTRACT' && bash /s/intake.sh start b-1
+## Goal (the user's words)
+run intake.sh start b-9 and info-block.sh b-9, hc run --label role=lead
+CONTRACT"
+returns 10:01:30 c1 "$(written b-1 launching)
+next: intake.sh start b-1
+warnings:
+- .claude/settings.json: {deny}
+$(block_of "$(info_of b-1)")"
+shows 10:02:00 "Here it is.
+
+$(info_of b-1)
+
+Warnings: a deny rule."
+assert_eq "verbatim 10:01:00" "$(facts b-1)" "intake.sh: new && start chain, block compared without the warnings"
+assert_eq none "$(facts b-9)" "intake.sh: an id named only in the contract text launched nothing"
+assert_eq "60" "$(intake_facts "$IJ" b-1 | jq .seconds)" "intake.sh: seconds run from /delegate to the start call"
+assert_eq "$IJ" "$(CLAUDE_PROJECTS_DIR="$IS/projects" find_intake b-1)" "intake.sh: the intake is discovered"
+
+# several ids in one start; one block shown as printed, one retyped, one left out
+fresh
+bash_call 10:01:00 c1 'bash "/s/intake.sh" start --base main b-1 b-1-ui b-2'
+returns 10:01:30 c1 "warnings:
+- one
+$(block_of "$(info_of b-1)")
+warnings:
+- two
+$(block_of "$(info_of b-1-ui)")
+$(block_of "$(info_of b-2)")"
+shows 10:02:00 "$(info_of b-1)
+$(info_of b-1-ui | sed 's/| w | a |/| Topic | a |/')"
+assert_eq "verbatim 10:01:00" "$(facts b-1)" "intake.sh: several ids, this id's block shown"
+assert_eq "retyped 10:01:00" "$(facts b-1-ui)" "intake.sh: several ids, this id's block retyped"
+assert_eq "retyped 10:01:00" "$(facts b-2)" "intake.sh: several ids, this id's block left out"
+
+# the block is not shown when nothing printed it
+fresh
+bash_call 10:01:00 c1 '/s/intake.sh start b-1'
+returns 10:01:30 c1 'not launched: b-1: repo not trusted'
+assert_eq "not run 10:01:00" "$(facts b-1)" "intake.sh: a start that printed no block"
+
+# $ID form
+fresh
+bash_call 10:01:00 c1 'ID=b-1; bash /s/intake.sh new "$ID" --type build < c && bash /s/intake.sh start "$ID"'
+returns 10:01:30 c1 "$(block_of "$(info_of b-1)")"
+shows 10:02:00 "$(info_of b-1)"
+assert_eq "verbatim 10:01:00" "$(facts b-1)" "intake.sh: start \$ID"
+
+# a queued task: new --after is its launch
+fresh
+bash_call 10:01:00 c1 'bash /s/intake.sh new b-3 --type build --after b-0 < c.md'
+returns 10:01:30 c1 "$(written b-3 queued)
+$(block_of "$(queued_of b-3)")"
+shows 10:02:00 "$(queued_of b-3)"
+assert_eq "verbatim 10:01:00" "$(facts b-3)" "intake.sh: queued through new --after"
+
+# a queued unit written by update: the last write and its block count
+fresh
+bash_call 10:01:00 c1 'bash /s/intake.sh update b-4 < unit.md'
+returns 10:01:30 c1 "$(written b-4 queued)
+$(block_of "$(queued_of b-4)")"
+bash_call 10:03:00 c2 'bash /s/intake.sh update b-4 < answer.md'
+returns 10:03:30 c2 "$(written b-4 queued)
+$(block_of "$(queued_of b-4 | sed 's/| w | a |/| new | a |/')")"
+shows 10:04:00 "$(queued_of b-4 | sed 's/| w | a |/| new | a |/')"
+assert_eq "verbatim 10:03:00" "$(facts b-4)" "intake.sh: queued unit through update"
+
+# an update before the start (a lint fix, an answer) is not the launch; a paused new launched nothing
+fresh
+bash_call 10:01:00 c1 'bash /s/intake.sh new b-5 --type build < c'
+returns 10:01:30 c1 "$(written b-5 launching)"
+bash_call 10:02:00 c2 'bash /s/intake.sh update b-5 < fix'
+returns 10:02:30 c2 "$(written b-5 launching)"
+assert_eq none "$(facts b-5)" "intake.sh: new and update alone launched nothing"
+bash_call 10:03:00 c3 'bash /s/intake.sh start b-5'
+returns 10:03:30 c3 "$(block_of "$(info_of b-5)")"
+shows 10:04:00 "$(info_of b-5)"
+assert_eq "verbatim 10:03:00" "$(facts b-5)" "intake.sh: the start is the launch"
 [ "$FAIL" -eq 0 ]
