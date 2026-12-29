@@ -52,6 +52,9 @@ func (m model) unseenAll() []machinePing {
 // openPings opens the popup on unseen pings, unless a popup is open (typed text is never replaced); a
 // later read tries again. Pings the popup was closed on do not open it again.
 func (m *model) openPings() {
+	if m.popup != nil && m.popup.kind == popupPings && len(m.unseenAll()) == 0 {
+		m.popup = nil // they were marked seen on another board
+	}
 	if m.popup != nil {
 		return
 	}

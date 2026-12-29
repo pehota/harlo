@@ -101,6 +101,15 @@ func TestClosingThePingsMarksTheShownCountOnItsMachine(t *testing.T) {
 	}
 }
 
+func TestPingsSeenOnAnotherBoardCloseThePopup(t *testing.T) {
+	m, _ := markWorld(t, standIn)
+	s := pinged("13:00:00", "14:30:00")
+	s.Seen = 2
+	if m, _ = send(m, answered("vps", s)); m.popup != nil {
+		t.Errorf("nothing is left to show: %+v", m.popup)
+	}
+}
+
 func TestAFailedMarkShowsAnErrorAndThePingStaysUnseen(t *testing.T) {
 	m, _ := markWorld(t, "#!/bin/sh\necho 'harlo: disk full' >&2\nexit 1\n")
 	m, cmd := press(m, "esc")
