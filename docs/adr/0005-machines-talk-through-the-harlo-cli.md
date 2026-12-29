@@ -33,6 +33,8 @@ scripts and rules.
 - Work that changes a repo or an install runs in its own terminal on the machine, not in a call from
   the laptop, so a dropped connection cannot stop it halfway.
 - hc owns addresses, connections and SSH logins. harlo stores only which hc machines it uses.
+- hc is hidden behind harlo: each harlo keeps the hc of its own machine at its pin, so equal harlo versions mean equal
+  hc versions. Only when the two hc cannot talk to each other does harlo call the other harlo over plain ssh.
 - Machines are never registered in the leads hc session. The watcher and the sweep list that session: another
   machine's leads would count towards this machine's lead cap, and one whose task id matches a finished task
   here would be closed.

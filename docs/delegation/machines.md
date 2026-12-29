@@ -20,6 +20,10 @@ agent ─────────  harlo new --machine ──► harlo new ─�
 - The Go code is thin. Task rules stay in the scripts of `skills/delegate/`, which the commands wrap.
 - A remote command is the same command run there: `harlo X --machine m` runs `harlo X` on `m`.
   Arguments go as an argument list, never through a shell string.
+- hc is hidden behind harlo. Each harlo owns the hc of its own machine: it compares it with its own pin and updates it
+  (§5). On the Board, and in every command for another machine, the user only sees harlo: no machine line, popup or
+  question names hc or its version. `harlo install` on the machine itself does name it.
+  In the code all use of hc and ssh to reach another machine sits in one place, which offers "run this harlo command on m".
 - Errors are loud: a non-zero exit code and the cause on stderr, which the Board shows.
 
 ### How a command reaches another machine
@@ -29,14 +33,19 @@ agent ─────────  harlo new --machine ──► harlo new ─�
 | reads and short writes | `ls`, `show`, `version`, `new`, `answer`, `retry`, the smaller board actions | `hc exec --on m` |
 | long work | `land`, `pr`, `install`, `update`, a push | an hc terminal there: `hc run --on m --bg --no-parent`, then `hc wait` and `hc read` |
 | needs the user's keyboard | `attach`, logins, accepting a repo's trust | an hc terminal there that the user attaches to |
+| the two hc cannot talk to each other | `version`, `update` | plain ssh in the user's terminal, to the address hc has for `m` |
 
+- Reads and short writes use `hc exec --json`: hc exits 0 when the command was started, and success is `code` 0 in the
+  output (a timeout or a signal gives `code` null). Any other exit is hc's own error.
 - `hc exec` ends everything it started after 60 s, or when the caller goes away. Long work therefore never
   uses it: a land must not stop halfway because the laptop slept.
 - A long-work terminal has a fixed name per action and task or machine (at most 32 characters of
-  `a-z 0-9 - _`, so long ids are shortened). hc names are unique, so a second board cannot start the same
-  land, and a board that lost its link finds the run again.
-- `hc wait` returning after its check-in time means still running, not failed. Success comes from the exit
-  code; the text comes from `hc read` and is only shown, never parsed. The terminal is removed after that.
+  `a-z 0-9 - _`, so long ids are shortened). hc names are unique among live terminals, so a second board cannot start
+  the same land while it runs. Before it starts one, the board looks the name up: a live run is waited on, a finished
+  one is read and removed first. So a board that lost its link finds the run again.
+- `hc wait` returning after its check-in time means still running, not failed. It exits 0 also when the program failed
+  or still runs. Success is `ended` true with `exit_code` 0 in its JSON; a program ended by a signal has `exit_code`
+  null and failed. The text comes from `hc read` and is only shown, never parsed. The terminal is removed after that.
 
 ### Finding harlo on a machine
 
@@ -53,7 +62,7 @@ All but `board` and `attach` print JSON with `--json` and when piped.
 |---|---|---|
 | `harlo board` | the interactive board, all machines | |
 | `harlo version` | version, commit and compatibility number | |
-| `harlo ls` | everything the board needs from one machine, in one call: the same version fields, hc version, whether the watcher is live, tasks, Requests (pending and failed), intakes, live leads, pings and the seen count | `task_rows`, `hc ls` |
+| `harlo ls` | everything the board needs from one machine, in one call: the same version fields, whether that machine needs an update, whether the watcher is live, tasks, Requests (pending and failed), intakes, live leads, pings and the seen count | `task_rows`, `hc ls` |
 | `harlo show <id>` | Summary data, `task.md` and, for research, `report.md` | |
 | `harlo attach <id>` | opens the current lead's chat | `hc attach` |
 | `harlo new "<text>" [--repo <path>]` | writes a Request | `request.sh` |
@@ -123,11 +132,11 @@ Times in `harlo ls --json` carry their UTC offset, so machines in different time
 - Local tasks refresh as in [board.md](board.md) (folder watch and `hc events`).
 - Each other machine gets one `harlo ls` every 15 s, and at once after an action on it. At most one
   call per machine runs at a time. A call's cost is one pass over that machine's task folders.
-- Reconnecting: hc reports `connecting`, or a read failed because of the connection. Offline: hc reports
-  `unreachable` or `needs_login`, or the machine has no harlo. An offline machine stays offline until a read
-  works, so hc's retries do not make its colour flicker.
-- Any other failed read (a missing tool, bad JSON, a hung hc) is not a connection problem: the machine gets a
-  line with the cause.
+- Reconnecting: hc reports `connecting`, or it reports `connected` and a read failed with hc's error kind
+  `unavailable`. Offline: hc reports `unreachable`, `needs_login` or `needs_update`, or the machine has no harlo. An
+  offline machine stays offline until a read works, so hc's retries do not make its colour flicker.
+- Any other failed read (a missing tool, bad JSON, a timeout of the command, a hung hc on this machine) is not a
+  connection problem: the machine gets a line with the cause.
 - When a machine has a `pr` or queued task and no live watcher, the board starts the watcher there, by the
   same rule as on this machine.
 - Machines load independently. A slow or sleeping one never delays the others or the keys.
@@ -140,7 +149,7 @@ symbol and colour of the card table above, here and in the machine popup.
 | Case | Line | Cards |
 |---|---|---|
 | reconnecting | `↻ big-mac` | the last known ones of this board run, marked `↻`, actions off |
-| unreachable | `○ small-mack: unreachable` | the last known ones of this board run, marked `○`, actions off |
+| unreachable, also when ssh waits for a browser check | `○ small-mack: unreachable · a log in` | the last known ones of this board run, marked `○`, actions off |
 | SSH login expired | `○ big-mac: needs login · a log in` | same |
 | harlo not installed | `○ vps: harlo not installed · u install` | none |
 | `harlo ls` failed | `big-mac: harlo ls failed: <cause>` | the last known ones, actions off |
@@ -149,8 +158,8 @@ symbol and colour of the card table above, here and in the machine popup.
 | same tag and commit count, other commit | `big-mac: harlo runs another version (1.3.0-2-gd2bae16, here 1.3.0-2-g1481a49) · u update` | shown, actions work |
 | incompatible | `big-mac: incompatible harlo (1.3.0 → 2.0.0) · u update` | none |
 | Claude logged out | `big-mac: Claude is logged out · a log in` | shown |
-| hc older than the pin | `big-mac: hc 0.1.22, harlo is tested with 0.1.23 · u update` | shown |
-| hc newer than the pin | `big-mac: hc 0.1.24, harlo is tested with 0.1.23` | shown |
+| the setup there is behind its harlo (its hc is older than its pin) | `big-mac: harlo needs an update · u update` | shown |
+| the two hc cannot talk to each other (hc reports `needs_update`) | `○ big-mac: incompatible harlo · u update` | the last known ones, actions off |
 
 `u` and `a` act on the machine of the line; with several lines the user picks one. The last known
 cards are held in memory only.
@@ -160,7 +169,9 @@ cards are held in memory only.
 The form gets a machine field, this machine by default. Repo suggestions come from that machine's
 tasks. A repo that is not on that machine is refused; nothing is cloned.
 
-When the connection drops while a Request is sent, it may have arrived. The form keeps the text, says
+When hc's error is `unavailable` or the command timed out while a Request is sent, it may have arrived. Only when hc
+says that the machine is unreachable, still connecting or needs a login was nothing sent; any text harlo does not know
+counts as may have been sent. The form keeps the text, says
 `may have been sent`, and blocks sending again until that machine was read successfully and the user can see
 whether the Request is there. `harlo new --machine` reports this case with its own exit code and
 `may have been sent, check harlo ls --machine <m>`, so an agent does not simply retry.
@@ -182,7 +193,7 @@ the push command in a form that runs from here: `hc run --on big-mac git -C <rep
 - harlo's list holds only which hc machines it uses: their hc ids, in `~/.harlo/machines.json`. The name shown
   is hc's current one, so a rename in hc needs nothing here.
 - `add <name|target>`: registers the machine in hc when hc does not know it, then adds it to the list.
-- `ls`: each machine with its state, harlo and hc versions, and Claude and GitHub logins.
+- `ls`: each machine with its state, harlo version, whether it needs an update, and Claude and GitHub logins.
 - `rm <name>`: removes it from harlo's list only. hc keeps it, since the user may use it for other things.
 - Machines are never registered in the leads hc session (see ADR 0005); §3 Cards says how a
   remote lead's chat opens instead.
@@ -194,13 +205,19 @@ terminal. harlo never sees or stores a password, code or token.
 
 | Login | Checked with | Opened with |
 |---|---|---|
-| SSH | the state in `hc machine ls` | `hc machine login <name>` |
+| SSH | the state in `hc machine ls`: `needs_login` or `unreachable` | `hc machine login <name>` |
 | Claude | `claude auth status` there | `claude auth login` there |
 | GitHub | `gh auth status` there | `gh auth login` there |
 
+hc reports an SSH login that waits for a browser check (Tailscale) as `unreachable`, so the login is opened for that
+state too: there ssh shows the link, or the reason why the machine cannot be reached.
+
 SSH state is read on every refresh. Claude is checked on `harlo machine ls`, when the board opens and before
 `harlo new`: a new task on a machine with Claude logged out is refused. GitHub is checked on
-`harlo machine ls` and before `harlo pr`. `claude auth status` also reports when the login expires.
+`harlo machine ls` and before `harlo pr`.
+`claude auth status` only says that a credential is configured; it does not ask the server. Claude counts as logged out
+when it reports `loggedIn: false` or a `loginExpiresAt` in the past. That time is the latest one: the login can end
+earlier, and it is null when unknown. A login that the server rejects shows only when a lead fails to authenticate.
 
 ## 5. Install
 
@@ -210,7 +227,7 @@ which is safe to run again and repairs a broken setup.
 
 | Part | What install does |
 |---|---|
-| hc | this machine: installs the pinned version when missing; older: updates after a confirm; newer: warns, never downgrades. Another machine: see hc on another machine |
+| hc | this machine: installs the pinned version when missing; older: updates after a confirm; newer: warns, never downgrades. Another machine: the harlo there does the same for its own hc, see hc on another machine |
 | binary | links `~/.local/bin/harlo` to `cli/harlo` |
 | skills | links every folder of `skills/` into `~/.claude/skills/` |
 | agent roles | links every file of `agents/` into `~/.claude/agents/` |
@@ -250,9 +267,16 @@ fails and names it. The pin is `hcPin` in `cli/install.go`.
 
 ### hc on another machine
 
-hc is already there, since harlo reaches the machine through it. Updating it restarts it, so it is never part of
-`install.sh` there. `u` runs `hc machine update <name>` as a last, separate step after a confirm, only when no
-lead is live there and only when this machine's hc is at the pin, because the command copies this machine's hc.
+hc is already there, since harlo reaches the machine through it. The harlo on that machine keeps it at its own pin, so
+two machines with the same harlo version have the same hc. No machine copies its hc to another.
+
+- `harlo update` there updates harlo first, then its hc, as the last step, because that restarts hc. The terminals keep
+  running and the connection comes back.
+- It updates hc only when no lead is live on that machine; otherwise it updates harlo, says that the rest waits for
+  the leads, and the machine line stays. It restarts hc in every hc session harlo uses there, also the leads session.
+- The confirm is asked where the user sits, before the call, and the call says that it was given.
+- When the two hc cannot talk to each other, harlo makes the same call over plain ssh. `harlo version` over ssh first
+  tells which machine is the older one, and `u` updates that one.
 
 ## 6. Versions
 
@@ -276,7 +300,7 @@ lead is live there and only when this machine's hc is at the pin, because the co
 ### Update
 
 `harlo update`, and `u` on the board, show the missing commits, ask for a confirm, then pull
-(fast-forward only), run `install.sh` and read the version again.
+(fast-forward only), run `install.sh`, bring hc to the pin (§5, hc on another machine) and read the version again.
 
 - It uses plain git and Go in an hc terminal on another machine, so it also updates a harlo too old to
   update itself.
@@ -309,10 +333,10 @@ Questions a build must settle by testing on a real machine:
 | Question | Step |
 |---|---|
 | Where hc's releases are published, and how to install exactly the pinned version on macOS and Linux (`hc update --version` means "at least"). Answered: §5, Installing the pinned hc | 1 |
-| Whether `hc machine update` works from macOS to Linux and gives the same version | 2 |
-| Whether `claude auth status` notices an expired login, by its state or its expiry time | 2 |
+| Whether a harlo can update the hc whose terminal it runs in, on macOS and Linux, and terminals and connection come back | 2 |
+| Whether `claude auth status` notices an expired login, by its state or its expiry time. Answered: §4, Login: not reliably | 2 |
 | Whether the Claude and GitHub logins complete in a remote terminal | 2 |
-| Whether `ctrl+\` in a remote lead's chat returns to the board and leaves no terminal behind | 3 |
+| Whether `ctrl+\` in a remote lead's chat returns to the board and leaves no terminal behind. Answered with plain shells: yes, once the board removes the terminal; to repeat with a real lead | 3 |
 
 Each step updates the documents it makes wrong: [board.md](board.md) (scope, refresh, card rows,
 keys), [tool-mapping.md](tool-mapping.md) (install, limits), `README.md` (install) and `CLAUDE.md`.
