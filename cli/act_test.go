@@ -533,6 +533,24 @@ func TestPush(t *testing.T) {
 	}
 }
 
+// The repo's own hooks decide how long a push takes, and one that was cut off may still arrive. Pushed on
+// another machine, since a lead's environment replaces the hooks of the repos here.
+func TestPushWithHooks(t *testing.T) {
+	a := newActWorld(t)
+	repo, origin := pushRepo(t, a.vps.Home, "landed")
+	push := func(hook string) ran {
+		writeExe(t, repo+"/.git/hooks/pre-push", "#!/bin/sh\n"+hook+"\n")
+		return a.harlo("push", "b-1", "--machine", "vps")
+	}
+	wants(t, push("kill -9 $PPID"), 4, "may have been pushed")
+	wants(t, push("echo the tests fail >&2; exit 1"), 1, "the tests fail")
+	// A program that a hook leaves running holds the output open.
+	wants(t, push("sleep 20 &"), 0, "main -> main")
+	if origin() != "two" {
+		t.Errorf("origin at %s", origin())
+	}
+}
+
 func TestPushIsPlainGitAndKeepsTheUsersSSH(t *testing.T) {
 	a := newActWorld(t)
 	for _, c := range []struct{ config, want string }{

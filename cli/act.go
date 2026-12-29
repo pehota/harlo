@@ -24,7 +24,6 @@ var (
 	// requestTimeout is what request.sh gets; with the login check it stays under writeTimeout.
 	requestTimeout = 40 * time.Second
 	loginTimeout   = 8 * time.Second
-	pushTimeout    = 5 * time.Minute
 )
 
 // act runs one of these commands.
@@ -499,9 +498,7 @@ func push(c console, id string, elsewhere bool) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", repo, "push")
+	cmd := exec.Command("git", "-C", repo, "push") // no time limit: the repo's hooks run in it
 	cmd.Env = os.Environ()
 	if c.unattended(elsewhere) {
 		cmd.Env = append(cmd.Env, quietGitEnv(repo)...)
@@ -509,8 +506,15 @@ func push(c console, id string, elsewhere bool) int {
 	cmd.WaitDelay = cmdWaitDelay
 	said, err := cmd.CombinedOutput()
 	out := strings.TrimSpace(string(said))
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // git succeeded; something a hook started still holds the output open
+	}
 	if err != nil {
 		fmt.Fprintln(c.Err, out)
+		if cmd.ProcessState != nil && !cmd.ProcessState.Exited() {
+			fmt.Fprintf(c.Err, "harlo: may have been pushed, check the origin of %s: git was stopped before it ended (%v)\n", repo, err)
+			return mayHaveRunExit
+		}
 		return c.fail(fmt.Errorf("push of %s failed: %w", repo, err))
 	}
 	c.print(workDone{id, out}, out)

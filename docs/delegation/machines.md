@@ -218,7 +218,8 @@ the push command in a form that runs from here: `harlo push <id> --machine big-m
 `git push` of `land.sh`.
 
 `harlo push <id>` runs a plain `git push` in the task's repo on the machine that holds it. It refuses when the task is
-not landed or when main is not checked out there. Only the user runs it: no board, lead, script or skill does.
+not landed or when main is not checked out there. It has no time limit, since the repo's hooks run in it, and exits 4
+when git was stopped halfway. Only the user runs it: no board, lead, script or skill does.
 
 ## 4. Machines
 
