@@ -26,7 +26,8 @@ const usage = `usage: harlo board
        harlo new [--repo <path>] [--machine <name>] [--json] [--] "<text>"
        harlo answer <id> [--machine <name>] [--json] [--] "<text>"
        harlo retry <id> [--machine <name>] [--json]
-       harlo request rm|requeue <name> [--machine <name>] [--json]
+       harlo request rm [--failed] <name> [--machine <name>] [--json]
+       harlo request requeue <name> [--machine <name>] [--json]
        harlo intake rm <id> [--machine <name>] [--json]
        harlo land <id> [--machine <name>] [--json]
        harlo pr open|merge <id> [--machine <name>] [--json]
@@ -70,7 +71,7 @@ var commands = map[string]struct {
 	"new":             {flags: []string{"--repo", "--json", "--machine"}, text: true},
 	"answer":          {flags: []string{"--json", "--machine"}, operand: "a task id", text: true},
 	"retry":           {flags: []string{"--json", "--machine"}, operand: "a task id"},
-	"request rm":      {flags: []string{"--json", "--machine"}, operand: "a Request"},
+	"request rm":      {flags: []string{"--failed", "--json", "--machine"}, operand: "a Request"},
 	"request requeue": {flags: []string{"--json", "--machine"}, operand: "a Request"},
 	"intake rm":       {flags: []string{"--json", "--machine"}, operand: "a task id"},
 	"land":            {flags: []string{"--json", "--machine"}, operand: "a task id"},

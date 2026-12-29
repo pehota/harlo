@@ -291,7 +291,9 @@ func TestSmallerActionsHereAndThere(t *testing.T) {
 		put2(t, intake+"/failed/20260101-000000-3.md", "Error: no\nSource: cli\n\nc")
 
 		wants(t, run("request", "rm", "20260101-000000-1.md"), 0, `{"request":"20260101-000000-1.md"}`)
-		wants(t, run("request", "rm", "20260101-000000-2.md"), 0)
+		// A Request that failed after the user saw it pending is the only copy of their words.
+		wants(t, run("request", "rm", "20260101-000000-2.md"), 1, "--failed")
+		wants(t, run("request", "rm", "--failed", "20260101-000000-2.md"), 0, `{"request":"20260101-000000-2.md"}`)
 		wants(t, run("request", "requeue", "20260101-000000-3.md"), 0, `{"request":"20260101-000000-3.md"}`)
 		if left, _ := filepath.Glob(intake + "/failed/*.md"); len(left) != 0 {
 			t.Errorf("left: %v", left)
@@ -303,6 +305,7 @@ func TestSmallerActionsHereAndThere(t *testing.T) {
 			t.Error("nothing would dispatch the re-queued Request")
 		}
 		wants(t, run("request", "rm", "20260101-000000-9.md"), 1)
+		wants(t, run("request", "rm", "--failed", "20260101-000000-9.md"), 1, "gone")
 		wants(t, run("request", "rm", "../x.md"), 1, "not a Request")
 		wants(t, run("request", "requeue", "x"), 1, "not a Request")
 	}
@@ -642,7 +645,7 @@ func TestWhatTheBoardCalls(t *testing.T) {
 	a.save()
 	for _, err := range []error{
 		sendThere("vps", newRequest{Text: "x"}),
-		removeRequestThere("vps", "1.md"), requeueRequestThere("vps", "1.md"), removeIntakeThere("vps", "b-1"),
+		removeRequestThere("vps", "1.md"), removeFailedThere("vps", "1.md"), requeueRequestThere("vps", "1.md"), removeIntakeThere("vps", "b-1"),
 	} {
 		if !errors.As(err, &remote) || remote.Kind != notReachable {
 			t.Error(err)

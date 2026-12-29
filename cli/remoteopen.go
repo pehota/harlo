@@ -206,8 +206,10 @@ func (m model) remoteKey(k string) (tea.Model, tea.Cmd) {
 	p := m.popup
 	if p.kind == popupText {
 		switch {
-		case p.request != "" && k == "x", p.failed != "" && k == "x":
+		case p.request != "" && k == "x":
 			return m.actThere(removeRequestThere, p.card.Request.Name)
+		case p.failed != "" && k == "x":
+			return m.actThere(removeFailedThere, p.card.Request.Name)
 		case p.failed != "" && k == "r":
 			return m.actThere(requeueRequestThere, p.card.Request.Name)
 		case p.intake != "" && k == "x":

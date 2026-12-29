@@ -40,6 +40,9 @@ func act(c console, line commandLine) int {
 	case "retry":
 		return sendCommand(c, newRequest{ID: line.Operand, Text: "-"}, sending{line.Machine, elsewhere})
 	case "request rm":
+		if line.Flags["--failed"] {
+			return smallCommand(c, smallAction{line, "request", "removed the failed Request", removeFailed})
+		}
 		return smallCommand(c, smallAction{line, "request", "removed the Request", removeRequest})
 	case "request requeue":
 		return smallCommand(c, smallAction{line, "request", "queued the Request again:", requeueFailed})
@@ -286,7 +289,11 @@ func smallCommand(c console, a smallAction) int {
 	name, machine := a.line.Operand, a.line.Machine
 	words := a.done + " " + name
 	if machine != "" {
-		out, err := writeThere(machine, append(strings.Fields(a.line.Command), "--", name)...)
+		args := strings.Fields(a.line.Command)
+		if a.line.Flags["--failed"] {
+			args = append(args, "--failed")
+		}
+		out, err := writeThere(machine, append(args, "--", name)...)
 		switch {
 		case err != nil:
 			return c.fail(err)
@@ -314,6 +321,11 @@ func removeRequestThere(machine, name string) error {
 	return err
 }
 
+func removeFailedThere(machine, name string) error {
+	_, err := writeThere(machine, "request", "rm", "--failed", "--", name)
+	return err
+}
+
 func requeueRequestThere(machine, name string) error {
 	_, err := writeThere(machine, "request", "requeue", "--", name)
 	return err
@@ -332,15 +344,26 @@ func checkRequestName(name string) error {
 	return nil
 }
 
-// removeRequest deletes the pending Request of that name, else the failed one.
+// removeRequest deletes a pending Request. One that failed meanwhile stays: it is the only copy of the
+// user's words, and only --failed deletes it.
 func removeRequest(cfg Config, name string) error {
 	if err := checkRequestName(name); err != nil {
 		return err
 	}
-	dir := cfg.IntakeDir
-	if _, err := os.Stat(filepath.Join(dir, name)); errors.Is(err, fs.ErrNotExist) {
-		dir = filepath.Join(dir, "failed")
+	err := deleteRequest(cfg.IntakeDir, filepath.Join(cfg.IntakeDir, name))
+	if err != nil {
+		if _, failed := os.Stat(filepath.Join(cfg.IntakeDir, "failed", name)); failed == nil {
+			return fmt.Errorf("%s failed to start and is no longer pending: --failed deletes it", name)
+		}
 	}
+	return err
+}
+
+func removeFailed(cfg Config, name string) error {
+	if err := checkRequestName(name); err != nil {
+		return err
+	}
+	dir := filepath.Join(cfg.IntakeDir, "failed")
 	return deleteRequest(dir, filepath.Join(dir, name))
 }
 
