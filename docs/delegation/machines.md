@@ -19,7 +19,8 @@ agent ─────────  harlo new --machine ──► harlo new ─�
 - Every machine runs its own watcher, intakes and leads. No machine depends on another being up.
 - The Go code is thin. Task rules stay in the scripts of `skills/delegate/`, which the commands wrap.
 - A remote command is the same command run there: `harlo X --machine m` runs `harlo X` on `m`.
-  Arguments go as an argument list, never through a shell string.
+  Arguments go as an argument list, never through a shell string; over plain ssh each one is quoted.
+  `install` and `update` run the checkout's `install.sh` and git steps there (§5, §6), so they also work on an older harlo.
 - hc is hidden behind harlo. Each harlo owns the hc of its own machine: it compares it with its own pin and updates it
   (§5). On the Board, and in every command for another machine, the user only sees harlo: no machine line, popup or
   question names hc or its version. `harlo install` on the machine itself does name it.
@@ -47,7 +48,8 @@ agent ─────────  harlo new --machine ──► harlo new ─�
   or still runs. Success is `ended` true with `exit_code` 0 in its JSON; a program ended by a signal has `exit_code`
   null and failed. The text comes from `hc read` and is only shown, never parsed. The terminal is removed after that.
 
-A command with `--machine` exits with the code of the command that ran there, else with 3 (nothing was sent),
+A command with `--machine` exits with the code of the command that ran there (`install` and `update`: 1 when it
+failed), else with 3 (nothing was sent),
 4 (it may have run) or 5 (no usable harlo there). The machines are registered in the `default` hc session,
 whatever session harlo is called from; `HARLO_MACHINES_SESSION` names another one.
 
@@ -282,7 +284,7 @@ curl -fsSL https://releases.herdr.dev/core/install.sh | HC_VERSION=<pin> sh
 It reads `core/<version>/manifest.json` (without `HC_VERSION`: `core/latest.json`), installs into
 `~/.local/bin` (`HC_INSTALL_DIR`), checks the sha256 and on macOS the code signature, and needs `curl`,
 `tar` and `sha256sum` or `shasum`. Over an existing hc in that folder it goes through `hc update --from`,
-which restarts hc, so install asks first, and only on a terminal: a piped run just reports it.
+which restarts hc, so install asks first, and only on a terminal: a piped run just reports it, unless `--yes` was given.
 An older hc is updated in the folder it is in. When the version there is not the pin afterwards, install
 fails and names it. The pin is `hcPin` in `cli/install.go`.
 
