@@ -299,6 +299,12 @@ when opened, never stored:
 │ Lead      t-b-1212-fix-login-2 · live · iteration 2/8                   │
 │ Repo      ~/Work/mine/app · build/b-1212-fix-login                      │
 │                                                                         │
+│ Plan 2/5                                                                │
+│   [x] Reproduce the loop                                                │
+│   [x] Keep the session cookie on the redirect                           │
+│   [ ] Checks                                                            │
+│   [ ] Commit and rebase, full check                                     │
+│   [ ] Review                                                            │
 │ Your words                                                              │
 │   login redirects back to /login after SSO on Safari, fix it…           │
 │ Inputs                                                                  │

@@ -64,8 +64,8 @@ opens its current lead's chat, or its summary when it has no live lead. New task
 start from it as Requests.
 
 **Summary**:
-The Board's view of one task, computed from task.md: status, lead, the user's
-words, Done when, open questions, last verdict, checks. Never stored.
+The Board's view of one task, computed from task.md: status, lead, plan steps,
+the user's words, Done when, open questions, last verdict, checks. Never stored.
 
 **Intake**:
 The headless `/delegate` run that turns one Request into a task: it decides research or
