@@ -354,7 +354,7 @@ Questions a build must settle by testing on a real machine:
 | Question | Step |
 |---|---|
 | Where hc's releases are published, and how to install exactly the pinned version on macOS and Linux (`hc update --version` means "at least"). Answered: §5, Installing the pinned hc | 1 |
-| Whether a harlo can update the hc whose terminal it runs in, on macOS and Linux, and terminals and connection come back | 2 |
+| Whether a harlo can update the hc whose terminal it runs in, on macOS and Linux, and terminals and connection come back. Answered: yes, on both, also for the leads session | 2 |
 | Whether `claude auth status` notices an expired login, by its state or its expiry time. Answered: §4, Login: not reliably | 2 |
 | Whether the Claude and GitHub logins complete in a remote terminal | 2 |
 | Whether `ctrl+\` in a remote lead's chat returns to the board and leaves no terminal behind. Answered with plain shells: yes, once the board removes the terminal; to repeat with a real lead | 3 |
