@@ -17,10 +17,13 @@
 # worktree is dirty, or the rebase conflicts (the rebase is aborted, main ends
 # where it was and the Status line is restored byte for byte).
 # Otherwise: sets `Status: landing`, runs `git rebase build/<id>` in the main
-# checkout (trunk-based, never a merge), sets
+# checkout (trunk-based, never a merge; the build keeps its commit ids, which chained tasks hold), sets
 # `Status: landed | Now: landed on main, not pushed`, then removes the worktree
 # and prints the push command. It never pushes.
-# Rerun on `landing`: a rebase in progress in the repo is reported and nothing
+# That rebase would rewrite the commits of main that the build lacks. When one of them is pushed (in origin/main
+# as known locally, no fetch), build/<id> is first rebased onto main in its worktree, and main then only
+# fast-forwards to it.
+# Rerun on `landing`: a rebase in progress in the repo or the worktree is reported and nothing
 # changes; if build/<id> is already in main the rebase and the tree checks are
 # skipped; then landed, then the removal.
 # Rerun on `landed`: finishes a removal that is left (cleanup.sh: a half-deleted worktree, with only files
@@ -75,14 +78,49 @@ check_trees() {
   check_clean_worktree "$2"
 }
 
-# Rebases main onto build/<id>; on a conflict aborts and returns 1. Args: <repo> <id>
-rebase_main() {
-  local repo="$1" id="$2" out
-  out="$(git -C "$repo" rebase "build/$id" 2>&1)" || {
-    git -C "$repo" rebase --abort >/dev/null 2>&1
+# Rebases the branch checked out in <checkout>; on a conflict aborts and returns 1. Args: <checkout> <git rebase args>...
+rebase_checkout() {
+  local checkout="$1" out
+  shift
+  out="$(git -C "$checkout" rebase "$@" 2>&1)" || {
+    git -C "$checkout" rebase --abort >/dev/null 2>&1
     REBASE_ERR="$(printf '%s' "$out" | tail -n 1)"
     return 1
   }
+}
+
+# True when main has pushed commits that build/<id> lacks. Args: <repo> <id>
+lacks_published() {
+  local repo="$1" missing="main ^refs/heads/build/$2" origin=refs/remotes/origin/main
+  git -C "$repo" rev-parse -q --verify "$origin" >/dev/null || return 1
+  # shellcheck disable=SC2086
+  [ "$(git -C "$repo" rev-list --count $missing --)" != "$(git -C "$repo" rev-list --count $missing "^$origin" --)" ]
+}
+
+# Rebases build/<id> onto main in its worktree. The commits of a landed predecessor are left out: they are on main,
+# maybe under new ids. `Base:` in checks.md, where the build's diff starts, moves along. Args: <repo> <worktree> <id>
+rebase_build() {
+  local repo="$1" worktree="$2" id="$3" dir="$DELEGATIONS_DIR/$3" base pred from=""
+  [ "$(git -C "$worktree" symbolic-ref --short HEAD 2>/dev/null)" = "build/$id" ] \
+    || { REBASE_ERR="$worktree is not on build/$id"; return 1; }
+  base="$(git -C "$repo" rev-parse main)"
+  pred="$(chain_pred "$dir/task.md" "$DELEGATIONS_DIR")"
+  if [ -n "$pred" ] && [ "$(status_word "$(status_line < "$DELEGATIONS_DIR/$pred/task.md")")" = landed ]; then
+    from="$(git -C "$repo" merge-base --fork-point "refs/heads/build/$pred" "refs/heads/build/$id")"
+    # on main under the same id: a plain rebase leaves it out, and also what main got after it
+    [ -z "$from" ] || ! git -C "$repo" merge-base --is-ancestor "$from" main || from=""
+  fi
+  rebase_checkout "$worktree" ${from:+--onto main} "${from:-main}" || return 1
+  [ ! -f "$dir/checks.md" ] || sed "s/^Base: .*/Base: $base/" "$dir/checks.md" | write_atomic "$dir/checks.md"
+  return 0   # the build is rebased: a Base: that could not be written only makes the shown diff larger
+}
+
+# Puts build/<id> and main in one line without rewriting a pushed commit. Args: <repo> <worktree> <id>
+land_build() {
+  if lacks_published "$1" "$3"; then
+    rebase_build "$@" || { REBASE_ERR="rebase of build/$3 onto main failed, nothing changed: $REBASE_ERR"; return 1; }
+  fi
+  rebase_checkout "$1" "build/$3" || { REBASE_ERR="rebase onto build/$3 failed, main unchanged: $REBASE_ERR"; return 1; }
 }
 
 # True when build/<id> is already in main. Args: <repo> <id>
@@ -94,7 +132,7 @@ in_main() {
 rebase_running() {
   local repo="$1" name path
   for name in rebase-merge rebase-apply; do
-    path="$(git -C "$repo" rev-parse --git-path "$name")"
+    path="$(git -C "$repo" rev-parse --git-path "$name" 2>/dev/null)" || continue
     case "$path" in /*) ;; *) path="$repo/$path" ;; esac
     [ -d "$path" ] && return 0
   done
@@ -172,13 +210,16 @@ land: build/$id is not landed yet."
   if [ "$phase" = landing ] && in_main "$repo" "$id"; then
     : # the rebase already ran; only landed and the removal are left
   else
+    [ "$phase" = landing ] && rebase_running "$worktree" && refuse "a rebase is running in $worktree.
+land: finish or abort it, then rerun land.
+land: build/$id is not landed yet."
     check_trees "$repo" "$worktree"
     if [ "$phase" = done ]; then
       set_landing "$task_md" "$id" || refuse "could not write Status landing to $task_md, nothing changed"
     fi
-    rebase_main "$repo" "$id" || {
+    land_build "$repo" "$worktree" "$id" || {
       [ "$phase" = done ] && set_status_line "$task_md" "$original"
-      refuse "rebase onto build/$id failed, main unchanged: $REBASE_ERR"
+      refuse "$REBASE_ERR"
     }
   fi
   tip="$(git -C "$repo" rev-parse -q --verify "refs/heads/build/$id")"

@@ -299,6 +299,85 @@ run_land unmerged
 assert_eq 1 "$RC" "unmerged: exit 1"
 [ -d "$WT" ] && ok "unmerged: worktree not forced away" || bad "unmerged: worktree not forced away"
 
+# ---- pushed commits on main that the build lacks ---------------------------------------------------
+# Commits a file on the current branch. Args: <checkout> <file> <text> [<subject>]
+put() { printf '%s\n' "$3" > "$1/$2"; git -C "$1" add "$2"; git -C "$1" commit -qm "${4:-$3}"; }
+subjects() { git -C "$REPO" log --reverse --format=%s "$1" | paste -sd ' ' -; }
+rev() { git -C "$REPO" rev-parse "$1"; }
+# Gives REPO an origin that has main, as a clone would. Args: <id>
+add_origin() {
+  git init -q --bare -b main "$TMP/$1/remote.git"
+  git -C "$REPO" remote add origin "$TMP/$1/remote.git"
+  git -C "$REPO" push -q -u origin main 2>/dev/null
+}
+# Asserts the landing kept <pushed>, and that a plain push goes through. Args: <label> <pushed sha>
+assert_pushes() {
+  assert_eq "0 $2 $2" "$RC $(rev origin/main) $(git -C "$REPO" merge-base main origin/main)" "$1: lands, the pushed commits stay as they are"
+  assert_eq "" "$(git -C "$REPO" rev-list --merges main)" "$1: no merge commit"
+  git -C "$REPO" push -q 2>/dev/null
+  assert_eq "$(rev main)" "$(git -C "$TMP/pub/remote.git" rev-parse main)" "$1: a plain push succeeds"
+}
+
+# The build changes line 5 twice; main gets a pushed change near it, so the first commit has another patch id there.
+# `next` is chained on the build and starts from its commits before the landing.
+setup pub build done
+printf '%s\n' 1 2 3 4 5 6 7 > "$REPO/n"; git -C "$REPO" add n; git -C "$REPO" commit -qm lines
+git -C "$WT" reset -q --hard main
+add_origin pub
+for text in one two; do sed -i.bak "5s/.*/$text/" "$WT/n"; rm "$WT/n.bak"; git -C "$WT" commit -qam "$text"; done
+NEXT_WT="$TMP/pub/next"; NEXT="$DELEGATIONS_DIR/next/task.md"
+git -C "$REPO" worktree add -q -b build/next "$NEXT_WT" build/pub
+put "$NEXT_WT" c next
+mkdir -p "$DELEGATIONS_DIR/next"
+sed -e "s,$WT,$NEXT_WT | After: pub," -e 's/t-pub/t-next/' "$TASK" > "$NEXT"
+sed -i.bak '3s/.*/3 pushed/' "$REPO/n"; rm "$REPO/n.bak"; git -C "$REPO" commit -qam pushed
+git -C "$REPO" push -q 2>/dev/null
+put "$REPO" l local
+pushed="$(rev origin/main)"; local_tip="$(rev main)"
+printf '# Checks\nBase: %s\n' "$(rev main~2)" > "$DELEGATIONS_DIR/pub/checks.md"
+run_land pub
+assert_eq "base lines pushed local one two" "$(subjects main)" "pushed: the build is on top"
+assert_eq "$local_tip" "$(rev main~2)" "pushed: an unpushed local commit stays as it is too"
+assert_eq "Landed: $(rev main)" "$(grep '^Landed:' "$TASK")" "pushed: Landed: is in main"
+assert_eq "Base: $local_tip" "$(grep '^Base:' "$DELEGATIONS_DIR/pub/checks.md")" "pushed: the build's diff starts at the main it is on"
+[ ! -d "$WT" ] && ok "pushed: worktree gone" || bad "pushed: worktree gone"
+assert_pushes "pushed" "$pushed"
+
+# the chained build holds the old commits of `pub`, which are on main under new ids
+pushed="$(rev main)"
+TASK="$NEXT"; WT="$NEXT_WT"
+run_land next
+assert_eq "base lines pushed local one two next" "$(subjects main)" "chained on old commits: none is doubled"
+assert_pushes "chained on old commits" "$pushed"
+
+# only unpushed commits would be rewritten: the build keeps its commit ids
+setup unpushed build done
+add_origin unpushed
+put "$REPO" g other
+tip="$(rev build/unpushed)"
+run_land unpushed
+assert_eq "0 $tip $tip" "$RC $(rev build/unpushed) $(rev main~1)" "unpushed only: the build's commits keep their ids"
+
+# a conflict with a pushed commit: main and the build are as before
+setup pubconflict build done
+put "$REPO" f main-side
+add_origin pubconflict
+before="$(rev main)"; tip="$(rev build/pubconflict)"; sha="$(shasum "$TASK")"
+run_land pubconflict
+assert_untouched "pushed conflict" "$before" "$sha"
+assert_eq "$tip refs/heads/build/pubconflict " "$(git -C "$WT" rev-parse HEAD) $(git -C "$WT" symbolic-ref HEAD) $(git -C "$WT" status --porcelain)" "pushed conflict: the build is as before"
+
+# the same land interrupted: while the build's rebase runs, a rerun says so; once it is through, a rerun finishes
+git -C "$WT" rebase main >/dev/null 2>&1
+set_status "$TASK" "Status: landing | Now: landing build/pubconflict, rerun land to finish | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"
+sha="$(shasum "$TASK")"
+run_land pubconflict
+case "$RC $ERR" in "1 "*"rebase is running in $WT"*) ok "build's rebase running: reported" ;; *) bad "build's rebase running: reported, got '$RC $ERR'" ;; esac
+assert_eq "$before $sha" "$(rev main) $(shasum "$TASK")" "build's rebase running: nothing changed"
+echo both > "$WT/f"; git -C "$WT" add f; GIT_EDITOR=true git -C "$WT" rebase --continue >/dev/null 2>&1
+run_land pubconflict
+assert_eq "0 landed base main-side branch" "$RC $(phase_of) $(subjects main)" "build rebased, main not yet: a rerun finishes"
+
 # ---- the last full check in the output ---------------------------------------------------------
 # land.sh only prints the `Result:` header that `run-checks.sh --full` writes into full.md.
 full_line() { bash -c '. "$1" && full_check_line "$2"' _ "$LAND" "$1"; }

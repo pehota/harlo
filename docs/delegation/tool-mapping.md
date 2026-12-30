@@ -285,7 +285,7 @@ Steps:
    15 min, and the watcher skips it); right after `hc run` succeeds `/delegate` sets `Status: plan`.
    Every never-launched exit (steps 5-6, a failed first launch of a chain) writes `Status: done | Now: ..., never launched`.
    A finished build is `done` until he asks his session "land <id>", which runs
-   `skills/delegate/land.sh <id>`: it sets `Status: landing`, rebases local main onto `build/<id>`,
+   `skills/delegate/land.sh <id>`: it sets `Status: landing`, rebases local main onto `build/<id>` (or the build onto main, when main has pushed commits it lacks),
    writes `Status: landed`, then removes the worktree; an interrupted land is rerun to finish (the board's
    Needs you shows a done or landing build until then; `landing` and `landed` count as finished
    wherever `done` does) ([build-tasks.md](build-tasks.md) §9).

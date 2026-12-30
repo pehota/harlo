@@ -81,7 +81,7 @@ flowchart TD
   H -->|no blocking| N["PASS: Reviewed commit = the branch's final commit"]
   FU --> N
   N --> L["done ping"]
-  L --> M["he asks his session: land id; land.sh rebases main onto build/id, removes the worktree: landed"]
+  L --> M["he asks his session: land id; land.sh puts build/id and main in one line, removes the worktree: landed"]
 ```
 
 The order in the diagram is the usual one, not a rule: only its end is fixed (B11). Before the first role, every task (build and research) passes the triage (§4.1). When the triage says `meeting`, the build meeting (§4.2) comes before the change; the flow above is unchanged otherwise.
@@ -523,7 +523,12 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    worktree before its work is transplanted) by asking his main session "land <id>", which runs
    `bash ~/.claude/skills/delegate/land.sh <id>` (the done ping's Land line). `land.sh` reads
    Type, Status, Repo and Worktree from task.md and, in the repo's main checkout, runs
-   `git rebase build/<id>` (main moves onto the branch: trunk-based, never a merge). The order is:
+   `git rebase build/<id>` (main moves onto the branch: trunk-based, never a merge; the build keeps its commit ids,
+   which chained tasks and `Landed:` hold). That rewrites the commits of main that the build lacks, so when one of
+   them is pushed (in `origin/main` as known locally, no fetch), `land.sh` first rebases `build/<id>` onto main in the
+   task's worktree, and main then only fast-forwards to it: pushed commits never change and the next push goes
+   through. The build has new commit ids then: `Landed:` names the new tip, `Base:` in checks.md moves to the main it
+   is on, and a chained task that still holds the old commits lands without them. The order is:
    `Status: landing`, the rebase, `Status: landed | Now: landed on main, not pushed`, then
    the cleanup (below), which removes the worktree, then it prints the push command. It never pushes. Among its success lines (and before the removal-failure message) it prints
    `Full check: <the Result: header of <task dir>/full.md>.` (`passed`, `FAILED: <parts>`,
@@ -533,8 +538,8 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    exit code or state changes, and land.sh does not parse the table.
    From `done` it refuses loudly and changes nothing when task.md is missing, the task is not a build,
    its Status is not `done`, `landing` or `landed`, the main checkout is dirty or not on `main`, the
-   task worktree is dirty, or the rebase conflicts (aborted, main unchanged, `done` restored). A land
-   can be cancelled at any point and rerun. Rerun on `landing`: a rebase in progress is reported and
+   task worktree is dirty, or a rebase conflicts (aborted, main and the build unchanged, `done` restored). A land
+   can be cancelled at any point and rerun. Rerun on `landing`: a rebase in progress, in the repo or the worktree, is reported and
    nothing changes; if `build/<id>` is already in main the rebase and the tree checks are skipped, then
    `landed`, then the removal. Rerun on `landed`: finishes a removal that is left (a half-deleted
    worktree, with files only missing or its `.git` file gone, is removed; one with other uncommitted work stays), else says nothing is left. A
@@ -614,7 +619,7 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    - Only on branch `main`: commits on `build/<id>` in a lead's worktree, and on any other branch or a detached
      HEAD, are not gated (a build is checked as in §5.1, and by pre-push).
    - A commit that stages only Markdown files is exempt: no suites run.
-   - `land.sh` lands with `git rebase build/<id>`, which never runs pre-commit, so landing is not gated and does
+   - `land.sh` lands with `git rebase`, which never runs pre-commit, so landing is not gated and does
      not re-run the suite. The gate sits on commits made on main directly.
    - Bypass: `git commit --no-verify`. Test: `.githooks/test-pre-commit.sh` (run by `run-tests.sh`).
 6. The watcher's spin check and `/delegate`'s earlier-task lookup skip `worktree/`, so repo files
