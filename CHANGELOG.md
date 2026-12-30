@@ -3,6 +3,22 @@
 What changed in each released version of harlo, newest first. `release.sh` adds an entry with every release: its
 breaking changes, features and fixes. Documentation and internal changes are left out.
 
+## v1.2.0 - 2026-12-30
+
+### Features
+
+- **board:** cards show time in status, cycle time and lead time
+- **delegate:** keep when each status of a task began and what it waited for
+- **board:** the plan blocks of the steps in progress blink while the lead works
+
+### Fixes
+
+- **scorecard:** lead and cycle time replace the wrong total time
+- **delegate:** a task whose blocker is over is logged as waiting for you
+- **delegate:** landing leaves a build that is already on main as it is
+- **delegate:** landing a build never rewrites commits you already pushed
+- **cli:** ask for an update only when the released version differs
+
 ## v1.1.0 - 2026-12-30
 
 ### Features
