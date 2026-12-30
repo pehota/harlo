@@ -1334,6 +1334,130 @@ rm -rf "$CP"
 DELEGATIONS_DIR="$OLD_ENV_DD"; INTAKE_DIR="$OLD_ENV_INTAKE"; DISPATCH_SH="$OLD_ENV_DISPATCH"; PATH="$OLD_ENV_PATH"
 rm -rf "$ID"
 
+# ---- helper check: an idle lead with a stuck helper is woken (records: helpers.sh, test-helpers.sh) --
+# Records are written here with fixed epochs; `date +%s` is replaced, so a cycle runs at a chosen minute.
+HW="$(mktemp -d)" || exit 1
+mkdir -p "$HW/d" "$HW/bin"
+cat > "$HW/bin/hc" <<STUB
+#!/bin/bash
+case "\$1" in
+  get) printf '{"state":"%s","status":{"state":"%s"}}\n' "\$(cat "$HW/term")" "\$(cat "$HW/prog")" ;;
+  send) [ -f "$HW/send-fails" ] && exit 1
+        printf 'SEND %s\n%s\n' "\$2" "\$3" >> "$HW/sends" ;;
+esac
+exit 0
+STUB
+chmod +x "$HW/bin/hc"
+OLD_HW_DD="$DELEGATIONS_DIR"; OLD_HW_WD="$WATCH_DIR"; OLD_HW_CDL="${CLOSE_DONE_LEADS_SH:-}"; OLD_HW_PATH="$PATH"
+DELEGATIONS_DIR="$HW/d"; WATCH_DIR="$HW/d/.watch"; CLOSE_DONE_LEADS_SH="$HW/no-sweep"; PATH="$HW/bin:$PATH"
+T0=2000000
+date() { if [ "${1:-}" = +%s ]; then echo "$FAKE_NOW"; else command date "$@"; fi; }
+ping() { echo "$1" >> "$HW/pings"; }
+
+HWT="$HW/d/b-1-h"; HWR="$HWT/helpers/t-b-1-h"
+# a scratch task, no records, a live lead that hc calls working (as it does while only a helper runs)
+hw_reset() {  # [<phase word>]
+  rm -rf "$HW/d" "$HW/send-fails"; mkdir -p "$HWR" "$WATCH_DIR"; : > "$HW/sends"; : > "$HW/pings"
+  printf '# b-1-h t\n\nStatus: %s | Now: x | Next: - | Blocked on: - | Updated: 2026-12-01 10:00\nType: build | Lead: t-b-1-h | Ping: t1 | Ping-session: default\n' \
+    "${1:-implement}" > "$HWT/task.md"
+  echo live > "$HW/term"; echo working > "$HW/prog"
+}
+hw_rec() {  # <agent id> <field>...: one record line; a time field is given in minutes after T0 as @<min>
+  local file="$HWR/$1" f line="" sep=""; shift
+  for f in "$@"; do
+    case "$f" in @*) f=$((T0 + ${f#@} * 60)) ;; esac
+    line="$line$sep$f"; sep="$(printf '\t')"
+  done
+  printf '%s\n' "$line" >> "$file"
+}
+hw_helper() {  # <agent id> <type> <description> <start min>: a running helper
+  hw_rec "$1" name "$2" "$3"; hw_rec "$1" start "@$4"
+}
+hw_idle() {  # <listed id>...
+  { printf 'idle\t%s\n' "$T0"; [ $# -eq 0 ] || printf '%s\n' "$@"; } > "$HWR/turn"
+}
+hw_at() { FAKE_NOW=$((T0 + $1 * 60)); check_cycle >/dev/null 2>&1; }   # <minutes after T0>
+hw_sends() { grep -c '^SEND ' "$HW/sends"; }
+hw_has() { case "$(cat "$HW/sends")" in *"$1"*) ok "$2" ;; *) bad "$2: no '$1' in: $(cat "$HW/sends")" ;; esac; }
+# every message names its helpers, asks why the lead is idle and whether there is anything to do
+hw_asks() {  # <name>...
+  local n
+  hw_has "From harlo, not the user: why are you idle?" "message asks why the lead is idle"
+  hw_has "Is there anything else you can do now?" "message asks whether there is anything to do"
+  for n in "$@"; do hw_has "$n" "message names $n"; done
+}
+
+hw_reset; hw_helper a1 implementor "Go code" 0; hw_rec a1 do @0 u1 Bash "Run the tests"; hw_idle a1
+hw_at 9; assert_eq 0 "$(hw_sends)" "helper: silent 9 min, quiet"
+hw_at 12; assert_eq 1 "$(hw_sends)" "helper: silent 12 min, one message"
+hw_has 'SEND t-b-1-h' "helper: the message goes to the lead's terminal"
+hw_asks 'Implementor "Go code" has been silent for 12 min, running: Bash "Run the tests" (12 min).'
+hw_at 13; assert_eq 1 "$(hw_sends)" "helper: the next check says nothing"
+hw_at 23; assert_eq 1 "$(hw_sends)" "helper: not yet twice the silence"
+hw_at 24; assert_eq 2 "$(hw_sends)" "helper: reminded at twice the silence"
+hw_at 36; hw_at 47; assert_eq 2 "$(hw_sends)" "helper: the next reminder is further away"
+hw_at 48; assert_eq 3 "$(hw_sends)" "helper: reminded again at twice that"
+hw_rec a1 did @50 u1
+# active again after 9 min of silence: no silent finding, and its start long ago is said once
+hw_at 59; assert_eq 4 "$(hw_sends)" "helper: active again, one long message"
+hw_has 'Implementor "Go code" has been running for 59 min, last: Bash "Run the tests".' "helper: after new activity it is long, not silent"
+hw_at 60; assert_eq 5 "$(hw_sends)" "helper: new activity starts over, silent after 10 min again"
+hw_has 'Implementor "Go code" has been silent for 10 min, last: Bash "Run the tests".' "helper: the new episode's message"
+
+hw_reset; hw_helper a1 verifier "Real run" 0; hw_rec a1 do @14 u1 Edit ""; hw_idle a1
+hw_at 14; assert_eq 0 "$(hw_sends)" "helper: active for 14 min, quiet"
+hw_at 16; assert_eq 1 "$(hw_sends)" "helper: active for 16 min, one message"
+hw_asks 'Verifier "Real run" has been running for 16 min'
+hw_rec a1 do @19 u2 Edit ""
+hw_at 20; assert_eq 1 "$(hw_sends)" "helper: long is said once"
+
+hw_reset; hw_helper a1 implementor "Go code" 0; hw_helper a2 verifier "Real run" 0; hw_idle a1 a2
+hw_at 11; assert_eq 1 "$(hw_sends)" "helper: two silent helpers, one message"
+hw_asks 'Implementor "Go code"' 'Verifier "Real run"'
+
+hw_reset
+hw_helper a1 implementor "returned" 0; hw_rec a1 do @0 h1 SubagentHandback ""; hw_rec a1 stop @0; hw_rec a1 did @0 h1
+hw_helper a2 implementor "stopped by the lead" 0
+HWR="$HWT/helpers/t-b-1-h-old"; mkdir -p "$HWR"; hw_helper a3 implementor "earlier lead" 0; HWR="$HWT/helpers/t-b-1-h"
+hw_idle a1 a3
+hw_at 30; assert_eq 0 "$(hw_sends)" "helper: returned, stopped and earlier lead's helpers are quiet"
+
+hw_reset; hw_helper a1 implementor "Go code" 0; echo working > "$HWR/turn"
+hw_at 12; assert_eq 0 "$(hw_sends)" "helper: a working lead is not woken"
+hw_idle a1
+echo blocked > "$HW/prog"; hw_at 12; assert_eq 0 "$(hw_sends)" "helper: a lead with an open question is not woken"
+: > "$HW/prog"; hw_at 12; assert_eq 0 "$(hw_sends)" "helper: no hc status, not woken"
+echo error > "$HW/prog"; hw_at 12; assert_eq 0 "$(hw_sends)" "helper: hc error, not woken"
+echo idle > "$HW/prog"; echo finished > "$HW/term"; hw_at 12; assert_eq 0 "$(hw_sends)" "helper: no live terminal, nothing sent"
+echo live > "$HW/term"; hw_at 12; assert_eq 1 "$(hw_sends)" "helper: hc idle, woken"
+hw_reset; hw_helper a1 implementor "Go code" 0; hw_idle a1; echo "done" > "$HW/prog"
+hw_at 12; assert_eq 1 "$(hw_sends)" "helper: hc done (turn finished), woken"
+hw_reset paused; hw_helper a1 implementor "Go code" 0; hw_idle a1
+hw_at 12; assert_eq 0 "$(hw_sends)" "helper: a paused task is quiet"
+
+hw_reset; hw_helper a1 implementor "Go code" 0; hw_idle a1
+hw_at 12; assert_eq 1 "$(hw_sends)" "helper: first process wakes"
+export DELEGATIONS_DIR WATCH_DIR CLOSE_DONE_LEADS_SH
+FAKE_NOW=$((T0 + 13 * 60)) bash -c '. ./delegation-watch.sh; date() { if [ "${1:-}" = +%s ]; then echo "$FAKE_NOW"; else command date "$@"; fi; }; check_cycle' >/dev/null 2>&1
+assert_eq 1 "$(hw_sends)" "helper: a fresh process repeats nothing"
+FAKE_NOW=$((T0 + 24 * 60)) bash -c '. ./delegation-watch.sh; date() { if [ "${1:-}" = +%s ]; then echo "$FAKE_NOW"; else command date "$@"; fi; }; check_cycle' >/dev/null 2>&1
+assert_eq 2 "$(hw_sends)" "helper: a fresh process goes on with the reminders"
+
+hw_reset; hw_helper a1 implementor "Go code" 0; hw_idle a1; : > "$HW/send-fails"
+hw_at 12; assert_eq 0 "$(hw_sends)" "helper: the send fails"
+rm -f "$HW/send-fails"
+hw_at 13; assert_eq 1 "$(hw_sends)" "helper: a failed send is retried"
+assert_eq "" "$(cat "$HW/pings")" "helper: nothing goes to the user"
+
+hw_reset; hw_helper a1 implementor "Go code" 0; hw_idle a1; echo idle > "$HW/prog"
+touch -t 202001010000 "$HWT/task.md"
+hw_at 1
+assert_eq "stalled: b-1-h, last Status: implement" "$(cut -d'|' -f1 "$HW/pings" | sed 's/ *$//')" "helper: fresh records do not count as a recent file change"
+
+unset -f date ping
+DELEGATIONS_DIR="$OLD_HW_DD"; WATCH_DIR="$OLD_HW_WD"; CLOSE_DONE_LEADS_SH="$OLD_HW_CDL"; PATH="$OLD_HW_PATH"
+rm -rf "$HW"
+
 echo
 echo "test-delegation-watch: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

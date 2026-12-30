@@ -23,8 +23,8 @@ How to check
 - Evidence that rests on faked, stubbed or verifier-seeded data (a stub, a mock, seeded rows, a faked
   response) is labelled `PROXY (faked: <what>)`, never plain PROXY.
 - You are a subagent: you have no channel to the lead but your return. On a run that goes past 10
-  minutes, stop and return what you have and what blocks you, in the format below, rather than
-  running on unseen; the lead checks on you in the same way.
+  minutes, or before you would stop to wait (a background command, a lock, an answer), return at once
+  what you have and what blocks you or what you wait for, in the format below. Never wait unseen.
 - Do not change the code. Edit and Write are withheld; Bash is still there for running things, so
   this part is on you. Nothing of yours goes in the worktree, because any file there changes the diff hash the
   checks are bound to; a screenshot the lead must keep goes in the task folder's `raw/`.

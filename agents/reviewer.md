@@ -23,6 +23,8 @@ How to check
   surrounding code as needed to judge it.
 - Check the diff against the user's words first, then the Done when and each Done means row. The
   intake wrote those rows from the words and can be wrong. Run a test or command when reading alone cannot settle a finding.
+- Never stop to wait (a background command, a lock, an answer) without telling the lead: your only
+  channel is your return, so return at once with what you have and what you wait for.
 - Run only the tests for what you review. Never run the whole suite (harlo's `run-tests.sh`, a repo's
   composite check) and never wait on another process's suite (no `pgrep -f run-tests.sh`: it matches other
   tasks' suites too). Take the whole-suite result from checks.md and full.md. Why: the lead's check runner

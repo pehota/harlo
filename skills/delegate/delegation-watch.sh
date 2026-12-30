@@ -22,7 +22,9 @@
 # no status or blocked on 2 checks in a row and the watcher never saw that lead
 # working, idle or done: likely stopped at a trust dialog, where the lead's hooks
 # are not loaded). It never kills a
-# terminal. It exits when no task is active (Lead: set, Status not done/landed/landing/launching/paused; or Status pr,
+# terminal. A live lead whose turn has ended is also woken, by a message into its terminal, when a helper of
+# it is silent or runs long (helpers.sh records what they do; see helper_check).
+# It exits when no task is active (Lead: set, Status not done/landed/landing/launching/paused; or Status pr,
 # or paused inside a pull request round)
 # and nothing is queued: a pending Request in the intake queue, or a live intake (a headless
 # `claude -p "/delegate ..."` terminal, role=intake), keeps it alive.
@@ -72,16 +74,19 @@ set -u
 CHECK_EVERY_MIN="${CHECK_EVERY_MIN:-5}"            # interval of the checks on tasks and leads
 DISPATCH_EVERY_SEC="${DISPATCH_EVERY_SEC:-15}"     # interval of the intake dispatch (dispatch.sh)
 SPIN_MIN="${SPIN_MIN:-30}"                         # working or idle, no file changed this long => ping
+HELPER_SILENT_MIN="${HELPER_SILENT_MIN:-10}"       # a lead's helper did nothing this long => wake the idle lead
+HELPER_LONG_MIN="${HELPER_LONG_MIN:-15}"           # an active helper started this long ago => wake it once
 MAX_LEADS="${MAX_LEADS:-3}"                        # live role=lead terminals: the watcher starts a ready task only below this
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.pinged, <id>.dead (consecutive dead checks),
                                                    # <id>.nostart (consecutive never-started checks), <id>.started (lead name seen started),
                                                    # <id>.blocked ("<blocker> <state>" a blocked paused task was last acted on),
-                                                   # <id>.blockdead (consecutive checks its blocker's lead was not live)
+                                                   # <id>.blockdead (consecutive checks its blocker's lead was not live),
+                                                   # <id>.helpers (what the lead was told about which helper)
 
 # ---- the code this process runs ------------------------------------------------
 WATCH_CODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WATCH_CODE="delegation-watch.sh handoff-gate.sh hc-session.sh pr-watch.sh"   # this file and every file it sources
+WATCH_CODE="delegation-watch.sh handoff-gate.sh hc-session.sh helpers.sh pr-watch.sh"   # this file and every file it sources
 
 # Prints the checksum of the code on disk.
 code_sum() {
@@ -96,6 +101,9 @@ LOADED_SUM="$(code_sum)"   # before the sourcing below, so an edit during the lo
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" && declare -F hook >/dev/null || { echo "cannot source handoff-gate.sh, or it is cut off" >&2; exit 1; }
 # hc_for_task, task_field, HARLO_LEADS_SESSION live in hc-session.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" && declare -F restore_worktree >/dev/null || { echo "cannot source hc-session.sh, or it is cut off" >&2; exit 1; }
+
+# helper_findings lives in helpers.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/helpers.sh" && declare -F helper_findings >/dev/null || { echo "cannot source helpers.sh, or it is cut off" >&2; exit 1; }
 
 # Print the ping text for a ping action: he gets the context to act on.
 # Args: <action> <id> <status line> <restart command or ""> <lead> <lead's hc session, default the leads session>
@@ -378,8 +386,9 @@ read_task() {
   T_TERM="$(printf '%s' "$json" | jq -r '.state // "missing"' 2>/dev/null)"
   T_PROG="$(printf '%s' "$json" | jq -r '.status.state // ""' 2>/dev/null)"
   [ -n "$T_TERM" ] || T_TERM="missing"
-  # skip the build worktree (node_modules, implementor edits): the lead's own files are the signal
-  [ -n "$(find "$dir" -path "$dir/worktree" -prune -o -type f -mmin -"$SPIN_MIN" -print 2>/dev/null | head -n 1)" ] && T_RECENT="yes"
+  # skip the build worktree (node_modules, implementor edits): the lead's own files are the signal; and
+  # helpers/, which the lead's hooks write on every call
+  [ -n "$(find "$dir" \( -path "$dir/worktree" -o -path "$dir/helpers" \) -prune -o -type f -mmin -"$SPIN_MIN" -print 2>/dev/null | head -n 1)" ] && T_RECENT="yes"
   return 0
 }
 
@@ -463,6 +472,26 @@ ping() {
     echo "$(date '+%F %T') $T_ID: ping.sh to $T_PING refused: $text" >&2
     return 1
   fi
+}
+
+# Wakes the lead of the task just read when helpers.sh finds a silent or long-running helper: a message into
+# its terminal, nothing to the user. Never a lead with a question or a permission prompt open (blocked), and
+# helper_findings is quiet while the lead is in a turn: hc says working also while only a helper runs.
+# `.watch/<id>.helpers` is written only after a send that worked, so a failed one is retried.
+helper_check() {
+  local rec="$WATCH_DIR/$T_ID.helpers" msg
+  [ "$T_TERM" = live ] || return 0
+  case "$T_PROG" in working|idle|done) ;; *) return 0 ;; esac
+  msg="$(helper_findings "$T_DIR/helpers/$T_LEAD" "$(date +%s)" "$HELPER_SILENT_MIN" "$HELPER_LONG_MIN" "$rec" "$rec.new")"
+  if [ -n "$msg" ]; then
+    if hc_for_task "$T_DIR/task.md" send "$T_LEAD" "$msg" >/dev/null 2>&1; then
+      mv "$rec.new" "$rec"
+      echo "$(date '+%F %T') $T_ID: woke $T_LEAD: $(printf '%s' "$msg" | tr '\n' ' ')"
+    else
+      echo "$(date '+%F %T') $T_ID: could not send the helper message to $T_LEAD" >&2
+    fi
+  fi
+  rm -f "$rec.new"
 }
 
 # Acts on a paused task blocked on another task (T_BLOCKED, T_ONUNBLOCK, T_NEXT and the blocker facts
@@ -759,6 +788,8 @@ check_cycle() {
     elif [ "$action" = start-next ]; then
       ready="$ready$(printf '%s\t%s' "$(header_field Created < "$dir/task.md")" "$T_ID")"$'\n'
     else act "$action"; fi
+    # only a lead that is being watched: none for a queued, finished, paused or waiting task
+    case "$action" in skip|pr|start-next|chain-cancel|land-wait|wait) ;; *) helper_check ;; esac
     [ "$action" = skip ] || ACTIVE=1
     # a paused round of a pull request goes on with a publish, which only the watcher starts
     if [ "$T_STATUS" = paused ] && [ -n "$(own_line "$T_DIR/task.md" "PR round")" ]; then ACTIVE=1; fi

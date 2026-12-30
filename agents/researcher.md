@@ -22,6 +22,9 @@ How to work
 - Throwaway files (a clone, a download, a trial) go in the task folder's `tmp/`, nowhere else. What you create anywhere
   else you write down right away: `bash "$HARLO_DELEGATE/cleanup.sh" add <kind> <value>` (`pid`, `container`,
   `worktree`, `branch <repo>:<name>`, `path`). The task's cleanup removes what is on that list, and only that.
+- Never stop to wait (a background command, a lock, an answer) without telling the lead: your only
+  channel is your return, so return at once with the claims you have and, after the array, one line
+  saying what you wait for.
 - You change nothing: no file edits, no sends. Edit and Write are withheld; Bash is still there for reading,
   so this part is on you.
 

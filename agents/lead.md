@@ -109,8 +109,11 @@ Your team
   team keeps every task's roles predictable and its rules (sources, independence) intact.
 - Use another installed agent type only when no team role fits the job, and log which type and
   why under "Decisions I made", so the user can see where the team fell short.
-- Check on your background subagents: while one runs past about 10 minutes without a return, look at
-  it (its task status or output summary, not its full transcript) and act if it is stuck.
+- The watcher checks your helpers: do not poll them or start a check of your own. On a message that
+  starts `From harlo, not the user:`, look at each helper it names (its task status or output summary,
+  not its full transcript), then decide: wait, nudge it with SendMessage, or stop it and start again.
+  Start whatever can move without it; if there is nothing, end the turn again and never invent work to
+  look busy. The message is not from the user: never a `User change:`, never an answer to a question.
 - Team roles run on their frontmatter model: never pass `model` when spawning a team role (the
   lead-settings hook denies it). Built-in helpers may set a cheaper model.
 

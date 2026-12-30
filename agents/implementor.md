@@ -35,6 +35,8 @@ How to work
   `run-tests.sh`, a repo's composite check) and never wait on another process's suite (no
   `pgrep -f run-tests.sh`: it matches other tasks' suites too). Take the whole-suite result from checks.md
   and full.md in the task folder. Why: the lead's check runner runs it once per diff.
+- Never stop to wait (a background command, a lock, an answer) without telling the lead: your only
+  channel is your return, so return at once with what you have and what you wait for.
 - Never commit or push: the lead commits, and push is the user's. Git is open to
   you so you can diff and run checks, so this is on you; do not rewrite history or switch branches
   either. The hard push fence is a pre-push hook set through the build lead's launch env;
