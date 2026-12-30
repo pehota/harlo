@@ -44,14 +44,14 @@ func countStarts(log string) (starts int) {
 	return starts
 }
 
-// waitFor polls cond every 10 ms until it holds or 10 s pass.
+// waitFor polls cond every 2 ms until it holds or 10 s pass.
 func waitFor(cond func() bool) bool {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return true
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	return cond()
 }
@@ -64,7 +64,7 @@ func countSignals(t *testing.T, script string, hold int, minSignals int32, minSt
 	var n atomic.Int32
 	stop := startHCEvents([]string{"leads"}, func() { n.Add(1) })
 	waitFor(func() bool { return n.Load() >= minSignals && countStarts(log) >= minStarts })
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	stop()
 	return n.Load(), countStarts(log)
 }

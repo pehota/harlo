@@ -71,7 +71,7 @@ func newCoreFake(t *testing.T, m machine, program string) coreFake {
 	put(t, f.dir+"/program", program)
 	put(t, f.dir+"/log", "")
 	put(t, filepath.Dir(m.Home)+"/bin/hc", strings.Replace(coreFakeScript, "%DIR%", f.dir, 1))
-	t.Setenv("PATH", filepath.Dir(m.Home)+"/bin:/bin:/usr/bin")
+	t.Setenv("PATH", filepath.Dir(m.Home)+"/bin:/bin:"+usrBin())
 	settleWait = 2 * time.Second
 	return f
 }

@@ -17,11 +17,14 @@ func TestMain(m *testing.M) {
 	if os.Getenv("HARLO_AS_CLI") == "1" {
 		skillsDirOverride = os.Getenv("HARLO_TEST_SKILLS")
 		waitPause, lineWait = time.Millisecond, 500*time.Millisecond
+		connectPoll, endingPause = 10*time.Millisecond, 10*time.Millisecond
+		cmdWaitDelay = 500 * time.Millisecond // one push test waits it out
 		os.Exit(run(os.Args[1:]))
 	}
 	if dir, err := filepath.Abs("../skills/delegate"); err == nil {
 		skillsDirOverride = dir
 	}
+	connectPoll, endingPause = 10*time.Millisecond, 10*time.Millisecond
 	code := m.Run()
 	if repoTemplate.dir != "" {
 		os.RemoveAll(repoTemplate.dir)

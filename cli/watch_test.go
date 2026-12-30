@@ -48,7 +48,7 @@ func signalled(w *watcher) bool {
 
 // quiet drains what is pending, then reports that nothing more comes.
 func quiet(w *watcher) bool {
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	for {
 		select {
 		case <-w.events:
@@ -56,7 +56,7 @@ func quiet(w *watcher) bool {
 			select {
 			case <-w.events:
 				return false
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(100 * time.Millisecond):
 				return true
 			}
 		}

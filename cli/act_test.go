@@ -553,6 +553,10 @@ func TestPushWithHooks(t *testing.T) {
 
 func TestPushIsPlainGitAndKeepsTheUsersSSH(t *testing.T) {
 	a := newActWorld(t)
+	git, err := realGit()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct{ config, want string }{
 		{"", "ssh -o BatchMode=yes"},
 		{"ssh -i ~/.ssh/other", "ssh -i ~/.ssh/other -o BatchMode=yes"},
@@ -561,7 +565,7 @@ func TestPushIsPlainGitAndKeepsTheUsersSSH(t *testing.T) {
 		if c.config != "" {
 			exec.Command("git", "-C", repo, "config", "core.sshCommand", c.config).Run()
 		}
-		writeExe(t, a.vps.Home+"/.local/bin/git", "#!/bin/sh\ncase \" $* \" in *\" push \"*|*\" push\") printf '%s|' \"$@\" >\"$HOME/git.push\"; echo \"$GIT_TERMINAL_PROMPT $GIT_SSH_COMMAND\" >\"$HOME/git.env\"; exit 0;; esac\nexec /usr/bin/git \"$@\"\n")
+		writeExe(t, a.vps.Home+"/.local/bin/git", "#!/bin/sh\ncase \" $* \" in *\" push \"*|*\" push\") printf '%s|' \"$@\" >\"$HOME/git.push\"; echo \"$GIT_TERMINAL_PROMPT $GIT_SSH_COMMAND\" >\"$HOME/git.env\"; exit 0;; esac\nexec "+git+" \"$@\"\n")
 		wants(t, a.harlo("push", "b-1", "--machine", "vps"), 0)
 		if got := contents(a.vps.Home + "/git.push"); got != "-C|"+repo+"|push|" {
 			t.Errorf("git ran with %q", got)

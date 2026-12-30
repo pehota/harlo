@@ -105,7 +105,7 @@ func newWorld(t *testing.T) *world {
 		}
 	}
 	t.Setenv("HOME", w.Home)
-	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("PATH", bin+":"+usrBin()+":/bin")
 	t.Setenv("FAKE_DIR", dir)
 	t.Setenv("HC_SESSION", "the-callers")
 	t.Setenv("HARLO_MACHINES_SESSION", "")
@@ -181,6 +181,31 @@ func writeExe(t *testing.T, path, content string) {
 	}
 }
 
+// usrBin is /usr/bin for a PATH a test sets itself, behind the folder of the real git when `git --exec-path`
+// holds one: macOS's /usr/bin/git only looks that one up, on every start. Kept in the environment, so one test
+// run and the processes it starts ask git once.
+func usrBin() string {
+	if path := os.Getenv("HARLO_TEST_USRBIN"); path != "" {
+		return path
+	}
+	path := "/usr/bin"
+	out, _ := exec.Command("git", "--exec-path").Output()
+	dir := strings.TrimSpace(string(out))
+	if info, err := os.Stat(filepath.Join(dir, "git")); dir != "" && err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+		path = dir + string(os.PathListSeparator) + path
+	}
+	os.Setenv("HARLO_TEST_USRBIN", path)
+	return path
+}
+
+// realGit is the git that usrBin puts first, else the one on PATH.
+func realGit() (string, error) {
+	if dir, _, found := strings.Cut(usrBin(), string(os.PathListSeparator)); found {
+		return filepath.Join(dir, "git"), nil
+	}
+	return exec.LookPath("git")
+}
+
 // installHarlo puts a checkout with the given harlo script into home, linked as install links it.
 func installHarlo(t *testing.T, home, script string) string {
 	t.Helper()
@@ -239,7 +264,7 @@ func runFake(name string, args []string) int {
 
 func there(home string, argv []string) *exec.Cmd {
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	cmd.Env = []string{"HOME=" + home, "PATH=" + usrBin() + ":/bin"}
 	cmd.Dir = home
 	return cmd
 }

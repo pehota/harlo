@@ -70,6 +70,9 @@ func (r *remoteMachine) unusable() string {
 // shorten it.
 var chatPatience = 3 * time.Second
 
+// endingPause is the wait before the removal of a still ending program is tried again; a var so tests can shorten it.
+var endingPause = 200 * time.Millisecond
+
 // chatThere attaches to the lead of a task on another machine.
 func (m model) chatThere(r *remoteMachine, id string) tea.Cmd {
 	c := m.boardChat(r, id)

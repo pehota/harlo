@@ -136,7 +136,11 @@ func TestTimeoutSignalAndHungHcMayHaveRun(t *testing.T) {
 		m.Exec = mode
 		w.save()
 		short(t, &execSlack, 200*time.Millisecond)
-		_, err := runHarlo(w.hcMachine("vps"), []string{"version"}, time.Second)
+		timeout := time.Second
+		if mode == "hang" {
+			timeout = 100 * time.Millisecond // no answer ever comes, so the deadline is all it waits for
+		}
+		_, err := runHarlo(w.hcMachine("vps"), []string{"version"}, timeout)
 		if f := failureOf(t, err); f.Kind != mayHaveRun {
 			t.Errorf("%s: %v", mode, f)
 		}

@@ -47,7 +47,7 @@ func fakeCheckout(t *testing.T, root string) {
 // can reach the real hc, claude, gh or curl.
 func scratch(t *testing.T) machine {
 	t.Helper()
-	gitPath, err := exec.LookPath("git")
+	gitPath, err := realGit()
 	if err != nil {
 		t.Skip("git is not installed")
 	}
@@ -457,7 +457,7 @@ chmod +x "$HC_INSTALL_DIR/hc"
 echo "asked for $HC_VERSION"
 END
 `)
-	t.Setenv("PATH", bin+":/bin:/usr/bin")
+	t.Setenv("PATH", bin+":/bin:"+usrBin())
 }
 
 // noHc takes the hc stub away.

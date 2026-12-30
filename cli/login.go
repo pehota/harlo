@@ -53,6 +53,9 @@ func githubState(m hcMachine) (loginState, error) {
 // connectWait is how long a machine gets to come up after its SSH login.
 var connectWait = 15 * time.Second
 
+// connectPoll is how often the connection is looked at meanwhile; a var so tests can shorten it.
+var connectPoll = 500 * time.Millisecond
+
 type loginReport struct {
 	Machine string     `json:"machine"`
 	SSH     string     `json:"ssh"`
@@ -70,7 +73,7 @@ func connect(c console, m hcMachine) (hcMachine, error) {
 		m.State = "connecting"
 	}
 	for end := time.Now().Add(connectWait); m.State == "connecting" && time.Now().Before(end); {
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(connectPoll)
 		next, err := findMachine(m.Name)
 		if err != nil {
 			return m, err

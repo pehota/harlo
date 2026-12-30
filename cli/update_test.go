@@ -84,7 +84,7 @@ func (r updateRepo) run(args updateArgs) (updateResult, int) {
 func newUpdateRepo(t *testing.T) updateRepo {
 	t.Helper()
 	m := scratch(t)
-	t.Setenv("PATH", filepath.Dir(m.Home)+"/bin:/bin:/usr/bin")
+	t.Setenv("PATH", filepath.Dir(m.Home)+"/bin:/bin:"+usrBin())
 	r := copyRepo(t, filepath.Dir(m.Home))
 	m.Root, m.Log = r.m.Root, r.out
 	r.m = m

@@ -959,7 +959,7 @@ func removeThere(address string) error {
 		if lineDown(err) {
 			break
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(endingPause)
 	}
 	return err
 }

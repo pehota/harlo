@@ -123,7 +123,7 @@ func TestTheBoardRemovesAChatTerminalThatStartedOnALostLine(t *testing.T) {
 func TestAChatWithAStalledLineGivesTheBoardBack(t *testing.T) {
 	w, there := chatWorld(t)
 	there.ErrKind, there.ErrMessage = "unavailable", "lost the line to vps during the call"
-	there.Stall = 700 * time.Millisecond
+	there.Stall = 400 * time.Millisecond
 	w.save()
 	short(t, &chatPatience, 100*time.Millisecond)
 	m := fleetModel(t, onList("vps", "connected"))
