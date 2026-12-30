@@ -4,7 +4,7 @@
 # other script removes a task's checkout or branch. No model, and it can be rerun after a crash at any point.
 # Design: docs/delegation/build-tasks.md (worktree lifecycle).
 #
-#   cleanup.sh add <kind> <value> [<id>]   record one thing the task made. <id> defaults to the task of $HARLO_LEAD.
+#   cleanup.sh add <kind> <value> [<id>]   record one thing the task made. <id> defaults to the task whose lead or role calls.
 #                                          kinds: pid, container, worktree (an extra checkout), branch (<repo>:<name>),
 #                                          path (a file or folder). Exit 0 `recorded: ...`, 1 refused, 2 usage.
 #   cleanup.sh run <id>                    clean what the task's Status allows.
@@ -431,6 +431,35 @@ check_head() {
     || WHY="$own has commits that were not landed"
 }
 
+# The git folders of a checkout's submodules, one per line: git keeps them in the checkout's own admin folder, and an
+# old or hand-made one lies in the submodule itself. Args: <worktree>
+submodule_git_dirs() {
+  local admin found path
+  admin="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  if [ -d "$admin/modules" ]; then
+    found="$(find "$admin/modules" -type d -name objects -prune 2>/dev/null)" || return 1
+    [ -z "$found" ] || printf '%s\n' "$found" | sed 's|/objects$||'
+  fi
+  found="$(git -C "$1" -c core.quotePath=false ls-files -s 2>/dev/null)" || return 1
+  while IFS= read -r path; do
+    [ ! -d "$1/$path/.git" ] || printf '%s\n' "$1/$path/.git"
+  done <<< "$(printf '%s\n' "$found" | sed -n 's/^160000 [^\t]*'$'\t''//p')"
+}
+
+# Sets WHY when a submodule holds a commit (HEAD, a local branch, a stash) that is on no branch of its remote: the
+# removal deletes its git folder too. Args: <worktree>
+check_submodules() {
+  local dirs dir name lost
+  dirs="$(submodule_git_dirs "$1")" || { WHY="its submodules cannot be listed"; return; }
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    name="${dir##*/modules/}"; name="${name#"$1/"}"; name="${name%/.git}"
+    lost="$(git --git-dir="$dir" --work-tree="$dir" rev-list --max-count=1 HEAD --branches --glob='refs/stas[h]' --not --remotes 2>/dev/null)" \
+      || { WHY="git cannot read its submodule $name"; return; }
+    [ -z "$lost" ] || { WHY="its submodule $name has commits that were not pushed"; return; }
+  done <<< "$dirs"
+}
+
 # Removes one checkout, the task's own or a recorded one, when nothing would be lost. Returns 0 removed,
 # 2 already gone, 1 kept (WHY). Args: <repo> <worktree> <own branch, "" for a recorded one>
 remove_checkout() {
@@ -454,6 +483,8 @@ remove_checkout() {
     status="$(git -C "$wt" status --porcelain --untracked-files=normal --ignore-submodules=none 2>/dev/null)" \
       || { WHY="git cannot read it"; return 1; }
     [ -z "$status" ] || { [ -n "$proven" ] && only_deletions "$wt"; } || { WHY="it has uncommitted work"; return 1; }
+    check_submodules "$wt"
+    [ -z "$WHY" ] || return 1
   else
     [ -n "$proven" ] || { WHY="its .git file is gone, so uncommitted work cannot be ruled out"; return 1; }
   fi
@@ -806,13 +837,23 @@ cmd_check() {
 
 # ---- add ---------------------------------------------------------------------------------------
 
-# The task of $HARLO_LEAD, t-<id> or t-<id>-<n>.
-lead_id() {
-  local id="${HARLO_LEAD:-}"
-  [ -n "$id" ] || return 1
-  id="${id#t-}"
-  [ -f "$DELEGATIONS_DIR/$id/task.md" ] || id="${id%-[0-9]*}"
-  printf '%s\n' "$id"
+# The task this lead or role works on: the one whose pinned harness runs, else the one $HARLO_LEAD names. t-x-2 is
+# the second handoff of x or the first lead of x-2, so when both tasks exist the name alone decides nothing.
+# Sets LEAD_ID.
+find_lead_id() {
+  local id="${HARLO_DELEGATE:-}" first
+  id="${id%/harness}"; id="${id##*/}"
+  if [ -n "$id" ] && [ -f "$DELEGATIONS_DIR/$id/task.md" ] && [ "$HARLO_DELEGATE" -ef "$DELEGATIONS_DIR/$id/harness" ]; then
+    LEAD_ID="$id"; return
+  fi
+  [ -n "${HARLO_LEAD:-}" ] || refused "no task id: name it, or set HARLO_LEAD"
+  id="${HARLO_LEAD#t-}"; first="${id%-*}"
+  case "${id##*-}" in *[!0-9]*) first="" ;; esac
+  if [ -n "$first" ] && [ -f "$DELEGATIONS_DIR/$first/task.md" ]; then
+    [ ! -f "$DELEGATIONS_DIR/$id/task.md" ] || refused "$HARLO_LEAD can be a lead of $first or of $id: name the task"
+    id="$first"
+  fi
+  LEAD_ID="$id"
 }
 
 not_allowed() { refused "$1: $2. Make it in $TDIR/tmp/ instead."; }
@@ -820,7 +861,7 @@ not_allowed() { refused "$1: $2. Make it in $TDIR/tmp/ instead."; }
 cmd_add() {
   local kind="$1" value="$2" id="${3:-}" extra="" path engine full="" main="" name why table
   case "$kind" in pid|container|worktree|branch|path) ;; *) usage ;; esac
-  [ -n "$id" ] || id="$(lead_id)" || refused "no task id: name it, or set HARLO_LEAD"
+  [ -n "$id" ] || { find_lead_id; id="$LEAD_ID"; }
   load_task "$id"
   case "$value" in ''|-*|*$'\t'*|*$'\n'*) refused "not a value to record: '$value'" ;; esac
   case "$kind" in

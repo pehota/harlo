@@ -21,7 +21,7 @@ assert_gone() { if [ ! -e "$1" ] && [ ! -L "$1" ]; then ok "$2"; else bad "$2: $
 
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars 2>/dev/null)
-unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 HARLO_LEAD HARLO_PING HC_SESSION HARLO_LEADS_SESSION
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 HARLO_LEAD HARLO_DELEGATE HARLO_PING HC_SESSION HARLO_LEADS_SESSION
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
@@ -359,6 +359,23 @@ run add path "$TMP/refuse/real"; assert_eq 1 "$RC" "add without an id or HARLO_L
 HARLO_LEAD=t-refuse-3 run add path "$TMP/refuse/real"
 assert_eq "0 recorded: path $TMP/refuse/real" "$RC $OUT" "the id comes from HARLO_LEAD, t-<id>-<n> too"
 
+# ---- a lead name that fits two tasks: t-twin-2 is handoff 2 of twin and the first lead of twin-2 --------------
+mk_task twin-2 research "done | Now: report ready"
+mk_task twin research "execute | Now: x"
+start sleep 300
+HARLO_LEAD=t-twin-2 run add pid "$PID"
+assert_eq 1 "$RC" "a lead name that fits two tasks: add refused"
+assert_has "name the task" "$ERR" "and says what to do"
+assert_eq "" "$(cat "$D/twin/cleanup.list" "$D/twin-2/cleanup.list")" "and records in neither"
+mkdir -p "$D/twin/harness" "$TMP/elsewhere/twin-2/harness"
+HARLO_DELEGATE="$D/twin/harness" HARLO_LEAD=t-twin-2 run add pid "$PID"
+assert_eq "0 1 0" "$RC $(grep -c "$PID" "$D/twin/cleanup.list") $(grep -c "$PID" "$D/twin-2/cleanup.list")" \
+  "the task's own pinned harness decides"
+run run twin-2
+assert_running "$PID" "the cleanup of the other task leaves the process alone"
+HARLO_DELEGATE="$TMP/elsewhere/twin-2/harness" HARLO_LEAD=t-twin-2 run add pid "$PID"
+assert_eq 1 "$RC" "a harness outside the delegations folder decides nothing"
+
 # ---- a list line that names what may not go: refused at the run too --------------------------------------------
 mk_task forged build "done | Now: all green"; records; BEFORE="$(records_sum)"
 mkdir -p "$TMP/forged/swap/in" "$TMP/forged/away/in"; echo x > "$TMP/forged/away/in/keep"
@@ -544,6 +561,48 @@ assert_there "$TMP/blind/holder" "find fails: the recorded folder stays"
 assert_has "left: path $TMP/blind/holder: its checkouts cannot be searched for" "$OUT" "find fails: said"
 chmod 700 "$TDIR/tmp/x/closed" "$TMP/blind/holder/closed"
 run run blind; assert_gone "$TDIR/tmp" "once it can be searched it goes"
+
+# ---- commits inside a submodule: its git data goes with the checkout --------------------------------------------
+git init -q --bare "$TMP/sub.git"; git -C "$TEMPLATE" push -q "$TMP/sub.git" main
+git -C "$TMP/sub.git" symbolic-ref HEAD refs/heads/main
+# A build with a submodule in its checkout. Args: <id> <status>
+mk_sub_task() {
+  mk_task "$1" build "$2"
+  git -C "$WT" -c protocol.file.allow=always submodule add -q "$TMP/sub.git" sub 2>/dev/null
+  git -C "$WT" commit -qm "add sub"
+}
+sub_commit() { echo "$ID" > "$WT/sub/new"; git -C "$WT/sub" add new; git -C "$WT/sub" commit -qm "in sub of $ID"; }
+
+mk_sub_task sub-pushed "done | Now: stopped"
+run run sub-pushed
+assert_eq "0 cleanup: sub-pushed (ended): 1 removed, 0 left" "$RC $OUT_LAST" "a submodule with nothing of its own: the checkout goes"
+assert_gone "$WT" "and is gone"
+
+mk_sub_task sub-head "done | Now: stopped"
+sub_commit; git -C "$WT" commit -qam "move sub"
+run run sub-head
+assert_there "$WT/sub/new" "a commit only in the submodule: the checkout stays"
+assert_has "left: checkout $WT: its submodule sub has commits that were not pushed" "$OUT" "and says why"
+git -C "$WT/sub" push -q origin HEAD:main
+run run sub-head
+assert_gone "$WT" "once the submodule is pushed the checkout goes"
+
+mk_sub_task sub-branch "done | Now: stopped"
+git -C "$WT/sub" switch -q -c side; sub_commit; git -C "$WT/sub" switch -q main
+run run sub-branch
+assert_there "$WT" "a commit on another local branch of the submodule: the checkout stays"
+
+mk_sub_task sub-stash "done | Now: stopped"
+sub_commit; git -C "$WT/sub" update-ref refs/stash HEAD; git -C "$WT/sub" reset -q --hard HEAD~1
+run run sub-stash
+assert_there "$WT" "a stash in the submodule: the checkout stays"
+
+mk_sub_task sub-own-git "done | Now: stopped"
+git -C "$WT/sub" config --unset core.worktree
+git_dir="$(git -C "$WT/sub" rev-parse --absolute-git-dir)"; rm "$WT/sub/.git"; mv "$git_dir" "$WT/sub/.git"
+sub_commit; git -C "$WT" commit -qam "move sub"
+run run sub-own-git
+assert_there "$WT/sub/new" "a submodule with its git folder inside the checkout: its commit is seen too"
 
 # ---- sweep ------------------------------------------------------------------------------------------------------
 rm -rf "${D:?}"/*
