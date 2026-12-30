@@ -26,7 +26,18 @@ push stays yours).
 | verifier | `agents/verifier.md` | Build tasks: checks the `verifier:` Done means rows by using the change locally, labelled PROXY (read-only) |
 
 Runtime state lives in `~/.harlo/delegations/<task id>/` (task.md, goal.txt,
-report.md, meeting.md).
+meeting.md, and in `artifacts/` the results, such as report.md).
+
+## Read what a task produced
+
+```
+harlo artifacts <id>              # its results, the report or the code change first
+harlo artifacts <id> report.md    # that file's text; pipe it anywhere
+harlo artifacts <id> change       # a build's diff, before and after landing
+```
+
+On `harlo board`, open a card's Summary and press `a`. For a task on another machine add `--machine <name>`.
+See [`machines.md`](docs/delegation/machines.md) §2, Artifacts.
 
 ## Install
 
@@ -70,6 +81,7 @@ harlo machine login vps                # opens only the SSH, Claude or GitHub lo
 harlo install --machine vps            # install there, cloning only when there is no checkout
 harlo install --check --machine vps
 harlo ls --machine vps                 # its tasks; also show <id> and attach <id>
+harlo artifacts <id> --machine vps     # its results; add report.md or change to read one
 harlo new "<task>" --repo ~/work/app --machine vps   # start a task there; also answer <id> "<text>", retry <id>
 harlo land <id> --machine vps          # also pr open|merge <id> and trust <id>
 harlo push <id> --machine vps          # push the main it landed on; a land pushes nothing

@@ -1,6 +1,6 @@
 # Task state lives with its lead, readers pull it
 
-A task's folder (`task.md`, `checks.md`, `report.md`, `worktree/`) lives only on the
+A task's folder (`task.md`, `checks.md`, `artifacts/`, `worktree/`) lives only on the
 machine that runs its lead. The Board and the Coordinator read it there on demand
 (`hc exec --on <machine>`); nothing copies or syncs it. The lead writes its state for
 hours, unattended, through Claude's local file tools, and `task.md` is its memory

@@ -69,14 +69,15 @@ const (
 	popupSummary popupKind = iota
 	popupText
 	popupNewTask
-	popupAnswer   // the answer to a task's intake question
-	popupPings    // the board's inbox
-	popupMachines // whose cards show
-	popupPick     // which machine u or a acts on
+	popupAnswer    // the answer to a task's intake question
+	popupPings     // the board's inbox
+	popupMachines  // whose cards show
+	popupPick      // which machine u or a acts on
+	popupArtifacts // what a task produced
 )
 
-// popup is the view drawn over the board. A text popup opened from a Summary keeps
-// it in from, and esc goes back to it.
+// popup is the view drawn over the board. A popup opened from another one keeps
+// that in from, and esc goes back to it.
 type popup struct {
 	kind    popupKind
 	scroll  int
@@ -88,10 +89,13 @@ type popup struct {
 	intake  string  // text: address of the failed intake terminal shown (x removes it)
 	retry   string  // text: id of the task that could not launch (r retries it)
 	failed  string  // text: path of the failed Request shown (r re-queues it, x deletes it)
-	from    *popup  // text: the Summary it was opened from
+	from    *popup  // text, artifacts: the popup it was opened from
 	form    newTask // new task
 	answer  answerForm
-	sel     int // pings and machine lists: the selected line
+	sel     int // pings, machine and artifact lists: the selected line
+
+	artifacts []artifact // artifacts: the rows
+	asked     int        // the load this popup waits for: only its answer opens over it
 
 	taskMD string   // summary of a card of another machine: its task.md, for o
 	key    string   // pick: u or a
@@ -120,6 +124,7 @@ type model struct {
 	actErr   string
 	updated  time.Time
 	popup    *popup
+	asks     int // artifact loads started: each has its own number
 
 	loading      bool          // a load is running: only one at a time
 	reload       bool          // an action asked for a load while one was running
@@ -313,7 +318,7 @@ func (m model) popupBox(p *popup) box {
 		}
 		return newBox(body, boxSpec{Left: "pings", Footer: "j/k choose · Enter jump to the task · esc close, all seen", Width: min(w, 100)})
 	case popupSummary:
-		footer := "o task.md · j/k scroll · esc close"
+		footer := "o task.md · a artifacts · j/k scroll · esc close"
 		if canMerge(p.card) {
 			footer = "M merge · " + footer
 		}
@@ -334,6 +339,8 @@ func (m model) popupBox(p *popup) box {
 			footer = confirmText(m.label(p.card.address()))
 		}
 		return summaryBox(p.summary, footer, min(w, 100))
+	case popupArtifacts:
+		return artifactsBox(p, w)
 	default:
 		footer := "j/k scroll · esc back · q close"
 		switch {
@@ -377,7 +384,7 @@ func (m model) popupView(p *popup) string {
 	_, h := m.popupMax()
 	box := m.popupBox(p)
 	scroll := p.scroll
-	if p.kind == popupPings { // keep the selected line in view
+	if p.kind == popupPings || p.kind == popupArtifacts { // keep the selected line in view
 		scroll = max(0, p.sel-box.visibleBody(h)+1)
 	}
 	lines, _ := box.fit(scroll, h)
@@ -405,6 +412,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.openShown(msg), nil
+	case artifactsMsg:
+		return m.openArtifacts(msg), nil
 	case chatDoneMsg:
 		return m.chatDone(msg)
 	case ownDoneMsg:
@@ -734,13 +743,13 @@ func (m model) submit() (tea.Model, tea.Cmd) {
 	return m, writeRequestCmd(m.cfg, req)
 }
 
-// closePopup closes the open popup. back: a text popup opened from a Summary returns to it
+// closePopup closes the open popup. back: a popup opened from another one returns to it
 // instead of the board.
 func (m model) closePopup(back bool) model {
 	p := m.popup
 	m.popup = nil
 	m.closeDraft(*p)
-	if p.kind == popupText && back {
+	if (p.kind == popupText || p.kind == popupArtifacts) && back {
 		m.popup = p.from
 	}
 	return m
@@ -752,6 +761,8 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 		return m.pingsKey(k)
 	case popupMachines, popupPick:
 		return m.listKey(k)
+	case popupArtifacts:
+		return m.artifactsKey(k)
 	}
 	switch k {
 	case "esc":
@@ -808,6 +819,8 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 		return m.startOpenPR(p.card)
 	case "M":
 		return m.startMerge(p.card)
+	case "a":
+		return m.askArtifacts(p.card, "")
 	case "o":
 		body, err := os.ReadFile(filepath.Join(m.cfg.DelegationsDir, p.card.ID, "task.md"))
 		if err != nil {

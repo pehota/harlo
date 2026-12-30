@@ -32,7 +32,7 @@ type SummaryInput struct {
 	ChecksMD   string `json:"checks_md"`
 	FullMD     string `json:"full_md"`     // full.md, the last full check
 	DonePing   string `json:"done_ping"`   // text of the last `done:` ping of the task, without `done: <id> `
-	ReportPath string `json:"report_path"` // report.md of the task when it exists
+	ReportPath string `json:"report_path"` // the report of the task when it exists
 	Next       string `json:"next"`        // Next: of the Status line
 	Blocked    string `json:"blocked_on"`  // Blocked on:
 	Iter       string `json:"iteration"`   // Iteration:
@@ -474,7 +474,7 @@ func loadSummaryInput(cfg Config, c Card) (SummaryInput, error) {
 	if full, err := os.ReadFile(filepath.Join(dir, "full.md")); err == nil {
 		in.FullMD = string(full)
 	}
-	if report := filepath.Join(dir, "report.md"); fileExists(report) {
+	if report := reportFile(dir); fileExists(report) {
 		in.ReportPath = report
 	}
 	if state, err := os.ReadFile(filepath.Join(dir, "pr", "state.json")); err == nil {

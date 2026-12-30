@@ -1,5 +1,5 @@
-// The commands that show one machine and the smaller actions on it: `harlo ls`, `show`, `attach`, `pings
-// seen` and `watcher start`, here and with --machine (docs/delegation/machines.md §2).
+// The commands that show one machine and the smaller actions on it: `harlo ls`, `show`, `artifacts`,
+// `attach`, `pings seen` and `watcher start`, here and with --machine (docs/delegation/machines.md §2).
 package main
 
 import (
@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +20,7 @@ func see(c console, line commandLine) int {
 	// must not believe the same of itself.
 	os.Unsetenv("HARLO_ELSEWHERE")
 	switch line.Command {
-	case "show", "attach":
+	case "show", "attach", "artifacts":
 		if !validID(line.Operand) {
 			return c.fail(fmt.Errorf("%q is not a task id", line.Operand))
 		}
@@ -39,6 +38,8 @@ func see(c console, line commandLine) int {
 		return listTasks(c, cfg, line.Machine)
 	case "show":
 		return showTask(c, cfg, line)
+	case "artifacts":
+		return showArtifacts(c, cfg, line)
 	case "attach":
 		if err := (&chat{cfg: cfg, machine: line.Machine, id: line.Operand, console: c}).Run(); err != nil {
 			return c.fail(err)
@@ -168,7 +169,7 @@ func readShow(cfg Config, id string) (showReport, error) {
 	}
 	r := showReport{versionInfo: buildVersion(), ID: id, SummaryInput: in, Intake: intake}
 	if in.ReportPath != "" {
-		if text, err := os.ReadFile(filepath.Join(cfg.DelegationsDir, id, "report.md")); err == nil {
+		if text, err := os.ReadFile(in.ReportPath); err == nil {
 			r.Report = string(text)
 		}
 	}

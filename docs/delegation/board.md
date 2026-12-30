@@ -20,7 +20,7 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
 ## Stack and layout
 
 - Go with Bubble Tea and Lip Gloss, code in `cli/` at the repo root, binary `harlo`. One dependency beyond the UI: `fsnotify`, for the folder watch (see State).
-- The board always stays on screen. Every other view (Summary, task.md, Request
+- The board always stays on screen. Every other view (Summary, task.md, artifacts, Request
   text, new task) is a popup drawn over the board, centred, with the board dimmed
   behind it; `esc` closes the popup. The board keeps refreshing under it.
 - The one exception is attach: `tea.ExecProcess` hands the whole terminal to
@@ -200,26 +200,26 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 
 ## Keys
 
-| Key | Board | Summary popup | Text popup (task.md, Request) |
-|---|---|---|---|
-| `h` `l` `←` `→` | select column | | |
-| `j` `k` `↓` `↑` | select card in the column (a Done date header counts as a card) | scroll | scroll |
-| `Enter` | live lead: attach to it; otherwise: open the Summary popup | live lead: attach to it | |
-| `Enter` on a Done date header | open that date and fold the open one; on the open date's header: fold it (every date folded) | | |
-| `i` | open the Summary popup of any card | | |
-| `o` | | open task.md in a text popup | |
-| `n` | open the new task popup | | |
-| `b` | on a queued card with an unfinished `After:` predecessor select that predecessor's card; else on a card with `Blocked by:` select its blocker's card (nothing otherwise, or when the card is missing) | | |
-| `L` | land the selected build (`done`, `landing` or `landed`) | land this build (same rule) | |
-| `P` | open a pull request for the selected done build | the same for this build | |
-| `M` | merge the selected PR that is ready, on the second press | the same for this PR | |
-| `x` | | | Request popup: delete it; failed intake: remove it; failed Request: delete it |
-| `r` | | | can't-launch popup: retry the task; failed Request: re-queue it |
-| `m` | with other machines on the list: choose whose cards show, all or one machine | | |
-| `u` | update or install harlo on the machine of a machine line (this machine when it is the older one) | | |
-| `a` | log in to the machine of a machine line | | |
-| `esc` | | close the popup | back to the previous popup, or the board |
-| `q` | quit | close the popup | close the popup |
+| Key | Board | Summary popup | Text popup (task.md, Request, artifact) | Artifacts popup |
+|---|---|---|---|---|
+| `h` `l` `←` `→` | select column | | | |
+| `j` `k` `↓` `↑` | select card in the column (a Done date header counts as a card) | scroll | scroll | choose a file |
+| `Enter` | live lead: attach to it; otherwise: open the Summary popup | live lead: attach to it | | open the file in a text popup |
+| `Enter` on a Done date header | open that date and fold the open one; on the open date's header: fold it (every date folded) | | | |
+| `i` | open the Summary popup of any card | | | |
+| `o` | | open task.md in a text popup | | |
+| `n` | open the new task popup | | | |
+| `b` | on a queued card with an unfinished `After:` predecessor select that predecessor's card; else on a card with `Blocked by:` select its blocker's card (nothing otherwise, or when the card is missing) | | | |
+| `L` | land the selected build (`done`, `landing` or `landed`) | land this build (same rule) | | |
+| `P` | open a pull request for the selected done build | the same for this build | | |
+| `M` | merge the selected PR that is ready, on the second press | the same for this PR | | |
+| `x` | | | Request popup: delete it; failed intake: remove it; failed Request: delete it | |
+| `r` | | | can't-launch popup: retry the task; failed Request: re-queue it | |
+| `m` | with other machines on the list: choose whose cards show, all or one machine | | | |
+| `u` | update or install harlo on the machine of a machine line (this machine when it is the older one) | | | |
+| `a` | log in to the machine of a machine line | open the artifacts popup | | |
+| `esc` | | close the popup | back to the previous popup, or the board | back to the Summary |
+| `q` | quit | close the popup | close the popup | close the popup |
 
 `L` runs `skills/delegate/land.sh <id>` in the background and, when it ends, opens a text popup
 with its combined output: `<id> · landed` on exit 0 (the output includes the last full check's result, a first-line warning when it failed, and the push command), `<id> · land
@@ -265,7 +265,7 @@ and returns to the board. The current lead is the live terminal labelled
 action from the user. A task with no live lead (launching, queued, dead, done,
 landed) opens its Summary popup instead. On another machine the board opens a terminal there that runs
 `harlo attach <id>`, attaches to it, and removes it when the user is back, or once the machine can be read again when the line was lost; the lead keeps running. Summary, task.md
-and the output of a failed intake there come from `harlo show <id>`. While that machine cannot be read, Enter
+and the output of a failed intake there come from `harlo show <id>`, artifacts from `harlo artifacts <id>`. While that machine cannot be read, Enter
 says why. A fix that must run there shows as `on <machine>: <command>`, a missing repo trust as `run: harlo trust <id> --machine <machine>`. A Request card (see New task) opens its text in a text popup instead.
 
 ## State
@@ -343,7 +343,7 @@ when opened, never stored:
 │ Verdict   FAIL round 1 (verdict-1.md)                                   │
 │ Checks    4/5 pass @ diff 3f2a…                                         │
 │                                                                         │
-│ Enter attach · o task.md · j/k scroll · esc close                       │
+│ Enter attach · o task.md · a artifacts · j/k scroll · esc close         │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -356,7 +356,7 @@ when opened, never stored:
 | Repo, branch (build only) | `Repo:`, `build/<id>` |
 | Lead said (`done`, `pr`, `landing`, `landed` only) | the text of the last `done: ` ping of the task in `DELEGATIONS_DIR/.pings`, without `done: <id> ` |
 | Full (build, `done`, `pr`, `landing`, `landed` only) | `Result:` of `full.md` and the diff of its first line: `<result> @ diff <hash>` |
-| Report (`done`, `pr`, `landing`, `landed` only) | the absolute path of the task's `report.md`, when it exists |
+| Report (`done`, `pr`, `landing`, `landed` only) | the absolute path of the task's `artifacts/report.md`, else its `report.md`, when it exists |
 | Polish skipped (`done`, `pr`, `landing`, `landed` only) | `## Polish skipped` |
 | Follow-ups (`done`, `pr`, `landing`, `landed` only) | `## Follow-ups` |
 | PR | the `PR:` header line (else `url` of `pr/state.json`) |
@@ -376,6 +376,13 @@ when opened, never stored:
 Sections are split on `## ` headings by Go. An empty or template-only section is
 hidden. A missing or broken `pr/` file hides the rows it feeds. Left out on purpose: Done means, the notes of the Plan, the other Decisions, Handoffs, Restart
 (`o` shows them).
+
+### Artifacts popup
+
+`a` in the Summary popup, of a local or a remote card, opens the list of `harlo artifacts <id>`
+([machines.md](machines.md) §2, Artifacts: what is listed and what is closed). `Enter` opens a file in a
+text popup, and `esc` there returns to the list with its selection. A binary or large file
+shows what it is and where it lies instead, a `change` that is not there shows why.
 
 ## New task (`n`), intake cards and pings
 

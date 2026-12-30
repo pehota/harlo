@@ -26,7 +26,7 @@ conversation, so the lead quotes Done when and the Done means rows there.
 Derived by `/delegate` from the user's words and kept in task.md next to them.
 Done when is one sentence: "It's done when you can <decision or action> from
 the report" (a build: "It's done when you can <what he can do once the change lands>"). Done means is a table of checkable
-properties of report.md (a build: of the change, each with a Check: a command or
+properties of the report (a build: of the change, each with a Check: a command or
 `verifier:`), each with what it proves about Done when. Shown to the user after launch as
 information, not for approval.
 
@@ -66,6 +66,13 @@ start from it as Requests.
 **Summary**:
 The Board's view of one task, computed from task.md: status, lead, plan steps,
 the user's words, Done when, open questions, last verdict, checks. Never stored.
+
+**Artifact**:
+A result of a task that the user or an agent reads: a file in the task folder's `artifacts/`
+(the research report is `artifacts/report.md`; an older task has it as `report.md` beside `task.md`), or the code change of a build. Task state and
+working files are not artifacts. `harlo artifacts` lists and prints them
+([machines.md](docs/delegation/machines.md) §2). A split plan's `artifact` names the one a later task
+reads: `report`, or `branch`, which holds the code change.
 
 **Intake**:
 The headless `/delegate` run that turns one Request into a task: it decides research or

@@ -31,7 +31,7 @@ agent ─────────  harlo new --machine ──► harlo new ─�
 
 | Kind | Commands | Way |
 |---|---|---|
-| reads and short writes | `ls`, `show`, `version`, `new`, `answer`, `retry`, `request`, `intake` | `hc exec --on m` |
+| reads and short writes | `ls`, `show`, `artifacts`, `version`, `new`, `answer`, `retry`, `request`, `intake` | `hc exec --on m` |
 | long work | `land`, `pr`, `push`, `install`, `update` | an hc terminal there: `hc run --on m --bg --no-parent`, then `hc wait` and `hc read` |
 | needs the user's keyboard | `attach`, logins, accepting a repo's trust | an hc terminal there that the user attaches to |
 | the two hc cannot talk to each other | `version`, `update` | plain ssh in the user's terminal, to the address hc has for `m` |
@@ -68,14 +68,16 @@ incompatible harlo: `u` updates that checkout and never makes a second one.
 
 All take `--machine <name>`, except `board` and `machine`. Without it they act on this machine.
 All but `board`, `attach` and `trust` print JSON with `--json` and when piped. A `harlo install` that another machine runs for its user
-prints text also when piped.
+prints text also when piped. The content of an artifact (`harlo artifacts <id> <path>`) prints as it is, also when
+piped; only `--json` wraps it. Its list follows the rule.
 
 | Command | Does | Wraps |
 |---|---|---|
 | `harlo board` | the interactive board, all machines | |
 | `harlo version` | version, commit and compatibility number | |
 | `harlo ls` | everything the board needs from one machine, in one call: the same version fields, whether that machine needs an update, whether the watcher is live, tasks, Requests (pending and failed), intakes, live leads, pings and the seen count | `task_rows`, `hc ls` |
-| `harlo show <id>` | Summary data, `task.md`, for research `report.md`, and the output of a failed intake | |
+| `harlo show <id>` | Summary data, `task.md`, for research the report, and the output of a failed intake | |
+| `harlo artifacts <id> [<path>]` | lists a task's results; prints one file of its folder, or with `change` a build's diff | `git diff` |
 | `harlo attach <id>` | opens the current lead's chat | `hc attach` |
 | `harlo pings seen <count>` | marks the first `<count>` lines of the inbox as seen | |
 | `harlo watcher start` | starts the watcher when it is not live | `request.sh` |
@@ -102,6 +104,28 @@ The board's smaller actions also have commands, since the board needs them on ot
 - `--repo` with `--machine` is a path there: a full one, or one from `~/`.
 - A lead and its roles are denied `land`, `pr`, `push` and `trust`, here and with `--machine`
   ([build-tasks.md](build-tasks.md) §9, Delivery fence).
+
+### Artifacts
+
+A task's results are what lies in `<task folder>/artifacts/`; the research report is `artifacts/report.md`. A task
+made before that folder has `report.md` at the top level: every reader takes `artifacts/report.md`, else that one,
+and no file is moved.
+
+`harlo artifacts <id>` lists the results: first `change` (build), then `report.md`, then every other file in
+`artifacts/`, those of a subfolder with their path. There are no folder rows. A name means the file in
+`artifacts/`, else the one in the task folder, so a cited source such as `raw/x.txt` opens too.
+
+Never listed or printed: a path that leaves the task folder (`..`, absolute, a symlink that points out), `worktree`,
+`harness` and `harness.old` (harlo's own copies of its scripts), any other git checkout in the task folder, and
+secrets files (those `hooks/env-guard.sh` protects). It only reads.
+
+`change` is the diff of the build: from the branch before landing, from the `Landed:` commit after. It leaves out
+secrets files and says how many, and it says when there is no change or it can no longer be found. A file really
+named `change` is reached as `./change`.
+
+Piped, content is byte for byte, of any type and size. On a terminal, with `--json`, from another machine and on the
+board, a binary file or one over 1 MiB is not printed: harlo says what it is and where it lies (a large `change`:
+the `git` command that shows it). Text on a terminal and on the board has its escape sequences removed.
 
 Times in `harlo ls --json` carry their UTC offset, so machines in different time zones agree on ages.
 

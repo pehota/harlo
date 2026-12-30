@@ -232,6 +232,8 @@ func (m model) remoteKey(k string) (tea.Model, tea.Cmd) {
 		return m.startOpenPR(p.card)
 	case "M":
 		return m.startMerge(p.card)
+	case "a":
+		return m.askArtifacts(p.card, "")
 	case "o":
 		m.popup = &popup{kind: popupText, card: p.card, title: p.card.ID + " · task.md · " + p.card.View.Machine, text: p.taskMD, from: p}
 	case "enter":

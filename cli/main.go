@@ -1,6 +1,6 @@
 // Command harlo is the delegation harness CLI: `harlo board`, the interactive kanban board of the
 // delegated tasks (docs/delegation/board.md), and the commands of docs/delegation/machines.md: `ls`, `show`,
-// `attach`, `pings seen`, `watcher start`, `new`, `answer`, `retry`, `request`, `intake`, `land`, `pr`,
+// `artifacts`, `attach`, `pings seen`, `watcher start`, `new`, `answer`, `retry`, `request`, `intake`, `land`, `pr`,
 // `push`, `trust`, `version`, `install`, `update` and `machine`.
 package main
 
@@ -20,6 +20,7 @@ import (
 const usage = `usage: harlo board
        harlo ls [--machine <name>] [--json]
        harlo show <id> [--machine <name>] [--json]
+       harlo artifacts <id> [<path>] [--machine <name>] [--json]
        harlo attach <id> [--machine <name>]
        harlo pings seen <count> [--machine <name>] [--json]
        harlo watcher start [--machine <name>] [--json]
@@ -52,19 +53,22 @@ type commandLine struct {
 	Machine string // --machine
 	Repo    string // --repo
 	Operand string // what the command is about: a machine, a task id, a Request or a count
+	Path    string // artifacts: the one to read, "" for the list
 	Text    string // the user's words
 }
 
-// commands is what each command takes: its flags, what its operand is, "" when it has none, and whether
-// the user's words follow.
+// commands is what each command takes: its flags, what its operand is, "" when it has none, whether a path
+// may follow it, and whether the user's words follow.
 var commands = map[string]struct {
 	flags   []string
 	operand string
+	path    bool
 	text    bool
 }{
 	"board":           {},
 	"ls":              {flags: []string{"--json", "--machine"}},
 	"show":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"artifacts":       {flags: []string{"--json", "--machine"}, operand: "a task id", path: true},
 	"attach":          {flags: []string{"--machine"}, operand: "a task id"},
 	"pings seen":      {flags: []string{"--json", "--machine"}, operand: "a count"},
 	"watcher start":   {flags: []string{"--json", "--machine"}},
@@ -138,6 +142,9 @@ func parseArgs(args []string) (commandLine, error) {
 		}
 		line.Operand, words = words[0], words[1:]
 	}
+	if takes.path && len(words) > 0 && words[0] != "" {
+		line.Path, words = words[0], words[1:]
+	}
 	if takes.text {
 		if len(words) == 0 || words[0] == "" {
 			return line, fmt.Errorf("%s needs a text", line.Command)
@@ -170,7 +177,7 @@ func run(args []string) int {
 			return c.fail(errors.New("attach needs a terminal"))
 		}
 		return see(c, line)
-	case "ls", "show", "pings seen", "watcher start":
+	case "ls", "show", "artifacts", "pings seen", "watcher start":
 		return see(c, line)
 	case "trust":
 		if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
