@@ -566,8 +566,9 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    *What stays.* Always: `artifacts/`, `raw/`, `pr/`, the pinned `harness/` and every file at the top of the task folder
    (task.md, findings.md, verdicts, checks.md, full.md, spawn-counts.log, scorecard.md and its logs), so a scorecard can
    be written after the cleanup. A checkout, the task's own or an extra one, stays while it has uncommitted work, is
-   locked, or holds commits that would be lost (also ones made in a submodule and not
-   pushed, because its git data goes with the checkout), and what cannot be checked stays too. That holds for every checkout made with
+   locked, or holds commits that would be lost, and what cannot be checked stays too. A submodule's git data
+   goes with the checkout, so the checkout also stays while the HEAD, a local branch or the stash of a submodule has commits
+   that are on no branch of its remote. Its tags are not looked at: most are fetched ones, and a commit only a local tag holds is lost. That holds for every checkout made with
    `git worktree add`, also one of another repo that lies in `tmp/`. A clone in `tmp/`, or a trial repo there with its own checkouts, is throwaway.
 
    *Result.* One `removed:` line per thing, one `left: <what>: <why>` line per thing that stays, then
