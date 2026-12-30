@@ -37,6 +37,8 @@ take_lock() {
   while ! mkdir "$lock" 2>/dev/null; do
     holder="$(cat "$lock/pid" 2>/dev/null)"
     if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+      # a writer removes its pid before it exits: a pid that is gone or new by now means the lock changed hands
+      [ "$(cat "$lock/pid" 2>/dev/null)" = "$holder" ] || continue
       rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null   # its writer died
       continue
     fi

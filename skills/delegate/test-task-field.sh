@@ -117,6 +117,15 @@ bash "$TF" set "$T" Lead t-x; rc=$?
 assert_eq 0 "$rc" "lock: a lock of a dead pid is taken over"
 assert_eq "t-x" "$(sed -n 4p "$T" | sed -E 's/.*Lead: ([^ ]*).*/\1/')" "lock: the write happened after the takeover"
 
+# the holder releases and exits right after its pid was read, and a live writer (this shell) has the lock next
+fixture; before="$(cksum < "$T")"
+mkdir "$T.lock"; echo 999999 > "$T.lock/pid"
+( cat() { command cat "$@"; echo "$NEXT" > "$1"; }; export -f cat
+  NEXT="$$" TASK_FIELD_WAIT_SEC=0.2 bash "$TF" set "$T" Lead t-x 2>/dev/null ); rc=$?
+assert_eq "1 $$" "$rc $(cat "$T.lock/pid" 2>/dev/null)" "lock: the lock of the next writer is not taken for a dead one"
+assert_eq "$before" "$(cksum < "$T")" "lock: nothing written meanwhile"
+rm -rf "$T.lock"
+
 fixture
 mkdir "$T.lock"; echo "$$" > "$T.lock/pid"
 ( sleep 0.3; rm -f "$T.lock/pid"; rmdir "$T.lock" ) &
