@@ -20,7 +20,7 @@ assert_has() { case "$2" in *"$1"*) ok "$3" ;; *) bad "$3: '$1' not in '$2'" ;; 
 export INTAKE_DIR="$TMP/intake" WATCH_DIR="$DELEGATIONS_DIR/.watch" HCS="$TMP/hc" SCORECARD_SH="$TMP/score.sh"
 mkdir -p "$INTAKE_DIR" "$WATCH_DIR" "$HCS"; : > "$HCS/live"; : > "$HCS/log"
 # shellcheck disable=SC2016
-echo 'echo "$1" >> "$HCS/scored"; echo "| agent_seconds | 0 |" > "$1/scorecard.md"' > "$SCORECARD_SH"
+echo 'echo "$1" >> "$HCS/scored"; printf "%s\n" "| lead_seconds | 0 |" "| agent_seconds | 0 |" > "$1/scorecard.md"' > "$SCORECARD_SH"
 . ./delegation-watch.sh || exit 1
 
 # ---- pure: pr_step <Now> <due> <failed> <sent back> --------------------------------------------
