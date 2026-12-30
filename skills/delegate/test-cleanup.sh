@@ -229,7 +229,8 @@ run sweep
 assert_eq no "$(has_branch build/scored)" "with a scorecard.md the branch goes"
 assert_has "removed: branch $REPO:build/scored (was " "$OUT" "and the sweep says so"
 
-# a scorecard written after the cleanup is the one written before it
+# a scorecard written after the cleanup is the one written before it, but for the time it was written
+card() { grep -v '^Scored ' "$1"; }
 for way in "card-done|done | Now: all green" "card-stop|done | Now: stopped" "card-land|landed | Now: x"; do
   id="${way%%|*}"; mk_task "$id" build "${way#*|}"; records; rm "$TDIR/scorecard.md" "$TDIR/agent-time.log"
   printf 'Base: %s\n' "$(git -C "$REPO" rev-parse main)" > "$TDIR/checks.md"
@@ -243,10 +244,10 @@ for way in "card-done|done | Now: all green" "card-stop|done | Now: stopped" "ca
   run run "$id"
   CLAUDE_PROJECTS_DIR="$TMP/projects" bash "$SRC/scorecard.sh" "$TDIR" >/dev/null 2>&1
   assert_has "| files_changed | 1 |" "$(cat "$TDIR/scorecard.md")" "$id: the scorecard sees the diff"
-  assert_eq "$(cat "$TMP/card.before")" "$(cat "$TDIR/scorecard.md")" "$id: the same scorecard after the cleanup"
+  assert_eq "$(card "$TMP/card.before")" "$(card "$TDIR/scorecard.md")" "$id: the same scorecard after the cleanup"
   run run "$id"   # a landed task's branch goes now that it is scored
   CLAUDE_PROJECTS_DIR="$TMP/projects" bash "$SRC/scorecard.sh" "$TDIR" >/dev/null 2>&1
-  assert_eq "$(cat "$TMP/card.before")" "$(cat "$TDIR/scorecard.md")" "$id: and after the branch rule ran"
+  assert_eq "$(card "$TMP/card.before")" "$(card "$TDIR/scorecard.md")" "$id: and after the branch rule ran"
 done
 
 # ---- a task that goes on is left alone ------------------------------------------------------------------------
