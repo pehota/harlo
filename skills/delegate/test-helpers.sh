@@ -168,6 +168,16 @@ hook "$(ev SubagentStart a1)"
 assert_eq "From harlo, not the user: why are you idle? Implementor \"Go code\" has been silent for 12 min, last: Bash \"Run the tests\". Check on it. Is there anything else you can do now?" \
   "$(findings 725)" "resumed after the lead's turn end, then silent: the message"
 
+# the same with a Monitor, whose input names the task taskId
+reset
+hook "$(ev SubagentStart a1)"; hook "$(agent_done a1 "Go code")"
+hook "$(ev PreToolUse a1 "$(tool Monitor u1 "Wait for the lock")")"
+hook "$(ev PostToolUse a1 "$(tool Monitor u1 "Wait for the lock" '"tool_response":{"taskId":"mon7"}')")"
+hook "$(ev SubagentStop a1)"
+hook "$(ev Stop "" '"background_tasks":[{"id":"mon7","type":"monitor","status":"running"}]')"
+assert_eq "From harlo, not the user: why are you idle? Implementor \"Go code\" ended its turn 12 min ago without a report and waits for its background command \"Wait for the lock\". Check on it. Is there anything else you can do now?" \
+  "$(findings 725)" "waiting on a Monitor for 12 min: the message"
+
 # ---- the reader ----------------------------------------------------------------------------
 NOW=1000000
 rec() {  # <file> <field>...: one record line

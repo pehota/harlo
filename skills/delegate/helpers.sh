@@ -37,7 +37,7 @@ def clean: if type == "string" then gsub("[[:cntrl:]]"; " ") | gsub("\""; "\u002
     elif $event == "PreToolUse" then
       $agent, "do\t\($t)\t\(.tool_use_id | clean)\t\(.tool_name | clean)\t\(.tool_input.description? // "" | clean)"
     elif $event == "PostToolUse" or $event == "PostToolUseFailure" then
-      (.tool_response.backgroundTaskId? // "" | clean) as $bg
+      (.tool_response | .backgroundTaskId? // .taskId? // "" | clean) as $bg   # Bash, Monitor
       | $agent, "did\t\($t)\t\(.tool_use_id | clean)" + (if $bg == "" then "" else "\t\($bg)" end)
     else empty end
   elif $event == "Stop" then "turn", "idle\t\($t)", (.background_tasks[]?.id | clean)
