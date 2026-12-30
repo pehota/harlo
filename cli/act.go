@@ -1,5 +1,5 @@
 // The commands that act on a task: `harlo new`, `answer`, `retry`, `request rm|requeue`, `intake rm`,
-// `land`, `pr`, `push` and `trust`, here and with --machine (docs/delegation/machines.md §2), and what the
+// `land`, `drop`, `pr`, `push` and `trust`, here and with --machine (docs/delegation/machines.md §2), and what the
 // board calls for another machine.
 package main
 
@@ -60,7 +60,7 @@ func act(c console, line commandLine) int {
 		}
 		return push(c, line.Operand, elsewhere)
 	}
-	a := map[string]action{"land": landAction, "pr open": openPRAction, "pr merge": mergeAction}[line.Command]
+	a := map[string]action{"land": landAction, "drop": dropAction, "pr open": openPRAction, "pr merge": mergeAction}[line.Command]
 	if line.Machine != "" {
 		return workCommand(c, remoteWork{line.Machine, a.words, line.Operand})
 	}

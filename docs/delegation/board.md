@@ -76,7 +76,7 @@ finished.
 | `landing` (land.sh was interrupted) | `✓ → land: rerun to finish` | magenta |
 | `done` research | `✓ → read the report` | dim |
 | `done` build that was stopped and has a `PR:` line | `✗ stopped → P resume the PR` | dim |
-| `done` build that was stopped or never launched, no `PR:` line | `✗ <Now up to its first comma>` (`✗ stopped`, `✗ declined`) | dim |
+| `done` build that was stopped, dropped (`Now: stopped, dropped`) or never launched, no `PR:` line | `✗ <Now up to its first comma>` (`✗ stopped`, `✗ declined`) | dim |
 | `landed` | `✓ landed` | dim |
 | `launching`, `Updated:` over `LAUNCH_STALE_MIN` (15 min) ago | `⧗ setup stuck → check /delegate` | yellow |
 | `launching` | `… setting up` | dim |
@@ -213,6 +213,7 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 | `L` | land the selected build (`done`, `landing` or `landed`) | land this build (same rule) | | |
 | `P` | open a pull request for the selected done build | the same for this build | | |
 | `M` | merge the selected PR that is ready, on the second press | the same for this PR | | |
+| `D` | drop the selected task (not landed, no pull request), on the second press | the same for this task | | |
 | `x` | | | Request popup: delete it; failed intake: remove it; failed Request: delete it | |
 | `r` | | | can't-launch popup: retry the task; failed Request: re-queue it | |
 | `m` | with other machines on the list: choose whose cards show, all or one machine | | | |
@@ -223,7 +224,7 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 
 `L` runs `skills/delegate/land.sh <id>` in the background and, when it ends, opens a text popup
 with its combined output: `<id> · landed` on exit 0 (the output includes the last full check's result, a first-line warning when it failed, and the push command), `<id> · land
-failed` with the error and the output otherwise. The Summary popup of an eligible card shows `L land`, `P open PR` or `M merge`.
+failed` with the error and the output otherwise. The Summary popup of an eligible card shows `L land`, `P open PR`, `M merge` or `D drop`.
 On any other card (not a build, or a Status other than `done`, `landing`, `landed`) `L` only puts a hint
 on the footer. The board adds no landing logic and never pushes: `land.sh` decides, refuses safely
 (dirty main, conflict, wrong state, open PR) and changes the Status, and the next refresh moves the card.
@@ -237,14 +238,21 @@ again on the same card merges. Any other key cancels, and so does a refresh afte
 ready any more. On any other card `P` and `M` only put a hint on the footer. `pr.sh` decides and refuses;
 the result popup is as for `L`: `<id> · opening PR` or `<id> · merged` on exit 0, `<id> · open PR failed`
 or `<id> · merge failed` otherwise. A land is cut off after 2 minutes, opening a PR after 5, a merge
-after 10.
+after 10, a drop after 5.
 
-`L`, `P` and `M` share one guard per machine: one of them runs at a time there (the footer shows `landing <id>…`,
-`opening PR for <id>…` or `merging <id>…` meanwhile, and another press says it is already running). The
+`D` runs `skills/delegate/drop.sh <id>` for any task that is not landed or landing and has no pull request: running,
+paused, queued, dead or done. It stops the lead, removes what the task created and its checkout, and keeps the branch,
+the results and the records ([build-tasks.md](build-tasks.md) §9, Cleanup). The first `D` only shows
+`press D again to drop <id> (stops it, keeps the branch)`; `D` again on the same card drops it, and any other key
+cancels, as with `M`. The card moves to Done as `✗ stopped`, and nothing asks to land it. On a landed card or one with
+a pull request `D` puts the reason on the footer.
+
+`L`, `P`, `M` and `D` share one guard per machine: one of them runs at a time there (the footer shows `landing <id>…`,
+`opening PR for <id>…`, `merging <id>…` or `dropping <id>…` meanwhile, and another press says it is already running). The
 result popup replaces any popup open when the script ends; a new task or answer form keeps its text and
 gets the result as a footer line.
 
-On a card of another machine they run `harlo land` or `harlo pr` there. Closing the board leaves the run going, and a
+On a card of another machine they run `harlo land`, `harlo pr` or `harlo drop` there. Closing the board leaves the run going, and a
 second board that presses the same key waits for the same run. Its popup names the machine: `<id> · landed · <machine>`,
 `… failed` (it ran and failed), `… not confirmed` (the line was lost, it may have run) or `… not started` (nothing was
 sent). A land there shows `harlo push <id> --machine <machine>`.

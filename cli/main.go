@@ -1,7 +1,7 @@
 // Command harlo is the delegation harness CLI: `harlo board`, the interactive kanban board of the
 // delegated tasks (docs/delegation/board.md), and the commands of docs/delegation/machines.md: `ls`, `show`,
-// `artifacts`, `attach`, `pings seen`, `watcher start`, `new`, `answer`, `retry`, `request`, `intake`, `land`, `pr`,
-// `push`, `trust`, `version`, `install`, `update` and `machine`.
+// `artifacts`, `attach`, `pings seen`, `watcher start`, `new`, `answer`, `retry`, `request`, `intake`, `land`, `drop`,
+// `pr`, `push`, `trust`, `version`, `install`, `update` and `machine`.
 package main
 
 import (
@@ -31,6 +31,7 @@ const usage = `usage: harlo board
        harlo request requeue <name> [--machine <name>] [--json]
        harlo intake rm <id> [--machine <name>] [--json]
        harlo land <id> [--machine <name>] [--json]
+       harlo drop <id> [--machine <name>] [--json]
        harlo pr open|merge <id> [--machine <name>] [--json]
        harlo push <id> [--machine <name>] [--json]
        harlo trust <id> [--machine <name>]
@@ -79,6 +80,7 @@ var commands = map[string]struct {
 	"request requeue": {flags: []string{"--json", "--machine"}, operand: "a Request"},
 	"intake rm":       {flags: []string{"--json", "--machine"}, operand: "a task id"},
 	"land":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"drop":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
 	"pr open":         {flags: []string{"--json", "--machine"}, operand: "a task id"},
 	"pr merge":        {flags: []string{"--json", "--machine"}, operand: "a task id"},
 	"push":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
@@ -184,7 +186,7 @@ func run(args []string) int {
 			return c.fail(errors.New("trust needs a terminal"))
 		}
 		return act(c, line)
-	case "new", "answer", "retry", "request rm", "request requeue", "intake rm", "land", "pr open", "pr merge", "push":
+	case "new", "answer", "retry", "request rm", "request requeue", "intake rm", "land", "drop", "pr open", "pr merge", "push":
 		// What another machine runs in a terminal for its user is shown to them there.
 		c.JSON = installReportsJSON(line.Flags["--json"], !isTerminal(os.Stdout))
 		return act(c, line)

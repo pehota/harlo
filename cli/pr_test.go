@@ -195,22 +195,22 @@ func TestOneActionAtATimeForLPAndM(t *testing.T) {
 	}
 	m.follow("r")
 	again, cmd := press(m, "M")
-	if cmd != nil || again.confirmMerge != "" || again.actErr != "opening PR for d already running" {
-		t.Errorf("M while running: cmd=%v armed=%q err=%q", cmd != nil, again.confirmMerge, again.actErr)
+	if cmd != nil || again.armed != (armed{}) || again.actErr != "opening PR for d already running" {
+		t.Errorf("M while running: cmd=%v armed=%q err=%q", cmd != nil, again.armed, again.actErr)
 	}
 }
 
 func TestMergeNeedsASecondMOnTheSameCard(t *testing.T) {
 	fakePRScript(t, `echo "args: $*"; exit 3`)
 	m, cmd := press(prBoard("r"), "M")
-	if cmd != nil || m.confirmMerge != "r" || m.running.id != "" {
-		t.Fatalf("first M only arms: cmd=%v armed=%q", cmd != nil, m.confirmMerge)
+	if cmd != nil || m.armed != (armed{"M", "r"}) || m.running.id != "" {
+		t.Fatalf("first M only arms: cmd=%v armed=%q", cmd != nil, m.armed)
 	}
 	if !strings.Contains(ansi.Strip(m.footer()), "press M again to merge r (this deploys)") {
 		t.Errorf("footer %q", m.footer())
 	}
 	m, cmd = press(m, "M")
-	if cmd == nil || m.running.id != "r" || m.confirmMerge != "" {
+	if cmd == nil || m.running.id != "r" || m.armed != (armed{}) {
 		t.Fatalf("second M merges: cmd=%v running=%q", cmd != nil, m.running.id)
 	}
 	done := cmd().(actionDoneMsg)
@@ -226,13 +226,13 @@ func TestMergeNeedsASecondMOnTheSameCard(t *testing.T) {
 func TestAnyOtherKeyCancelsTheMerge(t *testing.T) {
 	for _, k := range []string{"j", "esc", "h", "x"} {
 		m, _ := press(prBoard("r"), "M", k)
-		if m.confirmMerge != "" {
+		if m.armed != (armed{}) {
 			t.Errorf("%s did not cancel", k)
 		}
 		m.follow("r")
 		m, cmd := press(m, "M")
-		if cmd != nil || m.confirmMerge != "r" {
-			t.Errorf("after %s the next M arms again: cmd=%v armed=%q", k, cmd != nil, m.confirmMerge)
+		if cmd != nil || m.armed != (armed{"M", "r"}) {
+			t.Errorf("after %s the next M arms again: cmd=%v armed=%q", k, cmd != nil, m.armed)
 		}
 	}
 }
@@ -241,8 +241,8 @@ func TestMergeOnAChangedSelectionArmsThatCard(t *testing.T) {
 	m, _ := press(prBoard("r"), "M")
 	m.follow("s") // the selection changed with no key press
 	m, cmd := press(m, "M")
-	if cmd != nil || m.confirmMerge != "s" || m.running.id != "" {
-		t.Errorf("cmd=%v armed=%q", cmd != nil, m.confirmMerge)
+	if cmd != nil || m.armed != (armed{"M", "s"}) || m.running.id != "" {
+		t.Errorf("cmd=%v armed=%q", cmd != nil, m.armed)
 	}
 }
 
@@ -250,7 +250,7 @@ func TestARefreshThatEndsReadinessDisarms(t *testing.T) {
 	m, _ := press(prBoard("r"), "M")
 	tasks := []TaskInfo{prTask("r", "pr", "waiting for review", "")}
 	next, _ := m.Update(loadedMsg{cols: buildBoard(BuildInput{Tasks: tasks, Now: testNow}, testCfg), tasks: tasks, at: testNow})
-	if got := next.(model).confirmMerge; got != "" {
+	if got := next.(model).armed; got != (armed{}) {
 		t.Errorf("still armed: %q", got)
 	}
 }
@@ -258,7 +258,7 @@ func TestARefreshThatEndsReadinessDisarms(t *testing.T) {
 func TestMOnACardThatIsNotReadyHints(t *testing.T) {
 	for _, id := range []string{"d", "w"} {
 		m, cmd := press(prBoard(id), "M")
-		if cmd != nil || m.confirmMerge != "" || m.actErr != "M: "+id+" is not ready to merge" {
+		if cmd != nil || m.armed != (armed{}) || m.actErr != "M: "+id+" is not ready to merge" {
 			t.Errorf("%s: cmd=%v err=%q", id, cmd != nil, m.actErr)
 		}
 	}

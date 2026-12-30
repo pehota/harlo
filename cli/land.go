@@ -12,15 +12,17 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// The deliveries the board starts run longer than an hc call: a land is a rebase and a worktree
-// removal, open PR adds GitHub calls, a merge adds the merge itself, a fetch and the cleanup.
+// The actions the board starts run longer than an hc call: a land is a rebase and a worktree
+// removal, open PR adds GitHub calls, a merge adds the merge itself, a fetch and the cleanup, a drop
+// stops the lead and runs the cleanup.
 var (
 	landTimeout   = 2 * time.Minute
 	openPRTimeout = 5 * time.Minute
 	mergeTimeout  = 10 * time.Minute
+	dropTimeout   = 5 * time.Minute
 )
 
-// action is one delivery script of skills/delegate run for a task.
+// action is one script of skills/delegate run for a task.
 type action struct {
 	script  string
 	command []string // arguments before the task id
@@ -35,6 +37,7 @@ var (
 	landAction   = action{script: "land.sh", words: []string{"land"}, name: "land", running: "landing", success: "landed", timeout: &landTimeout}
 	openPRAction = action{script: "pr.sh", command: []string{"open"}, words: []string{"pr", "open"}, name: "open PR", running: "opening PR for", success: "opening PR", timeout: &openPRTimeout}
 	mergeAction  = action{script: "pr.sh", command: []string{"merge"}, words: []string{"pr", "merge"}, name: "merge", running: "merging", success: "merged", timeout: &mergeTimeout}
+	dropAction   = action{script: "drop.sh", words: []string{"drop"}, name: "drop", running: "dropping", success: "dropped", timeout: &dropTimeout}
 )
 
 // runningAction is the action in flight; a zero id means none.
@@ -75,6 +78,24 @@ func canOpenPR(c Card) bool {
 // canMerge reports whether M applies: the watcher found the PR ready. pr.sh merge checks again.
 func canMerge(c Card) bool {
 	return c.Kind == cardTask && c.Task.Row.Phase == "pr" && readyToMerge(c.Task.Row.Now)
+}
+
+// canDrop reports whether D applies: a task that is not on main already and has no pull request.
+// drop.sh checks again.
+func canDrop(c Card) bool {
+	return c.Kind == cardTask && dropRefusal(c) == ""
+}
+
+// dropRefusal says why D does not apply to a task card, "" when it does.
+func dropRefusal(c Card) string {
+	switch c.Task.Row.Phase {
+	case "landing", "landed":
+		return c.ID + " is on main already: revert it there"
+	}
+	if c.Task.Row.Phase == "pr" || c.Task.PR != "" || c.Task.PRRound != "" {
+		return "close the pull request of " + c.ID + " first"
+	}
+	return ""
 }
 
 // runAction runs the action's script for a task, with env on top of the usual one, and returns its
@@ -135,7 +156,7 @@ func (m model) label(address string) string {
 	return address
 }
 
-// start runs an action unless one is running on the card's machine already: L, P and M share this guard.
+// start runs an action unless one is running on the card's machine already: L, P, M and D share this guard.
 func (m model) start(a action, c Card) (tea.Model, tea.Cmd) {
 	var there *remoteMachine
 	if c.Machine != "" {
@@ -177,13 +198,48 @@ func (m model) startOpenPR(c Card) (tea.Model, tea.Cmd) {
 	return m.start(openPRAction, c)
 }
 
-// startMerge handles M on a card. A merge deploys, so the first M only arms it and the second M on
-// the same card runs it.
-func (m model) startMerge(c Card) (tea.Model, tea.Cmd) {
-	armed := m.confirmMerge
-	m.confirmMerge = ""
-	if !canMerge(c) {
-		m.actErr = "M: " + c.ID + " is not ready to merge"
+// confirmKey is a key whose first press only arms it on a card; the second press on the same card
+// runs its action.
+type confirmKey struct {
+	action  action
+	applies func(Card) bool
+	refusal func(Card) string // the footer hint on a card it does not apply to
+	ask     func(task string) string
+}
+
+// confirmKeys: a merge deploys, and a drop removes a checkout.
+var confirmKeys = map[string]confirmKey{
+	"M": {
+		action:  mergeAction,
+		applies: canMerge,
+		refusal: func(c Card) string { return c.ID + " is not ready to merge" },
+		ask:     func(task string) string { return "press M again to merge " + task + " (this deploys)" },
+	},
+	"D": {
+		action:  dropAction,
+		applies: canDrop,
+		refusal: func(c Card) string {
+			if c.Kind != cardTask {
+				return c.ID + " is not a task"
+			}
+			return dropRefusal(c)
+		},
+		ask: func(task string) string {
+			return "press D again to drop " + task + " (stops it, keeps the branch)"
+		},
+	},
+}
+
+// armed is the key a first press armed and the address of its card; the next key decides.
+type armed struct{ key, address string }
+
+// startConfirmed handles M and D on a card.
+func (m model) startConfirmed(key string, c Card) (tea.Model, tea.Cmd) {
+	k := confirmKeys[key]
+	before := m.armed
+	m.armed = armed{}
+	if !k.applies(c) {
+		m.actErr = key + ": " + k.refusal(c)
 		return m, nil
 	}
 	if c.Machine != "" {
@@ -192,27 +248,31 @@ func (m model) startMerge(c Card) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	if armed != c.address() && m.runningOn(c).id == "" {
-		m.confirmMerge = c.address()
+	now := armed{key, c.address()}
+	if before != now && m.runningOn(c).id == "" {
+		m.armed = now
 		return m, nil
 	}
-	return m.start(mergeAction, c)
+	return m.start(k.action, c)
 }
 
-// confirmText is what an armed merge says.
-func confirmText(task string) string { return "press M again to merge " + task + " (this deploys)" }
+// confirmText is what an armed key says.
+func (m model) confirmText() string {
+	return confirmKeys[m.armed.key].ask(m.label(m.armed.address))
+}
 
-// stillMergeable reports whether the card of an address is on the board, ready to merge, on a machine
-// where something can be done.
-func (m model) stillMergeable(address string) bool {
+// stillArmed reports whether the armed card is on the board, its key still applies to it, and
+// something can be done on its machine.
+func (m model) stillArmed() bool {
+	applies := confirmKeys[m.armed.key].applies
 	for _, col := range m.cols {
 		for _, c := range col {
-			if c.address() == address {
+			if c.address() == m.armed.address {
 				if c.Machine == "" {
-					return canMerge(c)
+					return applies(c)
 				}
 				r, _ := m.reachable(c)
-				return r != nil && canMerge(c)
+				return r != nil && applies(c)
 			}
 		}
 	}

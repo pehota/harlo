@@ -85,6 +85,7 @@ piped; only `--json` wraps it. Its list follows the rule.
 | `harlo answer <id> "<text>"` | answers a paused task | `request.sh --id --answer` |
 | `harlo retry <id>` | retries a task that could not launch | `request.sh --id` |
 | `harlo land <id>` | lands a done build | `land.sh` |
+| `harlo drop <id>` | drops a task: stops its lead, removes what it created and its checkout, keeps the branch and the results; refuses a landed task and one with a pull request | `drop.sh` |
 | `harlo pr open\|merge <id>` | delivers through a pull request | `pr.sh` |
 | `harlo push <id>` | pushes the local main of a landed task's repo, never forced (§3, Landing) | `git push` |
 | `harlo trust <id>` | accepts the repo's trust for a paused task, in a terminal | `launch-checks.sh accept` |
@@ -102,7 +103,7 @@ The board's smaller actions also have commands, since the board needs them on ot
 
 - A text goes last; `--` before it lets it start with a `-`.
 - `--repo` with `--machine` is a path there: a full one, or one from `~/`.
-- A lead and its roles are denied `land`, `pr`, `push` and `trust`, here and with `--machine`
+- A lead and its roles are denied `land`, `drop`, `pr`, `push` and `trust`, here and with `--machine`
   ([build-tasks.md](build-tasks.md) §9, Delivery fence).
 
 ### Artifacts
@@ -150,7 +151,7 @@ Times in `harlo ls --json` carry their UTC offset, so machines in different time
 
 - A card is identified by its task address `<machine>/<id>`: two machines can hold the same id.
 - `After:` and `Blocked by:` name tasks of the same machine.
-- Every key works on a remote card as on a local one. One land, pull request or merge runs at a time per machine.
+- Every key works on a remote card as on a local one. One land, pull request, merge or drop runs at a time per machine.
 - A fix the user must run (`Next: run: …`, a script's "finish with …") is shown in the form that runs on the
   card's machine.
 - Enter on a remote card opens a terminal on that machine that runs `harlo attach <id>` (`hc attach` in its leads

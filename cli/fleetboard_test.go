@@ -125,14 +125,14 @@ func TestMergeThereNeedsASecondMOnTheCardOfThatMachine(t *testing.T) {
 	w := newFleetWorld(t)
 	m := on(t, w.board(readyPR()), "id-vps/a")
 	m, cmd := press(m, "M")
-	if cmd != nil || m.confirmMerge != "id-vps/a" {
-		t.Fatalf("first M arms: %q %q", m.confirmMerge, m.actErr)
+	if cmd != nil || m.armed != (armed{"M", "id-vps/a"}) {
+		t.Fatalf("first M arms: %q %q", m.armed, m.actErr)
 	}
 	wantShows(t, m.footer(), "press M again to merge vps/a (this deploys)")
 	m.follow("id-mac/a")
 	m, cmd = press(m, "M")
-	if cmd != nil || m.confirmMerge != "id-mac/a" {
-		t.Fatalf("the same id elsewhere is another card: %q", m.confirmMerge)
+	if cmd != nil || m.armed != (armed{"M", "id-mac/a"}) {
+		t.Fatalf("the same id elsewhere is another card: %q", m.armed)
 	}
 	m, cmd = press(m, "M")
 	m = finish(t, m, cmd)
@@ -144,7 +144,7 @@ func TestMergeThereNeedsASecondMOnTheCardOfThatMachine(t *testing.T) {
 	m = on(t, m, "id-vps/a")
 	m, _ = press(m, "M")
 	m, _ = send(m, listed(testNow, onList("vps", "unreachable"), onList("mac", "connected")))
-	if m.confirmMerge != "" {
+	if m.armed != (armed{}) {
 		t.Error("a machine that goes offline disarms")
 	}
 }
@@ -188,7 +188,7 @@ func TestKeysThereAreRefusedWhileTheMachineCannotBeRead(t *testing.T) {
 			}
 		}
 		next, cmd := press(on(t, m, "id-vps/a"), "M")
-		if cmd != nil || next.confirmMerge != "" || next.actErr != says {
+		if cmd != nil || next.armed != (armed{}) || next.actErr != says {
 			t.Errorf("%s M: %q", state, next.actErr)
 		}
 	}

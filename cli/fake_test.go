@@ -532,6 +532,11 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 		return 0
 	case "kill", "rm":
 		address := args[1]
+		if t := f.listed(address); t != nil && args[0] == "kill" {
+			t.State = "finished"
+			saveFake(dir, f)
+			return 0
+		}
 		if f.Terminals[address] == nil {
 			return hcFail("not_found", "no terminal")
 		}
@@ -545,7 +550,7 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 }
 
 func isLongWork(name string) bool {
-	return slices.ContainsFunc([]string{"harlo-install", "harlo-update", "land-", "land_", "pr-", "push-", "push_"}, func(prefix string) bool {
+	return slices.ContainsFunc([]string{"harlo-install", "harlo-update", "land-", "land_", "pr-", "drop-", "drop_", "push-", "push_"}, func(prefix string) bool {
 		return strings.HasPrefix(name, prefix)
 	})
 }
@@ -582,6 +587,15 @@ func fakeLongRun(dir string, f *fakeHc, m *fakeMachine, name string, argv []stri
 	return printJSON(map[string]any{"address": address})
 }
 
+// listed is the terminal of this name that `ls` shows in the caller's session.
+func (f *fakeHc) listed(name string) *fakeTerm {
+	list := f.Listed[os.Getenv("HC_SESSION")]
+	if i := slices.IndexFunc(list, func(t fakeTerm) bool { return t.Name == name }); i >= 0 {
+		return &list[i]
+	}
+	return nil
+}
+
 // fakeFollow is `hc get`, `wait` and `read` of a long run.
 func fakeFollow(dir string, f *fakeHc, args []string) int {
 	address := args[1]
@@ -593,6 +607,9 @@ func fakeFollow(dir string, f *fakeHc, args []string) int {
 		}
 	}
 	run := f.Runs[address]
+	if t := f.listed(address); run == nil && t != nil && args[0] == "get" {
+		return printJSON(t)
+	}
 	if run == nil {
 		return hcFail("not_found", "no terminal "+address)
 	}

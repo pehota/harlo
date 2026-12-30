@@ -126,12 +126,12 @@ type model struct {
 	popup    *popup
 	asks     int // artifact loads started: each has its own number
 
-	loading      bool          // a load is running: only one at a time
-	reload       bool          // an action asked for a load while one was running
-	sending      bool          // request.sh is running for the open popup
-	running      runningAction // the land, open PR or merge in flight: one at a time
-	confirmMerge string        // id of the card a first M armed; the next key decides
-	watching     bool          // the watcher is being started
+	loading  bool          // a load is running: only one at a time
+	reload   bool          // an action asked for a load while one was running
+	sending  bool          // request.sh is running for the open popup
+	running  runningAction // the land, open PR or merge in flight: one at a time
+	armed    armed         // M or D pressed once
+	watching bool          // the watcher is being started
 
 	events     <-chan struct{} // change signals from the watchers; nil: the tick is the only refresh
 	debouncing bool            // a debounce wait is running: more events join its reload
@@ -319,6 +319,9 @@ func (m model) popupBox(p *popup) box {
 		return newBox(body, boxSpec{Left: "pings", Footer: "j/k choose · Enter jump to the task · esc close, all seen", Width: min(w, 100)})
 	case popupSummary:
 		footer := "o task.md · a artifacts · j/k scroll · esc close"
+		if canDrop(p.card) {
+			footer = "o task.md · a artifacts · D drop · j/k scroll · esc close"
+		}
 		if canMerge(p.card) {
 			footer = "M merge · " + footer
 		}
@@ -335,8 +338,8 @@ func (m model) popupBox(p *popup) box {
 		if p.card.LeadLive {
 			footer = "Enter attach · " + footer
 		}
-		if m.confirmMerge == p.card.address() {
-			footer = confirmText(m.label(p.card.address()))
+		if m.armed.address == p.card.address() {
+			footer = m.confirmText()
 		}
 		return summaryBox(p.summary, footer, min(w, 100))
 	case popupArtifacts:
@@ -506,8 +509,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if k, ok := msg.(tea.KeyPressMsg); ok {
 		m.actErr = ""
-		if k.String() != "M" { // any other key cancels an armed merge
-			m.confirmMerge = ""
+		if k.String() != m.armed.key { // any other key cancels an armed one
+			m.armed = armed{}
 		}
 		if m.popup != nil {
 			return m.popupKey(k.String())
@@ -641,8 +644,8 @@ func (m *model) setCards(cols [5][]Card) {
 	if selected != "" {
 		m.follow(selected)
 	}
-	if m.confirmMerge != "" && !m.stillMergeable(m.confirmMerge) {
-		m.confirmMerge = ""
+	if m.armed != (armed{}) && !m.stillArmed() {
+		m.armed = armed{}
 	}
 	m.syncScroll()
 }
@@ -817,8 +820,8 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 		return m.startLand(p.card)
 	case "P":
 		return m.startOpenPR(p.card)
-	case "M":
-		return m.startMerge(p.card)
+	case "M", "D":
+		return m.startConfirmed(k, p.card)
 	case "a":
 		return m.askArtifacts(p.card, "")
 	case "o":
@@ -876,9 +879,9 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 		if c, ok := m.selected(); ok {
 			return m.startOpenPR(c)
 		}
-	case "M":
+	case "M", "D":
 		if c, ok := m.selected(); ok {
-			return m.startMerge(c)
+			return m.startConfirmed(k, c)
 		}
 	case "b":
 		if c, ok := m.selected(); ok && c.Kind == cardTask {
@@ -1006,8 +1009,8 @@ func (m model) boardView() string {
 
 func (m model) footer() string {
 	switch {
-	case m.confirmMerge != "":
-		return errStyle.Render(cutRunes(confirmText(m.label(m.confirmMerge)), m.width))
+	case m.armed != (armed{}):
+		return errStyle.Render(cutRunes(m.confirmText(), m.width))
 	case m.actErr != "":
 		return errStyle.Render(quoteLine(m.actErr, m.width))
 	case len(m.runningLines()) > 0:
@@ -1019,7 +1022,7 @@ func (m model) footer() string {
 	case m.reopen:
 		return errStyle.Render(cutRunes("harlo on this machine was updated: press q and open the board again", m.width))
 	}
-	hint := "h/l column · j/k card · Enter open · i summary · n new task · L land · P open PR · M merge · b blocker · q quit"
+	hint := "h/l column · j/k card · Enter open · i summary · n new task · L land · P open PR · M merge · D drop · b blocker · q quit"
 	if len(m.fleet) > 0 {
 		// early in the line, which a narrow terminal cuts
 		hint = strings.Replace(hint, "n new task", "n new task · m machines", 1)

@@ -55,7 +55,7 @@ func newActWorld(t *testing.T) actWorld {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"request.sh", "land.sh", "pr.sh", "launch-checks.sh"} {
+	for _, name := range []string{"request.sh", "land.sh", "pr.sh", "drop.sh", "launch-checks.sh"} {
 		path := filepath.Join(skills, name)
 		os.Remove(path)
 		writeExe(t, path, stubScript)
