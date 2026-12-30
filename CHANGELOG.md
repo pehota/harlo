@@ -3,6 +3,29 @@
 What changed in each released version of harlo, newest first. `release.sh` adds an entry with every release: its
 breaking changes, features and fixes. Documentation and internal changes are left out.
 
+## v1.1.0 - 2026-12-30
+
+### Features
+
+- **delegate:** agents test only what they changed, the whole suite only for a big change
+- **delegate:** wake a lead when one of its helpers is stuck or forgot to report
+- **delegate:** have leads mark the plan steps they are working on
+- **cli:** show the plan steps being worked on as half-lit blocks on the board
+- **cli:** drop a task with harlo drop or D on the board
+- **delegate:** clean up everything a task created, however it ends
+- **cli:** read everything a task produced with harlo artifacts
+- **delegate:** keep a task's results in its artifacts folder
+- keep a changelog that every release updates
+
+### Fixes
+
+- **delegate:** never lose a task field when several writers wait for the same task
+- **delegate:** also report a helper that waits on a command begun after the lead's turn
+- **delegate:** also report a helper that waits on a Monitor without a report
+- **delegate:** also report a stuck helper that went on after its own background command
+- **delegate:** never clean up another task's things or unpushed submodule work
+- **cli:** drop the login line of a machine as soon as harlo there answers
+
 ## v1.0.1 - 2026-12-30
 
 ### Fixes
