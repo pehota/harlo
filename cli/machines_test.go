@@ -155,16 +155,18 @@ func TestCompareVersions(t *testing.T) {
 		want        versionOrder
 	}{
 		{"1.2.0", "1.2.0", 1, orderSame},
-		{"1.2.0", "1.2.0-4-g1481a49", 1, orderThereOlder},
-		{"1.2.0-4-g1481a49", "1.2.0", 1, orderThereNewer},
-		{"1.2.0-10-g1481a49", "1.2.0-4-gaaaaaaa", 1, orderThereNewer},
+		{"1.2.0", "1.2.0-4-g1481a49", 1, orderSame},
+		{"1.2.0-4-g1481a49", "1.2.0", 1, orderSame},
+		{"1.2.0-40-g1481a49", "1.3.0", 1, orderThereOlder},
 		{"1.9.0", "1.10.0", 1, orderThereOlder},
 		{"1.3.0", "1.2.9-40-gaaaaaaa", 1, orderThereNewer},
-		{"1.3.0-2-gd2bae16", "1.3.0-2-g1481a49", 1, orderOther},
-		{"dev", "1.3.0", 1, orderOther},
-		{"1.3.0", "dev", 1, orderOther},
-		{"dev", "dev", 1, orderOther},
-		{"nonsense", "1.3.0", 1, orderOther},
+		{"1.3.0-2-gd2bae16", "1.3.0-2-g1481a49", 1, orderSame},
+		{"dev", "1.3.0", 1, orderUnknown},
+		{"1.3.0", "dev", 1, orderUnknown},
+		{"dev", "dev", 1, orderUnknown},
+		{"0.0.0-12-g1481a49", "1.3.0", 1, orderUnknown},
+		{"nonsense", "1.3.0", 1, orderUnknown},
+		{"dev", "1.3.0", 0, orderThereOlder},
 		{"0.9.0", "2.0.0", 3, orderThereNewer},
 		{"9.0.0", "1.0.0", 0, orderThereOlder},
 	} {
@@ -203,7 +205,9 @@ func TestUpdateVerdict(t *testing.T) {
 		{"setup behind", harloThere("1.2.0", compatibility, "different"), updateNeeded, ""},
 		{"older", harloThere("1.1.0", compatibility, "ok"), updateNeeded, ""},
 		{"newer", harloThere("1.3.0", compatibility, "ok"), thisMachineOlder, ""},
-		{"other", harloThere("dev", compatibility, "ok"), updateNeeded, ""},
+		{"commits after the release", harloThere("1.2.0-4-g1481a49", compatibility, "ok"), verdictUpToDate, ""},
+		{"no release", harloThere("dev", compatibility, "ok"), notCompared, ""},
+		{"no release, setup behind", harloThere("dev", compatibility, "different"), updateNeeded, ""},
 		{"incompatible there behind", harloThere("0.1.0", compatibility-1, "ok"), incompatible, behindThere},
 		{"incompatible here behind", harloThere("2.0.0", compatibility+1, "ok"), incompatible, behindHere},
 		{"no version command", "#!/bin/sh\nexit 2\n", incompatible, behindThere},
@@ -293,6 +297,9 @@ func TestMachineList(t *testing.T) {
 	}
 	if strings.Contains(s.out.String(), "secret@") {
 		t.Error("an email was printed")
+	}
+	if line := (machineRow{Name: "ok", State: "connected", Version: "dev", Update: notCompared}).line(); !strings.HasSuffix(line, "harlo dev  not compared") {
+		t.Errorf("not compared: %q", line)
 	}
 	var plain session
 	machineList(plain.io(true, ""))

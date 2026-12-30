@@ -97,8 +97,6 @@ func (r *remoteMachine) line() (machineLine, bool) {
 	case orderThereNewer:
 		l.here = true
 		return say("newer version", "u", fmt.Sprintf(": harlo runs a newer version (%s ← %s) · u update this machine", release(r.version), release(here)))
-	case orderOther:
-		return say("another version", "u", fmt.Sprintf(": harlo runs another version (%s, here %s) · u update", r.version.Version, here.Version))
 	}
 	if len(r.snap.Errors) > 0 {
 		return say("cannot read all", "", ": "+strings.Join(r.snap.Errors, "; "))

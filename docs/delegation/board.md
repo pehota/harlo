@@ -200,7 +200,7 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
   ([machines.md](machines.md) §3, Machine lines), and the footer names `m machines`. While one machine is chosen,
   the top line reads `Showing <name> · m to change`. A machine has one line even with several causes, the first of:
   unknown to this machine (`<id>: unknown · harlo machine rm <id>`), offline, reconnecting, `harlo ls` failed,
-  incompatible, Claude logged out, `cannot start the watcher: <cause>`, needs an update, another version, a read that
+  incompatible, Claude logged out, `cannot start the watcher: <cause>`, needs an update, an older or newer version, a read that
   worked only in part.
 - With no tty it prints the board of this machine once, every card uncut (rows wrap to the column width instead of
   being cut), without colour, selection or bar; `hc` errors go to stderr.

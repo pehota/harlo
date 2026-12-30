@@ -289,36 +289,46 @@ const (
 	orderSame versionOrder = iota
 	orderThereOlder
 	orderThereNewer
-	orderOther // another version, in no known direction
+	orderUnknown // a side has no released version, so nothing is compared
 )
 
-var describeVersion = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-(\d+)-g[0-9a-f]+)?$`)
+var describeVersion = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-\d+-g[0-9a-f]+)?$`)
 
-// compareVersions places the harlo there against the one here: the compatibility number, then the tag,
-// then the commits after it (machines.md §6). It is not semantic-version order.
+// releasedVersion is the X, Y and Z of the release a version is built on, whatever the commits after it;
+// nil when there is none: a plain `go build`, or a checkout without a v* tag (0.0.0).
+func releasedVersion(version string) []int {
+	parts := describeVersion.FindStringSubmatch(version)
+	if parts == nil {
+		return nil
+	}
+	numbers := make([]int, 3)
+	for i := range numbers {
+		numbers[i], _ = strconv.Atoi(parts[i+1])
+	}
+	if slices.Max(numbers) == 0 {
+		return nil
+	}
+	return numbers
+}
+
+// compareVersions places the harlo there against the one here: the compatibility number, then the
+// released version (machines.md §6).
 func compareVersions(there, here versionInfo) versionOrder {
 	order := cmp.Compare(there.Compatibility, here.Compatibility)
 	if order == 0 {
-		a, b := describeVersion.FindStringSubmatch(there.Version), describeVersion.FindStringSubmatch(here.Version)
+		a, b := releasedVersion(there.Version), releasedVersion(here.Version)
 		if a == nil || b == nil {
-			return orderOther
+			return orderUnknown
 		}
-		for i := 1; i < len(a) && order == 0; i++ {
-			x, _ := strconv.Atoi(a[i])
-			y, _ := strconv.Atoi(b[i])
-			order = cmp.Compare(x, y)
-		}
-		if order == 0 {
-			if strings.TrimPrefix(there.Version, "v") == strings.TrimPrefix(here.Version, "v") {
-				return orderSame
-			}
-			return orderOther
-		}
+		order = slices.Compare(a, b)
 	}
-	if order < 0 {
+	switch {
+	case order < 0:
 		return orderThereOlder
+	case order > 0:
+		return orderThereNewer
 	}
-	return orderThereNewer
+	return orderSame
 }
 
 type updateVerdict string
@@ -329,6 +339,7 @@ const (
 	thisMachineOlder updateVerdict = "this_machine_older"
 	incompatible     updateVerdict = "incompatible"
 	harloMissing     updateVerdict = "not_installed"
+	notCompared      updateVerdict = "unknown" // a side has no released version
 )
 
 // Which side of an incompatible pair is behind.
@@ -379,16 +390,20 @@ func checkUpdate(m hcMachine) (machineHarlo, error) {
 	case cannotTalk || h.Compatibility != compatibility:
 		h.Verdict = incompatible
 		h.Behind, err = sideBehind(order, setupBehindThere(m, ask))
-	case order == orderThereOlder || order == orderOther:
+	case order == orderThereOlder:
 		h.Verdict = updateNeeded
 	case order == orderThereNewer:
 		h.Verdict = thisMachineOlder
 	default:
 		var behind bool
 		behind, err = setupBehindThere(m, ask)()
-		h.Verdict = verdictUpToDate
-		if behind {
+		switch {
+		case behind:
 			h.Verdict = updateNeeded
+		case order == orderUnknown:
+			h.Verdict = notCompared
+		default:
+			h.Verdict = verdictUpToDate
 		}
 	}
 	if err != nil {
@@ -531,6 +546,8 @@ func (r machineRow) line() string {
 		parts = append(parts, "incompatible, this machine is behind")
 	case r.Update == thisMachineOlder:
 		parts = append(parts, "this machine is older")
+	case r.Update == notCompared:
+		parts = append(parts, "not compared")
 	case r.Update != "":
 		parts = append(parts, words(string(r.Update)))
 	}

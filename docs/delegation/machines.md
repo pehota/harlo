@@ -195,7 +195,8 @@ Times in `harlo ls --json` carry their UTC offset, so machines in different time
 ### Machine lines
 
 A machine that needs attention gets one line above the footer; a healthy one gets none. Its name has the
-symbol and colour of the card table above, here and in the machine popup.
+symbol and colour of the card table above, here and in the machine popup. Older and newer compare released
+versions only (§6); without one on either side there is no such line.
 
 | Case | Line | Cards |
 |---|---|---|
@@ -206,7 +207,6 @@ symbol and colour of the card table above, here and in the machine popup.
 | `harlo ls` failed | `big-mac: harlo ls failed: <cause>` | the last known ones, actions off |
 | older, compatible | `big-mac: harlo runs an older version (1.2.0 d2bae16 → 1.3.0 1481a49) · u update` | shown, actions work |
 | newer, compatible | `big-mac: harlo runs a newer version (1.4.0 … ← 1.3.0 …) · u update this machine` | shown, actions work |
-| same tag and commit count, other commit | `big-mac: harlo runs another version (1.3.0-2-gd2bae16, here 1.3.0-2-g1481a49) · u update` | shown, actions work |
 | incompatible | `big-mac: incompatible harlo (1.3.0 → 2.0.0) · u update` | none |
 | Claude logged out | `big-mac: Claude is logged out · a log in` | shown |
 | the setup there is behind its harlo (its hc is older than its pin) | `big-mac: harlo needs an update · u update` | shown |
@@ -254,7 +254,7 @@ when git was stopped halfway. Only the user runs it: no board, lead, script or s
 - `add` on a computer that was reinstalled: its old entry stays unreachable although it answers over ssh. `add`
   tries to connect once more, since a computer that is only back answers too, then asks one question, then replaces the entry and keeps its place in the list. A reachable machine, and one that does not
   answer over ssh, keeps its entry.
-- `ls`: each machine with its state, harlo version, whether it needs an update, and Claude and GitHub logins.
+- `ls`: each machine with its state, harlo version, whether it needs an update (§6), and Claude and GitHub logins.
 - `rm <name>`: removes it from harlo's list only. hc keeps it, since the user may use it for other things.
 - A machine on the list that hc no longer knows shows as `unknown` under its id, with `harlo machine rm <id>` as fix.
 - `add` on a new machine asks one question on the terminal, only when the quiet try needs a login, cannot reach
@@ -367,9 +367,12 @@ harlo nor hc. Where harlo is installed, the harlo there installs its own hc.
 - The major number is also a constant in the code: the compatibility number. It is raised in the same commit
   that breaks the output of `harlo ls --json`. `harlo ls` and `harlo version` send it as its own field, and
   compatibility compares only that field. Another number is incompatible, and so is a harlo without `harlo ls`.
-- With the same number, any other difference is compatible and warns. Older or newer: compare the tag, then the
-  number of commits after it; when both are equal the warning names no direction. A standard semantic-version
-  compare is wrong here, since it sorts `1.2.0-4-g…` before `1.2.0`.
+- With the same number, only the released versions `X.Y.Z` are compared, in `harlo machine ls` and on the board:
+  another release is compatible and warns as older or newer. Commits after a release count as that release, so
+  `1.2.0-4-g…` is the same as `1.2.0`. A side without a release (`dev` from a plain `go build`, or `0.0.0-…`) is not
+  compared: `harlo machine ls` says `not compared`, in JSON `"update": "unknown"`, and the board shows no line.
+- Whatever the versions, a machine whose setup is behind its own harlo needs an update.
+- `harlo update` compares commits, not releases, so it also brings commits made after the release (Update, below).
 - A release script, run right before a push, tags the next version from the conventional commits since the last
   tag: `fix` patch, `feat` and `!` (or a `BREAKING CHANGE:` footer) minor; a raised constant gives `X.0.0`. `!` alone never raises the major,
   since most breaking commits do not touch what machines say to each other. The tag is pushed with the commits.
