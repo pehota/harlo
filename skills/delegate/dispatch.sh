@@ -165,7 +165,7 @@ intake_command() {
   [ -n "$settings" ] || settings="$(intake_settings)" || return 1
   set_env_args INTAKE_DIR HARLO_LEADS_SESSION DELEGATIONS_DIR PATH DISPATCH_EVERY_SEC MAX_INTAKES CHECK_EVERY_MIN
   INTAKE_CMD=(env HARLO_PING=board ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} claude -p "$prompt" "$@" \
-    --settings "$settings" --disallowedTools AskUserQuestion)
+    --permission-mode "$HARLO_PERMISSION_MODE" --settings "$settings" --disallowedTools AskUserQuestion)
 }
 
 # Start the intake of one claimed Request. Args: <claimed file> <id>

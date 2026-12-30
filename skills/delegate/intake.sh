@@ -94,6 +94,7 @@ stop_point() {
 #   --parent delegation-watch           hc types a lead's blocked/exit notes into its parent; every planned
 #                                       handoff would otherwise land in the user's session
 #   --outlive-parent                    the lead keeps running when the watcher or this session ends
+#   --permission-mode auto              nobody watches the lead, and the machine's own default mode may ask
 #   --settings <harness>/...            the lead's own settings and hooks, the user's personal setup switched off
 #   --cwd <worktree> (build)            the repo's .claude settings and hooks load only from the cwd
 #   --add-dir=<task> (build)            task.md and reports stay writable; keep the `=` form and an absolute
@@ -103,8 +104,8 @@ launch_line() {
   local d="$DELEG_EXPR/$1" cwd add="" node="${3:+$3 }" session="${4:-$(printf '%q' "$HERE/hc-session.sh")}"
   cwd="$d"
   if [ "$2" = build ]; then cwd="$d/worktree"; add="--add-dir=\"$d\" "; fi
-  printf 'HC_SESSION="$(bash %s)" %s run --bg --outlive-parent --parent delegation-watch --name t-%s --label task=%s --label role=lead --label type=%s --cwd "%s" env %sHARLO_DELEGATE="%s/harness" HARLO_LEAD=t-%s GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="%s/harness/git-hooks" claude --agent lead --settings "%s/harness/lead-settings.json" %s"$(cat "%s/goal.txt")"\n' \
-    "$session" "$CLI" "$1" "$1" "$2" "$cwd" "$node" "$d" "$1" "$d" "$d" "$add" "$d"
+  printf 'HC_SESSION="$(bash %s)" %s run --bg --outlive-parent --parent delegation-watch --name t-%s --label task=%s --label role=lead --label type=%s --cwd "%s" env %sHARLO_DELEGATE="%s/harness" HARLO_LEAD=t-%s GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="%s/harness/git-hooks" claude --agent lead --permission-mode %s --settings "%s/harness/lead-settings.json" %s"$(cat "%s/goal.txt")"\n' \
+    "$session" "$CLI" "$1" "$1" "$2" "$cwd" "$node" "$d" "$1" "$d" "$HARLO_PERMISSION_MODE" "$d" "$add" "$d"
 }
 
 # The `## Restart` command: task-template.md's line of this type, filled. Args: <type> <id> <dir> <node env|"">

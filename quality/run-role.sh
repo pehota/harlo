@@ -83,7 +83,7 @@ case_problem() {
 # also gets the repo's Node assignment (node_assignment), as a real build lead's launch line does. Args: <role> <task dir> <prompt> <settings json> <uuid> [<PATH=... or empty>]
 stub_command() {
   local role="$1" task="$2"
-  STUB_CMD=(claude -p "$3" --settings "$4" --session-id "$5")
+  STUB_CMD=(claude -p "$3" --permission-mode "$HARLO_PERMISSION_MODE" --settings "$4" --session-id "$5")
   if is_build_role "$role"; then
     STUB_CMD=(env ${6:+"$6"} GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath "GIT_CONFIG_VALUE_0=$(cd "$SKILL_DIR" && pwd -P)/git-hooks" \
       "${STUB_CMD[@]}" "--add-dir=$task")

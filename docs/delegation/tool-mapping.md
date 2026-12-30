@@ -29,7 +29,7 @@ Claude Code + hc only.
      |  write the fixed /goal + task file. Asks only on two readings or a blocker only he can fix
      v
    hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=<type> \
-          env HARLO_DELEGATE=<task dir>/harness HARLO_LEAD=t-<id> claude --agent lead --settings <task dir>/harness/lead-settings.json "/goal Deliver the research task in <id>/task.md ... | stop at ... | ping: me"
+          env HARLO_DELEGATE=<task dir>/harness HARLO_LEAD=t-<id> claude --agent lead --permission-mode auto --settings <task dir>/harness/lead-settings.json "/goal Deliver the research task in <id>/task.md ... | stop at ... | ping: me"
      |  every hc call here runs in the leads session (§6 Leads session): HC_SESSION="$(bash .../hc-session.sh)" hc ...
      |  watcher first: hc run --bg --no-parent --name delegation-watch bash .../delegation-watch.sh
      |  --outlive-parent: the lead survives the /delegate session ending. --parent delegation-watch:
@@ -39,7 +39,7 @@ Claude Code + hc only.
      |  The watcher only pings dead, hung, stalled or never-started leads and starts queued chained tasks (Several units); hooks close leftover and done leads (D12).
      |  he sees: "Delegated <id>: <title>", Done when, Done means table, how to stop it (info only)
      v
- LEAD (hc terminal t-<id>, Claude Code, his default auto mode)   <-- he can `hc attach` and steer
+ LEAD (hc terminal t-<id>, Claude Code, auto mode set by the launch line)   <-- he can `hc attach` and steer
    |-- reads/writes ~/.harlo/delegations/<id>/task.md  (C1: goal, status, decisions, findings, questions)
    |-- Agent tool ---> researcher | implementor          (do the work)
    |-- Agent tool ---> researchers in parallel          (fan-out, sourced JSON back)
@@ -81,7 +81,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 |---|---|---|
 | 1 | Draft | `/delegate` skill: id `r-1202`, type research. Looks up repo docs and earlier task files (`grep -ril oxfmt ~/.harlo/delegations`). Derives Done when and the Done means table from his words, writes the fixed /goal (template in §6) and creates `~/.harlo/delegations/r-1202/task.md` from the template |
 | 2 | Ask only if needed | His words have one reading and no blocker only he can fix, so no question. (Two readings that lead to different research, or a login, grant or paid source only he can give, would be one AskUserQuestion: brief, question, one rec) |
-| 3 | Start, info | `bash ~/.claude/skills/delegate/pin.sh ~/.harlo/delegations/r-1202`, then `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_DELEGATE=$HOME/.harlo/delegations/r-1202/harness HARLO_LEAD=t-r-1202 claude --agent lead --settings $HOME/.harlo/delegations/r-1202/harness/lead-settings.json "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
+| 3 | Start, info | `bash ~/.claude/skills/delegate/pin.sh ~/.harlo/delegations/r-1202`, then `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_DELEGATE=$HOME/.harlo/delegations/r-1202/harness HARLO_LEAD=t-r-1202 claude --agent lead --permission-mode auto --settings $HOME/.harlo/delegations/r-1202/harness/lead-settings.json "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan` as `- [ ]` steps, plus the closing steps (report, refuter), sets `Status: execute` |
 | 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `findings.md` (next to task.md) as one line each, `- [cN] <claim> source: <url> quote: "<verbatim text>"` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
@@ -552,7 +552,7 @@ Suggested fish alias (not installed by this repo): `alias hcl 'HC_SESSION=leads 
 | Steered (instructions only) | Stays fenced (exists today, unchanged) |
 |---|---|
 | Plan, role split, lookup order | `permissions.deny` in `~/.claude/settings.json`: `.env` files, `~/.ssh`, `~/.aws`, `curl`, lockfile edits, the secret-fetch command |
-| Independent verdict before done, PROXY label | Default permission mode `auto` with its classifier (`soft_deny` defaults plus a force-push rule) |
+| Independent verdict before done, PROXY label | Permission mode `auto`, set by harlo's launch lines (`--permission-mode auto`), with its classifier (`soft_deny` defaults plus a force-push rule from `~/.claude/settings.json`) |
 | Max 2 review rounds | dod plugin Stop gate (git repos only, so build tasks) |
 | Task file current, decisions listed | Folder trust (built-in: untrusted folders run without hooks and /goal); a build checks the repo's trust before launch |
 | Stop at the stop point, ping format | /goal Stop hook (keeps the lead going, checks the transcript only) |

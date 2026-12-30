@@ -123,7 +123,7 @@ HC_SESSION="$(bash ~/.harlo/delegations/<id>/harness/hc-session.sh)" hc run --bg
   --label task=<id> --label role=lead --label type=research \
   --cwd ~/.harlo/delegations/<id> \
   env HARLO_DELEGATE=~/.harlo/delegations/<id>/harness HARLO_LEAD=<t-<id> | t-<id>-<n>> \
-  claude --agent lead --settings ~/.harlo/delegations/<id>/harness/lead-settings.json \
+  claude --agent lead --permission-mode auto --settings ~/.harlo/delegations/<id>/harness/lead-settings.json \
   "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 
@@ -132,6 +132,7 @@ HC_SESSION="$(bash ~/.harlo/delegations/<id>/harness/hc-session.sh)" hc run --bg
 | `--parent delegation-watch` | Without it a successor's parent is the old lead, which exits. hc types blocked/error/exit notes into the parent: parent = his session would put every planned handoff exit (up to 8 per task) into his conversation mid-turn. Parent = watcher: notes go to the watcher terminal and are ignored. Same value for first lead, successor and restart. The watcher must be live before the launch (3.6) |
 | `--outlive-parent` | Children end with their parent unless this is set. Keep it on every lead: it survives his session ending **and a watcher crash** |
 | `--label task=<id>` | Every lead of a task carries it; `hc ls --label task=<id>` lists the chain |
+| `--permission-mode auto` | Nobody watches a lead, so its mode must not depend on `permissions.defaultMode` in the machine's `~/.claude/settings.json`: where that is not `auto`, a lead stops at its first permission prompt. The flag overrides the setting for this one session, so the user's own sessions keep their mode. Deny rules, hooks and the push fence still apply. The intake's command line carries it too ([intake-queue.md](intake-queue.md)). One home: `HARLO_PERMISSION_MODE` in `hc-session.sh`; the Restart lines of `task-template.md` have it as text and `test-task-template.sh` compares them. A launch line without the flag, from a task made before it, runs in the machine's default mode |
 | `--settings <task dir>/harness/lead-settings.json` | D2. Leads only. The pinned `lead-settings.json`: auto-compact on, `outputStyle: default`, the lead hooks (handoff gate, status guard, leftover kill at start, blocked ping; 3.6) and the personal setup switched off (3.2) |
 | `CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}"` | Restart line only (so every successor's launch, since the Restart line is its one source), in the same `env`. hc run does not pass the caller's env, so this carries a lowered threshold (D14, scratch tests) from lead to successor; unset, it stays 150000. The first launch leaves it out (default) |
 | `--cwd` | Research: the task folder. Build: the repo's worktree in the task folder, so Claude Code loads the repo's settings, hooks, skills, agents, CLAUDE.md and `.mcp.json` for the lead and its subagents |
@@ -150,7 +151,7 @@ HC_SESSION="$(bash ~/.harlo/delegations/<id>/harness/hc-session.sh)" hc run --bg
   - `claudeMdExcludes`: `~/.claude/CLAUDE.md` and every file it imports (exact paths, found by walking the `@import` lines).
   - Static in the file: `autoMemoryEnabled: false`, `disableClaudeAiConnectors: true`, `permissions.deny` of `mcp__claude-artifacts`.
   - Roles (implementor, reviewer, verifier, researcher, refuter) disallow `Skill`; the lead keeps it for the `ticket` skill.
-  - The user's own settings still load for harlo processes (deny rules, hooks, auto mode). Harlo never uses `--setting-sources`, `--bare`, `--safe-mode`, `CLAUDE_CONFIG_DIR` or `disableAllHooks`, and nothing is written to `$HOME/.claude`, so the user's own sessions do not change. For the same reason there is no `syncClaudeAiSkills: false`: it empties the user's shared synced-plugins folder.
+  - The user's own settings still load for harlo processes (deny rules, hooks, the `autoMode` classifier rules), except the default permission mode: the launch line sets `auto`. Harlo never uses `--setting-sources`, `--bare`, `--safe-mode`, `CLAUDE_CONFIG_DIR` or `disableAllHooks`, and nothing is written to `$HOME/.claude`, so the user's own sessions do not change. For the same reason there is no `syncClaudeAiSkills: false`: it empties the user's shared synced-plugins folder.
   - Accepted: a skill synced after the pin shows in that task's lead listing (context only; the next pin renders it off). Delegated agents no longer save to the user's second brain, and the personal simplicity plugin's hint is replaced by the YAGNI House rule.
 - **Not pinned.** The agent definitions in `~/.claude/agents` and skills such as `ticket` and `delegate`: Claude Code loads them at session start from the live checkout, so a successor, which is a new session, loads the then-current text. Uncommitted edits in the checkout, for the reason above.
 - **Live on purpose.** The watcher (`delegation-watch.sh`, one for all tasks), the board, `land.sh` (the user runs it from the live checkout), `close-done-leads.sh` and the intake's `/delegate` run: none belongs to one task's run, and each must follow the current harness.
@@ -344,7 +345,7 @@ Start latency is up to `CHECK_EVERY_MIN` after the predecessor's done ping.
 Hook facts these rely on ([HOOKS](https://code.claude.com/docs/en/hooks.md)):
 - PreToolUse: stdin `tool_input.command`; "Exit with code 2 to block the action", stderr is the reason shown to Claude.
 - SessionStart: "A hook process inherits the parent environment", so `HARLO_LEAD` and `DELEGATIONS_DIR` from the launch line are visible. Matcher `startup` only, not `resume`, `clear` or `compact`.
-- Notification `permission_prompt`: Claude needs approval for a tool use. Leads can hit one: they run in auto mode, and "if the classifier blocks an action 3 times in a row or 20 times total, auto mode pauses and Claude Code resumes prompting" ([MODES](https://code.claude.com/docs/en/permission-modes.md)).
+- Notification `permission_prompt`: Claude needs approval for a tool use. Leads can hit one: they run in auto mode (`--permission-mode auto`, 3.2), and "if the classifier blocks an action 3 times in a row or 20 times total, auto mode pauses and Claude Code resumes prompting" ([MODES](https://code.claude.com/docs/en/permission-modes.md)).
 - UserPromptSubmit: `prompt` field; it also runs on "A message another session sends to your main conversation", which is how the lead's `hc send ... "done: <id> ..."` reaches his hook.
 - Skill hooks ([hooks in skills](https://code.claude.com/docs/en/hooks.md#hooks-in-skills-and-agents)): registered when /delegate is invoked in a session; the invoking prompt is not hooked. Probe (claude 2.1.337): SessionEnd does not fire from skill frontmatter, and `${CLAUDE_SKILL_DIR}` is not expanded in hook commands, so the command uses `$HOME/.claude/skills/delegate/`.
 

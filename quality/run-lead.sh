@@ -56,7 +56,7 @@ lead_cwd() {
 
 # Set LEAD_CMD to the lead's launch line (intake.sh launch-line, headless): env without HC_SESSION and HARLO_LEADS_SESSION (the caller's
 # own hc session must not reach the lead's hc calls), HARLO_DELEGATE (the repo's skills/delegate: evals have no task harness), HARLO_LEAD, PATH, a build's push fence,
-# the extra env, then `claude -p --agent lead --settings ... [--agents ...] [--add-dir=<task>] --session-id ... <goal>`.
+# the extra env, then `claude -p --agent lead --permission-mode auto --settings ... [--agents ...] [--add-dir=<task>] --session-id ... <goal>`.
 # Reads LEAD_PATH (PATH value), LEAD_SETTINGS_JSON, LEAD_AGENTS (empty: none), LEAD_UUID, LEAD_GOAL, LEAD_EXTRA_ENV (array).
 # Args: <type> <task dir> <id>
 lead_command() {
@@ -66,7 +66,7 @@ lead_command() {
     LEAD_CMD+=(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath "GIT_CONFIG_VALUE_0=$(cd "$SKILL_DIR" && pwd -P)/git-hooks")
   fi
   LEAD_CMD+=(${LEAD_EXTRA_ENV[@]+"${LEAD_EXTRA_ENV[@]}"})
-  LEAD_CMD+=(claude -p --agent lead --settings "$LEAD_SETTINGS_JSON")
+  LEAD_CMD+=(claude -p --agent lead --permission-mode "$HARLO_PERMISSION_MODE" --settings "$LEAD_SETTINGS_JSON")
   [ -z "$LEAD_AGENTS" ] || LEAD_CMD+=(--agents "$LEAD_AGENTS")
   [ "$type" != build ] || LEAD_CMD+=("--add-dir=$task")
   LEAD_CMD+=(--session-id "$LEAD_UUID" "$LEAD_GOAL")

@@ -359,11 +359,11 @@ The three exits are written out in full, word for word as in the research /goal:
 sees only goal.txt. `/delegate` writes this text to goal.txt (`intake.sh`, from `skills/delegate/goal-build.txt`).
 
 **Launch line (build).** Same as research, plus `--label type=build`, `--cwd` the worktree,
-`--add-dir=$HOME/.harlo/delegations/<id>`. Both launch lines carry the git push fence in `env` (§11 q1). The task.md
+`--add-dir=$HOME/.harlo/delegations/<id>`. Both launch lines carry `--permission-mode auto` ([long-running.md](long-running.md) §3.2) and the git push fence in `env` (§11 q1). The task.md
 `## Restart` line is the same with `t-<id>-1`, plus `CONTEXT_HANDOFF_TOKENS="${CONTEXT_HANDOFF_TOKENS:-150000}"` in `env` (a lowered threshold passes on to every successor; the first launch leaves it out), and it is the one source of a successor's launch
 (lead.md runs it as written):
 ```
-HC_SESSION="$(bash ~/.harlo/delegations/<id>/harness/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_DELEGATE=$HOME/.harlo/delegations/<id>/harness HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$HOME/.harlo/delegations/<id>/harness/git-hooks claude --agent lead --settings $HOME/.harlo/delegations/<id>/harness/lead-settings.json --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
+HC_SESSION="$(bash ~/.harlo/delegations/<id>/harness/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-<id> --label task=<id> --label role=lead --label type=build --cwd ~/.harlo/delegations/<id>/worktree env HARLO_DELEGATE=$HOME/.harlo/delegations/<id>/harness HARLO_LEAD=t-<id> GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$HOME/.harlo/delegations/<id>/harness/git-hooks claude --agent lead --permission-mode auto --settings $HOME/.harlo/delegations/<id>/harness/lead-settings.json --add-dir=$HOME/.harlo/delegations/<id> "$(cat ~/.harlo/delegations/<id>/goal.txt)"
 ```
 - `<task dir>/harness`: the task's pinned harness, a copy of `skills/delegate` at one commit made by `pin.sh` before
   the first launch (`HARLO_DELEGATE` points at it); the lead's settings, hooks, push fence and scripts run from it, and

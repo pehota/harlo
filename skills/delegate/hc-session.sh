@@ -8,8 +8,8 @@
 # call about a lead goes through hc_leads / hc_for_task and every ping to the
 # user goes through ping.sh.
 #
-# Sourced: defines HARLO_LEADS_SESSION, INTAKE_DIR, task_field, pred_ids, other_repo,
-# repo_preds, chain_pred, write_atomic, hc_leads, watcher_state,
+# Sourced: defines HARLO_LEADS_SESSION, INTAKE_DIR, HARLO_PERMISSION_MODE, task_field, pred_ids,
+# other_repo, repo_preds, chain_pred, write_atomic, hc_leads, watcher_state,
 # wait_watcher, session_for_task, hc_for_task.
 # Executed: prints the leads session name, for launch lines:
 #   HC_SESSION="$(bash <dir>/hc-session.sh)" hc run ...
@@ -19,6 +19,12 @@ HARLO_LEADS_SESSION="${HARLO_LEADS_SESSION:-leads}"   # overridable so tests use
 # The intake queue: one file per Request (docs/delegation/intake-queue.md). request.sh, dispatch.sh,
 # the watcher and the board all read this one default.
 INTAKE_DIR="${INTAKE_DIR:-$HOME/.harlo/intake}"
+
+# The --permission-mode of every Claude session harlo starts (an intake, a lead). Nobody watches these sessions.
+# Without the flag they take the mode of the machine's own settings, and where that is not auto a headless intake
+# is refused and a lead stops at its first prompt. Never bypassPermissions or dontAsk. The Restart lines of
+# task-template.md have it as text; test-task-template.sh compares them with this value.
+HARLO_PERMISSION_MODE=auto
 
 # Print the value of `<Field>: <value>` from the first header line of task.md
 # that carries it. Header fields are `|`-separated, several to a line.

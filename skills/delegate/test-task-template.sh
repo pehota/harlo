@@ -57,7 +57,10 @@ if awk '/^Repo:/{getline; exit !/^\(Ticket: jira <KEY>/}' "$TEMPLATE"; then ok "
 if [ -z "$(task_field "$TEMPLATE" Ticket)" ]; then ok "template: the Ticket note parses as no Ticket field"; else bad "template: the Ticket note parses as a Ticket field"; fi
 
 # every launch line (the ones intake.sh prints and runs, per type, and the ones in task-template.md) runs the task's
-# pinned harness: HARLO_DELEGATE, the push fence and --settings all point into <task dir>/harness, never the live folder
+# pinned harness: HARLO_DELEGATE, the push fence and --settings all point into <task dir>/harness, never the live folder;
+# and sets the permission mode itself (hc-session.sh, sourced above), never leaving it to the machine's settings
+assert_auto="$(HARLO_PERMISSION_MODE=bypassPermissions bash -c '. ./hc-session.sh; echo "$HARLO_PERMISSION_MODE"')"
+if [ "$assert_auto" = auto ]; then ok "launch: the permission mode is auto, whatever the caller's environment says"; else bad "launch: the permission mode is $assert_auto"; fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 for type in build research; do
@@ -70,11 +73,11 @@ for f in "$TMP" "$TEMPLATE"; do
     if [ -z "$lines" ]; then bad "launch: no type=$type launch line found in $name"; continue; fi
     while IFS= read -r line; do
       missing=""
-      for part in 'env HARLO_DELEGATE=' 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=' '/harness/git-hooks' '/harness/lead-settings.json'; do
+      for part in 'env HARLO_DELEGATE=' 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=' '/harness/git-hooks' '/harness/lead-settings.json' " claude --agent lead --permission-mode $HARLO_PERMISSION_MODE --settings "; do
         case "$line" in *"$part"*) ;; *) missing="$missing [$part]" ;; esac
       done
       case "$line" in *"claude/skills/delegate/lead-settings.json"*|*"claude/skills/delegate/git-hooks"*) missing="$missing [live path]" ;; esac
-      if [ -z "$missing" ]; then ok "launch: $name $type line runs the pinned harness"; else bad "launch: $name $type line:$missing"; fi
+      if [ -z "$missing" ]; then ok "launch: $name $type line runs the pinned harness in auto mode"; else bad "launch: $name $type line:$missing"; fi
     done <<EOF2
 $lines
 EOF2

@@ -90,8 +90,10 @@ fit: while a Request is pending and fewer than `MAX_INTAKES` (default 3) termina
 3. Start the intake in the leads session:
    `hc run --bg --no-parent --name intake-<id> --label task=<id> --label role=intake
    --cwd <Repo, else DELEGATIONS_DIR> env HARLO_PING=board <env overrides> claude -p
-   "<prompt>" --settings '<intake settings JSON>' --disallowedTools AskUserQuestion`
-   (built once by `intake_command` in `dispatch.sh`; `intake_settings` renders the
+   "<prompt>" --permission-mode auto --settings '<intake settings JSON>' --disallowedTools AskUserQuestion`
+   (built once by `intake_command` in `dispatch.sh`; the mode is set here because a headless session in the
+   machine's own default mode is refused every call that needs approval, `intake.sh` included
+   ([long-running.md](long-running.md) §3.2, the flag table); `intake_settings` renders the
    settings at each start: the default output style, auto-memory off and the user's personal setup off, as for
    a lead ([long-running.md](long-running.md) §3.2), with two differences. The claude.ai connectors stay on,
    because the intake reads the user's Jira and Confluence pages for the lead, which has none. `profile.md` stays
@@ -272,7 +274,7 @@ rules, the invalid and usage-limit handling and the interrupt-safe cleanup with 
   `run-checks.sh <task> <wt>`, then `--full`, in the worktree with the run's Node, so `checks.md` and
   `full.md` exist for it to read. A failing check does not invalidate the run; the reviewer judges it.
   They run before the snapshot, so their files are not in `edits.patch`.
-- Stub lead: `claude -p` with a fixed prompt (spawn the role with exactly the brief, reply with its
+- Stub lead: `claude -p --permission-mode auto` with a fixed prompt (spawn the role with exactly the brief, reply with its
   return verbatim), the settings of `skills/delegate/lead-settings.json` read at run time plus the
   eval deny hook and the default output style, and a fresh `--session-id`. Its cwd is the worktree
   for an implementor, reviewer and verifier (all with the push fence, `--add-dir` for the task
@@ -302,7 +304,7 @@ handling (exit 3) and the interrupt-safe cleanup with the other runners (`qualit
   (default scripted); no brief), `task/` (the golden task folder: `task.md` with `Ping: board`, `goal.txt`, ...) and,
   for scripted mode, `scripted/`. The case name is the folder name; `<deleg>`, `<id>` and `<wt>` are filled in
   `task/` and `scripted/`.
-- Launch: as step 8 of the skill, headless: `claude -p --agent lead --settings <lead-settings.json + eval hooks>
+- Launch: as step 8 of the skill, headless: `claude -p --agent lead --permission-mode auto --settings <lead-settings.json + eval hooks>
   [--add-dir=<task>] --session-id <uuid> "<goal.txt>"` with `HARLO_LEAD=t-<id>`, the repo's Node and, for a build, the
   push fence. A build runs in the worktree (branch `build/<id>` at `Base`), a research lead in the task folder (a
   detached worktree at `Base` when given); `Setup` runs in the worktree first. A stub `hc` is first on `PATH` and

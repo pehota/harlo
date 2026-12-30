@@ -41,7 +41,7 @@ stub_command implementor /t/task PROMPT '{"s":1}' U1
 CMD=" ${STUB_CMD[*]} "
 case "$CMD" in *" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$HOOKS "*) ok "stub command: an implementor carries the push fence" ;; *) bad "no fence: $CMD" ;; esac
 case "$CMD" in *" --add-dir=/t/task "*) ok "stub command: an implementor gets --add-dir=<task folder>" ;; *) bad "no add-dir: $CMD" ;; esac
-case "$CMD" in *" claude -p PROMPT --settings {\"s\":1} --session-id U1 "*) ok "stub command: the claude line" ;; *) bad "claude line: $CMD" ;; esac
+case "$CMD" in *" claude -p PROMPT --permission-mode auto --settings {\"s\":1} --session-id U1 "*) ok "stub command: the claude line" ;; *) bad "claude line: $CMD" ;; esac
 assert_eq "env" "${STUB_CMD[0]}" "stub command: env first, so the fence is in the claude process"
 for r in reviewer verifier; do
   stub_command $r /t/task PROMPT '{}' U3 "PATH=/n/bin:$PATH"

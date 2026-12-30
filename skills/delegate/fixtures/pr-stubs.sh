@@ -138,7 +138,7 @@ PR: not a header line
 
 ## Restart
 (only if no lead of this task is live)
-HC_SESSION="\$(bash $DIR/harness/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-$1-1 --label task=$1 --label role=lead --label type=build --cwd $WT env HARLO_DELEGATE=$DIR/harness HARLO_LEAD=t-$1-1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$DIR/harness/git-hooks claude --agent lead --settings $DIR/harness/lead-settings.json --add-dir=$DIR "\$(cat $DIR/goal.txt)"
+HC_SESSION="\$(bash $DIR/harness/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-$1-1 --label task=$1 --label role=lead --label type=build --cwd $WT env HARLO_DELEGATE=$DIR/harness HARLO_LEAD=t-$1-1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$DIR/harness/git-hooks claude --agent lead --permission-mode auto --settings $DIR/harness/lead-settings.json --add-dir=$DIR "\$(cat $DIR/goal.txt)"
 
 ## Resume goal
 TASKMD

@@ -55,7 +55,7 @@ HD="$(cd "$SKILL_DIR" && pwd -P)"; HK="$HD/git-hooks"
 LEAD_PATH="/bin1:/bin2"; LEAD_SETTINGS_JSON='{"s":1}'; LEAD_AGENTS='{"a":1}'; LEAD_UUID=U1; LEAD_GOAL="the goal"; LEAD_EXTRA_ENV=(EVAL_X=1)
 lead_command build /t/task x-1
 CMD=" ${LEAD_CMD[*]} "
-case "$CMD" in " env -u HC_SESSION -u HARLO_LEADS_SESSION HARLO_DELEGATE=$HD HARLO_LEAD=t-x-1 PATH=/bin1:/bin2 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$HK EVAL_X=1 claude -p --agent lead --settings {\"s\":1} --agents {\"a\":1} --add-dir=/t/task --session-id U1 the goal ") ok "launch: a build line has HARLO_LEAD, PATH, the push fence, the extra env, the agents and --add-dir=" ;; *) bad "build line: $CMD" ;; esac
+case "$CMD" in " env -u HC_SESSION -u HARLO_LEADS_SESSION HARLO_DELEGATE=$HD HARLO_LEAD=t-x-1 PATH=/bin1:/bin2 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$HK EVAL_X=1 claude -p --agent lead --permission-mode auto --settings {\"s\":1} --agents {\"a\":1} --add-dir=/t/task --session-id U1 the goal ") ok "launch: a build line has HARLO_LEAD, PATH, the push fence, the extra env, the agents and --add-dir=" ;; *) bad "build line: $CMD" ;; esac
 assert_eq "the goal" "${LEAD_CMD[${#LEAD_CMD[@]}-1]}" "launch: the goal is the last argument, one word"
 LEAD_AGENTS=""; LEAD_EXTRA_ENV=(); lead_command research /t/task x-1
 case " ${LEAD_CMD[*]} " in *core.hooksPath*|*--add-dir*|*--agents*) bad "research line has a fence, add-dir or agents" ;; *) ok "launch: research, real mode: no fence, no add-dir, no --agents" ;; esac
