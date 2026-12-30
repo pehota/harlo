@@ -358,6 +358,16 @@ tip="$(rev build/unpushed)"
 run_land unpushed
 assert_eq "0 $tip $tip" "$RC $(rev build/unpushed) $(rev main~1)" "unpushed only: the build's commits keep their ids"
 
+# a build that is in main already (here: landed with the one above, then pushed) keeps its commit ids too
+git -C "$REPO" push -q 2>/dev/null
+WT="$TMP/unpushed/inner"; before="$(rev main)"
+git -C "$REPO" worktree add -q -b build/inner "$WT" "$tip"
+mkdir -p "$DELEGATIONS_DIR/inner"
+sed -e "s,Worktree: .*,Worktree: $WT," -e 's/^Status: landed/Status: done/' -e '/^Landed:/d' "$TASK" > "$DELEGATIONS_DIR/inner/task.md"
+TASK="$DELEGATIONS_DIR/inner/task.md"
+run_land inner
+assert_eq "0 $before Landed: $tip" "$RC $(rev main) $(grep '^Landed:' "$TASK")" "already in main: nothing is rebased"
+
 # a conflict with a pushed commit: main and the build are as before
 setup pubconflict build done
 put "$REPO" f main-side

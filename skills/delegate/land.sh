@@ -115,8 +115,10 @@ rebase_build() {
   return 0   # the build is rebased: a Base: that could not be written only makes the shown diff larger
 }
 
-# Puts build/<id> and main in one line without rewriting a pushed commit. Args: <repo> <worktree> <id>
+# Puts build/<id> and main in one line without rewriting a pushed commit. Nothing to do when the build is in main
+# already, for example landed with a task chained on it. Args: <repo> <worktree> <id>
 land_build() {
+  ! in_main "$1" "$3" || return 0
   if lacks_published "$1" "$3"; then
     rebase_build "$@" || { REBASE_ERR="rebase of build/$3 onto main failed, nothing changed: $REBASE_ERR"; return 1; }
   fi
