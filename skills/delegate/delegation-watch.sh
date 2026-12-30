@@ -86,7 +86,7 @@ WATCH_DIR="${WATCH_DIR:-$DELEGATIONS_DIR/.watch}"  # <id>.pinged, <id>.dead (con
 
 # ---- the code this process runs ------------------------------------------------
 WATCH_CODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WATCH_CODE="delegation-watch.sh handoff-gate.sh hc-session.sh helpers.sh pr-watch.sh"   # this file and every file it sources
+WATCH_CODE="delegation-watch.sh handoff-gate.sh hc-session.sh helpers.sh pr-watch.sh timeline.sh"   # this file and every file it sources
 
 # Prints the checksum of the code on disk.
 code_sum() {
@@ -104,6 +104,9 @@ LOADED_SUM="$(code_sum)"   # before the sourcing below, so an edit during the lo
 
 # helper_findings lives in helpers.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers.sh" && declare -F helper_findings >/dev/null || { echo "cannot source helpers.sh, or it is cut off" >&2; exit 1; }
+
+# timeline_sync lives in timeline.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/timeline.sh" && declare -F timeline_go_on >/dev/null || { echo "cannot source timeline.sh, or it is cut off" >&2; exit 1; }
 
 # Print the ping text for a ping action: he gets the context to act on.
 # Args: <action> <id> <status line> <restart command or ""> <lead> <lead's hc session, default the leads session>
@@ -388,8 +391,8 @@ read_task() {
   T_PROG="$(printf '%s' "$json" | jq -r '.status.state // ""' 2>/dev/null)"
   [ -n "$T_TERM" ] || T_TERM="missing"
   # skip the build worktree (node_modules, implementor edits): the lead's own files are the signal; and
-  # helpers/, which the lead's hooks write on every call
-  [ -n "$(find "$dir" \( -path "$dir/worktree" -o -path "$dir/helpers" \) -prune -o -type f -mmin -"$SPIN_MIN" -print 2>/dev/null | head -n 1)" ] && T_RECENT="yes"
+  # helpers/ and timeline.*, which the lead's hooks and the log write
+  [ -n "$(find "$dir" \( -path "$dir/worktree" -o -path "$dir/helpers" \) -prune -o -type f ! -name 'timeline.*' -mmin -"$SPIN_MIN" -print 2>/dev/null | head -n 1)" ] && T_RECENT="yes"
   return 0
 }
 
@@ -781,6 +784,8 @@ check_cycle() {
   for dir in "$DELEGATIONS_DIR"/*/; do
     [ -f "$dir/task.md" ] || continue
     read_task "$dir"
+    # a Status that no script and no lead hook logged
+    case "$T_STATUS" in done|landed) ;; *) timeline_sync "${dir%/}/task.md" late ;; esac
     pinged="no"; deadc=0; started="no"; nostartc=0
     if [ -n "$T_LEAD" ] && [ "$T_STATUS" != "done" ] && [ "$T_STATUS" != landed ] \
       && [ "$T_STATUS" != landing ] && [ "$T_STATUS" != launching ] && [ "$T_STATUS" != paused ] && [ "$T_STATUS" != pr ]; then

@@ -1387,6 +1387,10 @@ hw_asks() {  # <name>...
   for n in "$@"; do hw_has "$n" "message names $n"; done
 }
 
+# the timeline log (timeline.sh): a Status no hook logged, but never work on a finished task
+hw_reset; hw_at 0; assert_eq "status implement - 2026-12-01 10:00" "$(cut -f2- "$HWT/timeline.log" | tr '\t' ' ')" "timeline: the check logs a Status, marked late"
+hw_reset done; hw_at 0; assert_eq no "$([ -e "$HWT/timeline.log" ] && echo yes || echo no)" "timeline: a done task gets no sync"
+
 hw_reset; hw_helper a1 implementor "Go code" 0; hw_rec a1 do @0 u1 Bash "Run the tests"; hw_idle a1
 hw_at 9; assert_eq 0 "$(hw_sends)" "helper: silent 9 min, quiet"
 hw_at 12; assert_eq 1 "$(hw_sends)" "helper: silent 12 min, one message"

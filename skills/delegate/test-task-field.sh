@@ -49,11 +49,11 @@ fixture; before="$(cksum < "$T")"
 bash "$TF" set "$T" Nope x 2>/dev/null; rc=$?
 assert_eq 1 "$rc" "set: a missing field exits 1"
 assert_eq "$before" "$(cksum < "$T")" "set: a missing field leaves task.md byte-identical"
-assert_eq "task.md" "$(ls -A "$TMP")" "set: a missing field leaves no tmp file and no lock"
+assert_eq "task.md" "$(ls -A "$TMP" | grep -vx timeline.log)" "set: a missing field leaves no tmp file and no lock"
 ( mv() { return 1; }; export -f mv; bash "$TF" set "$T" Lead t-x 2>/dev/null ); rc=$?
 assert_eq 1 "$rc" "set: a failed mv exits 1"
 assert_eq "$before" "$(cksum < "$T")" "set: a failed mv leaves task.md byte-identical"
-assert_eq "task.md" "$(ls -A "$TMP")" "set: a failed mv leaves no tmp file and no lock"
+assert_eq "task.md" "$(ls -A "$TMP" | grep -vx timeline.log)" "set: a failed mv leaves no tmp file and no lock"
 bash "$TF" set "$T" Lead 'a|b' 2>/dev/null; rc=$?
 assert_eq 2 "$rc" "set: a value with | exits 2"
 bash "$TF" set "$T" Lead $'a\nb' 2>/dev/null; rc=$?
@@ -99,7 +99,7 @@ bash "$TF" set-line "$T" Status "Status: b" "$old" 2>/dev/null; assert_eq "1 Sta
 # ---- file hygiene ---------------------------------------------------------------
 fixture; chmod 640 "$T"
 bash "$TF" set "$T" Lead t-x
-assert_eq "" "$(ls -A "$TMP" | grep -v '^task.md$')" "no tmp file and no lock left in the folder"
+assert_eq "" "$(ls -A "$TMP" | grep -vxE 'task.md|timeline.log')" "no tmp file and no lock left in the folder"
 assert_eq "640" "$(stat -f %Lp "$T" 2>/dev/null || stat -c %a "$T")" "the file mode is kept"
 
 # ---- lock -----------------------------------------------------------------------
@@ -165,7 +165,13 @@ done
 wait
 case "$(sed -n 3p "$T")" in "Status: build | Now: n"?" | Next: y | Blocked on: - | Updated: 2026-01-01 00:00") ok "parallel: Status line whole after 8 writers" ;; *) bad "parallel: Status line: $(sed -n 3p "$T")" ;; esac
 case "$(sed -n 5p "$T")" in "Repo: /r | Worktree: /w"?) ok "parallel: Repo line whole after 8 writers" ;; *) bad "parallel: Repo line: $(sed -n 5p "$T")" ;; esac
-assert_eq "" "$(ls -A "$TMP" | grep -v '^task.md$')" "parallel: no tmp file and no lock left"
+assert_eq "" "$(ls -A "$TMP" | grep -vxE 'task.md|timeline.log')" "parallel: no tmp file and no lock left"
+
+# ---- the timeline log (timeline.sh) ---------------------------------------------
+fixture; rm -f "$TMP/timeline.log"
+bash "$TF" set "$T" Status review
+assert_eq "status|build|-|2026-01-01 00:00
+status|review|-" "$(cut -f2- "$TMP/timeline.log" | tr '\t' '|')" "timeline: a Status nobody logged is caught before the write, the write is logged after it"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

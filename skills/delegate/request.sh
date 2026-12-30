@@ -28,6 +28,7 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/hc-session.sh" || { echo "request: cannot source hc-session.sh" >&2; exit 1; }
+. "$HERE/timeline.sh" || { echo "request: cannot source timeline.sh" >&2; exit 1; }
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 
 # Refuse a follow-up the task cannot take, with the reason on stderr (the board shows it). The task must be
@@ -159,6 +160,9 @@ main() {
     echo "request: could not get the intake lock, going on without it" >&2
   fi
   path="$(place_request "$tmp" "$(date '+%Y%m%d-%H%M%S')")" || { rm -f "$tmp"; exit 1; }
+  if [ -n "$answer" ]; then   # who answered the intake's question
+    case "$text" in "$TL_TECH_LEAD"*) timeline_answer "$DELEGATIONS_DIR/$id" "tech lead" ;; *) timeline_answer "$DELEGATIONS_DIR/$id" user ;; esac
+  fi
   restarted=no
   [ "$locked" != yes ] || [ "$INTAKE_LOCK_PREV" != watcher ] || restarted=yes   # a watcher left with the lock
   # The Request is queued whatever happens next; a missing watcher is reported, not hidden.

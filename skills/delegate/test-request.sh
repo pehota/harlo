@@ -184,11 +184,14 @@ assert_eq "Id: b-1213-fix-login" "$(sed -n 1p "$path")" "line 1 is Id:"
 assert_eq "Repo: $(cd "$TMP/repo" && pwd -P)" "$(sed -n 2p "$path")" "the repo comes from the task"
 assert_eq "Answer: yes" "$(sed -n 3p "$path")" "an answer has Answer: yes"
 assert_eq "drop it" "$(tail -1 "$path")" "the body is the answer"
+assert_eq "answer user" "$(cut -f2- "$DELEGATIONS_DIR/b-1213-fix-login/timeline.log" | tr '\t' ' ')" "an answer logs who gave it, never its text"
 path="$(run "-" --id b-1213-stuck)"
 case "$(cat "$path")" in *"Answer:"*) bad "a retry has no Answer:" ;; *) ok "a retry (text -) has no Answer:" ;; esac
 assert_eq "-" "$(tail -1 "$path")" "a retry's body is -"
 path="$(run "ok" --id r-1213-who --answer)"
 assert_eq "Id: r-1213-who" "$(sed -n 1p "$path")" "a follow-up of a task without a repo"
+rm "$path"; run "From the tech lead, not the user: ok" --id r-1213-who --answer > /dev/null
+assert_eq "answer tech lead" "$(tail -n 1 "$DELEGATIONS_DIR/r-1213-who/timeline.log" | cut -f2- | tr '\t' ' ')" "a tech lead's answer is logged as his"
 case "$(cat "$path")" in *"Repo:"*) bad "no Repo for a task without one" ;; *) ok "no Repo line for a task whose Repo is -" ;; esac
 unset DELEGATIONS_DIR
 

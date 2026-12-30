@@ -11,7 +11,10 @@
 #                          lead wrote into its task.md, other than the line that ends a pull request round,
 #                          becomes `implement`, and the lead is told (exit 2: stderr reaches it).
 #
-# Stdin is the hook JSON; start and blocked ignore it. Env: HARLO_LEAD (this lead's hc
+#   lead-hooks.sh answer   UserPromptSubmit hook: while the task is paused, who answered goes into its timeline.log.
+#
+# start also logs the first lead's start and blocked the permission dialog, status the Status the lead wrote
+# (timeline.sh). Stdin is the hook JSON; start ignores it. Env: HARLO_LEAD (this lead's hc
 # name, set on its launch line), DELEGATIONS_DIR (default ~/.harlo/delegations).
 # The task id is this lead's hc label task=<id> (status: from HARLO_LEAD, no hc call). Logs go to stderr;
 # always exits 0, but for a correction, so a broken hook never breaks the lead's session.
@@ -21,6 +24,11 @@
 set -u
 
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
+
+# timeline_sync and the other timeline.log functions live in timeline.sh.
+LEAD_HOOKS_DIR="${BASH_SOURCE[0]%/*}"
+[ "$LEAD_HOOKS_DIR" != "${BASH_SOURCE[0]}" ] || LEAD_HOOKS_DIR=.
+. "$LEAD_HOOKS_DIR/timeline.sh" 2>/dev/null || timeline_sync() { :; }
 
 # ---- status guard: before the sources and in plain bash, because it runs after every tool call --------------------
 # True when <lead> is the Lead: of <task.md> and its Status is a `pr` that no script leaves there while Lead: names a
@@ -49,7 +57,7 @@ wrong_pr() {
 
 # Puts the phase to implement, only while the Status is still the wrong line. Needs wrong_pr. Args: <task.md>
 correct_pr() {
-  TASK_FIELD_WAIT_SEC=2 bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" \
+  TIMELINE_LATE=no TASK_FIELD_WAIT_SEC=2 bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" \
     set-line "$1" Status "Status: implement${GUARD_STATUS#Status: pr}" "$GUARD_STATUS"
 }
 
@@ -58,7 +66,8 @@ status_guard() {
   id="${id#t-}"
   # t-<id>, or t-<id>-<n> after a handoff
   for file in "$dir/$id/task.md" "$dir/${id%-[0-9]*}/task.md"; do
-    [ -n "$id" ] && [ -f "$file" ] && wrong_pr "$file" "$HARLO_LEAD" || continue
+    [ -n "$id" ] && [ -f "$file" ] || continue
+    wrong_pr "$file" "$HARLO_LEAD" || { timeline_sync "$file"; continue; }
     # a role's call would tell the role: the lead's own call corrects it
     role="$(jq -r '.agent_type // empty' 2>/dev/null)"
     case "$role" in ''|lead) ;; *) return 0 ;; esac
@@ -79,6 +88,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = status ]; then status_guard; e
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 0
 # hc_leads, task_field, HARLO_LEADS_SESSION live in hc-session.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 0
+# helper_lead_of lives in helpers.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/helpers.sh" || exit 0
 
 # ---- leftover guard (pure) -------------------------------------------------------
 # Print the live lead terminals to kill: every name except self, but nothing
@@ -105,10 +116,32 @@ task_id() {
   printf '%s\n' "$id"
 }
 
-# SessionStart: kill this task's leftover leads.
+# Prints the folder of the task whose Lead: is this lead, without asking hc.
+lead_dir() {
+  local id="${HARLO_LEAD:-}" dir
+  id="${id#t-}"
+  for dir in "$DELEGATIONS_DIR/$id" "$DELEGATIONS_DIR/${id%-[0-9]*}"; do
+    [ -n "$id" ] && helper_lead_of "$dir/task.md" "$HARLO_LEAD" && { printf '%s\n' "$dir"; return 0; }
+  done
+  return 1
+}
+
+# UserPromptSubmit: who answered a paused task. Args: <hook json>
+answer() {
+  local dir prompt
+  dir="$(lead_dir)" || return 0
+  timeline_sync "$dir/task.md" late
+  timeline_read "$dir/task.md" && [ "$TL_PHASE" = paused ] || return 0
+  prompt="$(jq -r '.prompt // empty' <<< "$1")" || return 0
+  timeline_giver "$prompt"
+  [ -z "$TL_GIVER" ] || timeline_answer "$dir" "$TL_GIVER"
+}
+
+# SessionStart: log the first lead's start, kill this task's leftover leads.
 start() {
-  local id file name names=()
+  local id file name names=() dir
   [ -n "${HARLO_LEAD:-}" ] || exit 0
+  ! dir="$(lead_dir)" || timeline_started "$dir" "$HARLO_LEAD"
   id="$(task_id)"
   file="$DELEGATIONS_DIR/$id/task.md"
   if [ -z "$id" ] || [ ! -f "$file" ]; then
@@ -127,10 +160,11 @@ start() {
   exit 0
 }
 
-# Notification (permission_prompt): tell him the lead waits on a prompt.
+# Notification (permission_prompt): log the wait, tell him the lead waits on a prompt. Args: <hook json>
 blocked() {
-  local id file ping
+  local id file ping dir
   [ -n "${HARLO_LEAD:-}" ] || exit 0
+  ! dir="$(lead_dir)" || timeline_dialog "$dir" "$(jq -r '.agent_id // empty' <<< "$1" 2>/dev/null)"
   id="$(task_id)"
   file="$DELEGATIONS_DIR/$id/task.md"
   if [ -z "$id" ] || [ ! -f "$file" ]; then
@@ -148,11 +182,13 @@ blocked() {
 }
 
 main() {
-  cat >/dev/null                                   # drain the hook JSON
+  local input
+  input="$(cat)"                                   # the hook JSON
   case "${1:-}" in
     start) start ;;
-    blocked) blocked ;;
-    *) echo "usage: lead-hooks.sh start|blocked|status" >&2; exit 0 ;;
+    blocked) blocked "$input" ;;
+    answer) answer "$input" >/dev/null 2>&1 ;;     # stdout of this hook would reach the lead
+    *) echo "usage: lead-hooks.sh start|blocked|status|answer" >&2; exit 0 ;;
   esac
 }
 

@@ -105,6 +105,7 @@ assert_eq "0101-given 1221-client-refresh 1221-rotate-tokens 1221-rotation-pract
   "$(cd "$D" && ls -d */artifacts | sed 's|/artifacts$||' | tr '\n' ' ' | sed 's/ $//')" "valid: every unit has an artifacts/ folder"
 assert_eq "$(cd "$D" && ls -d */artifacts | sed 's|/artifacts$||')" "$(cd "$D" && ls -d */tmp | sed 's|/tmp$||')" "valid: every unit has a tmp/ folder"
 assert_eq "$(cd "$D" && ls -d */artifacts | sed 's|/artifacts$||')" "$(cd "$D" && ls */cleanup.list | sed 's|/cleanup.list$||')" "valid: every unit has a cleanup.list"
+assert_eq "4 status" "$(cat "$D"/*/timeline.log | grep -c .) $(cut -f2 "$D"/*/timeline.log | sort -u)" "valid: every unit's first status is in its timeline.log"
 T="$D/0101-given/task.md"
 assert_eq "# 0101-given token refresh contract" "$(sed -n 1p "$T")" "valid: H1 of the given id (task.md replaced)"
 assert_eq "" "$(sed -n 2p "$T")" "valid: blank after H1"

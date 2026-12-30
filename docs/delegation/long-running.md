@@ -463,6 +463,53 @@ summary can parse it. `n/a (<reason>)` when a source is missing (research: no di
 **Baseline.** Runs 1-3 of QT-01, backfilled with the archived diffs. The QT baseline lives outside this
 repo on purpose, so no delegation can read the expected answers.
 
+### 3.8 Timeline of a task
+
+`<task dir>/timeline.log` keeps when each status of a task began and what or whom it waited for. It is written by
+`skills/delegate/timeline.sh`, append-only, and tab separated; the first column is the time with seconds and time zone
+(`YYYY-MM-DDTHH:MM:SS+ZZZZ`). It stays in the task folder with no end date: no cleanup and no landing deletes it. It
+holds no command, prompt, message text or the free text of `Now:`.
+
+| Line | Meaning |
+|---|---|
+| `status <phase> <waits for> [<Updated:>]` | A new status, or the same status waiting for something else. Waits for: `user`, `task <id>`, `lead slot`, `intake`, `GitHub` (CI or a review), or `-`. The last column is there when the change was caught later than it was made: the `Updated:` of the Status line |
+| `started <lead>` | The first lead's session start, once; a restart or a handoff adds none |
+| `wait permission dialog`, then `go on` | A permission dialog opened, and the agent it stopped works again |
+| `answer <giver>` | Who answered a paused task: `user`, `tech lead` (the text starts with `From the tech lead,`) or `task <id>` (the watcher's resume message) |
+
+The waits follow from the header of task.md: a queued task waits for its `After:` tasks, a lead slot, its intake or the
+user's land; a paused one for its `Blocked by:` task, else the user; one in `pr` for GitHub, a lead slot or the user's
+merge; a finished build (`done`, not stopped, cancelled, declined or never launched) for the user.
+
+Every writer of the Status line is caught. A line is appended only when the phase or the wait differs from the last one
+logged, so two that catch the same change write it once:
+
+| Writer | Logged by |
+|---|---|
+| Scripts through `task-field.sh` (watcher, `land.sh`, `pr.sh`, `drop.sh`, intake `start`, `decline`, `cancel-chain`) | `task-field.sh`, after its write; before the write it logs a change nobody logged |
+| `intake.sh new\|update`, `split.sh` | the script, after it writes task.md |
+| The lead and its roles (Edit, Write, Bash) | `lead-hooks.sh status` after the tool call; a wrong `pr` is never logged, its correction is |
+| Anything else (an edit by hand, an intake's Edit, a lead with an older pinned harness) | the watcher's check of a task that is not done or landed, and `cleanup.sh run`, which every end goes through |
+
+Which question is answered by what:
+
+| Question | Source |
+|---|---|
+| How long each status lasted; how long the task waited, in which status, for whom or what, also before the first launch and at a permission dialog | the log, for good |
+| Who answered | the log, for good |
+| Lead time (from `Created:` in task.md) and cycle time (from `started`) | the log and task.md, for good |
+| Tokens per role | the sessions; the totals stay for good in `scorecard.md` (`tokens_input`, `tokens_output`, `tokens_cache_read`, `tokens_cache_create`, each by role) |
+| Idle in the strict sense (nobody worked, also inside a working status such as `implement` or `check`) | the sessions: the log shows status and waits, not activity, and a paused task can still have helpers working |
+| Longest active work | helpers: `<task dir>/helpers/<lead>/` (start, stop, role, description; no end date) or the sessions; background commands: only the sessions. Helpers run in parallel, so their times do not add up |
+| Tokens per status | the sessions joined with the log by time, approximate, because a helper can span two statuses |
+
+The sessions are Claude Code's own files (`~/.claude/projects/...`). Claude Code keeps them for 30 days by default
+(`cleanupPeriodDays`); harlo makes no copy.
+
+Cannot be answered reliably: tokens per plan step (several steps are in progress at once, helpers run in parallel); who
+answered when somebody else's reply does not start with `From the tech lead,` (it is logged as the user); how long a
+Request waited before its task folder existed; whether GitHub was waiting for CI or for a review.
+
 ---
 
 ## 4. What to build

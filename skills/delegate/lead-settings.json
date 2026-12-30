@@ -83,6 +83,7 @@
     "UserPromptSubmit": [
       {
         "hooks": [
+          { "type": "command", "command": "bash \"${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh\" answer" },
           { "type": "command", "command": "bash \"${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/helpers.sh\" record" }
         ]
       }

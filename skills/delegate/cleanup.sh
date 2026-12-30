@@ -47,6 +47,8 @@ CLEANUP_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$CLEANUP_HERE/handoff-gate.sh" || exit 1
 # task_field, write_atomic, live_leads
 . "$CLEANUP_HERE/hc-session.sh" || exit 1
+# timeline_sync
+. "$CLEANUP_HERE/timeline.sh" || exit 1
 
 REMOVED="" LEFT="" N_REMOVED=0 N_LEFT=0 KEPT="" WHY="" CLEANUP_LOCKED=""
 ID="" DD="" TDIR="" TASK_MD=""
@@ -795,6 +797,7 @@ cmd_run() {
   lock_task || refused "another cleanup of $ID is running"
   key="$(state_key "$TASK_MD")"
   [ -n "$key" ] || refused "$(goes_on)"
+  timeline_sync "$TASK_MD" late   # every end comes through here
   [ "$key" != ended ] || wait_leads_gone
   rm -f "$TDIR/cleanup.md"
   added="$(added_count)"

@@ -22,6 +22,11 @@
 #
 # Sourcing this file only defines the functions (the watcher reads the records with helper_findings).
 
+# timeline_go_on lives in timeline.sh.
+HELPERS_DIR="${BASH_SOURCE[0]%/*}"
+[ "$HELPERS_DIR" != "${BASH_SOURCE[0]}" ] || HELPERS_DIR=.
+. "$HELPERS_DIR/timeline.sh" 2>/dev/null || timeline_go_on() { :; }
+
 # ---- the hook ----------------------------------------------------------------------------------
 
 # Prints the file to write (`turn` or an agent id) and then its record; nothing when the input is not recorded.
@@ -79,9 +84,16 @@ helper_folder() {
 
 # Records one hook input from stdin.
 helper_record() {
-  local folder out file record now=""
+  local folder out file record now="" input task
   folder="$(helper_folder "${HARLO_LEAD:-}")" || { cat >/dev/null; return 0; }
-  out="$(jq -r "$HELPER_RECORD_JQ")" || return 0
+  task="${folder%/helpers/*}"
+  if [ -e "$task/timeline.dialog" ]; then   # a permission dialog is open: the agent it stopped may work again
+    input="$(cat)"
+    timeline_go_on "$task" "$(jq -r '.agent_id // empty' <<< "$input")"
+    out="$(jq -r "$HELPER_RECORD_JQ" <<< "$input")" || return 0
+  else
+    out="$(jq -r "$HELPER_RECORD_JQ")" || return 0
+  fi
   case "$out" in *$'\n'*) ;; *) return 0 ;; esac
   file="${out%%$'\n'*}"
   record="${out#*$'\n'}"

@@ -40,6 +40,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/hc-session.sh" || exit 1
 # report_setup, for a --setup command. Its main() is not used.
 . "$HERE/worktree-setup.sh" || exit 1
+# timeline_sync
+. "$HERE/timeline.sh" || exit 1
 
 CLI="hc"   # test-hc-session.sh forbids a bare call in this folder; the texts below only name the command
 # Kept literal in the launch lines: they expand in the shell that runs them.
@@ -515,6 +517,7 @@ write_task() {
   write_findings "$tdir/findings.md" "$id" "$c/findings" "$mode" || refuse "cannot write findings.md"
   printf '%s\n' "$goal" | write_atomic "$tdir/goal.txt" || refuse "cannot write goal.txt"
   join_sections "$t" | write_atomic "$md" || refuse "cannot write $md"
+  timeline_sync "$md"
   [ -z "$O_unblocks" ] || unblock "$id" "$O_unblocks" "$DD"
 
   echo "written: $md (${status%% | Next*})"

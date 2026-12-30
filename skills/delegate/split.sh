@@ -29,6 +29,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SPLIT_DELEGATIONS_DIR="${DELEGATIONS_DIR-}"
 # shellcheck source=dispatch.sh
 . "$HERE/dispatch.sh" || { echo "split: cannot source dispatch.sh" >&2; exit 2; }
+. "$HERE/timeline.sh" || { echo "split: cannot source timeline.sh" >&2; exit 2; }
 [ -z "$SPLIT_DELEGATIONS_DIR" ] || DELEGATIONS_DIR="$SPLIT_DELEGATIONS_DIR"
 
 # jq prelude shared by the checks: the units of the plan whatever its shape (never fails on a bad plan),
@@ -251,6 +252,7 @@ main() {
     id="$(printf '%s' "$ids_json" | jq -r --arg k "$(printf '%s' "$unit" | jq -r .key)" '.[$k]')"
     mkdir -p "$DELEGATIONS_DIR/$id/artifacts" "$DELEGATIONS_DIR/$id/tmp" && : >> "$DELEGATIONS_DIR/$id/cleanup.list" && task_md "$unit" "$ids_json" "$now" | write_atomic "$DELEGATIONS_DIR/$id/task.md" \
       || { echo "split: cannot write $DELEGATIONS_DIR/$id/task.md" >&2; exit 2; }
+    timeline_sync "$DELEGATIONS_DIR/$id/task.md"
   done < "$units"
   jq --argjson ids "$ids_json" '. + {ids: $ids}' "$plan" | write_atomic "$DELEGATIONS_DIR/$given/split.json" \
     || { echo "split: cannot write $DELEGATIONS_DIR/$given/split.json" >&2; exit 2; }

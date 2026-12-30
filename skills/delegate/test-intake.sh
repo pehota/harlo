@@ -136,6 +136,7 @@ case "$type_line" in "Type: research | Iteration: 0/8 | Lead: t-r-0101-thing | P
 tpl_fields="$(grep '^Type:' "$SKILL/task-template.md" | tr '|' '\n' | sed 's/:.*//; s/ //g' | tr '\n' ' ')"
 assert_eq "$tpl_fields" "$(printf '%s\n' "$type_line" | tr '|' '\n' | sed 's/:.*//; s/ //g' | tr '\n' ' ')" "new research: Type line has the template's fields in order"
 assert_eq "Repo: - | Worktree: -" "$(line_of r-0101-thing Repo:)" "new research: Repo line"
+assert_eq "status launching -" "$(cut -f2- "$D/r-0101-thing/timeline.log" | tr '\t' ' ')" "new research: the status is in timeline.log"
 # the Goal section runs to the real `## Done when`, so the user's own headings stay in it
 goal_of() { awk '/^## Goal/ { on = 1; next } /^## Done when$/ { if (++n == want) exit } on' want="$2" "$D/$1/task.md" | sed -e '$d'; }
 assert_eq "$HOSTILE" "$(goal_of r-0101-thing 2)" "new research: user words byte for byte, headings included"

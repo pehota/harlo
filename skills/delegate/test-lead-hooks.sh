@@ -172,5 +172,24 @@ pr_task "pr | Now: read round 1 comments" 1
 echo '{}' | HARLO_DELEGATE="$TMP/d/b-2-pr/harness" HARLO_LEAD=t-b-2-pr-2 DELEGATIONS_DIR="$TMP/d" bash -c "$(jq -r '.hooks.PostToolUse[0].hooks[0].command' "$S")" 2>/dev/null
 assert_eq "2 Status: implement | Now: read round 1 comments" "$? $(sed -n '3s/ | Next.*//p' "$P")" "status: the pinned hook corrects"
 
+# ---- the timeline log: start, dialog, answer and the Status the lead wrote (timeline.sh) ----------------------
+L="$TMP/d/b-1-x/timeline.log"
+logged() { cut -f2- "$L" | tr '\t' '|'; }
+# Runs a hook mode as the lead with a hook input. Args: <mode> <json>
+feed() { printf '%s' "$2" | PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" HARLO_LEAD=t-b-1-x DELEGATIONS_DIR="$TMP/d" FAKE_TASK= FAKE_LS='{}' bash ./lead-hooks.sh "$1" 2>/dev/null; }
+rm -f "$L" "$TMP/d/b-1-x/timeline.dialog"; task_md t-b-1-x
+feed start '{}'; feed status '{}'
+assert_eq "started|t-b-1-x
+status|implement|-" "$(logged)" "timeline: the start without hc, and the Status after a tool call"
+feed blocked '{"agent_id":"a1"}'
+assert_eq "wait|permission dialog a1" "$(logged | tail -n 1) $(cat "$TMP/d/b-1-x/timeline.dialog")" "timeline: a permission dialog, without the ping's hc"
+sed -i.bak 's/^Status: implement/Status: paused/' "$TMP/d/b-1-x/task.md"
+out="$(feed answer '{"prompt":"SECRETANSWER"}')"
+assert_eq "0 status|paused|user|2026-12-06 20:00 answer|user" "$?$out $(logged | tail -n 2 | paste -sd' ' -)" "timeline: an answer to a paused task, nothing on stdout"
+assert_eq "answer" "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' lead-settings.json | awk '{ print $NF }')" "timeline: the settings run it on a prompt"
+rm -f "$TMP/d/b-2-pr/timeline.log"
+pr_task "pr | Now: read round 1 comments" 1; guard '{"tool_name":"Bash","agent_type":"implementor"}'; guard
+assert_eq "status|implement|-" "$(cut -f2- "$TMP/d/b-2-pr/timeline.log" | tr '\t' '|')" "timeline: a wrong pr is never logged, its correction is"
+
 echo "# pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

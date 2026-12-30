@@ -242,6 +242,12 @@ echo working > "$R/turn"
 assert_eq "" "$(read_now)" "a working lead: quiet"
 assert_eq "" "$(helper_findings "$T/nowhere" "$NOW" 10 15 "$T/said" "$T/said.new" 2>&1)" "no records folder: quiet"
 
+# an open permission dialog (timeline.sh) closes when the agent it stopped works again
+printf 'a1\n' > "$DELEGATIONS_DIR/b-1-x/timeline.dialog"
+hook "$(ev PostToolUse a2 "$(tool Bash u5)")"; hook "$(ev PostToolUse a1 "$(tool Bash u6)")"
+assert_eq "go on" "$(cut -f2- "$DELEGATIONS_DIR/b-1-x/timeline.log")" "timeline: go on, from the agent that was stopped"
+assert_eq "did${TAB}T${TAB}u6" "$(lines "$R/a1" | tail -n 1)" "timeline: the record is written as ever"
+
 assert_eq 0 "$NOISY" "every hook call exited 0 without output"
 
 echo

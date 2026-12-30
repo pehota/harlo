@@ -175,6 +175,7 @@ mk_task research research "done | Now: report ready"; make_things; BEFORE="$(rec
 run run research
 assert_eq "0 cleanup: research (done): 5 removed, 0 left" "$RC $(printf '%s\n' "$OUT" | tail -n 1)" "research done: the result line"
 assert_things_gone "research done"
+assert_eq "status done - 2026-01-01 00:00" "$(cut -f2- "$TDIR/timeline.log" | tr '\t' ' ')" "timeline: an end nobody logged is caught by the cleanup, the log stays"
 assert_has "removed: path $TMP/research/listed" "$OUT" "research done: one line per removed thing"
 run check research; assert_eq 0 "$RC" "check: passes after a run"
 run run research; assert_eq "0 cleanup: research (done): 0 removed, 0 left" "$RC $OUT" "a second run removes nothing"

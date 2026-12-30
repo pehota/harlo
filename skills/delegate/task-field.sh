@@ -17,12 +17,16 @@
 # one held over TASK_FIELD_WAIT_SEC (10; tenths allowed, e.g. 0.2; 0 gives up at once) seconds is an
 # error (exit 1). task.md is swapped by mv, so it is never half-written; a reader that opened the old
 # file keeps the old content.
+# A Status that changes goes into the task's timeline.log (timeline.sh); TIMELINE_LATE=no skips the look before
+# the write.
 # Exit 0 written, 1 nothing written, 2 usage.
 
 set -u
 
 TASK_FIELD_WAIT_SEC="${TASK_FIELD_WAIT_SEC:-10}"
 LOCK=""
+
+. "$(dirname "${BASH_SOURCE[0]}")/timeline.sh" 2>/dev/null || timeline_sync() { :; }
 
 release_lock() {
   [ -n "$LOCK" ] || return 0
@@ -137,7 +141,10 @@ main() {
     esac
   fi
   trap release_lock EXIT
-  TF_FIELD="$field" TF_VALUE="$value" TF_OLD="${5:-}" rewrite "$task_md" "$prog"
+  # a Status somebody else wrote and nobody logged, before it is gone
+  [ "${TIMELINE_LATE:-}" = no ] || timeline_sync "$task_md" late
+  TF_FIELD="$field" TF_VALUE="$value" TF_OLD="${5:-}" rewrite "$task_md" "$prog" || return
+  timeline_sync "$task_md"
 }
 
 main "$@"
