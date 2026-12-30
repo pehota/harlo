@@ -93,6 +93,7 @@ type BuildInput struct {
 	Host     string    // this machine's host name, or hc's name of another one
 	Machine  string    // the id of another machine, "" for this one
 	Conn     connState // of another machine
+	Outdated bool      // of another machine: its last read failed, so what runs there now is not known
 }
 
 // address is what a card is known by: two machines can hold the same id.
@@ -312,7 +313,7 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 			Title: title, Type: row.Type, AgeText: ageText, TotalText: totalText, Now: row.Now,
 			Path: machine + "/" + leadName, State: st, NoTriage: noTriage,
 			FullState: pausedOnBlocker(si) || row.Phase == "pr", PRRound: t.PRRound != "",
-			Plan: plan,
+			Plan: plan, Blinks: plan.Started > 0 && row.Phase != "paused" && live && lead.HCStatus == "working" && !in.Outdated,
 		},
 	}
 	return markFollowUp(c, in)

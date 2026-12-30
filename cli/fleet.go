@@ -467,7 +467,7 @@ func (m model) shows(machine string) bool {
 // input is what the cards of one other machine are made from.
 func (m model) input(r *remoteMachine) BuildInput {
 	in := r.snap.buildInput(m.now, r.hc.Name)
-	in.Machine, in.Conn = r.id, r.conn
+	in.Machine, in.Conn, in.Outdated = r.id, r.conn, r.actionsOff()
 	in.Tasks = slices.Clone(in.Tasks)
 	for i := range in.Tasks {
 		in.Tasks[i].Row.Next = fixThere(in.Tasks[i].Row.Next, in.Tasks[i].Row.ID, r.hc.Name)

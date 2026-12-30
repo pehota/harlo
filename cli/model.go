@@ -17,6 +17,9 @@ import (
 
 type tickMsg time.Time
 
+// blinkMsg switches the started blocks of the cards that blink between half-lit and bright.
+type blinkMsg struct{}
+
 // loadedMsg is one read of the tasks and of hc.
 type loadedMsg struct {
 	cols  [5][]Card
@@ -144,6 +147,9 @@ type model struct {
 	now      time.Time        // the time of the last load or read: cards age by it
 	reopen   bool             // harlo on this machine was updated from here
 	drafts   []*draft         // sends to other machines that did not succeed (yet), oldest first
+
+	blinking bool // a blink tick is on its way: never more than one
+	bright   bool // the blinking blocks are bright now, else half-lit
 }
 
 // newModel starts with its first load in flight (Init starts it).
@@ -172,6 +178,20 @@ func (m model) startLoad(queue bool) (model, tea.Cmd) {
 
 func tickCmd(cfg Config) tea.Cmd {
 	return tea.Tick(time.Duration(cfg.RefreshSec)*time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+// blinkEvery is how long the blinking blocks stay half-lit, and then bright.
+const blinkEvery = time.Second
+
+func blinkCmd() tea.Cmd {
+	return tea.Tick(blinkEvery, func(time.Time) tea.Msg { return blinkMsg{} })
+}
+
+// blinks reports whether a card of the board blinks.
+func (m model) blinks() bool {
+	return slices.ContainsFunc(m.cols[:], func(cards []Card) bool {
+		return slices.ContainsFunc(cards, func(c Card) bool { return c.View.Blinks })
+	})
 }
 
 // loadCmd runs loadBoard in the background.
@@ -405,7 +425,26 @@ func (m model) scrollPopup(delta int) model {
 
 // ---- update ---------------------------------------------------------------------
 
+// Update handles a message and keeps the blink timer running while a card blinks, whatever changed the
+// cards. A blink only redraws: it reads nothing and starts nothing.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var next tea.Model = m
+	var cmd tea.Cmd
+	if _, ok := msg.(blinkMsg); ok {
+		m.blinking, m.bright = false, !m.bright && m.blinks()
+		next = m
+	} else {
+		next, cmd = m.handle(msg)
+	}
+	after, ok := next.(model)
+	if !ok || after.blinking || !after.blinks() {
+		return next, cmd
+	}
+	after.blinking = true
+	return after, tea.Batch(cmd, blinkCmd())
+}
+
+func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if next, cmd, handled := m.updateFleet(msg); handled {
 		return next, cmd
 	}
@@ -991,7 +1030,7 @@ func (m model) boardView() string {
 		if i == m.col {
 			sel = m.sel[i]
 		}
-		in.Columns[i], _, _ = columnLines(cardViews(m.cols[i]), columnOpts{Width: colw, Selected: sel})
+		in.Columns[i], _, _ = columnLines(cardViews(m.cols[i]), columnOpts{Width: colw, Selected: sel, Bright: m.bright})
 	}
 	lines := layoutBoard(in).Lines
 	if top := m.filterLine(); top != "" {

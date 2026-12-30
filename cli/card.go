@@ -44,6 +44,7 @@ type CardView struct {
 	State     State
 	NoTriage  bool
 	Plan      planProgress
+	Blinks    bool   // a lead works on the started steps of Plan now: their blocks blink
 	FullState bool   // row 1 shows the whole state text: a paused task that names its blocker, a task in pr
 	PRRound   bool   // a PR round runs: PR: goes before the Now
 	Header    string // a Done date header: its one row, "<date> (<count>)"

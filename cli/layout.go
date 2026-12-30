@@ -12,6 +12,7 @@ type columnOpts struct {
 	Width    int
 	Plain    bool // no cut, no colour (no tty)
 	Selected int  // card index to mark, -1 for none
+	Bright   bool // the started blocks of the cards that blink are bright, not half-lit
 }
 
 // columnLines joins the cards of one column into lines with a blank row after
@@ -23,6 +24,9 @@ func columnLines(cards []CardView, o columnOpts) (lines []Line, starts, ends []i
 		for _, l := range card {
 			l.Selected = i == o.Selected
 			l.Rank = card[0].Kind
+			if o.Bright && c.Blinks {
+				l.Faint = runeSpan{}
+			}
 			lines = append(lines, l)
 		}
 		ends = append(ends, len(lines))

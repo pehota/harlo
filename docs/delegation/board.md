@@ -129,7 +129,7 @@ own state, and the card reads `Next:` and `Blocked on:` from the `Status:` line 
 | 1 | `<sign> <text>` in the urgency colour, the time right-aligned; the text is cut with `…` where the time needs the room; a closed card's `<total> (<agent time>)` wins over the whole text, leaving the sign alone, and where even that does not fit the total shows alone |
 | 2 | the title (the H1 after the id; the id when empty), indented 2 |
 | 3 | the type, `build` or `research`, grey 244, indented 2; a card of another machine adds ` · <machine>`, with the symbol and colour of [machines.md](machines.md) §3 (Cards), and is dim when that machine is offline |
-| 4 | a task under way whose plan has steps: its progress, `▰▰▱▱▱ 2/5`, in the urgency colour with the started steps half-lit, indented 2 (see Plan progress) |
+| 4 | a task under way whose plan has steps: its progress, `▰▰▱▱▱ 2/5`, in the urgency colour with the started steps half-lit or blinking, indented 2 (see Plan progress) |
 | 4, every other card | `<machine>/<lead>` dim, indented 2: the live lead's machine (this host, or the other machine's name, when no live lead), the `Lead:` name, `–` when none |
 
 Every row is cut with `…` at the column width; nothing wraps. Time on row 1: age since `Updated:` as
@@ -157,6 +157,13 @@ done, then `▰` half-lit (the card's colour, faint) for started, then `▱` for
 blocks the done and started steps' share, both rounded down, so the last block turns bright only when every
 step is done; a started step keeps at least one half-lit block while the bar has one that is not bright.
 In a narrow column the blocks go first, then the indent; the count is cut only where it cannot fit alone.
+
+The half-lit blocks blink while the task's lead works: one second half-lit, one second in the card's full
+colour, all blinking cards together. A lead works when it is live with hc status `working`, so a card with
+`⧗` or `⚠ no triage` can blink too. On a paused task, and with a lead that is idle, at a prompt, crashed or
+gone, the blocks stay half-lit and still. So do those of another machine that is reconnecting, offline or
+whose last read failed: whether a lead runs there is not known then. The board switches the blocks with a
+timer of its own that only redraws and runs only while a card blinks.
 
 Without colour (a pipe) started and done blocks are the same `▰`; the count tells them apart. On a card
 that is dim as a whole they look alike. An older harlo on another machine sends no started count, so its
@@ -301,7 +308,7 @@ which computes the cards from it with its own rules.
 
 ### Refresh
 
-The board reloads on change, not on a short tick. Two sources feed one signal:
+The board reloads on change, not on a short tick (the blink of Plan progress reloads nothing). Two sources feed one signal:
 
 - Folders (`fsnotify`): `DELEGATIONS_DIR` and each task folder directly in it, `INTAKE_DIR` and its
   `failed/` and `sent/`. The watches are not recursive: a folder that appears later is added on its
