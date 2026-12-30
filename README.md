@@ -125,10 +125,18 @@ nothing. See [`machines.md`](docs/delegation/machines.md) §6.
 ## Tests
 
 ```
-bash run-tests.sh
+bash run-tests.sh                   # everything
+bash run-tests.sh pr test-pr.sh:poll go:<regex> shellcheck
+bash run-tests.sh --changed [base]  # what changed since the base (default main)
 ```
 
-Runs the root's `test-*.sh`, `skills/delegate/test-*.sh`, `skills/ticket/test-*.sh`, `hooks/test-*.sh`, `quality/test-*.sh` and `.githooks/test-*.sh`; exits non-zero if any suite fails.
+With names it runs those suites or parts of one. `--changed` runs the tests of what
+changed and says why; `--list` only prints them. It exits 3, running nothing, when
+the whole suite is needed. Each run prints the seconds per suite and warns when one
+is over its budget in `test-budgets.txt`. How to write a test:
+[`house-rules.md`](skills/delegate/house-rules.md).
+
+A full run covers the root's `test-*.sh`, `skills/delegate/test-*.sh`, `skills/ticket/test-*.sh`, `hooks/test-*.sh`, `quality/test-*.sh` and `.githooks/test-*.sh`; exits non-zero if any suite fails.
 
 **Run tests on push:** the tracked `.githooks/pre-push` runs `run-tests.sh` in a
 throwaway worktree of the pushed commit and aborts the push on failure.

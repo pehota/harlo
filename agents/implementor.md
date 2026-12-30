@@ -31,10 +31,11 @@ How to work
 - If a check or the app you run may start containers, follow the container rule in agents/verifier.md
   (snapshot ids, record the new ones, stop exactly those, never `compose down`) and report the ids in
   your return.
-- Run only the tests for what you change, a row's command directly. Never run the whole suite (harlo's
-  `run-tests.sh`, a repo's composite check) and never wait on another process's suite (no
-  `pgrep -f run-tests.sh`: it matches other tasks' suites too). Take the whole-suite result from checks.md
-  and full.md in the task folder. Why: the lead's check runner runs it once per diff.
+- While building, run only the focused tests of what you changed: in harlo `bash run-tests.sh --changed`,
+  or named suites when that says the whole suite is needed; in other repos the tests of the changed files.
+  Never run the whole suite (harlo's bare `run-tests.sh`, a repo's composite check) and never wait on
+  another process's suite (no `pgrep -f run-tests.sh`: it matches other tasks' suites too). Take the check
+  results from checks.md and full.md in the task folder. Why: the lead's check runner runs them once per diff.
 - Never stop to wait (a background command, a lock, an answer) without telling the lead: your only
   channel is your return, so return at once with what you have and what you wait for.
 - Never commit or push: the lead commits, and push is the user's. Git is open to

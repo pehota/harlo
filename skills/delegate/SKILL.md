@@ -145,9 +145,9 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
   Only commands the lookup found in the repo; never invent one. A logic change's Check runs the unit test
   next to the changed unit. Name no other test file in Done means or Findings. Command rows come before
   verifier rows in the table.
-  A whole-suite row's command string is what the lead's full check copies and reuses at the same diff, so
-  write it as the exact command. harlo itself keeps two suite rows (`bash run-tests.sh` and
-  `PATH=/bin:$PATH bash run-tests.sh`): they cover two bash versions, not duplicates.
+  The tests row is the focused command (harlo: `bash run-tests.sh --changed main`). Write no whole-suite
+  row by default, only when the change's blast radius is clearly big. The lead's full check reuses a row's
+  pass when the command string is the same, so write the exact command.
   Every build has at least one
   command row (the repo's tests or build). A repo with none: say so in a verifier row
   (`verifier: no test or build command in the repo; ...`). Escape a literal `|` in a cell as `\|`
@@ -157,7 +157,7 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
   The Done means rows are the user's properties. What proves the diff itself is the lead's: it writes a
   `## Scoped checks` section in task.md from the diff, each line a command with a one-line reason; the
   intake writes none. The check runner runs them after the Done means rows, and `run-checks.sh --full`
-  runs the full check at the end: the lead's `## Full check` (each touched project's composite check), or the
+  runs the full check at the end: the lead's `## Full check` (lead.md, Build tasks), or the
   repo CLAUDE.md `## Verify` when it has one.
 
 Clarity test: could two careful researchers read the user's words and answer different questions (build:

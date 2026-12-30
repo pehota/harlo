@@ -304,8 +304,8 @@ from the diff, running each as it goes: the touched project's own granular scrip
 `run-checks.sh` runs it with the Done means rows, and the reviewer treats a gap in it as blocking. The lead also runs
 `run-checks.sh --full`, which must pass on the final code.
 "Full" is the repo CLAUDE.md `## Verify` (`- <name>: <cmd>` lines) when it has one, else the lead's
-`## Full check` in task.md (each touched project's own composite check, one `- \`<cmd>\` — <reason>` line
-each), else `full: none`; the info block tells at launch, when the repo declares no `## Verify`, that the lead
+`## Full check` in task.md (each touched project's own composite check, or a focused run, one
+`- \`<cmd>\` — <reason>` line each, [build-tasks.md §5.1](build-tasks.md)), else `full: none`; the info block tells at launch, when the repo declares no `## Verify`, that the lead
 picks the checks. A failing part is re-run alone on the base commit (the
 merge-base with local main, a temporary worktree, cached in `base.md`) and labelled `failing on main` (a
 need-you ping: he fixes main or accepts) or `broken by the change` (max 2 fix attempts, each followed by
@@ -489,7 +489,7 @@ stay out: a judge who debates starts agreeing, and its later verdict is no longe
 ### Hooks
 
 Every check with an event runs from a hook at that event; the watcher only pings dead, hung, stalled or
-never-started leads and starts queued chained tasks. What each script enforces: [long-running.md](long-running.md) §3.6 (checks at their event)
+never-started leads, wakes a lead with a stuck helper and starts queued chained tasks. What each script enforces: [long-running.md](long-running.md) §3.6 (checks at their event)
 and §3.5 (the gate). The lead hooks run from the task's pinned harness (`${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}`; the fallback is the symlink to
 `skills/delegate/` in this repo); his skill hook goes through `$HOME/.claude/skills/delegate/`.
 
@@ -499,9 +499,11 @@ and §3.5 (the gate). The lead hooks run from the task's pinned harness (`${HARL
 | lead | same | PostToolUse, PostToolUseFailure | `Bash\|Edit\|Write`, `Bash` | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh" status` |
 | lead | same | SessionStart | `startup` | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh" start` |
 | lead | same | Notification | `permission_prompt` | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/lead-hooks.sh" blocked` |
+| lead and its helpers | same | PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart, SubagentStop, UserPromptSubmit, Stop | none | `bash "${HARLO_DELEGATE:-$HOME/.claude/skills/delegate}/helpers.sh" record` |
 | his (a session that ran /delegate) | the `/delegate` skill's `SKILL.md` frontmatter (`hooks:`) | UserPromptSubmit | none | `bash "$HOME/.claude/skills/delegate/close-done-leads.sh"` |
 
-`lead-settings.json` also holds `autoCompactEnabled: true` (long-running.md D2). No Stop hook:
+`helpers.sh record` only writes what a lead's helpers do; the watcher reads it for the helper check
+(long-running.md §3.6, Helper check). `lead-settings.json` also holds `autoCompactEnabled: true` (long-running.md D2). No Stop hook:
 /goal keeps a stopped lead going; the watcher pings it only when it is also stalled. Limits of the skill hook
 ([hooks in skills](https://code.claude.com/docs/en/hooks.md#hooks-in-skills-and-agents)):
 - It registers only when /delegate is invoked in a session, and the invoking prompt itself is not hooked. It sweeps on every later prompt in that session.

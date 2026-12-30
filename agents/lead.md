@@ -454,8 +454,14 @@ Build tasks (Type: build)
   scripts, the reviewer judges the choice. In task.md, one line each, `- \`<cmd>\` — <reason>`:
   - `## Scoped checks`: the granular scripts of the touched projects (e.g. `frontend:compile`), run as you go.
   - `## Full check`: each touched project's composite check (e.g. `frontend:complete-check`); a `## Verify` in the
-    repo's CLAUDE.md overrides it. Copy a whole-suite command character for character from its Done means row, so
+    repo's CLAUDE.md overrides it. Copy a command that is also a Done means row character for character, so
     its pass is reused instead of run twice.
+- Tests: while building only focused runs; at verification the focused run again on the final code. The whole
+  suite only when the blast radius is big (shared scripts or parsers, the test runner itself, many areas).
+  Say in one line why you ran it or not, as the reason of the `## Full check` line.
+- A repo with a focused runner may name the focused run as its `## Full check` line (harlo:
+  `bash run-tests.sh --changed main`; exit 3 = the whole suite is needed, then name `bash run-tests.sh`).
+  Its `broken by the change` label proves nothing (build-tasks.md §5.1): run the failed suite by name on main's code.
 - Briefs to implementors, reviewers and verifiers never ask them to run the whole suite: the check runner
   runs it once per diff and they read checks.md and full.md.
 - Run the checks, and quote each result line here:

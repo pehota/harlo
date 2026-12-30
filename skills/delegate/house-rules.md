@@ -6,6 +6,10 @@ The repo's own CLAUDE.md conventions win over a House rule on a direct contradic
 
 - Code style: no `any`; strict comparisons; at most 3 function arguments, else one object; no `index.ts` barrels; domain names, not structural or tool lingo; compose named steps rather than one opaque blob.
 - Tests: every test asserts; never weaken an assertion; test real behaviour, not a library or a mock.
+- Tests are fast and focused. Check a decision by calling the function; a few runs of the whole program prove
+  the wiring. No new process or repo per case; share the setup.
+- When an end-to-end test is needed: one shared setup, wait for a condition and never a fixed time, no real
+  repo or tool the case does not look at, no case for what a function test already proves.
 - After a fix, name the root cause.
 - The simplest thing that works (YAGNI): no speculative code, abstractions or config.
 - Docs stay in sync with the change: behaviour only, no transient status (progress, dates, "in progress").
