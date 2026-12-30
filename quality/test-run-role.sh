@@ -110,10 +110,11 @@ has_done_means "$T/without.md"; assert_eq 1 "$?" "checks: a task.md without one 
 
 # ---- the settings merge --------------------------------------------------------------------------------
 S="$(eval_settings "$LEAD_SETTINGS")"
+N="$(jq '.hooks.PreToolUse | length' "$LEAD_SETTINGS")"   # the lead's own hooks
 assert_eq default "$(jq -r .outputStyle <<< "$S")" "settings: outputStyle default"
-assert_eq "$(jq -c '.hooks.PreToolUse' "$LEAD_SETTINGS")" "$(jq -c '.hooks.PreToolUse[:2]' <<< "$S")" "settings: the lead's PreToolUse hooks stay first, unchanged"
-assert_eq 3 "$(jq '.hooks.PreToolUse | length' <<< "$S")" "settings: one hook entry is added"
-assert_eq "Bash|Read|Grep|Glob|Edit|Write $PWD/deny-real-delegations.sh" "$(jq -r '.hooks.PreToolUse[2] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the eval deny hook, by absolute path"
+assert_eq "$(jq -c '.hooks.PreToolUse' "$LEAD_SETTINGS")" "$(jq -c --argjson n "$N" '.hooks.PreToolUse[:$n]' <<< "$S")" "settings: the lead's PreToolUse hooks stay first, unchanged"
+assert_eq $((N + 1)) "$(jq '.hooks.PreToolUse | length' <<< "$S")" "settings: one hook entry is added"
+assert_eq "Bash|Read|Grep|Glob|Edit|Write $PWD/deny-real-delegations.sh" "$(jq -r --argjson n "$N" '.hooks.PreToolUse[$n] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the eval deny hook, by absolute path"
 assert_eq "$(jq -c '.hooks.SessionStart, .hooks.Notification, .autoCompactEnabled' "$LEAD_SETTINGS")" "$(jq -c '.hooks.SessionStart, .hooks.Notification, .autoCompactEnabled' <<< "$S")" "settings: the lead's other hooks and keys are kept"
 printf '{"outputStyle":"Explanatory"}' > "$T/base.json"
 assert_eq default "$(eval_settings "$T/base.json" | jq -r .outputStyle)" "settings: the base's output style is overridden with default"

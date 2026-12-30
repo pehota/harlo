@@ -130,11 +130,12 @@ assert_eq deny "$(checks_form "cat /s/run-checks.sh | head")" "bash form: cat of
 
 # ---- settings and agents ----------------------------------------------------------------------------------
 S="$(add_scripted_hooks "$(eval_settings "$LEAD_SETTINGS")" "$HOOKS")"
-assert_eq 6 "$(jq '.hooks.PreToolUse | length' <<< "$S")" "settings: three scripted hooks come after the lead's two and the deny hook"
-assert_eq "Agent|Task bash $HOOKS agent" "$(jq -r '.hooks.PreToolUse[3] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the Agent hook"
-assert_eq "Bash bash $HOOKS bash" "$(jq -r '.hooks.PreToolUse[4] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the Bash hook"
-assert_eq "SubagentHandback bash $HOOKS handback" "$(jq -r '.hooks.PreToolUse[5] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the SubagentHandback hook"
-assert_eq "$(jq -c '.hooks.PreToolUse[:2]' "$LEAD_SETTINGS")" "$(jq -c '.hooks.PreToolUse[:2]' <<< "$S")" "settings: the lead's hooks stay first"
+N="$(jq '.hooks.PreToolUse | length' "$LEAD_SETTINGS")"   # the lead's own hooks
+assert_eq $((N + 4)) "$(jq '.hooks.PreToolUse | length' <<< "$S")" "settings: three scripted hooks come after the lead's own and the deny hook"
+assert_eq "Agent|Task bash $HOOKS agent" "$(jq -r --argjson n "$N" '.hooks.PreToolUse[$n + 1] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the Agent hook"
+assert_eq "Bash bash $HOOKS bash" "$(jq -r --argjson n "$N" '.hooks.PreToolUse[$n + 2] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the Bash hook"
+assert_eq "SubagentHandback bash $HOOKS handback" "$(jq -r --argjson n "$N" '.hooks.PreToolUse[$n + 3] | [.matcher, .hooks[0].command] | join(" ")' <<< "$S")" "settings: the SubagentHandback hook"
+assert_eq "$(jq -c '.hooks.PreToolUse' "$LEAD_SETTINGS")" "$(jq -c --argjson n "$N" '.hooks.PreToolUse[:$n]' <<< "$S")" "settings: the lead's hooks stay first"
 A="$(fake_agents_json "$PWD/../agents")"
 assert_eq "implementor refuter researcher reviewer verifier" "$(jq -r 'keys | join(" ")' <<< "$A")" "agents: every harlo role is stubbed, the lead is not"
 assert_eq "haiku|Read ToolSearch" "$(jq -r '.researcher | [.model, (.tools | join(" "))] | join("|")' <<< "$A")" "agents: a researcher stub has Read and ToolSearch only (SubagentHandback is always there, it cannot be named)"
