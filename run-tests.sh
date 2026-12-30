@@ -14,7 +14,9 @@
 #                                             them; --list only prints.
 # Exit: 0 passed, 1 a suite failed, 2 unknown name or base, 3 `whole suite needed` (nothing ran).
 #
-# What --changed chooses is read from the code, see the awk program in choose(); no map is kept.
+# What --changed chooses is read from the code, see the awk program in choose(); no map is kept. Chosen Go
+# tests can miss the tests that cover a change, so after them unrun_line() looks for a changed line of cli/*.go
+# they did not run, and then all Go tests run.
 #
 # The suites run in parallel, 4 at a time, through the built-in `xargs -P 4` (no other dependency; bash 3.2
 # safe). Each suite is one job and writes its output to its own log in a mktemp dir (removed on exit); when all
@@ -45,12 +47,104 @@ run_job() {
     # git's folder stays ahead of it, it holds no bash); of the quality suites only test-run-lead.sh also
     # runs under the bash on PATH.
     sysbash) PATH="${RUN_TESTS_GIT_DIR:+$RUN_TESTS_GIT_DIR:}/bin:/usr/bin:$PATH" /bin/bash "$arg" >"$log" 2>&1 ;;
-    go) (cd cli && go test -count=1 ${part:+-run "$part"} ./...) >"$log" 2>&1 ;;
+    # $arg: - , or the file holding what run_go checks.
+    go) run_go "$id" "$arg" "$part" >"$log" 2>&1 ;;
     # $arg is the file holding the shell script list (one per line).
     shellcheck) xargs shellcheck -S error <"$arg" >"$log" 2>&1 ;;
   esac
   echo $? >"$RUN_TESTS_TMP/$id.rc"
   echo $((SECONDS - start)) >"$RUN_TESTS_TMP/$id.secs"
+}
+
+# run_go <job id> <check file, or -> [<regex>]: go test. With a check file (the merge-base, then the changed
+# Go files) the chosen tests must also have run every changed line, else all Go tests run too and <id>.note
+# says why.
+run_go() {
+  local check="$2" part="$3" profile="$RUN_TESTS_TMP/$1.cover" line
+  if [ "$check" = - ]; then
+    (cd cli && go test -count=1 ${part:+-run "$part"} ./...)
+    return
+  fi
+  (cd cli && go test -count=1 -run "$part" -coverprofile="$profile" ./...) || return 1
+  local IFS=$'\n'
+  set -f
+  # shellcheck disable=SC2046
+  line=$(unrun_line "$profile" $(cat "$check"))
+  set +f
+  [ -n "$line" ] || return 0
+  echo "$line: no chosen test runs it, running all Go tests" | tee "$RUN_TESTS_TMP/$1.note"
+  (cd cli && go test -count=1 ./...)
+}
+
+# unrun_line <coverage profile> <base commit> <cli/file.go>...: `<file>:<line>` of the first changed line that
+# the profile does not show as run; nothing when all of them ran. Blank, comment, package,
+# import and lone closing bracket lines do not count. A changed line that no statement block covers (a
+# top-level const, var or type, a file with build tags or not in the profile) counts as not run. Code that
+# is only taken away is judged at the lines where it was.
+unrun_line() {
+  local profile="$1" mb="$2" module f
+  shift 2
+  module=$(awk '$1 == "module" { print $2; exit }' cli/go.mod)
+  for f in "$@"; do
+    {
+      if git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+        git diff -U0 --no-color --no-renames --no-ext-diff --no-textconv "$mb" -- "$f"
+      else
+        echo "@@ -0,0 +1,$(awk 'END { print NR }' "$f") @@"
+        sed 's/^/+/' "$f"
+      fi
+    } | LC_ALL=C awk -v file="$f" -v name="$module/${f#cli/}" '
+      function counts(s) { return s !~ /^[ \t]*$/ && (s !~ /^[ \t]*\/\// || s ~ /^\/\/(go:| [+]build)/) }
+      function fail(l) { if (!bad) bad = l < 1 ? 1 : l }
+      # 1 when a block holds one of the lines and every such block ran.
+      function ran(first, last,    i, hit) {
+        for (i = 1; i <= blocks; i++) if (from[i] <= last && to[i] >= first) { if (!runs[i]) return 0; hit = 1 }
+        return hit
+      }
+      # The end of a hunk that took code away and put none there.
+      function flush(    first, last) {
+        if (gone && !new && !header[start]) {
+          first = start; last = count ? start + count - 1 : start + 1
+          if (decl || func_gone || tagged || !ran(first, last)) fail(start)
+        } else if (decl && !header[start]) fail(start)
+        gone = new = decl = func_gone = 0
+      }
+      FILENAME == ARGV[1] {
+        source[FNR] = $0
+        if ($0 ~ /^\/\/(go:build| [+]build)/) tagged = 1
+        if ($0 ~ /^import *[(]/) imports = 1
+        if (imports || $0 ~ /^(import|package) /) header[FNR] = 1
+        if ($0 ~ /^[)]/) imports = 0
+        next
+      }
+      # <name>:<line>.<column>,<line>.<column> <statements> <times run>
+      FILENAME == ARGV[2] {
+        if (index($0, name ":") == 1) {
+          split(substr($0, length(name) + 2), part, /[., ]/)
+          blocks++; from[blocks] = part[1] + 0; to[blocks] = part[3] + 0; runs[blocks] = part[6] + 0
+        }
+        next
+      }
+      /^@@/ { flush(); split($3, part, /[+,]/); start = part[2] + 0; count = part[3] == "" ? 1 : part[3] + 0; at = start; hunk = 1; next }
+      !hunk { next }
+      /^[+]/ {
+        l = at++; s = substr($0, 2)
+        if (!counts(s)) next
+        new = 1
+        if (header[l] || source[l] ~ /^[ \t]*[]})]+,?[ \t]*$/) next
+        if (tagged || s ~ /^(const|var|type)[ (]/ || !ran(l, l)) fail(l)
+        next
+      }
+      /^-/ {
+        s = substr($0, 2)
+        if (!counts(s)) next
+        gone = 1
+        if (s ~ /^(const|var|type)[ (]/) decl = 1
+        if (s ~ /^func[ (]/) func_gone = 1
+      }
+      END { flush(); if (bad) print file ":" bad }
+    ' "$f" "$profile" - || echo "$f:1"
+  done | head -n 1
 }
 
 # add_job <kind> <arg> <label> [<part>]: queue one job.
@@ -85,12 +179,12 @@ queue_suite() {
   esac
 }
 
-# queue_go [<regex> [<label>]]: skipped, visibly, where Go is not installed.
+# queue_go [<regex> [<label> [<check file>]]]: skipped, visibly, where Go is not installed.
 queue_go() {
   local label="cli (go test)"
   [ -z "${1:-}" ] || label="${2:-cli (go test -run $1)}"
   if command -v go >/dev/null 2>&1; then
-    add_job go - "$label" "${1:-}"
+    add_job go "${3:--}" "$label" "${1:-}"
   else
     echo "SKIP  $label: go is not installed"
   fi
@@ -372,7 +466,7 @@ changed_files() {
 # queue_changed <base>: print what each changed file needs and queue it; exit 3, queueing nothing, when a
 # file needs the whole suite.
 queue_changed() {
-  local IFS=$'\n' changed file suites tests whole why line all_go="" go_names="" picked="" t wholes="" shell
+  local IFS=$'\n' base="$1" check changed file suites tests whole why line all_go="" go_names="" picked="" t wholes="" shell
   changed=$(changed_files "$1") || { echo "run-tests: no merge-base with '$1'" >&2; exit 2; }
   set -f
   # shellcheck disable=SC2086
@@ -402,12 +496,26 @@ queue_changed() {
   if [ -z "${picked// /}$all_go$go_names" ] && ! grep -qE '[.]sh$|git-hooks/|^[.]githooks/' "$tmp/changed"; then
     echo "run-tests: no changed file needs a test"
   fi
+  # Chosen Go tests are checked against the changed lines of these files.
+  : >"$tmp/go-check"
+  if [ -z "$all_go" ] && [ -n "${go_names// /}" ]; then
+    for file in "$@"; do
+      case "$file" in *_test.go) ;; cli/*.go) echo "$file" >>"$tmp/go-check" ;; esac
+    done
+  fi
+  [ ! -s "$tmp/go-check" ] ||
+    echo "then: all Go tests when the chosen ones do not run a changed line of cli/*.go (checked by coverage after them)"
   [ -z "$list_only" ] || exit 0
   if [ -n "$all_go" ]; then
     queue_go
   elif [ -n "${go_names// /}" ]; then
+    check=-
+    if [ -s "$tmp/go-check" ]; then
+      check="$tmp/go-check"
+      { git merge-base "$base" HEAD; cat "$tmp/go-check"; } >"$check.job" && mv "$check.job" "$check"
+    fi
     go_names=$(printf '%s' "$go_names" | tr ' ' '\n' | grep . | LC_ALL=C sort -u)
-    queue_go "^($(printf '%s' "$go_names" | paste -sd '|' -))\$" "cli (go test, $(printf '%s\n' "$go_names" | wc -l | tr -d ' ') tests)"
+    queue_go "^($(printf '%s' "$go_names" | paste -sd '|' -))\$" "cli (go test, $(printf '%s\n' "$go_names" | wc -l | tr -d ' ') tests)" "$check"
   fi
   while IFS= read -r t; do
     case " $picked " in *" ${t##*/} "*) queue_suite "$t" ;; esac
@@ -457,6 +565,7 @@ report() {
       echo "FAIL  $label  ${secs:-?} s"
       fail=1
     fi
+    [ ! -f "$tmp/$id.note" ] || cat "$tmp/$id.note"
     echo "${secs:-0} $label" >>"$tmp/times"
     # A budget is for a whole run of a suite, not for a part of it or a `go test -run`.
     [ -z "$(cat "$tmp/$id.part")" ] || continue
