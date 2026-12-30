@@ -347,8 +347,12 @@ harlo nor hc. Where harlo is installed, the harlo there installs its own hc.
   compare is wrong here, since it sorts `1.2.0-4-g…` before `1.2.0`.
 - A release script, run right before a push, tags the next version from the conventional commits since the last
   tag: `fix` patch, `feat` and `!` (or a `BREAKING CHANGE:` footer) minor; a raised constant gives `X.0.0`. `!` alone never raises the major,
-  since most breaking commits do not touch what machines say to each other. Commits never carry a version bump,
-  since parallel builds would conflict on it. The tag is pushed with the commits.
+  since most breaking commits do not touch what machines say to each other. The tag is pushed with the commits.
+- The script adds the version's entry (date, breaking changes, features, fixes) on top of `CHANGELOG.md`, commits that
+  file alone as `chore(release): vX.Y.Z` and tags that commit. The lines are the subjects of those commits; other
+  types (docs, refactor, chore) are left out. It refuses a `CHANGELOG.md` with uncommitted edits, and a failed release
+  leaves the file, the commits and the tags as they were.
+- No other commit carries a version bump or a changelog line, since parallel builds would conflict on it.
 - A test compares the output of `harlo ls --json` with a saved sample, so a breaking change is noticed.
 - The hc pin is one constant in the repo. Raising it is its own commit, after the test suite and one
   real task pass on the new hc.
@@ -361,7 +365,7 @@ harlo nor hc. Where harlo is installed, the harlo there installs its own hc.
 - It uses plain git and Go in an hc terminal on another machine, so it also updates a harlo too old to
   update itself.
 - With no commit missing it still rebuilds when the binary's version is not the one a build would get now, for
-  example after a release tag was added to a commit that was already built. The tag is fetched from GitHub.
+  example after a `v*` tag was added to a commit that was already built. The tag is fetched from GitHub.
 - It stops and changes nothing when that checkout has local edits, commits of its own or another branch.
 - `--yes` answers the confirm; without a terminal and without it nothing changes.
 - For another machine a missing commit whose subject names hc shows as its id and `a change to harlo's own setup`.

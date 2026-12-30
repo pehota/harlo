@@ -1,0 +1,30 @@
+# Changelog
+
+What changed in each released version of harlo, newest first. `release.sh` adds an entry with every release: its
+breaking changes, features and fixes. Documentation and internal changes are left out.
+
+## v1.0.1 - 2026-12-30
+
+### Fixes
+
+- **delegate:** start every harlo session in auto mode
+- **cli:** let harlo update pick up a release tag added after the build
+
+## v1.0.0 - 2026-12-30
+
+First release. It contains:
+
+- **`/delegate`:** hands one task to a lead agent that works alone in the background and pings you only when it is
+  done or needs you. A task is research (a sourced report, checked by an independent refuter) or a build (a code
+  change in its own worktree, checked and reviewed, never pushed). A request can be split into several tasks that
+  wait for each other.
+- **`/tech-lead`:** splits a large piece of work into chunks, runs each as a `/delegate` task and lands the finished
+  ones on your local main.
+- **`/project-partner`:** runs a multi-week project with you: plan, boards, gates and rhythm.
+- **`ticket`:** keeps a Jira ticket's status in step with the work and posts comments on it.
+- **`harlo board`:** an interactive board of all tasks, where you start, answer, land and deliver them.
+- **Delivery:** a finished build lands on your local main, or goes out as a GitHub pull request whose review comments
+  and failed checks harlo works through.
+- **Other machines:** `harlo machine` adds other computers; the board and the `harlo` commands work on their tasks too.
+- **Install and update:** `install.sh`, `harlo install`, `harlo update` and `harlo version`.
+- **Safety hooks:** they stop agents from reading secrets files or pushing a build by accident.

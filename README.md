@@ -92,9 +92,10 @@ See [`machines.md`](docs/delegation/machines.md).
 git push --follow-tags
 ```
 
-Run it right before a push: it tags HEAD with the next version, read from the
-conventional commits since the last tag, and pushes nothing. See
-[`machines.md`](docs/delegation/machines.md) §6.
+Run it right before a push: it reads the next version from the conventional
+commits since the last tag, adds that version's entry to
+[`CHANGELOG.md`](CHANGELOG.md), commits the file and tags the commit. It pushes
+nothing. See [`machines.md`](docs/delegation/machines.md) §6.
 
 ## Tests
 

@@ -36,6 +36,7 @@ new_repo() {
   git -C "$r" config user.email t@t
   cp "$RELEASE" "$r/release.sh"
   set_compatibility "$r" 1
+  printf '# Changelog\n\nIntro.\n' >"$r/CHANGELOG.md"
   commit "$r" "chore: init"
   git -C "$r" remote add origin "$r.origin"
   git -C "$r" push -q origin main
@@ -56,33 +57,46 @@ release() {
   rc=$?
 }
 
+# state <repo>: what a release that does nothing must leave alone.
+state() {
+  git -C "$1" rev-parse HEAD
+  git -C "$1" tag -l
+  git -C "$1" status --porcelain
+  cat "$1/CHANGELOG.md" 2>&1
+}
+
 tags() { git -C "$1" tag -l | tr '\n' ' '; }
 
-# expect_next <label> <repo> <tag>: release succeeds and tags HEAD with <tag>.
+# expect_next <label> <repo> <tag>: release succeeds and tags HEAD, a new commit of only CHANGELOG.md, with <tag>.
 expect_next() {
+  local parent
+  parent=$(git -C "$2" rev-parse HEAD)
   release "$2"
   is "$1: exit" "$rc" 0
   is "$1: tag on HEAD" "$(git -C "$2" tag --points-at HEAD)" "$3"
   is "$1: annotated" "$(git -C "$2" cat-file -t "$3" 2>/dev/null)" tag
+  is "$1: one commit" "$(git -C "$2" rev-parse 'HEAD^')" "$parent"
+  is "$1: only CHANGELOG.md in it" "$(git -C "$2" diff --name-only 'HEAD^' HEAD)" CHANGELOG.md
+  is "$1: entry on top, in the tag" "$(git -C "$2" show "$3:CHANGELOG.md" | grep -m 1 '^## ')" "## $3 - $(date +%Y-%m-%d)"
 }
 
-# expect_nothing <label> <repo>: release succeeds, says so and adds no tag.
+# expect_nothing <label> <repo>: release succeeds, says so and changes nothing.
 expect_nothing() {
   local before
-  before=$(tags "$2")
+  before=$(state "$2")
   release "$2"
   is "$1: exit" "$rc" 0
   case "$out" in *"nothing to release"*) ok "$1: says so" ;; *) bad "$1: says so: $out" ;; esac
-  is "$1: no new tag" "$(tags "$2")" "$before"
+  is "$1: nothing changed" "$(state "$2")" "$before"
 }
 
-# expect_error <label> <repo>: release fails and adds no tag.
+# expect_error <label> <repo>: release fails and changes nothing.
 expect_error() {
   local before
-  before=$(tags "$2")
+  before=$(state "$2")
   release "$2"
   [ "$rc" -ne 0 ] && ok "$1: fails" || bad "$1: fails: $out"
-  is "$1: no new tag" "$(tags "$2")" "$before"
+  is "$1: nothing changed" "$(state "$2")" "$before"
 }
 
 # first release
@@ -93,7 +107,7 @@ is "no push: origin has no tag" "$(tags "$r.origin")" ""
 
 r=$(released fix v1.0.0); commit "$r" "fix: a bug"
 expect_next "fix is a patch" "$r" v1.0.1
-is "no push: origin main unchanged" "$(git -C "$r.origin" rev-parse main)" "$(git -C "$r" rev-parse 'HEAD~1')"
+is "no push: origin main unchanged" "$(git -C "$r.origin" rev-parse main)" "$(git -C "$r" rev-parse 'HEAD~2')"
 is "no push: origin has no new tag" "$(tags "$r.origin")" ""
 
 r=$(released scoped-fix v1.2.3); commit "$r" "fix(cli): a bug"
@@ -151,5 +165,78 @@ git -C "$r" tag -a vendor -m vendor
 release "$r"
 is "other v* names: exit" "$rc" 0
 is "other v* names: next tag" "$(git -C "$r" tag -l v1.0.1)" v1.0.1
+
+# the changelog entry
+today=$(date +%Y-%m-%d)
+r=$(released entry v1.0.0)
+commit "$r" "fix(cli): a \`quoted\` & \\n bug"; commit "$r" "docs: words"; commit "$r" "feat(board): a thing"
+commit "$r" "fix: an older bug"; commit "$r" "refactor(cli)!: drop a flag"
+commit "$r" "$(printf 'chore: drop a file\n\nBREAKING CHANGE: the file is gone')"
+release "$r"
+is "entry" "$(cat "$r/CHANGELOG.md")" "# Changelog
+
+Intro.
+
+## v1.1.0 - $today
+
+### Breaking changes
+
+- drop a file
+- **cli:** drop a flag
+
+### Features
+
+- **board:** a thing
+
+### Fixes
+
+- an older bug
+- **cli:** a \`quoted\` & \\n bug"
+
+first_entry=$(sed -n '/^## v1.1.0/,$p' "$r/CHANGELOG.md")
+commit "$r" "fix: a later bug"
+expect_next "second release" "$r" v1.1.1
+is "second release: above the first, which is unchanged" "$(sed -n '/^## /,$p' "$r/CHANGELOG.md")" "## v1.1.1 - $today
+
+### Fixes
+
+- a later bug
+
+$first_entry"
+expect_nothing "right after a release" "$r"
+
+r=$(new_repo first-entry); commit "$r" "feat: a thing"; release "$r"
+is "first release's entry" "$(sed -n '/^## /,$p' "$r/CHANGELOG.md")" "## v1.0.0 - $today
+
+First release."
+
+r=$(released major-entry v1.4.2); set_compatibility "$r" 2; commit "$r" "refactor: new ls output"; release "$r"
+is "major release's entry" "$(sed -n '/^## /,$p' "$r/CHANGELOG.md")" "## v2.0.0 - $today
+
+Works only with harlo 2.x on your other machines: update them too."
+
+# failed releases
+r=$(released edited v1.0.0); commit "$r" "fix: a bug"; echo mine >>"$r/CHANGELOG.md"
+expect_error "edited changelog" "$r"
+
+r=$(released no-changelog v1.0.0); rm "$r/CHANGELOG.md"; commit "$r" "fix: a bug"
+expect_error "no changelog" "$r"
+
+r=$(released commit-fails v1.0.0); commit "$r" "fix: a bug"
+printf '#!/bin/sh\nexit 1\n' >"$r/.git/hooks/pre-commit"; chmod +x "$r/.git/hooks/pre-commit"
+expect_error "commit refused" "$r"
+
+# A tag of that name on another branch makes `git tag` fail after the release commit.
+r=$(released tag-fails v1.0.0)
+git -C "$r" checkout -q -b other; commit "$r" "chore: elsewhere"; git -C "$r" tag -a v1.0.1 -m v1.0.1
+git -C "$r" checkout -q main; commit "$r" "fix: a bug"
+echo staged >"$r/staged"; git -C "$r" add staged; echo '# edited' >>"$r/cli/version.go"
+expect_error "tag exists on another branch, other edits in the tree" "$r"
+
+r=$(released other-edits v1.0.0); commit "$r" "fix: a bug"
+echo staged >"$r/staged"; git -C "$r" add staged; echo '# edited' >>"$r/cli/version.go"
+expect_next "other edits in the tree" "$r" v1.0.1
+is "other edits stay uncommitted" "$(git -C "$r" status --porcelain)" " M cli/version.go
+A  staged"
 
 exit $FAIL
