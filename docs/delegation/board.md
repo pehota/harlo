@@ -3,7 +3,8 @@
 An interactive kanban board of the delegated tasks of all your machines, in the
 terminal, where you select a task and act on it: open its lead's chat, read its
 summary, or start a new task. Build and run:
-`cd cli && go build -o harlo . && ./harlo board` (needs Go, `bash`, `hc`; `q` quits).
+`bash install.sh && harlo board` at the top of the repo (needs Go, `bash`, `hc`; `q` quits). A plain `go build`
+has no version, so other machines cannot be compared with it.
 
 Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.md).
 
