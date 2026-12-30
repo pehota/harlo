@@ -391,6 +391,62 @@ AGENT_LEAD=t-b-1218-none run_agent Agent reviewer ""
 assert_eq "0||" "$RC|$OUT|$ERR" "hook: reviewer spawn with no task folder -> exit 0"
 assert_eq no "$([ -e "$FIX_DIR/b-1218-none" ] && echo yes || echo no)" "hook: no task folder -> nothing created"
 
+# Plan reminder: a role start while the plan has open steps and none started is
+# let through with a line of added context, once per state of the plan's steps.
+PLAN_ID=b-1230-plan
+PLAN_DIR="$FIX_DIR/$PLAN_ID"
+plan_task() {  # args: <lines below the header>...
+  rm -rf "$PLAN_DIR"; mkdir -p "$PLAN_DIR"
+  { printf '# b T\n\nStatus: implement | Now: x\nType: build | Lead: t-%s\n\n' "$PLAN_ID"; printf '%s\n' "$@"; } > "$PLAN_DIR/task.md"
+}
+spawn() { AGENT_LEAD="${AGENT_LEAD:-t-$PLAN_ID}" run_agent Agent "${1:-implementor}" "${2:-}"; }
+reminded() { printf '%s' "$OUT" | jq -r '.hookSpecificOutput | select(.hookEventName == "PreToolUse" and (has("permissionDecision") | not)) | .additionalContext' 2>/dev/null; }
+
+plan_task '## Plan' '- [ ] one' '- [ ] two'
+spawn
+assert_eq "0|" "$RC|$ERR" "plan: open steps, none started -> exit 0"
+assert_has 'mark the step it belongs to `- [~] `' "$(reminded)" "plan: reminds, as added context without a permission decision"
+spawn
+assert_eq "0||" "$RC|$OUT|$ERR" "plan: second start in the same state -> silent"
+printf -- '- [ ] three\n' >> "$PLAN_DIR/task.md"
+spawn
+assert_has '- [~] ' "$(reminded)" "plan: the plan changed, still none started -> reminds again"
+
+plan_task '## Plan (round 2)' '- [x] one' '- [ ] two'
+AGENT_LEAD=t-$PLAN_ID-2 spawn refuter
+assert_has '- [~] ' "$(reminded)" "plan: successor lead t-<id>-2, heading with more words -> reminds"
+
+# args: <label> <lines below the header>...
+silent_plan() {
+  local label="$1"; shift
+  plan_task "$@"
+  spawn
+  assert_eq "0||" "$RC|$OUT|$ERR" "plan: $label -> silent"
+}
+silent_plan "a started step" '## Plan' '- [~] one' '- [ ] two'
+silent_plan "no plan" '## Goal' 'x'
+silent_plan "all steps done" '## Plan' '- [x] one'
+silent_plan "open marks only outside ## Plan or indented" '## Plan' '- [x] one' '  - [ ] sub' '## Notes' '- [ ] other'
+
+plan_task '## Plan' '- [ ] one'
+spawn general-purpose
+assert_eq "0||" "$RC|$OUT|$ERR" "plan: a helper that is not a role -> silent"
+AGENT_TYPE=reviewer spawn
+assert_eq "2|" "$RC|$OUT" "plan: a role's own call stays denied, without a reminder"
+spawn implementor opus
+assert_eq "2|" "$RC|$OUT" "plan: a denied spawn prints no reminder"
+assert_eq no "$([ -e "$PLAN_DIR/tmp" ] && echo yes || echo no)" "plan: none of these leaves a marker"
+: > "$PLAN_DIR/tmp"
+spawn
+assert_eq "0||" "$RC|$OUT|$ERR" "plan: no tmp folder possible -> silent"
+
+plan_task '## Plan' '- [ ] one'
+for n in 1 2; do
+  agent_json Agent implementor "" | HARLO_LEAD=t-$PLAN_ID DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" > "$FIX_DIR/par$n" 2>&1 &
+done
+wait
+assert_eq 1 "$(cat "$FIX_DIR/par1" "$FIX_DIR/par2" | grep -c additionalContext)" "plan: two starts side by side remind once"
+
 # the launch line with the HC_SESSION prefix is still gated
 NEW_LAUNCH="HC_SESSION=\"\$(bash \"\$HOME/.claude/skills/delegate/hc-session.sh\")\" $(launch "$ID" 9)"
 run_hook "$NEW_LAUNCH"

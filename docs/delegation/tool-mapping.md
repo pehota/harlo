@@ -82,7 +82,7 @@ benchmarks, migration effort. report with sources. only bring blockers.
 | 1 | Draft | `/delegate` skill: id `r-1202`, type research. Looks up repo docs and earlier task files (`grep -ril oxfmt ~/.harlo/delegations`). Derives Done when and the Done means table from his words, writes the fixed /goal (template in §6) and creates `~/.harlo/delegations/r-1202/task.md` from the template |
 | 2 | Ask only if needed | His words have one reading and no blocker only he can fix, so no question. (Two readings that lead to different research, or a login, grant or paid source only he can give, would be one AskUserQuestion: brief, question, one rec) |
 | 3 | Start, info | `bash ~/.claude/skills/delegate/pin.sh ~/.harlo/delegations/r-1202`, then `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_DELEGATE=$HOME/.harlo/delegations/r-1202/harness HARLO_LEAD=t-r-1202 claude --agent lead --permission-mode auto --settings $HOME/.harlo/delegations/r-1202/harness/lead-settings.json "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
-| 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan` as `- [ ]` steps, plus the closing steps (report, refuter), sets `Status: execute` |
+| 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan` as `- [ ]` steps, plus the closing steps (report, refuter), sets `Status: execute`; a step is marked `- [~] ` when its work starts |
 | 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `findings.md` (next to task.md) as one line each, `- [cN] <claim> source: <url> quote: "<verbatim text>"` |
 | 6 | Report | Lead writes `~/.harlo/delegations/r-1202/artifacts/report.md` from the findings only, one source ref per number or quote |
 | 6b | Coverage | Lead runs `skills/delegate/report-coverage.sh <task dir>` before the refuter. It reads findings.md and prints each `[cN]` that the report does not cite and `## Findings not used (why)` (in findings.md) does not list, and each finding without a non-empty `quote:` (exit 1; 0 when covered, 2 on a missing file). Each is used in the report or listed with a one-line why, one line per unused finding starting with its `[cN]` (only that leading id counts); re-run until 0 |
@@ -407,8 +407,8 @@ Task file
   to resume from it.
 
 Plan and roles
-- Plan first, write it to the task file as a checklist (one `- [ ]` line per step, ticked as it is finished; the
-  board shows the count). Then spawn roles: researcher, implementor, refuter,
+- Plan first, write it to the task file as a checklist (one `- [ ]` line per step, marked `- [~]` when it is
+  started and ticked as it is finished; the board shows both). Then spawn roles: researcher, implementor, refuter,
   verifier. One role per job. You do not do the work yourself.
 - Look up before asking: task file, earlier task files, repo docs, skills and tools, the pages the
   intake saved in raw/ (the lead has no connectors). Write facts he states into the task file.

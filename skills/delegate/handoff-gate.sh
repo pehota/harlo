@@ -11,7 +11,8 @@
 #     launch): task id from `--label task=<id>`, task.md under DELEGATIONS_DIR,
 #     successor number m from `--name t-<id>-<m>` (0 without a suffix). The
 #     denies below (git stash, bare hc send, role spawns and role models) act on
-#     any call. Anything else exits 0 silently.
+#     any call. An allowed role spawn may print a plan reminder (see
+#     remind_plan_step). Anything else exits 0 silently.
 #   direct mode: handoff-gate.sh <task.md> [successor name]
 # Fails open (exit 0, note on stderr) when task.md or the task label is missing:
 # a broken gate must not strand a lead.
@@ -494,33 +495,40 @@ user_changes() {
   awk '/^## / { goal = /^## Goal/; next } goal && /^User change:/ { n++ } END { print n + 0 }' "$1"
 }
 
+# Prints the task folder of the running lead, from its env: HARLO_LEAD (t-<id> or
+# t-<id>-<n>) under DELEGATIONS_DIR. Returns 1 when there is none.
+lead_task_dir() {
+  local lead="${HARLO_LEAD:-}" id dir
+  [ -n "$lead" ] || return 1
+  id="${lead#t-}"
+  dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
+  [ -f "$dir/$id/task.md" ] || id="${id%-[0-9]*}"
+  [ -f "$dir/$id/task.md" ] || return 1
+  printf '%s\n' "$dir/$id"
+}
+
 # The review-round cap (agents/lead.md: max 2 rounds) in code: the first 2 reviewer
 # and the first 2 refuter spawns of a task are allowed, the 3rd of each is denied
 # (exit 2). Each line starting `User change:` in task.md's `## Goal` section (the
 # lead adds one when the user asks for a change to the result) allows one more. Spawns are counted in spawn-counts.log next to task.md, one line
 # "<role> <time>" per allowed spawn; call this after the other denies so only an
-# allowed spawn is counted. The task folder comes from the lead's env: HARLO_LEAD
-# (t-<id> or t-<id>-<n>) under DELEGATIONS_DIR. No task folder: allowed, nothing counted.
+# allowed spawn is counted. The task folder is lead_task_dir's. No task folder: allowed, nothing counted.
 # In a round of a pull request (`PR round: <n>` in the header) the cap is 2 per round: its lines end in
 # ` round <n>` and only those count, from the last `resumed` line on: pr.sh open writes it when the user goes on
 # with a stopped pull request, whose round then starts again under its old number.
 # Args: <hook JSON>
 count_review_spawn() {
-  local role lead id dir log n round cap=2 next
+  local role id dir log n round cap=2 next
   role="$(printf '%s' "$1" | jq -r 'select((.tool_input.subagent_type // "") | test("^(reviewer|refuter)$")) | .tool_input.subagent_type')"
   [ -n "$role" ] || return 0
-  lead="${HARLO_LEAD:-}"
-  [ -n "$lead" ] || return 0
-  id="${lead#t-}"
-  dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
-  [ -f "$dir/$id/task.md" ] || id="${id%-[0-9]*}"
-  [ -f "$dir/$id/task.md" ] || return 0
-  log="$dir/$id/spawn-counts.log"
-  round="$(own_line "$dir/$id/task.md" "PR round")"
+  dir="$(lead_task_dir)" || return 0
+  id="${dir##*/}"
+  log="$dir/spawn-counts.log"
+  round="$(own_line "$dir/task.md" "PR round")"
   if [ -n "$round" ]; then n="$(awk -v role="$role" -v end=" round $round\$" '$1 == "resumed" { n = 0 } $1 == role && $0 ~ end { n++ } END { print n + 0 }' "$log" 2>/dev/null)"
   else
     n="$(grep "^$role " "$log" 2>/dev/null | grep -vc ' round [0-9]*$')"
-    cap=$(( cap + $(user_changes "$dir/$id/task.md") ))
+    cap=$(( cap + $(user_changes "$dir/task.md") ))
   fi
   if [ "${n:-0}" -ge "$cap" ]; then
     next="Send a need-you ping with what is still blocking and your safe rec, as agents/lead.md says, and end your turn."
@@ -531,15 +539,49 @@ count_review_spawn() {
   printf '%s %s%s\n' "$role" "$(date '+%Y-%m-%d %H:%M:%S')" "${round:+ round $round}" >> "$log"
 }
 
+# Prints the step lines (`- [ ] `, `- [~] `, `- [x] `, not indented) of the first
+# `## Plan` or `## Plan <more words>` section; the rule of planSteps in cli/taskio.go.
+# Stdin: task.md.
+plan_steps() {
+  awk '
+    /^## / {
+      if (plan) exit
+      h = substr($0, 4); gsub(/^[[:space:]]+|[[:space:]]+$/, "", h)
+      plan = (h == "Plan" || index(h, "Plan ") == 1); next
+    }
+    plan && /^- \[[ ~x]\] /'
+}
+
+# The board's bar shows a step as being worked on only when the lead marked it
+# `- [~] `. When a role is spawned while the plan has open steps and none started,
+# print added context that says so: never a permission decision, and silent on any
+# failure. Once per state of the step lines: the marker is a folder in the task's
+# tmp/ named by their checksum (mkdir is atomic, so spawns side by side remind
+# once). Call this after the denies, so a denied spawn never reminds.
+# Args: <hook JSON>
+remind_plan_step() {
+  local dir steps sum
+  printf '%s' "$1" | jq -e '(.tool_input.subagent_type // "") | test("^(implementor|verifier|reviewer|researcher|refuter)$")' >/dev/null 2>&1 || return 0
+  dir="$(lead_task_dir)" || return 0
+  steps="$(plan_steps 2>/dev/null < "$dir/task.md")"
+  case $'\n'"$steps" in *$'\n- [~] '*) return 0 ;; esac
+  case $'\n'"$steps" in *$'\n- [ ] '*) ;; *) return 0 ;; esac
+  sum="$(printf '%s\n' "$steps" | cksum)"
+  mkdir -p "$dir/tmp" 2>/dev/null && mkdir "$dir/tmp/plan-reminder-${sum%% *}" 2>/dev/null || return 0
+  jq -n --arg text 'No plan step is marked as started, so the board'"'"'s bar does not show this work: in your next edit of task.md, mark the step it belongs to `- [~] ` (one step per piece that runs side by side); no extra request for it.' \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $text}}' 2>/dev/null
+  return 0
+}
+
 # Hook mode: stdin is the PreToolUse JSON; acts on a spawn from inside a role and a role-model override
-# (Agent/Task tool) and on a lead launch or bare send (Bash tool).
+# (Agent/Task tool), reminds of the plan mark on an allowed one, and acts on a lead launch or bare send (Bash tool).
 hook() {
   local input tool raw_cmd cmd id name
   command -v jq >/dev/null || { echo "handoff-gate: jq not on PATH, launch allowed" >&2; exit 0; }
   input="$(cat)"
   tool="$(printf '%s' "$input" | jq -r '.tool_name // empty')"
   case "$tool" in
-    Agent|Task) block_role_spawn "$input"; block_role_model "$input"; count_review_spawn "$input"; exit 0 ;;
+    Agent|Task) block_role_spawn "$input"; block_role_model "$input"; count_review_spawn "$input"; remind_plan_step "$input"; exit 0 ;;
   esac
   # one line: a launch may be split with `\` continuations
   raw_cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty')"

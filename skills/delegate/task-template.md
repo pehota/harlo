@@ -32,7 +32,7 @@ It's done when you can <decision or action the user can take> from the report.
 report ready (nothing published; send only the pings to me)
 
 ## Plan
-(one short line per step, `- [ ] <step>`, ticked `- [x] <step>`, closing steps included; details indented below it; the board counts these lines)
+(one short line per step, closing steps included, one step per piece that runs side by side: `- [ ] <step>` open, `- [~] <step>` when its work starts, `- [x] <step>` done, back to `- [ ]` when the work stopped without a result; details indented below it; the board counts these lines)
 
 ## Triage
 (meeting: auto | yes | no)
