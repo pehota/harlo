@@ -23,7 +23,7 @@ It's done when you can <decision or action the user can take> from the report.
 ## Scoped checks
 
 ## Full check
-(build only, delete for research: the lead fills this when the repo's CLAUDE.md has no `## Verify`: the composite check of each touched project, one line each in the format: - `<cmd>` — <reason>)
+(build only, delete for research: the lead fills this when the repo's CLAUDE.md has no `## Verify`: the composite check of each touched project, or the focused run where the repo has one, one line each in the format: - `<cmd>` — <reason>)
 
 ## Escapes
 (build only, delete for research: written by hand after the user landed and pushed, one line per failure the harness checks missed, in the format: - <pre-push|CI>: <what failed>; then re-run scorecard.sh)

@@ -503,7 +503,7 @@ and §3.5 (the gate). The lead hooks run from the task's pinned harness (`${HARL
 | his (a session that ran /delegate) | the `/delegate` skill's `SKILL.md` frontmatter (`hooks:`) | UserPromptSubmit | none | `bash "$HOME/.claude/skills/delegate/close-done-leads.sh"` |
 
 `helpers.sh record` only writes what a lead's helpers do; the watcher reads it for the helper check
-(long-running.md §3.6, Helper check). `lead-settings.json` also holds `autoCompactEnabled: true` (long-running.md D2). No Stop hook:
+(long-running.md §3.6, Helper check). `lead-settings.json` also holds `autoCompactEnabled: true` (long-running.md D2). No hook keeps a lead from stopping:
 /goal keeps a stopped lead going; the watcher pings it only when it is also stalled. Limits of the skill hook
 ([hooks in skills](https://code.claude.com/docs/en/hooks.md#hooks-in-skills-and-agents)):
 - It registers only when /delegate is invoked in a session, and the invoking prompt itself is not hooked. It sweeps on every later prompt in that session.
