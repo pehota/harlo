@@ -534,7 +534,7 @@ blocked_cycle() {
     ask)
       if [ "$state" = landed ]; then text="blocker landed: $T_BLOCKED landed, $T_ID waits for you. Next: $next"
       else text="blocker stopped: $T_BLOCKED stopped, $T_ID is paused on it. Next: $next"; fi
-      ping "$text" && echo "$T_BLOCKED $state" > "$rec" ;;
+      ping "$text" && echo "$T_BLOCKED $state" > "$rec" && timeline_asked "$T_DIR" ;;
   esac
 }
 

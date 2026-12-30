@@ -64,15 +64,15 @@ timeline_waits() {
   esac
 }
 
-# What the log holds: TL_LAST (`<phase><tab><waits>` of the last status line), TL_FIRST (the first status),
+# What the log holds: TL_LAST (`<phase><tab><waits>` of the last status line), TL_BEFORE (the one before), TL_FIRST (the first status),
 # TL_STARTED and TL_ANSWERED (`|<giver>|...` since the last status line). Args: <task dir>
 timeline_past() {
   local kind first second
-  TL_LAST="" TL_FIRST="" TL_STARTED="" TL_ANSWERED="|"
+  TL_LAST="" TL_BEFORE="" TL_FIRST="" TL_STARTED="" TL_ANSWERED="|"
   [ -f "$1/timeline.log" ] || return 0
   while IFS=$'\t' read -r _ kind first second _; do
     case "$kind" in
-      status) TL_LAST="$first"$'\t'"$second"; TL_ANSWERED="|"; [ -n "$TL_FIRST" ] || TL_FIRST="$first" ;;
+      status) TL_BEFORE="$TL_LAST"; TL_LAST="$first"$'\t'"$second"; TL_ANSWERED="|"; [ -n "$TL_FIRST" ] || TL_FIRST="$first" ;;
       started) TL_STARTED=yes ;;
       answer) TL_ANSWERED="$TL_ANSWERED$first|" ;;
     esac
@@ -106,7 +106,18 @@ timeline_due() {
   timeline_read "$2" || return 0
   timeline_waits
   timeline_past "$1"
-  [ "$TL_PHASE"$'\t'"$TL_WAITS" = "$TL_LAST" ] || TL_NEW=yes
+  [ "$TL_PHASE"$'\t'"$TL_WAITS" = "$TL_LAST" ] && return 0
+  # its blocker is over and the user was asked (timeline_asked): task.md still names the blocker
+  [ -n "$TL_BLOCKED" ] && [ "$TL_LAST" = $'paused\tuser' ] && [ "$TL_BEFORE" = "$TL_PHASE"$'\t'"$TL_WAITS" ] && return 0
+  TL_NEW=yes
+}
+
+# The blocker of a paused task is over and the watcher asked the user: from now on it waits for the user.
+# Args: <task dir>
+timeline_asked() {
+  timeline_past "$1"
+  case "$TL_LAST" in $'paused\ttask '*) timeline_append "$1" status paused user 2>/dev/null ;; esac
+  return 0
 }
 
 # Logs the status of <task.md> when it is not the last one logged; `late`: the change was not caught when it

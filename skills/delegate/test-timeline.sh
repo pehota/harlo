@@ -129,6 +129,14 @@ timeline_go_on "$D" a1
 assert_eq "wait|permission dialog
 go on" "$(logged)" "dialog: its agent works again: go on, once"
 
+# ---- the blocker of a paused task is over ---------------------------------------
+rm "$LOG"; task paused x "Blocked by: b-2"; timeline_sync "$D/task.md"
+timeline_asked "$D"; timeline_asked "$D"; timeline_sync "$D/task.md" late
+assert_eq "status|paused|task b-2
+status|paused|user" "$(logged)" "asked: it waits for the user from then on, though task.md still names the blocker"
+task paused x "Blocked by: b-3"; timeline_sync "$D/task.md"
+assert_eq "status|paused|task b-3" "$(logged | tail -n 1)" "asked: another blocker is a new wait"
+
 # ---- answers --------------------------------------------------------------------
 TL_BLOCKED=b-2 TL_ON_UNBLOCK='resume "rebase onto main and go on"'
 # Args: <expected giver> <prompt> <name>

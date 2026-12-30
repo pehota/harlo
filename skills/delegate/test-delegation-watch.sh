@@ -1098,6 +1098,11 @@ bl_cycle "t-b-2-wait"
 assert_eq 1 "$(bl_pings)" "blocked: landed + ask -> one ping"
 assert_eq 0 "$(bl_sends)" "blocked: landed + ask -> nothing sent to the lead"
 
+rm -f "$BL/w/"* "$BL/d/b-2-wait/timeline.log"
+waiter_task $'\nBlocked by: b-1-fix\nOn unblock: ask'
+bl_cycle ""; bl_cycle ""
+assert_eq "status paused task b-1-fix, status paused user" "$(cut -f2-4 "$BL/d/b-2-wait/timeline.log" | tr '\t' ' ' | paste -sd, - | sed 's/,/, /g')" "blocked: after the ask ping the timeline says it waits for the user"
+
 rm -f "$BL/w/"*
 blocker_task "done | Now: stopped"
 waiter_task '| Blocked by: b-1-fix | On unblock: resume "go"'

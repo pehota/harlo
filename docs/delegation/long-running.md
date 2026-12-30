@@ -474,22 +474,23 @@ holds no command, prompt, message text or the free text of `Now:`.
 |---|---|
 | `status <phase> <waits for> [<Updated:>]` | A new status, or the same status waiting for something else. Waits for: `user`, `task <id>`, `lead slot`, `intake`, `GitHub` (CI or a review), or `-`. The last column is there when the change was caught later than it was made: the `Updated:` of the Status line |
 | `started <lead>` | The first lead's session start, once; a restart or a handoff adds none |
-| `wait permission dialog`, then `go on` | A permission dialog opened, and the agent it stopped works again |
+| `wait permission dialog`, then `go on` | A permission dialog opened, and the agent it stopped works again (a helper's dialog counts as the lead's when Claude Code does not name the helper; then `go on` is only the lead's next action) |
 | `answer <giver>` | Who answered a paused task: `user`, `tech lead` (the text starts with `From the tech lead,`) or `task <id>` (the watcher's resume message) |
 
 The waits follow from the header of task.md: a queued task waits for its `After:` tasks, a lead slot, its intake or the
-user's land; a paused one for its `Blocked by:` task, else the user; one in `pr` for GitHub, a lead slot or the user's
+user's land; a paused one for its `Blocked by:` task until
+the watcher asks the user about it (the task landed or stopped), else for the user; one in `pr` for GitHub, a lead slot or the user's
 merge; a finished build (`done`, not stopped, cancelled, declined or never launched) for the user.
 
-Every writer of the Status line is caught. A line is appended only when the phase or the wait differs from the last one
-logged, so two that catch the same change write it once:
+These are the writers of the Status line and where each is caught. A line is appended only when the phase or the
+wait differs from the last one logged, so two that catch the same change write it once:
 
 | Writer | Logged by |
 |---|---|
 | Scripts through `task-field.sh` (watcher, `land.sh`, `pr.sh`, `drop.sh`, intake `start`, `decline`, `cancel-chain`) | `task-field.sh`, after its write; before the write it logs a change nobody logged |
 | `intake.sh new\|update`, `split.sh` | the script, after it writes task.md |
 | The lead and its roles (Edit, Write, Bash) | `lead-hooks.sh status` after the tool call; a wrong `pr` is never logged, its correction is |
-| Anything else (an edit by hand, an intake's Edit, a lead with an older pinned harness) | the watcher's check of a task that is not done or landed, and `cleanup.sh run`, which every end goes through |
+| Anything else (an edit by hand, an intake's Edit, a lead whose pinned harness has no `timeline.sh`) | the watcher's check of a task that is not done or landed, and `cleanup.sh run`, which every end goes through. The `done` of a lead with such an old harness is logged only when the task is landed |
 
 Which question is answered by what:
 
