@@ -37,6 +37,28 @@ assert_eq "t5q" "$(task_field "$new" Ping)" "task_field Ping is not confused by 
 assert_eq "mine" "$(task_field "$new" Ping-session)" "task_field Ping-session"
 assert_eq "" "$(task_field "$legacy" Ping-session)" "task_field missing field is empty"
 
+# task_field on edge cases: the text it prints and its exit code
+field() {  # <expected output>:<exit code, in one string> <description> <field> <task.md text>
+  local got
+  printf '%s' "$4" > "$TMP/field.md"
+  got="$(task_field "$TMP/field.md" "$3"; printf ':%s' "$?")"
+  assert_eq "$1" "$got" "$2"
+}
+NL=$'\n'
+field "/w$NL:0" "task_field: a line below ## counts too" Worktree $'Status: x\n## Goal\nRepo: /r | Worktree: /w\n'
+field "t-a$NL:0" "task_field: last line without newline, spaces trimmed" Lead 'Type: b |   Lead: t-a   | Ping: t2'
+field "t-a$NL:0" "task_field: trailing spaces at the end of the line" Lead $'Lead: t-a   \n'
+field " t-a$NL:0" "task_field: only one space after the colon is the separator" Lead $'Lead:  t-a\n'
+field "t-b$NL:0" "task_field: an empty value is skipped for a later one" Lead $'Type: b | Lead:  | Ping: t2\nLead: t-b\nLead: t-c\n'
+field "t-a$NL:0" "task_field: several |" Lead $'||x|| Lead: t-a ||\n'
+field ":0" "task_field: absent" Lead $'Type: b | Ping: t2\nLead:\n'
+field ":0" "task_field: empty file" Lead ''
+got="$(task_field "$TMP/none.md" Lead 2>/dev/null; printf ':%s' "$?")"
+assert_eq ":2" "$got" "task_field: a missing file exits 2, nothing on stdout"
+case "$(task_field "$TMP/none.md" Lead 2>&1)" in *"$TMP/none.md"*) ok "task_field: a missing file is named on stderr" ;; *) bad "task_field: no message for a missing file" ;; esac
+line=mine; seg=mine; rest=mine; task_field "$new" Ping >/dev/null
+assert_eq "mine mine mine" "$line $seg $rest" "task_field keeps its variables local"
+
 assert_eq "session=leads args=ls" "$(HC_SESSION=other hc_leads ls)" "hc_leads uses the leads session"
 assert_eq "session=scratch args=ls" "$(HARLO_LEADS_SESSION=scratch hc_leads ls)" "hc_leads honours HARLO_LEADS_SESSION"
 assert_eq "session=leads args=get t1" "$(hc_for_task "$new" get t1)" "hc_for_task: Ping-session task -> leads session"

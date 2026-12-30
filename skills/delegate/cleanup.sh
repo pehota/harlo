@@ -821,7 +821,11 @@ cmd_run() {
 # ---- check -------------------------------------------------------------------------------------
 
 # The state <task dir>/cleanup.md was written for; nothing without one.
-marker_key() { sed -n '1s/^cleanup: [^ ]* (\([a-z]*\)):.*/\1/p' "$1" 2>/dev/null; }
+marker_key() {
+  local line="" re='^cleanup: [^ ]* \(([a-z]*)\):'
+  { IFS= read -r line < "$1"; } 2>/dev/null
+  if [[ "$line" =~ $re ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; fi
+}
 
 cmd_check() {
   local key

@@ -29,13 +29,19 @@ HARLO_PERMISSION_MODE=auto
 
 # Print the value of `<Field>: <value>` from the first header line of task.md
 # that carries it. Header fields are `|`-separated, several to a line.
+# Exit 2 when the file cannot be read. Args: <task.md> <field>
 task_field() {
-  awk -v field="$2" -F'|' '
-    { for (i = 1; i <= NF; i++) {
-        s = $i; sub(/^ +/, "", s); sub(/ +$/, "", s)
-        if (index(s, field ": ") == 1) { print substr(s, length(field) + 3); exit }
-      } }
-  ' "$1"
+  local line rest seg
+  [ -r "$1" ] || { echo "task_field: cannot read $1" >&2; return 2; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *"$2: "*) ;; *) continue ;; esac
+    rest="$line|"
+    while [ -n "$rest" ]; do
+      seg="${rest%%|*}"; rest="${rest#*|}"
+      seg="${seg#"${seg%%[! ]*}"}"; seg="${seg%"${seg##*[! ]}"}"   # trim spaces
+      case "$seg" in "$2: "*) printf '%s\n' "${seg#"$2: "}"; return 0 ;; esac
+    done
+  done < "$1"
 }
 
 # The ids of a queued task's predecessors (After: list, `-` gives none), one per line. Args: <task.md>

@@ -49,6 +49,11 @@ fixture; before="$(cksum < "$T")"
 bash "$TF" set "$T" Nope x 2>/dev/null; rc=$?
 assert_eq 1 "$rc" "set: a missing field exits 1"
 assert_eq "$before" "$(cksum < "$T")" "set: a missing field leaves task.md byte-identical"
+assert_eq "task.md" "$(ls -A "$TMP")" "set: a missing field leaves no tmp file and no lock"
+( mv() { return 1; }; export -f mv; bash "$TF" set "$T" Lead t-x 2>/dev/null ); rc=$?
+assert_eq 1 "$rc" "set: a failed mv exits 1"
+assert_eq "$before" "$(cksum < "$T")" "set: a failed mv leaves task.md byte-identical"
+assert_eq "task.md" "$(ls -A "$TMP")" "set: a failed mv leaves no tmp file and no lock"
 bash "$TF" set "$T" Lead 'a|b' 2>/dev/null; rc=$?
 assert_eq 2 "$rc" "set: a value with | exits 2"
 bash "$TF" set "$T" Lead $'a\nb' 2>/dev/null; rc=$?
@@ -100,8 +105,10 @@ assert_eq "640" "$(stat -f %Lp "$T" 2>/dev/null || stat -c %a "$T")" "the file m
 # ---- lock -----------------------------------------------------------------------
 fixture; before="$(cksum < "$T")"
 mkdir "$T.lock"; echo "$$" > "$T.lock/pid"      # held by a live pid (this shell)
-TASK_FIELD_WAIT_SEC=0.2 bash "$TF" set "$T" Lead t-x 2>/dev/null; rc=$?
+err="$(TASK_FIELD_WAIT_SEC=0.2 bash "$TF" set "$T" Lead t-x 2>&1)"; rc=$?
 assert_eq 1 "$rc" "lock: a lock held by a live pid times out with exit 1"
+assert_eq "task-field: lock $T.lock held for 0.2s, nothing written" "$err" "lock: giving up says so"
+assert_eq "$$" "$(cat "$T.lock/pid")" "lock: the holder's lock is still there after giving up"
 assert_eq "$before" "$(cksum < "$T")" "lock: nothing written while the lock is held"
 rm -f "$T.lock/pid"; rmdir "$T.lock"
 
@@ -117,6 +124,28 @@ TASK_FIELD_WAIT_SEC=5 bash "$TF" set "$T" Lead t-waited; rc=$?
 wait
 assert_eq 0 "$rc" "lock: a writer waits for a lock that is released"
 assert_eq "Type: build | Iteration: 0/8 | Lead: t-waited | Ping: t5 | Ping-session: mine" "$(sed -n 4p "$T")" "lock: the waiting write landed"
+
+# ---- two writers at once --------------------------------------------------------
+# Both find the lock held and poll it; the lock is released only once both do. A writer's poll is its `sleep`.
+fixture
+W="$TMP/waiting"; mkdir "$W" "$T.lock"; echo "$$" > "$T.lock/pid"
+sleep() { : > "$WAITING"; command sleep "$@"; }
+export -f sleep
+WAITING="$W/lead" TASK_FIELD_WAIT_SEC=30 bash "$TF" set "$T" Lead t-a & a=$!
+WAITING="$W/worktree" TASK_FIELD_WAIT_SEC=30 bash "$TF" set "$T" Worktree /w-b & b=$!
+unset -f sleep
+tries=200
+until [ -e "$W/lead" ] && [ -e "$W/worktree" ]; do
+  [ "$tries" -gt 0 ] || break
+  tries=$((tries - 1)); sleep 0.05
+done
+[ -e "$W/lead" ] && [ -e "$W/worktree" ] && ok "two writers: both wait for the lock" || bad "two writers: not both waiting"
+rm -rf "$T.lock"
+wait "$a"; rc_a=$?; wait "$b"; rc_b=$?
+rm -rf "$W"
+assert_eq "0 0" "$rc_a $rc_b" "two writers: both exit 0"
+assert_eq "Type: build | Iteration: 0/8 | Lead: t-a | Ping: t5 | Ping-session: mine
+Repo: /r | Worktree: /w-b" "$(sed -n 4,5p "$T")" "two writers: both updates are kept"
 
 # ---- parallel writers never lose an update ----------------------------------------
 fixture

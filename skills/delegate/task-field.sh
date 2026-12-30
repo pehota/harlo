@@ -26,7 +26,7 @@ LOCK=""
 
 release_lock() {
   [ -n "$LOCK" ] || return 0
-  rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null
+  rm -rf "$LOCK"
   LOCK=""
 }
 
@@ -55,7 +55,8 @@ rewrite() {
   local task_md="$1" prog="$2" tmp="$1.tmp.$$" rc
   take_lock "$task_md" || return 1
   if cp -p "$task_md" "$tmp" && awk "$prog" "$task_md" > "$tmp"; then
-    mv "$tmp" "$task_md"; rc=$?
+    mv "$tmp" "$task_md" && { release_lock; return 0; }   # tmp is gone, nothing to remove
+    rc=$?
   else
     rc=1
     echo "task-field: ${TF_FIELD:-field} not found in the header of $task_md, nothing written" >&2

@@ -35,7 +35,15 @@ DEFAULT_CAP="${DEFAULT_CAP:-8}"                    # cap when task.md has no Ite
 
 # Print the text after `Status: ` on the first line that starts with it.
 status_line() {
-  awk '/^Status:/ { sub(/^Status: */, ""); print; exit }'
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      Status:*)
+        line="${line#Status:}"
+        printf '%s\n' "${line#"${line%%[! ]*}"}"   # without its leading spaces
+        return 0 ;;
+    esac
+  done
 }
 
 # Print the phase word of a status line: its first word, without the `|`.
@@ -47,20 +55,26 @@ status_word() {
 
 # Print the text of `Now:` in a status line, nothing when there is none. Args: <status line>
 status_now() {
-  case "$1" in *"| Now: "*) printf '%s\n' "$1" | sed 's/^.*| Now: //; s/ | .*$//' ;; esac
+  local now
+  case "$1" in *"| Now: "*) now="${1##*"| Now: "}"; printf '%s\n' "${now%%" | "*}" ;; esac
 }
 
 # Print the value of one `<name>: <value>` field from the `Type:` header line
 # only (the Restart section and Status `Now:` text mention lead names too).
 # Args: <field name>, e.g. Lead, Ping, Iteration. Prints nothing if absent.
 header_field() {
-  awk -v k="$1" '
-    /^Type:/ {
-      n = split($0, part, / *\| */)
-      for (i = 1; i <= n; i++)
-        if (index(part[i], k ": ") == 1) { print substr(part[i], length(k) + 3); break }
-      exit
-    }'
+  local line seg
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in Type:*) ;; *) continue ;; esac
+    # the spaces around a `|` belong to the separator; the last segment keeps its trailing ones
+    while [[ "$line" == *"|"* ]]; do
+      seg="${line%%|*}"; seg="${seg%"${seg##*[! ]}"}"
+      case "$seg" in "$1: "*) printf '%s\n' "${seg#"$1: "}"; return 0 ;; esac
+      line="${line#*|}"; line="${line#"${line%%[! ]*}"}"
+    done
+    case "$line" in "$1: "*) printf '%s\n' "${line#"$1: "}" ;; esac
+    return 0
+  done
 }
 
 # Print the first command line of the `## Restart` section (the `(...)` hint
@@ -72,9 +86,16 @@ restart_line() {
 }
 
 # Prints the value of a header line `<field>: <value>` that has a line of its own (PR, PR round), never one
-# from the user's words below the first `## `. Args: <task.md> <field>
+# from the user's words below the first `## `. Exit 2 when the file cannot be read. Args: <task.md> <field>
 own_line() {
-  awk -v k="$2: " '/^## / { exit } index($0, k) == 1 { print substr($0, length(k) + 1); exit }' "$1"
+  local line
+  [ -r "$1" ] || { echo "own_line: cannot read $1" >&2; return 2; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "## "*) return 0 ;;
+      "$2: "*) printf '%s\n' "${line#"$2: "}"; return 0 ;;
+    esac
+  done < "$1"
 }
 
 # Print one row per task.md given, fields separated by \x1f (not tab: `read`

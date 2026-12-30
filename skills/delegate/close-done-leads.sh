@@ -115,9 +115,9 @@ sweep_session() {
 # Sweep the leads session and the default session (legacy leads). Folders
 # without a task.md are not tasks.
 sweep() {
-  local file ids=()
+  local file dir ids=()
   for file in "$DELEGATIONS_DIR"/*/task.md; do
-    [ -f "$file" ] && ids+=("$(basename "$(dirname "$file")")")
+    [ -f "$file" ] && { dir="${file%/*}"; ids+=("${dir##*/}"); }
   done
   [ ${#ids[@]} -gt 0 ] || return 0
   sweep_session "$HARLO_LEADS_SESSION" "${ids[@]}"
@@ -155,7 +155,7 @@ score_done_tasks() {
   local file dir todo=()
   for file in "$DELEGATIONS_DIR"/*/task.md; do
     [ -f "$file" ] || continue
-    dir="$(dirname "$file")"
+    dir="${file%/*}"
     if [ -e "$dir/scorecard.md" ] || [ -e "$dir/scorecard.log" ]; then continue; fi
     [ "$(score_due_in "$dir")" = yes ] || continue
     todo+=("$dir")

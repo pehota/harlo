@@ -357,14 +357,15 @@ blocked_action() {
 # in T_PRED*). Calls hc only when there is a lead to ask about.
 read_task() {
   local dir="${1%/}" task json
-  task="$(cat "$dir/task.md")"
+  task="$(< "$dir/task.md")"
   T_DIR="$dir"
-  T_ID="$(basename "$dir")"
+  T_ID="${dir##*/}"
   T_STATUS_LINE="$(printf '%s\n' "$task" | status_line)"
   T_STATUS="$(status_word "$T_STATUS_LINE")"
   T_LEAD="$(printf '%s\n' "$task" | header_field Lead)"
   T_PING="$(printf '%s\n' "$task" | header_field Ping)"
-  T_RESTART="$(printf '%s\n' "$task" | restart_line)"
+  T_RESTART=""   # only a ping about a lead shows it, and a finished task gets none
+  case "$T_STATUS" in done|landed) ;; *) T_RESTART="$(printf '%s\n' "$task" | restart_line)" ;; esac
   # the lead's hc session, for the user's attach command: legacy tasks (no Ping-session:) live in default
   T_SESSION="$HARLO_LEADS_SESSION"
   [ -n "$(task_field "$dir/task.md" Ping-session)" ] || T_SESSION=default
@@ -534,6 +535,14 @@ blocked_cycle() {
   esac
 }
 
+# rm -f, but starts rm only when one of the files is there: most tasks have none, every check. Args: <file>...
+drop_files() {
+  local file
+  for file in "$@"; do
+    [ ! -e "$file" ] || { rm -f "$@"; return; }
+  done
+}
+
 # Outside a blocked pause: keeps the record `.watch/<id>.blocked` while task.md still names the blocker
 # it was written for, so stale `Blocked by:` lines never act twice; removes it (and the dead count)
 # when the line is gone or names another blocker.
@@ -541,7 +550,7 @@ forget_blocked_unless_same() {
   local rec="$WATCH_DIR/$T_ID.blocked" cur
   cur="$(task_field "$T_DIR/task.md" "Blocked by")"
   if [ -n "$cur" ] && [ -f "$rec" ] && [ "$(cut -d' ' -f1 "$rec")" = "$cur" ]; then return 0; fi
-  rm -f "$rec" "$WATCH_DIR/$T_ID.blockdead"
+  drop_files "$rec" "$WATCH_DIR/$T_ID.blockdead"
 }
 
 # Replaces the Status: line of the task just read, through task-field.sh (lock, tmp, mv). Args: <phase> <Now text> <Next text> [<Blocked on>]
@@ -652,7 +661,7 @@ land_wait() {
 act() {
   local action="$1" base="$WATCH_DIR/$T_ID"
   case "$action" in
-    skip|pr)        rm -f "$base.pinged" "$base.dead" "$base.nostart" "$base.started" ;;
+    skip|pr)        drop_files "$base.pinged" "$base.dead" "$base.nostart" "$base.started" ;;
     clear)          rm -f "$base.pinged" "$base.dead" "$base.nostart" ;;
     dead|ping-spin|ping-stalled|not-started) ping "$(ping_text "$action" "$T_ID" "$T_STATUS_LINE" "$T_RESTART" "$T_LEAD" "$T_SESSION")" ;;
     start-next)     rm -f "$base.landwait"; start_next ;;

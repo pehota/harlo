@@ -52,6 +52,42 @@ assert_eq t-r-1204-x-2 "$(printf '%s\n' "$TASK_FIXTURE" | header_field Lead)" "h
 assert_eq t2 "$(printf '%s\n' "$TASK_FIXTURE" | header_field Ping)" "header_field Ping from the Type: line only"
 assert_eq 2/8 "$(printf '%s\n' "$TASK_FIXTURE" | header_field Iteration)" "header_field Iteration from the Type: line only"
 assert_eq "" "$(printf 'Type: research | Lead: t-a | Ping: t2\n' | header_field Iteration)" "header_field missing field -> empty"
+
+# the header readers on edge cases: the text they print and their exit code
+reader() {  # <expected output>:<exit code, in one string> <description> <stdin> <command>...
+  local expected="$1" desc="$2" input="$3" got
+  shift 3
+  got="$(printf '%s' "$input" | { "$@"; printf ':%s' "$?"; })"
+  assert_eq "$expected" "$got" "$desc"
+}
+NL=$'\n'
+reader "a b  $NL:0" "status_line: leading spaces go, trailing stay" $'Status:    a b  \nStatus: second\n' status_line
+reader "a$NL:0" "status_line: no space, last line without newline" 'Status:a' status_line
+reader "$NL:0" "status_line: empty value" $'Status:\n' status_line
+reader ":0" "status_line: none" $' Status: indented\nstatus: x\n' status_line
+reader "b$NL:0" "status_now: the last Now:, up to the next |" "" status_now "x | Now: a | Now: b | Next: c | d"
+reader "$NL:0" "status_now: empty" "" status_now "x | Now:  | Next: c"
+reader ":0" "status_now: no Now:" "" status_now "x | Next: y"
+reader "t-a$NL:0" "header_field: spaces around | are not part of the value" 'Type: b   |   Lead: t-a   |   Ping: t2' header_field Lead
+reader "t2  $NL:0" "header_field: the last segment keeps its trailing spaces" $'Type: b || Ping: t2  \n' header_field Ping
+reader " x$NL:0" "header_field: only one space after the colon is the separator" $'Type: b | Lead:  x\n' header_field Lead
+reader "$NL:0" "header_field: empty value at the end of the line" $'Type: b | Lead: \n' header_field Lead
+reader ":0" "header_field: empty value before a |" $'Type: b | Lead:  | Ping: t2\n' header_field Lead
+reader ":0" "header_field: only the first Type: line" $'Type: b\nType: b | Lead: t-x\n' header_field Lead
+reader ":0" "header_field: no Type: line" $'Lead: t-x\n' header_field Lead
+
+OWN="$(mktemp)"
+printf 'PR: \nPR round:  2 | x \n## Goal\nLanded: no\n' > "$OWN"
+reader "$NL:0" "own_line: empty value, PR is not PR round" "" own_line "$OWN" PR
+reader " 2 | x $NL:0" "own_line: the value as it is" "" own_line "$OWN" "PR round"
+reader ":0" "own_line: nothing below the first ##" "" own_line "$OWN" Landed
+printf 'PR: u' > "$OWN"
+reader "u$NL:0" "own_line: last line without newline" "" own_line "$OWN" PR
+rm -f "$OWN"
+got="$(own_line "$OWN" PR 2>/dev/null)"; rc=$?
+assert_eq ":2" "$got:$rc" "own_line: a missing file exits 2, nothing on stdout"
+assert_has "$OWN" "$(own_line "$OWN" PR 2>&1)" "own_line: a missing file is named on stderr"
+
 assert_eq no "$(printf '%s\n' "$TASK_FIXTURE" | handoffs_noprog)" "handoffs: last 2 rows differ -> no"
 
 handoffs() {  # print a Handoffs section; each arg is "findings report meeting", or "continued"
