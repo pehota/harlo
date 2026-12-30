@@ -405,7 +405,7 @@ func updateOn(c console, name string, yesGiven bool) int {
 	if err := refuseUpdate(look, checkoutAt{Machine: name, Root: res.Root}); err != nil {
 		return c.fail(err)
 	}
-	if len(look.Commits) == 0 && builtFrom(before, look.Head) {
+	if len(look.Commits) == 0 && builtFrom(before, look) {
 		behind, err := setupBehindThere(m, r.harlo)()
 		if err != nil {
 			return c.fail(err)

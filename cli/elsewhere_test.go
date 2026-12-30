@@ -333,7 +333,7 @@ func TestUpdateOfAnotherMachineShowsAsksAppliesAndReadsAgain(t *testing.T) {
 	u.repo.publish("feat: one")
 	r := u.run(t, true, "y\n", false)
 	after := u.repo.head()
-	wants(t, r, 0, "feat: one", "[y/N]", "v-"+before[:7]+" -> v-"+after[:7])
+	wants(t, r, 0, "feat: one", "[y/N]", untagged(1, before)+" -> "+untagged(2, after))
 	if after == before || u.repo.installs() != "--yes elsewhere=1\n" {
 		t.Errorf("head %s, installs %q", after, u.repo.installs())
 	}
@@ -397,11 +397,26 @@ func TestUpdateOfAnUpToDateMachineChangesNothing(t *testing.T) {
 	u.untouched(t, head)
 }
 
+func TestUpdateOfAnotherMachineToAReleaseTaggedAfterTheBuild(t *testing.T) {
+	u := newUpdateWorld(t)
+	head := u.repo.head()
+	u.repo.release("v1.0.0")
+	hereVersion(t, "1.0.0")
+	wants(t, u.run(t, false, "", true), 0, untagged(1, head)+" -> 1.0.0")
+	if u.repo.head() != head || u.repo.installs() != "--yes elsewhere=1\n" {
+		t.Errorf("head %s, installs %q", u.repo.head(), u.repo.installs())
+	}
+	wants(t, u.run(t, false, "", true), 0, "up to date (1.0.0)")
+	if u.repo.installs() != "--yes elsewhere=1\n" {
+		t.Errorf("second run installed: %q", u.repo.installs())
+	}
+}
+
 func TestUpdateFinishesASetupThatIsBehind(t *testing.T) {
 	u := newUpdateWorld(t)
 	head := u.repo.head()
 	put(t, u.repo.m.Root+"/cli/harlo", "#!/bin/sh\n[ \"$1\" != install ] || { echo '{\"ok\":false,\"items\":[{\"part\":\"harlo setup\",\"state\":\"different\"}]}'; exit 1; }\n"+
-		"echo '{\"version\": \"v-"+head[:7]+"\", \"commit\": \""+head[:7]+"\", \"compatibility\": 1}'\n")
+		"echo '{\"version\": \""+untagged(1, head)+"\", \"commit\": \""+head[:7]+"\", \"compatibility\": 1}'\n")
 	wants(t, u.run(t, false, "", true), 0)
 	if u.repo.installs() == "" {
 		t.Error("not installed")
@@ -417,7 +432,7 @@ func TestUpdateOfAHarloThatIsNotBuiltOrTooOld(t *testing.T) {
 			} else {
 				put(t, u.repo.m.Root+"/cli/harlo", binary)
 			}
-			wants(t, u.run(t, false, "", true), 0, "-> v-"+u.repo.head()[:7])
+			wants(t, u.run(t, false, "", true), 0, "-> "+untagged(1, u.repo.head()))
 			if u.repo.installs() == "" {
 				t.Error("not installed")
 			}
@@ -431,7 +446,7 @@ func TestUpdateWaitsOnALiveRunAndThenReadsTheVersion(t *testing.T) {
 	u.load()
 	u.Runs = map[string]*fakeRun{"vps/harlo-update": {Live: true, Code: &zero, Output: "the live one\n"}}
 	u.save()
-	wants(t, u.run(t, false, "", false), 0, "already", "the live one", "v-"+u.repo.head()[:7])
+	wants(t, u.run(t, false, "", false), 0, "already", "the live one", untagged(1, u.repo.head()))
 	if u.repo.installs() != "" {
 		t.Error("started again")
 	}

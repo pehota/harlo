@@ -30,6 +30,7 @@ type lookResult struct {
 	Branch       string
 	Edits, Own   int // files with edits, commits that are not in origin/main
 	Head, Target string
+	Version      string   // what a build of Head is called now
 	Commits      []string // the missing ones, newest first: short sha and subject
 }
 
@@ -50,6 +51,8 @@ func parseLook(out string) (lookResult, error) {
 			l.Head = value
 		case "target":
 			l.Target = value
+		case "version":
+			l.Version = value
 		case "commit":
 			l.Commits = append(l.Commits, value)
 		default:
@@ -60,7 +63,7 @@ func parseLook(out string) (lookResult, error) {
 		}
 		seen[key] = true
 	}
-	for _, key := range []string{"branch", "edits", "own", "head", "target"} {
+	for _, key := range []string{"branch", "edits", "own", "head", "target", "version"} {
 		if !seen[key] {
 			return l, fmt.Errorf("the update script did not say %s", key)
 		}
@@ -104,14 +107,15 @@ func updateQuestion(at checkoutAt) string {
 	return "Update harlo? If its setup needs an update too, it restarts (terminals keep running), or waits for running leads."
 }
 
-// builtFrom says whether the binary is a release or described build of this commit.
-func builtFrom(built versionInfo, head string) bool {
-	return built.Commit != "" && built.Version != "dev" && strings.HasPrefix(head, built.Commit)
+// builtFrom says whether the binary is what a build of the checkout would give now. A release tag that was
+// added after the build changes the version, not the commit.
+func builtFrom(built versionInfo, l lookResult) bool {
+	return built.Commit != "" && strings.HasPrefix(l.Head, built.Commit) && built.Version == l.Version
 }
 
 // upToDate says whether an update would change nothing.
 func upToDate(l lookResult, built versionInfo, setupBehind bool) bool {
-	return len(l.Commits) == 0 && builtFrom(built, l.Head) && !setupBehind
+	return len(l.Commits) == 0 && builtFrom(built, l) && !setupBehind
 }
 
 // builtVersion is what the checkout's binary says it is; zero when there is none that says.

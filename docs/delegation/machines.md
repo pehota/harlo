@@ -338,7 +338,7 @@ harlo nor hc. Where harlo is installed, the harlo there installs its own hc.
 
 - harlo has one semantic version, tagged `vX.Y.Z` in git (annotated), starting at `v1.0.0`. The binary reports
   `git describe --match 'v*'`, so commits after a release show: `1.2.0-4-g1481a49`. Before the first
-  release it is `0.0.0-<commits>-g<sha>`.
+  release it is `0.0.0-<commits>-g<sha>`. The rule is in `cli/update.sh`, for `install.sh` and `harlo update`.
 - The major number is also a constant in the code: the compatibility number. It is raised in the same commit
   that breaks the output of `harlo ls --json`. `harlo ls` and `harlo version` send it as its own field, and
   compatibility compares only that field. Another number is incompatible, and so is a harlo without `harlo ls`.
@@ -360,6 +360,8 @@ harlo nor hc. Where harlo is installed, the harlo there installs its own hc.
 
 - It uses plain git and Go in an hc terminal on another machine, so it also updates a harlo too old to
   update itself.
+- With no commit missing it still rebuilds when the binary's version is not the one a build would get now, for
+  example after a release tag was added to a commit that was already built. The tag is fetched from GitHub.
 - It stops and changes nothing when that checkout has local edits, commits of its own or another branch.
 - `--yes` answers the confirm; without a terminal and without it nothing changes.
 - For another machine a missing commit whose subject names hc shows as its id and `a change to harlo's own setup`.

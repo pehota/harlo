@@ -53,12 +53,7 @@ if [ -n "$check" ]; then
   fix: $root/install.sh"
 else
   commit="$(git -C "$root" rev-parse --short HEAD)" || die "$root is not a git checkout with a commit"
-  # Without a v* tag: 0.0.0-<commits>-g<sha>, which compares like any describe output.
-  if version="$(git -C "$root" describe --match 'v*' 2>/dev/null)"; then
-    version="${version#v}"
-  else
-    version="0.0.0-$(git -C "$root" rev-list --count HEAD)-g$commit"
-  fi
+  version="$(sh "$root/cli/update.sh" version "$root")" || die "cannot tell the version of $root"
   (cd "$root/cli" && go build -ldflags "-X main.version=$version -X main.commit=$commit" -o harlo .) >&2 ||
     die "the build of cli/harlo failed"
 fi

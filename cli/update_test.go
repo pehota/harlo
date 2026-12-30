@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 )
 
 // updateRepo is a harlo checkout cloned from a bare origin. Its install.sh stands for the real one: it
-// records how it was called and leaves a cli/harlo that reports the commit it was built from.
+// records how it was called and leaves a cli/harlo that reports the version and commit it was built from.
 type updateRepo struct {
 	t    *testing.T
 	m    machine
@@ -26,7 +27,8 @@ echo "$* elsewhere=$HARLO_ELSEWHERE" >>"$root/../installs"
 [ ! -e "$root/../install-fails" ] || { echo "the build broke" >&2; exit 7; }
 mkdir -p "$root/cli"
 commit=$(git -C "$root" rev-parse --short HEAD)
-printf '#!/bin/sh\necho '\''{"version": "v-%s", "commit": "%s", "compatibility": 1}'\''\n' "$commit" "$commit" >"$root/cli/harlo"
+version=$(sh "$root/cli/update.sh" version "$root")
+printf '#!/bin/sh\necho '\''{"version": "%s", "commit": "%s", "compatibility": 1}'\''\n' "$version" "$commit" >"$root/cli/harlo"
 chmod +x "$root/cli/harlo"
 `
 
@@ -52,6 +54,18 @@ func (r updateRepo) publish(subject string) {
 	r.t.Helper()
 	r.commit(r.seed, subject+".txt", subject)
 	r.git(r.seed, "push", "-q", "origin", "HEAD:main")
+}
+
+// release tags the newest commit of the origin, and only there.
+func (r updateRepo) release(tag string) {
+	r.t.Helper()
+	r.git(r.seed, "tag", "-a", tag, "-m", tag)
+	r.git(r.seed, "push", "-q", "origin", tag)
+}
+
+// untagged is the version of a commit of the checkout with this many commits up to it and no release.
+func untagged(commits int, head string) string {
+	return fmt.Sprintf("0.0.0-%d-g%s", commits, head[:7])
 }
 
 func (r updateRepo) head() string { return r.git(r.m.Root, "rev-parse", "HEAD") }
@@ -113,6 +127,7 @@ func buildRepoTemplate(t *testing.T) string {
 	r.git(dir, "init", "-q", "-b", "main", r.seed)
 	put(t, r.seed+"/install.sh", fakeInstallSh)
 	fakeCheckout(t, r.seed)
+	put(t, r.seed+"/cli/update.sh", updateScript)
 	put(t, r.seed+"/.gitignore", "cli/harlo\n")
 	if err := os.Remove(r.seed + "/cli/harlo"); err != nil {
 		t.Fatal(err)
@@ -150,7 +165,7 @@ func TestUpdatePullsTheShownCommitsAndInstalls(t *testing.T) {
 	if len(res.Commits) != 2 || !strings.HasSuffix(res.Commits[0], " fix: two words") {
 		t.Errorf("commits %q", res.Commits)
 	}
-	if res.Before != "v-"+before[:7] || res.After != "v-"+r.head()[:7] {
+	if res.Before != untagged(1, before) || res.After != untagged(3, r.head()) {
 		t.Errorf("versions %q -> %q", res.Before, res.After)
 	}
 	for _, want := range []string{"feat: one", "fix: two words", res.Before, res.After} {
@@ -298,6 +313,26 @@ func TestUpdateWithNothingMissing(t *testing.T) {
 				t.Errorf("out: %s", r.out)
 			}
 		})
+	}
+}
+
+func TestUpdateToAReleaseTaggedAfterTheBuild(t *testing.T) {
+	r := newUpdateRepo(t)
+	head := r.head()
+	r.release("v1.0.0")
+	res, code := r.run(updateArgs{Yes: true})
+	if code != 0 || !res.OK || res.Before != untagged(1, head) || res.After != "1.0.0" || len(res.Commits) != 0 {
+		t.Fatalf("code %d, %+v, %s", code, res, r.out)
+	}
+	if r.head() != head || r.installs() != "--yes elsewhere=\n" {
+		t.Errorf("head %s, installs %q", r.head(), r.installs())
+	}
+	res, code = r.run(updateArgs{Yes: true})
+	if code != 0 || !res.OK || !strings.Contains(r.out.String(), "up to date (1.0.0)") {
+		t.Errorf("second run: code %d, %s", code, r.out)
+	}
+	if r.installs() != "--yes elsewhere=\n" {
+		t.Errorf("second run installed: %q", r.installs())
 	}
 }
 
