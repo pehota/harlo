@@ -1,0 +1,12 @@
+# Seconds a suite may take in run-tests.sh before it warns (never a failure): `<suite label> <seconds>`.
+# `default` holds for every suite without a line. A `(/bin/bash)` run of a suite shares its line.
+# The numbers leave room for a normally busy Mac; on a very busy one several suites warn at once.
+default 30
+cli (go test) 180
+test-cleanup.sh 120
+test-delegation-watch.sh 70
+test-install.sh 40
+test-intake.sh 90
+test-land.sh 40
+test-pr-flow.sh 60
+test-pr.sh 200
