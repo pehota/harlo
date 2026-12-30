@@ -64,14 +64,6 @@ timeline_waits() {
   esac
 }
 
-# Succeeds when the task of <task.md> is over: landed, or done and not a build that waits to be landed.
-timeline_over() {
-  timeline_read "$1" || return 1
-  timeline_waits
-  case "$TL_PHASE $TL_WAITS" in "landed "*|"done -") return 0 ;; esac
-  return 1
-}
-
 # What the log holds: TL_LAST (`<phase><tab><waits>` of the last status line), TL_BEFORE (the one before), TL_FIRST (the first status),
 # TL_STARTED and TL_ANSWERED (`|<giver>|...` since the last status line). Args: <task dir>
 timeline_past() {

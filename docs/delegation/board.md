@@ -357,8 +357,8 @@ and without `hc events` the folder watch still works.
 
 ## Summary
 
-The view of one task, computed from its task.md, checks.md, full.md, `pr/` folder and the ping inbox
-when opened, never stored:
+The view of one task, computed from its task.md, timeline.log, scorecard.md, checks.md, full.md,
+`pr/` folder and the ping inbox when opened, never stored:
 
 ```
 ┌ b-1212-fix-login · build · ⊘ prompt → attach, answer it      12m (2h05) ┐

@@ -53,7 +53,7 @@
 # past the lead's next `Status: paused` write. Without a lead transcript: n/a.
 #
 # Lead and cycle time: `lead_seconds` runs from `Created:`, `cycle_seconds` from the `started`
-# line of timeline.log, both to the Status line's `Updated:` of a task that is over (timeline_over).
+# line of timeline.log, both to the Status line's `Updated:` of a task that is over (task_over).
 # Before that, or without the start: `n/a (<reason>)`.
 #
 # Ticket: `ticket` is none (no `Ticket:` line in task.md), else the text of the `Tracker:`
@@ -83,7 +83,7 @@ set -u
 CLAUDE_PROJECTS_DIR="${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"
 
 # task_field lives in hc-session.sh; status_line, status_word in handoff-gate.sh;
-# timeline_read, timeline_over in timeline.sh.
+# timeline_read, timeline_waits in timeline.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 1
 . "$(dirname "${BASH_SOURCE[0]}")/timeline.sh" || exit 1
@@ -584,11 +584,20 @@ seconds_between() {
   else echo "n/a (end before start)"; fi
 }
 
+# Succeeds when the task of <task.md> is over: landed, or done and not a build that waits to be landed.
+# Args: <task.md>
+task_over() {
+  timeline_read "$1" || return 1
+  timeline_waits
+  case "$TL_PHASE $TL_WAITS" in "landed "*|"done -") return 0 ;; esac
+  return 1
+}
+
 # The lead_seconds and cycle_seconds values of a task, into LEAD_SECONDS and CYCLE_SECONDS.
 # Args: <task dir>
 task_times() {
   local dir="$1" day='^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$' end=null created started="" epoch why=""
-  if ! timeline_over "$dir/task.md"; then
+  if ! task_over "$dir/task.md"; then
     case "$TL_PHASE" in done|landing|pr) why="not landed" ;; *) why="not finished" ;; esac
   else
     [[ "$TL_UPDATED" =~ $day ]] && end="$(stamp_epoch "$TL_UPDATED")"

@@ -22,7 +22,7 @@
 # log is the started marker: delete it to score the task again.
 # A done or landed task whose scorecard.md has no agent_seconds row (scored before there was one) gets only
 # that row (`scorecard.sh --agent-time`), the same way, with agent-time.log as the marker.
-# A task that is over (timeline_over: a build once landed) whose card has an agent_seconds row but no number
+# A task that is over (task_over: a build once landed) whose card has an agent_seconds row but no number
 # in lead_seconds gets its lead and cycle time (`scorecard.sh --times`), with times.log as the marker.
 # Last it starts `cleanup.sh sweep` detached (see there): it cleans every ended task that is not clean yet and
 # deletes the branches of landed builds that nothing needs.
@@ -43,8 +43,8 @@ CLEANUP_SH="${CLEANUP_SH:-$(dirname "${BASH_SOURCE[0]}")/cleanup.sh}"
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 0
 # hc_leads, HARLO_LEADS_SESSION live in hc-session.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 0
-# timeline_over lives in timeline.sh.
-. "$(dirname "${BASH_SOURCE[0]}")/timeline.sh" || exit 0
+# task_over lives in scorecard.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/scorecard.sh" || exit 0
 
 # ---- pure ------------------------------------------------------------------------
 
@@ -197,7 +197,7 @@ agent_time_due() {
 # Succeeds when the task in <dir> gets its lead and cycle time. Not before its card has the agent time:
 # both jobs rewrite the card, and at once one would lose the other's row. Args: <task dir>
 times_due() {
-  timeline_over "$1/task.md" && grep -q '^| agent_seconds |' "$1/scorecard.md"
+  task_over "$1/task.md" && grep -q '^| agent_seconds |' "$1/scorecard.md"
 }
 
 # Add what a finished task's scorecard lacks: its agent time, then its lead and cycle time.
