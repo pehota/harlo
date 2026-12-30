@@ -163,6 +163,10 @@ assert_eq "From harlo, not the user: why are you idle? Implementor \"Go code\" e
   "$(findings 725)" "waiting for 12 min: the message"
 hook "$(ev Stop "" '"background_tasks":[]')"
 assert_eq "" "$(findings 725)" "its command is gone from the list: quiet"
+# a helper goes on by itself when its command ends: the lead gets no turn, so no new list names it
+hook "$(ev SubagentStart a1)"
+assert_eq "From harlo, not the user: why are you idle? Implementor \"Go code\" has been silent for 12 min, last: Bash \"Run the tests\". Check on it. Is there anything else you can do now?" \
+  "$(findings 725)" "resumed after the lead's turn end, then silent: the message"
 
 # ---- the reader ----------------------------------------------------------------------------
 NOW=1000000
@@ -206,6 +210,10 @@ Look at each one. Is there anything else you can do now?' "$(read_now)" "several
 mv "$T/said.new" "$T/said"
 assert_eq "" "$(read_now)" "what was said is not said again"
 assert_eq "" "$(helper_findings "$R" "$((NOW + 300))" 10 15 "$T/said" "$T/said.new" | grep 'running for')" "long: once per start"
+
+reset; idle
+rec a1 start "$(at 720)"
+assert_eq "" "$(read_now)" "started before the lead's turn end and not listed (stopped): quiet"
 
 reset
 rec a1 start "$(at 720)"

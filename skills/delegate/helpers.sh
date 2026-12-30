@@ -101,9 +101,9 @@ helper_record() {
 # Prints the wake-up message when a lead's records call for one, else nothing, and writes to <new said>
 # what will have been said once it is sent (the caller moves it over <said> only after a send that worked).
 # Pure: records, now, limits and the last wake-ups in. Nothing unless the lead's turn has ended. A helper
-# is looked at while the lead's turn end lists it as running, or when it ended its turn without a report
-# and its own background command is listed. Silent: no record for <silent min>, said again after twice the
-# silence; long: active and started <long min> ago, said once per start.
+# is looked at while the lead's turn end lists it as running or it started since, or when it ended its turn
+# without a report and its own background command is listed. Silent: no record for <silent min>, said again
+# after twice the silence; long: active and started <long min> ago, said once per start.
 # Args: <records dir> <now epoch> <silent min> <long min> <said file> <new said file>
 # A said line: <agent id> <epoch of the last record> <seconds of silence said> <start epoch of the long finding>
 helper_findings() {
@@ -130,7 +130,7 @@ helper_findings() {
       return "running: " call(a, i) " (" min(now - began[a, i]) " min)"
     }
     FILENAME == turnfile {
-      if (FNR == 1) idle = ($1 == "idle")
+      if (FNR == 1) { idle = ($1 == "idle"); ended = $2 }
       else listed[$1] = 1
       next
     }
@@ -154,7 +154,9 @@ helper_findings() {
         waits = ""
         if (state[a] == "stop" && !handback[a])
           for (i = 1; i <= bgs[a]; i++) if (bg[a, i] in listed) waits = i
-        if (waits == "" && !(state[a] == "start" && (a in listed))) { keep(a); continue }
+        # listed, or resumed by its own background command since: that gives the lead no turn, so no new list
+        runs = state[a] == "start" && ((a in listed) || started[a] >= ended)
+        if (waits == "" && !runs) { keep(a); continue }
         silence = now - last[a]
         found = ""
         if (silence >= silentmin * 60) {
