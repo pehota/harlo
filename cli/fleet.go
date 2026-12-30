@@ -257,7 +257,8 @@ func (m model) applyList(msg fleetMsg) (model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// applyState takes over what hc says of the connection. An offline machine stays so until a read works.
+// applyState takes over what hc says of the connection. An offline machine stays so until harlo
+// there answers.
 func (r *remoteMachine) applyState() {
 	switch r.hc.State {
 	case "unreachable", "needs_login", "needs_update":
@@ -304,6 +305,9 @@ func (r *remoteMachine) applyRead(msg remoteReadMsg) {
 		if r.conn != connOffline {
 			r.conn = connReconnecting
 		}
+	case remote == nil: // harlo there answered, with a failure or a report that cannot be read
+		r.answered(msg.version)
+		r.failure = causeThere(msg.err)
 	default:
 		r.failure = causeThere(msg.err)
 		if r.conn == connReconnecting && r.hc.State == "connected" {

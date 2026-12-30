@@ -374,18 +374,54 @@ func TestLineColoursAndCut(t *testing.T) {
 	}
 }
 
-func TestAnOfflineMachineStaysOfflineUntilAReadWorks(t *testing.T) {
-	m := fleetModel(t, onList("big-mac", "unreachable"))
-	for _, state := range []string{"connecting", "connected"} {
-		m, _ = send(m, listed(testNow, onList("big-mac", state)))
-		m, _ = send(m, readFailed("big-mac", &thereError{Machine: "big-mac", Code: 1, Cause: "x"}))
-		if r := m.remote("id-big-mac"); r.conn != connOffline {
-			t.Errorf("%s: conn %d", state, r.conn)
+func TestAnOfflineMachineStaysOfflineUntilHarloThereAnswers(t *testing.T) {
+	builtAs(t, "1.3.0", "1481a49") // the version the answers carry
+	lines := func(m model) string {
+		var out []string
+		for _, l := range m.machineLines() {
+			out = append(out, l.plain())
 		}
+		return strings.Join(out, "\n")
 	}
-	m, _ = send(m, answered("big-mac", tasksThere()))
-	if r := m.remote("id-big-mac"); r.conn != connOK || len(m.machineLines()) != 0 {
-		t.Errorf("conn %d, lines %v", r.conn, m.machineLines())
+	noAnswer := map[string]error{
+		"no answer in time":  unreachableErr("", mayHaveRun, "no answer in time"),
+		"failed here":        unreachableErr("", notReachable, setupIncomplete),
+		"dropped on the way": unreachableErr("unavailable", mayHaveRun, "lost the line"),
+		"another hc error":   unreachableErr("internal", mayHaveRun, "it failed"),
+	}
+	answers := map[string]struct {
+		read remoteReadMsg
+		line string
+	}{
+		"with its tasks":     {answered("big-mac", tasksThere()), ""},
+		"with a failure":     {readFailed("big-mac", &thereError{Machine: "big-mac", Code: 1, Cause: "disk full"}), "big-mac: harlo ls failed: disk full"},
+		"with a broken text": {readFailed("big-mac", errors.New("cannot read the report of harlo there")), "big-mac: harlo ls failed: cannot read the report of harlo there"},
+	}
+	for offline, line := range map[string]string{
+		"needs_login": "○ big-mac: needs login · a log in",
+		"unreachable": "○ big-mac: unreachable · a log in",
+	} {
+		for name, answer := range answers {
+			t.Run(offline+" "+name, func(t *testing.T) {
+				m := fleetModel(t, onList("big-mac", offline))
+				for _, state := range []string{"connecting", "connected"} {
+					m, _ = send(m, listed(testNow, onList("big-mac", state)))
+					if got := lines(m); got != line {
+						t.Errorf("%s alone: %q, want %q", state, got, line)
+					}
+					for cause, err := range noAnswer {
+						m, _ = send(m, readFailed("big-mac", err))
+						if got := lines(m); got != line || m.remote("id-big-mac").conn != connOffline {
+							t.Errorf("%s, %s: %q, want %q", state, cause, got, line)
+						}
+					}
+				}
+				m, _ = send(m, answer.read)
+				if got := lines(m); got != answer.line || m.remote("id-big-mac").conn != connOK {
+					t.Errorf("after the answer: %q, want %q", got, answer.line)
+				}
+			})
+		}
 	}
 }
 

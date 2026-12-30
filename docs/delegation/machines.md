@@ -160,7 +160,7 @@ Times in `harlo ls --json` carry their UTC offset, so machines in different time
   call per machine runs at a time. A call's cost is one pass over that machine's task folders.
 - Reconnecting: hc reports `connecting`, or it reports `connected` and a read failed with hc's error kind
   `unavailable`. Offline: hc reports `unreachable`, `needs_login` or `needs_update`, or the machine has no harlo. An
-  offline machine stays offline until a read works, so hc's retries do not make its colour flicker.
+  offline machine stays offline until harlo there answers, so hc's retries do not make its colour flicker.
 - Any other failed read (a missing tool, bad JSON, a timeout of the command, a hung hc on this machine) is not a
   connection problem: the machine gets a line with the cause.
 - When a machine has a `pr` or queued task and no live watcher, the board starts the watcher there. On this
