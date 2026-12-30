@@ -9,6 +9,7 @@
 # user goes through ping.sh.
 #
 # Sourced: defines HARLO_LEADS_SESSION, INTAKE_DIR, HARLO_PERMISSION_MODE, task_field, pred_ids,
+# live_names, live_leads, restore_worktree,
 # other_repo, repo_preds, chain_pred, report_path, write_atomic, hc_leads,
 # watcher_state, wait_watcher, session_for_task, hc_for_task.
 # Executed: prints the leads session name, for launch lines:
@@ -193,6 +194,30 @@ hc_for_task() {
   local task_md="$1"
   shift
   HC_SESSION="$(session_for_task "$task_md")" hc "$@"
+}
+
+# Prints the names of the live terminals of an `hc ... ls --json` command. Returns 1 when hc gives no list,
+# so a caller never takes "cannot tell" for "none". Args: <hc command>...
+live_names() {
+  local out
+  out="$("$@" 2>/dev/null)" || return 1
+  printf '%s' "$out" | jq -e 'type == "object" and (has("error") | not)' >/dev/null 2>&1 || return 1
+  printf '%s' "$out" | jq -r '.terminals // [] | .[] | select(.state=="live") | .name // empty'
+}
+
+# The live terminals labelled task=<id> role=lead, in the session of the task. Args: <task.md> <task id>
+live_leads() {
+  live_names hc_for_task "$1" ls --json --label "task=$2" --label role=lead
+}
+
+# Brings back a task's checkout that a cleanup removed, from its branch build/<id>, and deletes the cleanup's
+# marker: the task goes on. The caller runs the repo's worktree setup. Args: <task dir> <repo> <worktree>
+restore_worktree() {
+  local repo="$2" wt="$3"
+  # a folder deleted by hand is still registered: drop only this one registration
+  [ -e "$wt" ] || git -C "$repo" worktree remove "$wt" >/dev/null 2>&1
+  git -C "$repo" worktree add "$wt" "build/$(basename "$1")" || return 1
+  rm -f "$1/cleanup.md"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

@@ -19,6 +19,9 @@ How to work
 - Quote the exact sentence or number that supports the claim, so the refuter can find it.
 - No opinion without a source. If the evidence is thin or conflicting, return that as a claim
   with its sources, not a guess.
+- Throwaway files (a clone, a download, a trial) go in the task folder's `tmp/`, nowhere else. What you create anywhere
+  else you write down right away: `bash "$HARLO_DELEGATE/cleanup.sh" add <kind> <value>` (`pid`, `container`,
+  `worktree`, `branch <repo>:<name>`, `path`). The task's cleanup removes what is on that list, and only that.
 - You change nothing: no file edits, no sends. Edit and Write are withheld; Bash is still there for reading,
   so this part is on you.
 

@@ -25,6 +25,9 @@ How to work
 - Do only your job. A fix round fixes exactly the listed findings. No polish, no refactors, no
   "while I'm here" changes: a change the user's words do not ask for is scope creep, even when a
   Done means row covers it, which the reviewer flags as blocking and costs a round.
+- Throwaway files go in the task folder's `tmp/`, nowhere else. What you create anywhere else you write down right
+  away: `bash "$HARLO_DELEGATE/cleanup.sh" add <kind> <value>`, with `pid <pid>`, `container <id>`, `worktree <path>`,
+  `branch <repo>:<name>` or `path <path>`. The task's cleanup removes what is on that list, and only that.
 - If a check or the app you run may start containers, follow the container rule in agents/verifier.md
   (snapshot ids, record the new ones, stop exactly those, never `compose down`) and report the ids in
   your return.

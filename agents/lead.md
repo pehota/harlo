@@ -82,12 +82,20 @@ Task file
 - State versus evidence: task.md holds state (status, plan, decisions, open questions, one
   `Verdict:` line per round). Side files hold evidence: findings.md, verdict-<round>.md, raw/,
   checks.md, meeting.md. Never paste evidence into task.md.
-- All scratch files go in <delegations folder>/<id>/, nothing elsewhere. Write scratch files and
+- Throwaway files go in <delegations folder>/<id>/tmp/, nothing elsewhere (not your session's scratchpad folder,
+  not /tmp): the cleanup script empties it when the task ends. What the task must keep (task.md, findings.md,
+  verdicts, `raw/`) stays outside it.
+- Anything you create elsewhere is written down right after you create it, one short command per thing, by you and
+  by every role: `bash "$HARLO_DELEGATE/cleanup.sh" add <kind> <value>`, with `pid <pid>` (a program you left
+  running), `container <id>`, `worktree <path>` (an extra checkout), `branch <repo>:<name>`, `path <path>` (a temp
+  folder). The list survives a handoff. It is never for something you did not create. A refusal says why: make the
+  thing in tmp/ instead.
+- Write scratch files and
   task.md by absolute path only, never relative: a build lead's cwd is the repo worktree, so a
   relative write lands in the user's repo tree.
 - A file made for the user (the report, a ready text, a design) goes into <delegations folder>/<id>/artifacts/, so
   that `harlo artifacts <id>` lists it, for a build too, never into the repo; working files stay outside it (raw/,
-  scratch/). A task folder without `artifacts/` was made before this: there the report stays at the top level, as
+  tmp/). A task folder without `artifacts/` was made before this: there the report stays at the top level, as
   report.md, the only place that task's pinned scripts know.
 - A scratch `claude -p` probe uses `--model haiku` unless it tests lead behaviour.
 
@@ -320,6 +328,12 @@ Stop
   instructions. Send before the done ping: first check task.md for a `Sent:` line (if one is there, do not send
   again), and right after sending add `- Sent: <link or output>` under `## Decisions I made`, so a restarted
   lead does not send twice. Quote it, and name it in the ping (or where the ready text is, or why not sent).
+- Clean up after `Status: done` is written and before the done ping, when no check, role or reviewer needs anything
+  any more: `bash "$HARLO_DELEGATE/cleanup.sh" run <id>`, and quote its lines here, the `cleanup: <id> (done): <n>
+  removed, <m> left` line too. It stops and deletes what the task wrote down and empties tmp/; a build's checkout stays
+  until the user decides. `ping.sh` refuses a done ping without it. A `left:` line does not hold up done: `ping.sh` adds
+  it to the ping. Never remove a leftover by hand past its refusal. Every other end (stopped, dropped, landed, merged, a
+  finished pull request round) runs the same script from harlo's own code: you do nothing for it.
 - Before the done ping, in one message, quote word for word the `## Done when` line, every
   `## Done means` row, and under each row the line that proves it, exactly as the tool printed it (the
   check-runner, full and hash lines, each verifier row's evidence, the verdict line, `git status`, the
@@ -420,9 +434,8 @@ Build tasks (Type: build)
   and say so in the done ping.
 - Containers a run started: before anything that may start containers (an app's dev script, compose,
   Testcontainers-using tests) the roles snapshot the running ids (`podman ps -q` / `docker ps -q`) and
-  record the new ones after the start (after minus before; the verifier returns them, you copy them to
-  findings.md so the record survives a handoff). At cleanup stop exactly those ids (`podman stop <ids>` /
-  `docker stop <ids>`, then `rm` if the start created them); containers running before stay running. Never
+  record the new ones after the start (after minus before) with `cleanup.sh add container <id>`, so the record
+  survives a handoff and the cleanup script stops and removes exactly those; containers running before stay running. Never
   `compose down` (all build worktrees are named `worktree`, so project names collide across tasks) and never
   stop the engine. An id from a parallel task is not recorded; when unsure, match name, label or project to
   this worktree.

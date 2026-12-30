@@ -103,6 +103,8 @@ rotation 1221-rotation-practice after -
 rotate 1221-rotate-tokens after 1221-client-refresh,1221-rotation-practice" "$OUT" "valid: one line per unit in topological order, no edges"
 assert_eq "0101-given 1221-client-refresh 1221-rotate-tokens 1221-rotation-practice" \
   "$(cd "$D" && ls -d */artifacts | sed 's|/artifacts$||' | tr '\n' ' ' | sed 's/ $//')" "valid: every unit has an artifacts/ folder"
+assert_eq "$(cd "$D" && ls -d */artifacts | sed 's|/artifacts$||')" "$(cd "$D" && ls -d */tmp | sed 's|/tmp$||')" "valid: every unit has a tmp/ folder"
+assert_eq "$(cd "$D" && ls -d */artifacts | sed 's|/artifacts$||')" "$(cd "$D" && ls */cleanup.list | sed 's|/cleanup.list$||')" "valid: every unit has a cleanup.list"
 T="$D/0101-given/task.md"
 assert_eq "# 0101-given token refresh contract" "$(sed -n 1p "$T")" "valid: H1 of the given id (task.md replaced)"
 assert_eq "" "$(sed -n 2p "$T")" "valid: blank after H1"

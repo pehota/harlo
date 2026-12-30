@@ -141,6 +141,16 @@ A build task's checkout of his repo on branch `build/<id>`, at
 the build lead's cwd, so the repo's own settings, hooks, skills, agents and CLAUDE.md
 load natively. The lead commits there and never pushes.
 
+**Cleanup**:
+What `skills/delegate/cleanup.sh` does when a task ends, however it ends: it empties the task's `tmp/` and removes what is on
+its cleanup list (`cleanup.list`: the programs, containers, checkouts, branches and temp folders the task created
+elsewhere), and with a landed or stopped build the worktree too. Results and records stay
+([build-tasks.md](docs/delegation/build-tasks.md) §9).
+
+**Dropped**:
+A task the user no longer wants, ended with `harlo drop` or `D` on the board: `Status: done | Now: stopped, dropped`.
+Its lead is stopped and its cleanup runs; the branch stays.
+
 **run-checks.sh / checks.md**:
 `skills/delegate/run-checks.sh` runs the command rows of Done means and the
 lead's scoped checks (`## Scoped checks` in task.md, picked from the diff) in the
@@ -196,7 +206,7 @@ The ping sent when the lead cannot proceed without the user. The task goes to
 `delegation-watch`, its own hc terminal. Checks every task on a fixed interval;
 nudges a stopped lead once, then pings the user; closes lead terminals that are
 no longer the current lead of an unfinished task. Each cycle it also runs
-`close-done-leads.sh --sweep` (the same script as the hook, run without hook JSON): it closes the leads of done tasks and starts their
-scorecards, which matters when no session with that hook gets a prompt. Every
+`close-done-leads.sh --sweep` (the same script as the hook, run without hook JSON): it closes the leads of done tasks, starts their
+scorecards and cleans up ended tasks, which matters when no session with that hook gets a prompt. Every
 15 s it starts an Intake for each pending Request, a few at a time. When its own code
 changes it reloads itself between checks, in the same process and terminal.

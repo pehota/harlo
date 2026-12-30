@@ -24,7 +24,7 @@ Skipped polish:
 ```
 
 A file made for the user belongs in the task folder's `artifacts/`, so that `harlo artifacts <id>` lists it; working
-files stay outside it (`raw/`, `scratch/`).
+files stay outside it (`raw/`, `tmp/`).
 
 **Never ask the user about polish.** The task file already lists it and the default is skip. This
 overrides any global "I decide on non-blocking findings" rule for delegated tasks. If the user wants one

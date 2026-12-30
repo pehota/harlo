@@ -215,6 +215,18 @@ skeleton() {
 }
 
 # ---- files ---------------------------------------------------------------------------
+# The cleanup of a task that ended before it ran. The end stands whatever it says, so it is only reported:
+# what it left, or why it did not run. Args: <id>
+clean_up() {
+  local out
+  if out="$(DELEGATIONS_DIR="$DD" bash "$HERE/cleanup.sh" run "$1" 2>&1)"; then
+    printf '%s\n' "$out" | grep '^left: '
+  else
+    printf 'cleanup of %s did not run, the next sweep tries again: %s\n' "$1" "$out"
+  fi
+  return 0
+}
+
 # task-field.sh prints why it wrote nothing; then there is nothing to go on with.
 field_edit() { bash "$HERE/task-field.sh" "$@" || exit 1; }
 
@@ -497,6 +509,9 @@ write_task() {
   # the results go in artifacts/. Only for a new task: the lead of an older folder may run pinned scripts that
   # know only report.md at its top level
   [ "$mode" != new ] || mkdir -p "$tdir/artifacts" || refuse "cannot make $tdir/artifacts"
+  # throwaway files go in tmp/, and cleanup.list names what the task makes elsewhere; only a task with a list is
+  # swept. update makes them for a split unit, which has no lead yet
+  mkdir -p "$tdir/tmp" && : >> "$tdir/cleanup.list" || refuse "cannot make $tdir/tmp and cleanup.list"
   write_findings "$tdir/findings.md" "$id" "$c/findings" "$mode" || refuse "cannot write findings.md"
   printf '%s\n' "$goal" | write_atomic "$tdir/goal.txt" || refuse "cannot write goal.txt"
   join_sections "$t" | write_atomic "$md" || refuse "cannot write $md"
@@ -559,6 +574,7 @@ stop_launch() {
   else
     set_status "$md" "Status: done | Now: $2, never launched | Next: - | Blocked on: -"
     echo "Status set to done ($2, never launched); the task folder stays as a record."
+    clean_up "$1"
   fi
   chain_hint "$1"
 }
@@ -608,10 +624,17 @@ record_decision() {
 
 # The worktree and its setup. Args: <id> <repo> <worktree>
 prepare_worktree() {
-  local id="$1" repo="$2" wt="$3" out rc=0 log="$DD/$1/setup.log"
+  local id="$1" repo="$2" wt="$3" out rc=0 log="$DD/$1/setup.log" restored=""
   fetch_base "$id" "$repo" || return 1
   if [ "$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)" != "build/$id" ]; then
-    if ! out="$(git -C "$repo" worktree add --no-track -b "build/$id" "$wt" "${S_base:-$BASE}" 2>&1)"; then
+    # a retry after a cleanup removed the checkout: it comes back from the branch, and is set up again
+    if [ -f "$DD/$id/cleanup.md" ] && git -C "$repo" rev-parse -q --verify "refs/heads/build/$id" >/dev/null 2>&1; then
+      restored=yes
+      out="$(restore_worktree "$DD/$id" "$repo" "$wt" 2>&1)" || rc=1
+    else
+      out="$(git -C "$repo" worktree add --no-track -b "build/$id" "$wt" "${S_base:-$BASE}" 2>&1)" || rc=1
+    fi
+    if [ "$rc" -ne 0 ]; then
       echo "not launched: $id: worktree add failed"
       printf '%s\n' "$out"
       echo "Show the user git's error above, ask them to fix it and /delegate again."
@@ -619,7 +642,8 @@ prepare_worktree() {
       return 1
     fi
   fi
-  grep -q '^- Intake: setup: ok (' "$DD/$id/task.md" && return 0   # done by an earlier --only-setup or try
+  # done by an earlier --only-setup or try, unless the checkout is a new one
+  [ -n "$restored" ] || ! grep -q '^- Intake: setup: ok (' "$DD/$id/task.md" || return 0
   out="$(bash "$HERE/worktree-setup.sh" "$repo" "$wt" "$log" 2>&1)" || rc=1
   if [ "$out" = "setup: none" ] && [ -n "$S_setup" ]; then
     report_setup "$repo" "$wt" "$log" "$S_setup" > "$TMPD/setup.out" 2>&1 || rc=1
@@ -755,6 +779,7 @@ cmd_decline() { # <id>
   check_no_lead "$1" "$(task_field "$md" Status)" "$(task_field "$md" Now)"
   set_status "$md" "Status: done | Now: declined, never launched | Next: - | Blocked on: -"
   echo "declined: $1"
+  clean_up "$1"
   chain_hint "$1"
 }
 
@@ -765,6 +790,7 @@ cmd_cancel_chain() { # <first id>
   for id in $ids; do
     set_status "$DD/$id/task.md" "Status: done | Now: cancelled, $1 never launched | Next: - | Blocked on: -"
     echo "cancelled: $id"
+    clean_up "$id"
   done
 }
 

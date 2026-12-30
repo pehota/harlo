@@ -338,7 +338,7 @@ Start latency is up to `CHECK_EVERY_MIN` after the predecessor's done ping.
 | Lead start | SessionStart, matcher `startup` (lead) | `lead-hooks.sh start` | Kills every live terminal labelled `task=<id> role=lead` except `$HARLO_LEAD`, only when task.md's `Lead:` equals `$HARLO_LEAD`; nothing when `HARLO_LEAD` is empty. Task id = the lead's own hc label `task=` (`hc get $HARLO_LEAD`). Never the last lead that might carry the task |
 | Wrong `pr` in task.md | PostToolUse, matcher `Bash\|Edit\|Write`; PostToolUseFailure, matcher `Bash` (lead) | `lead-hooks.sh status` | Reads task.md, not the command. A Status `pr` of the lead named in `Lead:` that is not the end of its pull request round becomes `implement`, and the lead is told (exit 2, stderr). A role's call corrects nothing. See [pull-requests.md](pull-requests.md) §2 |
 | Permission prompt | Notification, matcher `permission_prompt` (lead) | `lead-hooks.sh blocked` | `hc send <Ping:> "blocked: <id>, last Status: <status line>"`, on every prompt |
-| Every prompt in a session that ran /delegate (also the lead's `done: <id>` ping) | UserPromptSubmit (skill frontmatter, his session) | `close-done-leads.sh` | One `hc ls --json --label role=lead`; reads Status only for tasks with a live lead and kills those leads when the Status word is `done`, `landed` or `landing`, or `pr` with a Now other than `publish round <n>` and `publishing round <n>`; covers "stop"-ed tasks, which send no done ping. Then starts the scorecard of every finished task that has none and deletes the landed branches nothing needs (3.7) |
+| Every prompt in a session that ran /delegate (also the lead's `done: <id>` ping) | UserPromptSubmit (skill frontmatter, his session) | `close-done-leads.sh` | One `hc ls --json --label role=lead`; reads Status only for tasks with a live lead and kills those leads when the Status word is `done`, `landed` or `landing`, or `pr` with a Now other than `publish round <n>` and `publishing round <n>`; covers "stop"-ed tasks, which send no done ping. Then starts the scorecard of every finished task that has none and the cleanup sweep (3.7) |
 | Lead stops (ends its turn) | none | none | /goal keeps it going: "/goal is a wrapper around a session-scoped prompt-based Stop hook"; "If the model judges it not yet met, Claude starts another turn instead of returning control to you" ([GOAL](https://code.claude.com/docs/en/goal.md)) |
 | Lead dies or hangs | none (no event) | `delegation-watch.sh` | State table above |
 
@@ -376,10 +376,11 @@ Why right after done: Claude Code deletes
 transcripts after 30 days (`cleanupPeriodDays`), and most signals come from transcripts; task.md, checks.md
 and the diff stay. The first sweep after install scores every old finished task once.
 
-**Branch delete.** The same sweep, after starting the scorecards, deletes the branches of landed builds that
-nothing needs any more ([build-tasks.md](build-tasks.md), worktree lifecycle). Cost per sweep: one `awk` over every
-task.md and one `git for-each-ref` per repo that has a scored, landed task with no worktree. One stderr line per
-deleted branch.
+**Cleanup sweep.** The same sweep last starts `cleanup.sh sweep` detached. It cleans every ended task with a
+`cleanup.list` that is not clean for its state yet (a stopped one once its lead is gone, one whose cleanup a crash cut off) and deletes the branches
+of landed builds that nothing needs any more. What it removes and keeps: [build-tasks.md](build-tasks.md) §9, Cleanup.
+Cost per sweep: a few reads per task with a list, one `awk` over every task.md and one `git for-each-ref` per repo that
+has a scored, landed task with no worktree. Each task's result is in its `cleanup.md`.
 
 **Usage.**
 - `bash skills/delegate/scorecard.sh <task dir>`: score one task (also an archived copy anywhere).

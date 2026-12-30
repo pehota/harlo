@@ -522,7 +522,7 @@ for c in '"$HARLO_DELEGATE/pr.sh" merge x' '~/.claude/skills/delegate/pr.sh open
   'sh /h/harness/pr.sh publish x' '/bin/bash -x /h/pr.sh merge x' 'bash -o pipefail /h/pr.sh merge x' 'bash -- /h/pr.sh merge x' 'bash "/a b/pr.sh" merge x' "bash '/h/land.sh' x" \
   'DELEGATIONS_DIR=/d bash /h/pr.sh merge x' 'env X=1 bash /h/pr.sh merge x' 'rtk proxy bash /h/pr.sh merge x' 'nohup /h/pr.sh merge x &' 'echo x | xargs bash /h/pr.sh merge' \
   'echo "$(bash /h/pr.sh poll x)"' '. /h/pr.sh' 'source "$HARLO_DELEGATE/pr.sh"' 'if bash /h/land.sh x; then :; fi' 'bash \
-  /h/pr.sh merge x' 'cat /h/pr.sh; bash /h/pr.sh merge x' 'bash </dev/null /h/pr.sh merge x' 'zsh /h/pr.sh merge x'; do
+  /h/pr.sh merge x' '"$HARLO_DELEGATE/drop.sh" x' 'bash ~/.claude/skills/delegate/drop.sh x' 'cat /h/pr.sh; bash /h/pr.sh merge x' 'bash </dev/null /h/pr.sh merge x' 'zsh /h/pr.sh merge x'; do
   delivery "$c"; assert_eq "2|" "$RC|$OUT" "delivery: '$c' -> exit 2"
 done
 assert_has "outbox" "$ERR" "delivery: the deny names the way out"
@@ -530,7 +530,8 @@ for c in 'cat /h/pr.sh' 'grep -n merge skills/delegate/pr.sh skills/delegate/lan
   'bash -n skills/delegate/pr.sh' 'bash skills/delegate/test-pr.sh' 'bash test-land.sh' 'bash run-tests.sh' 'bash "$HARLO_DELEGATE/run-checks.sh" --full /t /w' 'echo pr.sh' 'git commit -m "fix; bash pr.sh merge"' \
   'bash "$HARLO_DELEGATE/ping.sh" x "done: x. Land: bash ~/.claude/skills/delegate/land.sh x"' "cat > f <<'EOF'
 bash pr.sh merge x
-EOF" 'ls -l pr.sh > land.sh' 'bash x.sh pr.sh' '. "$HARLO_DELEGATE/hc-session.sh"'; do
+EOF" 'ls -l pr.sh > land.sh' 'bash x.sh pr.sh' '. "$HARLO_DELEGATE/hc-session.sh"' \
+  'bash "$HARLO_DELEGATE/cleanup.sh" run x' 'bash "$HARLO_DELEGATE/cleanup.sh" add pid 5' 'cat /h/drop.sh' 'bash skills/delegate/test-cleanup.sh'; do
   delivery "$c"; assert_eq "0||" "$RC|$OUT|$ERR" "delivery: '$c' -> exit 0, silent"
 done
 # the harlo commands that deliver or trust, here and on another machine
@@ -540,10 +541,10 @@ for c in 'harlo land x' 'harlo pr open x' 'harlo pr merge x' 'harlo push x' 'har
   'HARLO_ELSEWHERE=1 harlo land x' 'sudo -E harlo land x' 'caffeinate -s harlo land x' 'cd /w && harlo push x' 'echo "$(harlo land x)"' 'harlo --machine $(cat m) land x' \
   'echo x | xargs harlo land' 'harlo \
   land x' 'go run . land x' 'go run ./cli push x' 'cd cli && go run . pr merge x' 'go -C cli run . trust x' 'go run -race ./cli --machine box land x' \
-  'go run /w/cli land x' 'go run github.com/pehota/harlo/cli land x' 'go run *.go land x'; do
+  'go run /w/cli land x' 'go run github.com/pehota/harlo/cli land x' 'go run *.go land x' 'harlo drop x' 'harlo drop x --machine box' 'harlo --machine box drop x' 'go run ./cli drop x'; do
   delivery "$c"; assert_eq "2|" "$RC|$OUT" "delivery: '$c' -> exit 2"
 done
-assert_has "harlo land, pr, push and trust" "$ERR" "delivery: the deny names the harlo commands"
+assert_has "harlo land, pr, push, trust and drop" "$ERR" "delivery: the deny names the harlo commands"
 assert_has "user" "$ERR" "delivery: the deny says who may"
 for c in 'harlo ls' 'harlo ls --machine box --json' 'harlo show x' 'harlo version' 'harlo new "land the plane"' 'harlo new --machine box --repo /r -- "push it"' \
   'harlo answer x land' 'harlo answer x "trust me"' 'harlo --machine box retry x' 'harlo machine ls' 'harlo board' 'harlo' 'which harlo' 'command -v harlo' \

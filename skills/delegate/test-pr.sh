@@ -162,8 +162,10 @@ printf 'feat: a "title" $(touch %s/pwned) `id`\n\nWhy: $HOME\nmore\n' "$TMP" > "
 echo "boom" > "$GHS/fail-pr list"; run_pr publish
 assert_eq retry "$(field .publish)" "publish 0: gh down after the push: retry"
 assert_eq "$(tip)" "$(remote_tip)" "publish 0: the branch was pushed"
+mkdir -p "$DIR/tmp"; : > "$DIR/cleanup.list"; echo x > "$DIR/tmp/note"
 rm "$GHS/fail-pr list"; run_pr publish
 assert_eq "done 0" "$(field .publish) $RC" "publish 0: done"
+assert_no_dir "$DIR/tmp" "publish 0: the cleanup ran, tmp/ is gone"; assert_dir "$WT" "publish 0: the worktree stays for the review"
 assert_eq false "$(field .poll_now)" "publish 0: the next poll waits its turn"
 assert_eq 'feat: a "title" $(touch '"$TMP"'/pwned) `id`' "$(cat "$GHS/title")" "publish 0: title verbatim"
 assert_eq 'Why: $HOME
@@ -446,6 +448,7 @@ printf '%s|%s\n' "${HC_SESSION:-}" "$*" >> "$HCS/log"
 case "$1" in
   get) if grep -qx -- "$2" "$HCS/live"; then echo '{"state": "live"}'; else echo '{"error": "nf"}'; exit 1; fi ;;
   run) [ ! -f "$HCS/fail-run" ] || { echo "no server" >&2; exit 1; } ;;
+  ls) echo '{"terminals":[]}' ;;
 esac
 STUB
 chmod +x "$TMP/bin/hc"
@@ -640,7 +643,7 @@ assert_no_dir "$WT" "merge: worktree removed though ancestry proves nothing"
 assert_eq "Landed: $(tip)" "$(grep '^Landed:' "$TASK")" "merge: the merged tip is recorded"
 assert_has "The branch $BRANCH is deleted after its scorecard and any task built on it." "$OUT" "merge: says when the branch goes"
 run_pr finish; assert_eq 0 "$RC" "finish again: nothing left"
-: > "$DIR/scorecard.md"; ( . ./close-done-leads.sh; delete_landed_branches ) 2>/dev/null
+: > "$DIR/scorecard.md"; ( . ./cleanup.sh; delete_landed_branches ) 2>/dev/null
 assert_eq "" "$(git -C "$REPO" rev-parse -q --verify "refs/heads/$BRANCH")" "sweep after a PR merge: branch deleted"
 run_pr finish; assert_eq 0 "$RC" "finish after the branch is gone: exit 0"
 case "$OUT" in *"Kept the branch"*|*"is deleted after"*) bad "finish after the branch is gone: claims nothing about it, got '$OUT'" ;; *) ok "finish after the branch is gone: claims nothing about it" ;; esac
@@ -726,6 +729,27 @@ assert_dir "$WT" "closed: worktree kept"
 run_pr open
 assert_eq "0 old" "$RC $(cat "$DIR/pr-old-1/body.md")" "closed: P works again, the old pr folder is kept aside"
 [ ! -e "$DIR/pr/body.md" ] && ok "closed: the new PR starts without the old text" || bad "closed: the new PR starts without the old text"
+setup_waiting f-closed-gone; git -C "$REPO" worktree remove "$WT"; mkdir -p "$DIR/tmp"; : > "$DIR/cleanup.list"; : > "$DIR/cleanup.md"
+edit view.json '.state = "CLOSED"'; run_pr finish
+assert_eq "0 done | Now: PR closed without a merge" "$RC $(status_of)" "closed without a worktree: back to done"
+assert_dir "$WT" "closed without a worktree: it is brought back from the branch"; assert_no_dir "$DIR/tmp" "closed: the cleanup ran"
+setup_waiting resume-gone; set_task_status "done | Now: stopped"; git -C "$REPO" worktree remove "$WT"; : > "$DIR/cleanup.md"
+run_pr open
+assert_eq "0 pr | Now: waiting for review" "$RC $(status_of)" "resume after a cleanup: P goes on"
+assert_dir "$WT" "resume after a cleanup: the worktree is back"
+assert_eq "$BRANCH" "$(git -C "$WT" rev-parse --abbrev-ref HEAD)" "resume after a cleanup: on the branch"
+[ ! -e "$DIR/cleanup.md" ] && ok "resume after a cleanup: the old marker is gone" || bad "resume after a cleanup: the old marker is gone"
+setup_waiting f-tmp; mkdir -p "$DIR/tmp"; : > "$DIR/cleanup.list"; echo x > "$DIR/tmp/note"; squash_merge.sh; run_pr finish
+assert_eq 0 "$RC" "merged: finished"; assert_no_dir "$DIR/tmp" "merged: the cleanup removed tmp/"
+setup_waiting f-paused; set_task_status "paused | Now: PR rounds stopped"; bash ./task-field.sh put-line "$TASK" "PR round" "PR round: 2"
+run_pr finish; assert_eq "1 paused | Now: PR rounds stopped" "$RC $(status_of)" "paused, PR open: finish refused"
+assert_has "a round is paused" "$ERR" "paused, PR open: says why"
+edit view.json '.state = "CLOSED"'; run_pr finish
+assert_eq "0 done | Now: PR closed without a merge" "$RC $(status_of)" "paused, PR closed: back to done"
+assert_eq "" "$(sed '/^## /q' "$TASK" | grep '^PR')" "paused, PR closed: no PR and no round header"
+OUT="$(bash ./drop.sh "$ID" 2>&1)"; assert_eq "0 done | Now: stopped, dropped" "$? $(status_of)" "paused, PR closed: then drop goes through ($OUT)"
+setup_waiting f-paused-merged; set_task_status "paused | Now: reply held"; squash_merge.sh; run_pr finish
+assert_eq "1 paused | Now: reply held" "$RC $(status_of)" "paused, PR merged: finish refused"
 setup_waiting f-closed2; edit view.json '.state = "CLOSED"'; run_pr finish; bash "$LAND" "$ID" >/dev/null 2>&1
 assert_eq "0 landed" "$? $(status_of | cut -d' ' -f1)" "closed: L works again"
 

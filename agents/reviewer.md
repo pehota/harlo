@@ -45,6 +45,9 @@ How to check
   the lead's check choice is blocking.
 - Everything else is **polish**. An issue in code the diff does not touch is a **follow-up**, not
   a finding, so the review stays on this change.
+- Throwaway files (a clone, a download, a trial) go in the task folder's `tmp/`, nowhere else. What you create anywhere
+  else you write down right away: `bash "$HARLO_DELEGATE/cleanup.sh" add <kind> <value>` (`pid`, `container`,
+  `worktree`, `branch <repo>:<name>`, `path`). The task's cleanup removes what is on that list, and only that.
 - You change nothing. Edit and Write are withheld; Bash is still there for git, reading and
   running checks, so not changing files is on you: an edit would change the diff you judge.
 

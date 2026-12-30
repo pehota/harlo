@@ -17,6 +17,7 @@ push stays yours).
 | `delegation-watch` | `skills/delegate/delegation-watch.sh` | Watcher: nudges a stopped lead once, then pings you; closes finished lead terminals |
 | `run-checks.sh` | `skills/delegate/run-checks.sh` | Build tasks: runs the command rows of the Done means table and the lead's scoped checks in the worktree, writes `checks.md` and prints one summary line with the diff hash; `--full` runs the full check (the lead's `## Full check`, or a CLAUDE.md `## Verify`), which must pass on the final code |
 | `context-used.sh` | `skills/delegate/context-used.sh` | Measures the lead's context; exit 1 or 2 triggers a self-handoff |
+| `cleanup.sh` | `skills/delegate/cleanup.sh` | Every task that ends, however it ends: removes its `tmp/` and what it wrote down (programs, containers, checkouts, branches, temp folders); keeps results and records |
 | `git-hooks/` (push fence) | `skills/delegate/git-hooks/` | Set as `core.hooksPath` in a build lead's launch env; `pre-push` refuses every push to a non-local remote (local paths and `file://` allowed) |
 | lead | `agents/lead.md` | Runs one task to its stop point; never does the research or certifies its own result; may make a small code edit |
 | researcher | `agents/researcher.md` | Answers one sub-question with sourced claims (read-only) |
@@ -38,6 +39,18 @@ harlo artifacts <id> change       # a build's diff, before and after landing
 
 On `harlo board`, open a card's Summary and press `a`. For a task on another machine add `--machine <name>`.
 See [`machines.md`](docs/delegation/machines.md) §2, Artifacts.
+
+## Clean up and drop
+
+A task cleans up after itself when it is done, landed, merged, stopped, dropped, declined or cancelled. Its results and
+records stay, and a checkout with uncommitted work is never removed. A done build keeps its checkout until you land or
+drop it.
+
+```
+harlo drop <id>     # stop a task you no longer want; its branch build/<id> stays
+```
+
+On `harlo board` press `D` twice on the card. What goes and what stays: [`build-tasks.md`](docs/delegation/build-tasks.md) §9, Cleanup.
 
 ## Install
 

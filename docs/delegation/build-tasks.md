@@ -303,9 +303,8 @@ reports in `findings.md` and the done ping that it started it.
 
 Containers a run starts (an app's dev script, compose, Testcontainers-using tests): the role that starts
 them snapshots the running ids (`podman ps -q` / `docker ps -q`) before and records the new ones after
-(after minus before); the verifier returns them, the lead copies them to `findings.md` so the record
-survives a handoff. At cleanup exactly those ids are stopped (`podman stop <ids>` / `docker stop <ids>`,
-then `rm` if the start created them); containers running before stay running. Never `compose down` (all
+(after minus before) with `cleanup.sh add container <id>`, so the record survives a handoff. The cleanup (§9)
+stops and removes exactly those; containers running before stay running. Never `compose down` (all
 build worktrees are named `worktree`, so compose project names collide across tasks and `down` can stop
 another task's or the user's containers), never stop the engine. An id from a parallel task is not
 recorded; when unsure, match name, label or project to this worktree.
@@ -346,7 +345,8 @@ verifier row's observed evidence is quoted; a reviewer verdict PASS is quoted wi
 line naming the commit that git rev-parse HEAD, quoted here too, shows at the end; a row or part the user
 accepted may fail when their answer is quoted; the change is one or more commits on build/<id>, rebased onto
 local main before that review, and git status there is clean; task.md says
-Status: done; and the done ping was sent, or the ping was refused and the refusal plus the ping text
+Status: done; a line "cleanup: <id> (done): <n> removed, <m> left" from cleanup.sh run, run after that Status, is
+quoted here; and the done ping was sent, or the ping was refused and the refusal plus the ping text
 are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
@@ -504,15 +504,15 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    onto the local `build/<pred>` (no fetch) instead, so the predecessor's commits stay under this branch (onto `main` when that branch is deleted).
    The done ping's Land line then says `build/<id>` contains `build/<pred>`'s commits, so
    land `build/<pred>` first or land this branch, which includes it.
-5. The lead and the watcher never remove the worktree: closing a lead terminal (the successor's
-   SessionStart hook for handoff leftovers, the /delegate skill's done-lead sweep for a done, landing or landed task,
-   [long-running.md](long-running.md) §3.6) leaves the worktree and `build/<id>` as they are. He lands it first (his rule: never delete a
+5. The worktree of a done build stays until he decides: closing a lead terminal (the successor's
+   SessionStart hook for handoff leftovers, the /delegate skill's done-lead sweep, [long-running.md](long-running.md) §3.6)
+   leaves it and `build/<id>` as they are. Only the cleanup below removes them. He lands it first (his rule: never delete a
    worktree before its work is transplanted) by asking his main session "land <id>", which runs
    `bash ~/.claude/skills/delegate/land.sh <id>` (the done ping's Land line). `land.sh` reads
    Type, Status, Repo and Worktree from task.md and, in the repo's main checkout, runs
    `git rebase build/<id>` (main moves onto the branch: trunk-based, never a merge). The order is:
    `Status: landing`, the rebase, `Status: landed | Now: landed on main, not pushed`, then
-   `git worktree remove` last, then it prints the push command. It never pushes. Among its success lines (and before the removal-failure message) it prints
+   the cleanup (below), which removes the worktree, then it prints the push command. It never pushes. Among its success lines (and before the removal-failure message) it prints
    `Full check: <the Result: header of <task dir>/full.md>.` (`passed`, `FAILED: <parts>`,
    `FAILED, also on main without this build: <parts>`, `nothing ran`), `Full check: none recorded.` (no
    full.md) or `Full check: result not recorded, see <full.md>.` (a full.md written before the header).
@@ -524,14 +524,67 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    can be cancelled at any point and rerun. Rerun on `landing`: a rebase in progress is reported and
    nothing changes; if `build/<id>` is already in main the rebase and the tree checks are skipped, then
    `landed`, then the removal. Rerun on `landed`: finishes a removal that is left (a half-deleted
-   worktree is removed with `--force`, only because `build/<id>` is in main, so no committed work is
-   lost; one that lost its `.git` file is deleted as a directory and pruned, only then and only as
-   the registered worktree path; a registered worktree whose directory is gone is pruned), else says nothing is left. A
+   worktree, with files only missing or its `.git` file gone, is removed; one with other uncommitted work stays), else says nothing is left. A
    removal that fails exits 1 and says to rerun. Chained tasks are landed one by one; landing a task
    does not mark its predecessor.
 
+   **Cleanup.** `skills/delegate/cleanup.sh` is the one script that stops and deletes what a task created. Every way a
+   task ends calls it, and no other script removes a task's checkout or branch. (`run-checks.sh` and `launch-checks.sh`
+   remove the temporary checkouts they make themselves.)
+
+   | The task is | Called by | Removed |
+   |---|---|---|
+   | research `done`; build `done`, not landed | the lead, before the done ping | what is on the list, and `tmp/` |
+   | in `pr`, after a round was published; its PR closed without a merge | `pr.sh publish`, `finish` | the same |
+   | `landed` | `land.sh`, `pr.sh finish` | the same, the checkout, and the branch once nothing needs it (below) |
+   | stopped | the sweep, once the lead is gone | the same and the checkout; the branch stays |
+   | dropped | `drop.sh` (`harlo drop`, `D` on the board) | as stopped |
+   | declined, cancelled, never launched | `intake.sh`, the watcher's chain cancel | as stopped |
+   | anything else (paused, a round running, a crashed lead) | nobody; a call is refused | nothing, the task goes on |
+
+   The sweep (`cleanup.sh sweep`, started by `close-done-leads.sh`, [long-running.md](long-running.md) §3.6) also takes
+   every ended task whose cleanup did not run, for example after a crash. It only looks at tasks with a `cleanup.list`,
+   so tasks that ended before there was one are left as they are.
+
+   *The list.* Throwaway files go in `<task dir>/tmp/`. What the lead, a role or the intake creates elsewhere is written
+   down right away: `cleanup.sh add <kind> <value> [<id>]` (the id comes from `HARLO_LEAD` when left out) appends one line
+   to `<task dir>/cleanup.list`, so it survives a handoff.
+
+   | Kind | Value | Removed only when |
+   |---|---|---|
+   | `pid` | a process id | it started at the recorded time (ids are reused); its child processes go with it |
+   | `container` | an id or name | podman or docker still lists the recorded id |
+   | `worktree` | an extra checkout | nothing in it is uncommitted, and its commit is on a branch, tag or remote |
+   | `branch` | `<repo>:<name>` | it is not `main`, `master` or `build/*`, and not older than the task; the output names its commit |
+   | `path` | a file or folder | it lies in the task's own folder outside its records, or in a temp folder |
+
+   `add` refuses anything a task may not create, and the removal checks the same again: a home folder, a repo's main
+   checkout, another task's folder, a path that now leads through a symlink, a container engine. It never runs a compose
+   down. An item that was removed is marked `gone`, so a later run never deletes a same-named thing somebody made since.
+
+   *What stays.* Always: `artifacts/`, `raw/`, `pr/`, the pinned `harness/` and every file at the top of the task folder
+   (task.md, findings.md, verdicts, checks.md, full.md, spawn-counts.log, scorecard.md and its logs), so a scorecard can
+   be written after the cleanup. A checkout, the task's own or an extra one, stays while it has uncommitted work, is
+   locked, or holds commits that would be lost, and what cannot be checked stays too. That holds for every checkout made with
+   `git worktree add`, also one of another repo that lies in `tmp/`. A clone in `tmp/`, or a trial repo there with its own checkouts, is throwaway.
+
+   *Result.* One `removed:` line per thing, one `left: <what>: <why>` line per thing that stays, then
+   `cleanup: <id> (<state>): <n> removed, <m> left`; the same goes to `<task dir>/cleanup.md`, written last, so a run
+   that was cut off counts as not run and can be repeated. The /goal asks for that line, and `ping.sh` refuses a
+   `done:` ping until `cleanup.sh check` passes: it ran for this state, nothing was
+   recorded since, and `tmp/` holds nothing but what a `left:` line names. What was left does not hold up
+   done; `ping.sh` adds it to the ping.
+
+   *Dropping.* `drop.sh <id>` sets `Status: done | Now: stopped, dropped`, stops the task's lead and runs the cleanup.
+   It refuses a landed task, one with a pull request (close that on GitHub first: the task goes back to `done`, by itself or, when it is
+   paused or stopped, with `pr.sh finish <id>`, which `drop.sh` then names) and one
+   whose intake is still writing it. A second run changes nothing. Tasks queued after it are cancelled by the chain rule.
+
+   *Bringing a checkout back.* The branch of a stopped or dropped build stays: `git worktree add <folder> build/<id>`.
+   `P` on a build that was stopped during a pull request round does it by itself, and so does a retry of a task that never launched.
+
    **The branch of a landed build.** `land.sh` and `pr.sh` write `Landed: <sha>` (the branch's tip) into task.md
-   before `Status: landed`. The sweep ([long-running.md](long-running.md) §3.6) deletes `build/<id>` when all hold:
+   before `Status: landed`. The cleanup deletes `build/<id>` when all hold, usually in a later sweep, after the scorecard:
    the task is a landed build with that line and the tip is still that commit; it has a `scorecard.md`; its
    worktree is gone and no worktree has the branch checked out; every task naming it in `After:` is finished
    (`landed`, or `done` and stopped, cancelled, never launched or research). The delete names the sha, so a branch
@@ -589,14 +642,15 @@ a variable (`$X pr merge`), a wrapper the parser does not know (`unbuffer gh`), 
 clients such as `curl` with a token. It stops accidents and simple injections, not a lead that means to write.
 Proof: `test-handoff-gate.sh`.
 
-**Delivery fence.** `pr.sh` and `land.sh` deliver a build with the user's login, and a merge deploys. So the same hook, with
+**Delivery fence.** `pr.sh` and `land.sh` deliver a build with the user's login, and a merge deploys; `drop.sh` ends a task
+and removes its checkout. So the same hook, with
 the same parser, denies a lead and its roles every run of a script with one of these names (exit 2): by its path (pinned,
 live or relative), through `bash`, `sh`, `zsh`, `dash` or `ksh` with options, sourced, behind a wrapper, a `VAR=x` or a
 redirect. No lead needs them: the user, the board and the watcher run them, and those are not behind the hook. Reading
 them passes (`cat`, `grep`, `git diff`, `shellcheck`, `bash -n`), and so do their tests (`test-pr.sh`). It goes by the
-file name, so a script of the repo that is called `pr.sh` or `land.sh` is denied too. Known limits: those of the GitHub
+file name, so a script of the repo that is called `pr.sh`, `land.sh` or `drop.sh` is denied too. Known limits: those of the GitHub
 fence, a copy under another name, and the script fed to a shell on stdin (`bash < pr.sh`).
-`harlo land`, `pr`, `push` and `trust` are denied the same way, here and with `--machine`, also through `go run`: they
+`harlo land`, `drop`, `pr`, `push` and `trust` are denied the same way, here and with `--machine`, also through `go run`: they
 run these scripts, push main or grant trust ([machines.md](machines.md) §2).
 Proof: `test-handoff-gate.sh`.
 

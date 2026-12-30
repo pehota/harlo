@@ -353,6 +353,7 @@ cat > "$CH/bin/hc" <<'HCSTUB'
 case "$1" in
   get) if [ "${STUB_PRED:-gone}" = live ]; then echo '{"state":"live","status":{"state":"working"}}'; else echo '{"error":"unknown"}'; fi ;;
   send) echo "$HC_SESSION $*" >> "$CH_DIR/sent" ;;
+  ls) echo '{"terminals":[]}' ;;
 esac
 HCSTUB
 chmod +x "$CH/bin/hc"
@@ -416,7 +417,25 @@ assert_eq "" "$(launched)" "chain setup failed: no launch"
 assert_has "paused | Now: can't launch: worktree setup failed | Next: fix the repo's setup, then retry" "$(nxt_status)" "chain setup failed: Status like the intake's can't-launch stop"
 assert_has "broken-here" "$(cat "$CH/d/b-2-second/setup.log" 2>/dev/null)" "chain setup failed: output in the task folder's setup.log"
 assert_has "b-2-second" "$(cat "$CH/sent" 2>/dev/null)" "chain setup failed: the user is pinged"
+# dropped while its setup ran: neither paused nor launched, and cleaned up
+drop_it="bash '$PWD/task-field.sh' set-line '$CH/d/b-2-second/task.md' Status 'Status: done | Now: stopped, dropped | Next: - | Blocked on: - | Updated: x'"
+for rc in 4 0; do
+  make_chain "landed | Now: all green"
+  set_pred_setup "$drop_it; exit $rc"
+  STUB_PRED=gone chain_cycle
+  assert_eq "" "$(launched)" "chain dropped during setup (exit $rc): no launch"
+  assert_has "done | Now: stopped, dropped" "$(nxt_status)" "chain dropped during setup (exit $rc): the Status stays"
+  assert_eq "" "$(cat "$CH/sent" 2>/dev/null)" "chain dropped during setup (exit $rc): no ping"
+  assert_eq gone "$([ -d "$CH/wt" ] || echo gone)" "chain dropped during setup (exit $rc): cleaned up"
+done
 git -C "$CH/repo" branch -f build/b-1-first "$(git -C "$CH/repo" rev-list --max-parents=0 HEAD)"   # back to the init commit
+
+# a cancelled task is cleaned up
+make_chain "done | Now: cancelled, b-0 stopped, never launched"
+mkdir -p "$CH/d/b-2-second/tmp"; : > "$CH/d/b-2-second/cleanup.list"; echo x > "$CH/d/b-2-second/tmp/note"
+chain_cycle
+assert_eq chain-cancel "$CYCLE_ACTION" "cancelled chain: chain-cancel"
+assert_eq gone "$([ -e "$CH/d/b-2-second/tmp" ] || echo gone)" "cancelled chain: the cleanup removed tmp/"
 
 make_chain "done | Now: all green"
 STUB_PRED=gone chain_cycle

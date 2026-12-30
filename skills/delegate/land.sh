@@ -7,8 +7,10 @@
 #
 # Reads Type, Status, Repo and Worktree from <DELEGATIONS_DIR>/<id>/task.md.
 # A land can be cancelled at any point and rerun: Status goes
-# done -> landing -> landed, and the worktree is removed last.
-# The branch's tip, when it is in main, is recorded as `Landed: <sha>` before `landed`; close-done-leads.sh deletes the branch later.
+# done -> landing -> landed, and the worktree is removed last, by cleanup.sh (which also removes what else the
+# task made).
+# The branch's tip, when it is in main, is recorded as `Landed: <sha>` before `landed`; cleanup.sh deletes the branch once
+# nothing needs it.
 # From `done`: refuses loudly (stderr, exit 1) and changes nothing when the
 # task.md is missing, the task is not a build, its Status is not done, landing
 # or landed, a pull request delivers it (Status pr, or a `PR:` header line; see pr.sh), the repo's main checkout is dirty or not on `main`, the task
@@ -21,11 +23,9 @@
 # Rerun on `landing`: a rebase in progress in the repo is reported and nothing
 # changes; if build/<id> is already in main the rebase and the tree checks are
 # skipped; then landed, then the removal.
-# Rerun on `landed`: finishes a removal that is left (a half-deleted worktree is
-# removed with --force, only because build/<id> is in main, so no committed work
-# is lost; one that lost its .git file is deleted as a directory and pruned, only
-# then and only if it is the registered worktree path; a registered worktree
-# whose directory is gone is pruned), else says
+# Rerun on `landed`: finishes a removal that is left (cleanup.sh: a half-deleted worktree, with only files
+# missing or its .git file gone, is removed; one with other uncommitted work, or with build/<id> not landed,
+# stays), else says
 # nothing is left. A removal that fails exits 1 and says to rerun.
 # It never pushes.
 #
@@ -120,21 +120,25 @@ full_check_line() {
   if [ -n "$result" ]; then echo "Full check: $result."; else echo "Full check: result not recorded, see $1."; fi
 }
 
-# Last step of a land: removes the worktree, exit 1 with the state on failure.
+# Last step of a land: the task's cleanup, which removes the worktree; exit 1 with the state while it is there.
 finish_removal() {
   local repo="$1" worktree="$2" id="$3"
-  local full passed="Full check: passed."
+  local full passed="Full check: passed." out left
   full="$(full_check_line "$DELEGATIONS_DIR/$id/full.md")"
-  remove_worktree "$repo" "$worktree" in_main "$repo" "$id" || {
+  out="$(DELEGATIONS_DIR="$DELEGATIONS_DIR" bash "$DELIVER_CLEANUP" run "$id" 2>&1)"
+  left="$(printf '%s\n' "$out" | grep -e '^left: ' -e '^cleanup: refused')"
+  if [ -d "$worktree" ] || worktree_registered "$repo" "$worktree"; then
     echo "$full"   # the build is landed already
     echo "land: build/$id is landed on main and Status is landed." >&2
     echo "land: removing $worktree failed." >&2
+    [ -z "$left" ] || printf '%s\n' "$left" >&2
     echo "land: rerun land to finish the removal." >&2
     exit 1
-  }
+  fi
   [ "$full" = "$passed" ] || echo "$full"   # a warning is the first line the popup shows
   echo "Landed build/$id on main in $repo."
   echo "Removed the worktree $worktree."
+  [ -z "$left" ] || printf '%s\n' "$left"
   branch_line "$repo" "$DELEGATIONS_DIR/$id/task.md" "$id"
   [ "$full" != "$passed" ] || echo "$full"
   echo "Not pushed."

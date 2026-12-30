@@ -1,15 +1,18 @@
 #!/bin/bash
 #
 # deliver-lib.sh — what the two ways to deliver a done build share: land.sh (local main) and pr.sh (a pull
-# request). The tree checks, the Status writes, the landed branch and the worktree removal.
+# request). The tree checks, the Status writes and what becomes of the landed branch. The worktree is removed by
+# cleanup.sh, which this sources for worktree_registered.
 # Design: docs/delegation/pull-requests.md §5, docs/delegation/build-tasks.md §9.
 #
 # Sourced only. The caller sets DELIVER_CMD (land or pr), the prefix of every refusal.
 
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 1
 . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/cleanup.sh" || exit 1
 
 DELIVER_TASK_FIELD="$(dirname "${BASH_SOURCE[0]}")/task-field.sh"
+DELIVER_CLEANUP="$(dirname "${BASH_SOURCE[0]}")/cleanup.sh"
 
 refuse() {
   echo "$DELIVER_CMD: refused: $*" >&2
@@ -51,7 +54,7 @@ set_status() {
 
 # ---- the landed branch -------------------------------------------------------------------------
 
-# Records what of build/<id> is delivered, a `Landed: <sha>` header line: close-done-leads.sh deletes the
+# Records what of build/<id> is delivered, a `Landed: <sha>` header line: cleanup.sh deletes the
 # branch only while its tip is that commit, scorecard.sh diffs against it once the branch is gone.
 # Written before `Status: landed`. Args: <task.md> <sha>
 record_landed() {
@@ -67,43 +70,4 @@ branch_line() {
   else
     echo "Kept the branch build/$3."
   fi
-}
-
-# ---- worktree removal --------------------------------------------------------------------------
-
-# True when git still lists the worktree. Args: <repo> <worktree>
-worktree_registered() {
-  local repo="$1" worktree="$2" physical
-  physical="$(cd "$(dirname "$worktree")" 2>/dev/null && pwd -P)/$(basename "$worktree")"
-  git -C "$repo" worktree list --porcelain | grep -qxF -e "worktree $worktree" -e "worktree $physical"
-}
-
-# Removes a half-deleted worktree directory that has lost its .git file (git
-# refuses to remove it then). Only the exact registered worktree path, never
-# the repo itself or a parent of it. Args: <repo> <worktree>
-remove_gitless_dir() {
-  local repo="$1" worktree="$2" physical_repo physical_wt
-  [ -n "$worktree" ] || return 1
-  physical_repo="$(cd "$repo" && pwd -P)" || return 1
-  physical_wt="$(cd "$worktree" && pwd -P)" || return 1
-  [ "$physical_wt" != / ] || return 1
-  case "$physical_repo/" in "$physical_wt/"*) return 1 ;; esac
-  worktree_registered "$repo" "$worktree" || return 1
-  rm -rf "$worktree"
-}
-
-# Removes the worktree and whatever is left of it. Plain remove first (git refuses it on a dirty one);
-# --force, and deleting a directory that lost its .git file, only when the caller's proof that no work is
-# lost holds: a command, run as given. Missing dir: prune. Returns 1 when it is still there.
-# Args: <repo> <worktree> <proof command> [<arg>...]
-remove_worktree() {
-  local repo="$1" worktree="$2"
-  shift 2
-  if [ -d "$worktree" ]; then
-    git -C "$repo" worktree remove "$worktree" 2>/dev/null \
-      || { "$@" && git -C "$repo" worktree remove --force "$worktree"; } \
-      || { [ ! -e "$worktree/.git" ] && "$@" && remove_gitless_dir "$repo" "$worktree"; }
-  fi
-  [ -d "$worktree" ] || git -C "$repo" worktree prune
-  [ ! -d "$worktree" ] && ! worktree_registered "$repo" "$worktree"
 }

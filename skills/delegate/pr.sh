@@ -19,7 +19,7 @@
 #   poll     (watcher) reads the PR, writes pr/state.json, sets the waiting Now, prints one JSON line:
 #            {"verdict": busy|round|ready|wait|diverged|merged|closed|error, ...}. Never writes to GitHub.
 #   merge    (M on the board) merges what GitHub calls mergeable, then finish.
-#   finish   after a merge: local main fast-forwarded, landed, worktree removed; after a close: back to done.
+#   finish   after a merge: local main fast-forwarded, landed, worktree removed (cleanup.sh); after a close: back to done.
 #
 # Exit 0 success, 1 refused or not finished (the reason on stderr; publish and poll: in the JSON), 2 usage.
 # Every subcommand can be rerun after a crash at any step. One pr.sh runs per task (<task dir>/pr.lock).
@@ -392,6 +392,20 @@ sync_branch() {
     || { SYNC_WHY="could not fast-forward $WT to the PR's head $remote: $(git_error)"; return 1; }
 }
 
+# A worktree that a cleanup removed (the task was stopped during a round) comes back from the branch, set up
+# again. Returns 1 when it cannot be added.
+bring_back_worktree() {
+  local setup
+  [ ! -d "$WT" ] || return 0
+  restore_worktree "$TASK_DIR" "$REPO" "$WT" >/dev/null 2>"$WORK/git.err" || return 1
+  setup="$(bash "$PR_HERE/worktree-setup.sh" "$REPO" "$WT" "$TASK_DIR/setup.log" 2>/dev/null)" || echo "pr: $setup, see $TASK_DIR/setup.log" >&2
+}
+
+# The task's cleanup where its result changes nothing here; <task dir>/cleanup.md holds it.
+run_cleanup() {
+  DELEGATIONS_DIR="$DELEGATIONS_DIR" bash "$DELIVER_CLEANUP" run "$ID" >/dev/null 2>&1 || true
+}
+
 # ---- open --------------------------------------------------------------------------------------
 
 # Refuses unless the task is a done build that ran to its end, or one whose pull request goes on (RESUME=yes): it
@@ -489,6 +503,7 @@ unpublished_advice() {
 cmd_open() {
   local prs url="" base head notes
   check_done
+  [ "$RESUME" = no ] || bring_back_worktree || refuse "could not bring back the worktree $WT: $(git_error)"
   check_worktree
   check_access
   fetch_main || refuse "could not fetch origin/main: $(git_error)"
@@ -645,6 +660,7 @@ published() {
         { put_line "PR round" "$((ROUND + 1))" && set_status "$TASK_MD" paused "reply held" "$question" "your call"; } || cannot_write
       else
         set_waiting "waiting for review" || cannot_write
+        run_cleanup
       fi ;;
     *)
       printf 'Publish of round %s stopped (%s): %s\n' "$ROUND" "$1" "${2:-}" > "$PR_DIR/problem.txt"
@@ -991,29 +1007,18 @@ tip_was_merged() {
   is_ancestor "$tip" "$PR_HEAD"
 }
 
-# The proof for a forced removal: the worktree holds nothing but the rest of a removal that was cut off (its
-# .git file is gone, or files are only missing). A removal starts only on a clean worktree.
-only_deletions() {
-  local out
-  [ -e "$WT/.git" ] || return 0
-  out="$(git -C "$WT" status --porcelain)" || return 1
-  [ -z "$(printf '%s' "$out" | grep -v '^ D ')" ]
-}
-
-# Removes the worktree of a merged PR, or says on stderr why it stays and returns 1.
+# After a merge: the task's cleanup, which removes the worktree. Prints what it left; returns 1 while the
+# worktree is still there.
 remove_merged_worktree() {
-  if [ ! -d "$WT" ] && ! worktree_registered "$REPO" "$WT"; then return 0; fi
-  if ! tip_was_merged; then
-    echo "pr: kept the worktree $WT: $BRANCH has commits that were not merged (local $(local_tip), merged $PR_HEAD)." >&2
+  local out left
+  out="$(DELEGATIONS_DIR="$DELEGATIONS_DIR" bash "$DELIVER_CLEANUP" run "$ID" 2>&1)"
+  left="$(printf '%s\n' "$out" | grep -e '^left: ' -e '^cleanup: refused')"
+  if [ -d "$WT" ] || worktree_registered "$REPO" "$WT"; then
+    echo "pr: kept the worktree $WT (local $(local_tip), merged $PR_HEAD)." >&2
+    [ -z "$left" ] || printf '%s\n' "$left" >&2
     return 1
   fi
-  if [ -e "$WT/.git" ] && [ "$(git -C "$WT" symbolic-ref -q HEAD)" != "refs/heads/$BRANCH" ]; then
-    echo "pr: kept the worktree $WT: it is not on $BRANCH." >&2
-    return 1
-  fi
-  remove_worktree "$REPO" "$WT" only_deletions 2>/dev/null && return 0
-  echo "pr: kept the worktree $WT: it has uncommitted work or is locked." >&2
-  return 1
+  [ -z "$left" ] || printf '%s\n' "$left"
 }
 
 # After a merge; needs read_view. Returns 1 while something is left: main not updated (Status stays pr) or
@@ -1031,6 +1036,8 @@ finish_merged() {
     tip="$(local_tip)"
     ! tip_was_merged || record_landed "$TASK_MD" "$tip" || cannot_write   # unmerged commits: no line, the branch stays
     set_status "$TASK_MD" landed "PR merged, local main updated" "-" || cannot_write
+  elif [ -z "$(own_line "$TASK_MD" Landed)" ] && tip_was_merged; then
+    record_landed "$TASK_MD" "$(local_tip)" || cannot_write
   fi
   echo "Merged: $PR_URL"
   echo "Local main in $REPO is up to date."
@@ -1046,21 +1053,23 @@ cmd_finish() {
   local number
   case "$PHASE" in
     pr) if round_running; then refuse "a round is running (Now: $NOW)"; fi ;;
-    paused) refuse "a round is paused (Now: $NOW)" ;;
-    done|landed) ;;
+    done|landed|paused) ;;   # paused: only a closed pull request, checked below
     *) refuse "Status is '${PHASE:-none}', a round is running or there is no pull request" ;;
   esac
   [ -n "$PR_URL" ] || refuse "no pull request (no PR: line in $TASK_MD)"
   load_github_repo || refuse "origin of $REPO is not a GitHub repo"
   number="$(pr_number "$PR_URL")" || refuse "PR: $PR_URL is not a pull request of $GH"
   read_view "$number" || refuse "could not read $PR_URL: $(gh_error)"
+  [ "$PHASE" != paused ] || [ "$PR_STATE" = CLOSED ] || refuse "a round is paused (Now: $NOW)"
   case "$PR_STATE" in
     MERGED) finish_merged ;;
     CLOSED)
       [ "$PHASE" != landed ] || refuse "Status is landed, but $PR_URL was closed without a merge"
       rm -f "$TASK_DIR/scorecard.md" "$TASK_DIR/scorecard.log"
       # Status first: with the PR line still there a rerun finds its way
-      { set_status "$TASK_MD" "done" "PR closed without a merge" "land it or open a PR" && drop_line PR; } || cannot_write
+      { set_status "$TASK_MD" "done" "PR closed without a merge" "land it or open a PR" && drop_line "PR round" && drop_line PR; } || cannot_write
+      bring_back_worktree || echo "pr: could not bring back the worktree $WT" >&2
+      run_cleanup
       echo "$PR_URL was closed without a merge."
       echo "The task is done again: L lands it, P opens a new pull request." ;;
     *) refuse "$PR_URL is still open" ;;

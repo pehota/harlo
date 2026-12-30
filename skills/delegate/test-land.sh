@@ -238,11 +238,16 @@ assert_eq 0 "$RC" "nothing left: exit 0"
 assert_eq "Build build/locked is already landed.
 Its worktree is removed, nothing is left to do." "$OUT" "nothing left: one sentence per line"
 
-# half-deleted worktree after landing: files gone / untracked left behind
+# half-deleted worktree after landing: a file that is not the rest of a removal is uncommitted work, so it stays;
+# with only files missing it goes
 setup half build done
 git -C "$REPO" rebase -q build/half
 set_status "$TASK" "Status: landed | Now: landed on main, not pushed | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"
 rm "$WT/f"; echo junk > "$WT/untracked"
+run_land half
+assert_eq "1 junk" "$RC $(cat "$WT/untracked")" "half-deleted with an untracked file: kept"
+case "$ERR" in *"left: checkout $WT: it has uncommitted work"*) ok "half-deleted with an untracked file: says why" ;; *) bad "half-deleted with an untracked file: says why, got '$ERR'" ;; esac
+rm "$WT/untracked"
 run_land half
 assert_eq 0 "$RC" "half-deleted: exit 0"
 [ ! -d "$WT" ] && ok "half-deleted: worktree gone" || bad "half-deleted: worktree gone"
@@ -362,7 +367,7 @@ git -C "$REPO" worktree unlock "$WT"
 setup swept build done
 run_land swept
 : > "$DELEGATIONS_DIR/swept/scorecard.md"
-( . ./close-done-leads.sh; delete_landed_branches ) 2>/dev/null
+( . ./cleanup.sh; delete_landed_branches ) 2>/dev/null
 git -C "$REPO" rev-parse -q --verify refs/heads/build/swept >/dev/null && bad "sweep after land: branch deleted" || ok "sweep after land: branch deleted"
 run_land swept
 assert_eq "0 Build build/swept is already landed.
@@ -378,12 +383,24 @@ echo late > "$WT/late"; git -C "$WT" add late; git -C "$WT" commit -qm LATE
 HOOK
 chmod +x "$REPO/.git/hooks/post-rewrite"
 run_land late
-assert_eq "0 LATE" "$RC $(git -C "$REPO" show -s --format=%s build/late)" "late commit: land succeeds, the commit reached the branch"
+assert_eq "1 LATE" "$RC $(git -C "$REPO" show -s --format=%s build/late)" "late commit: the checkout with an unlanded commit stays"
 assert_eq "" "$(grep '^Landed:' "$TASK")" "late commit: no Landed: line"
-case "$OUT" in *"Kept the branch build/late."*) ok "late commit: says the branch is kept" ;; *) bad "late commit: says the branch is kept, got '$OUT'" ;; esac
+[ -d "$WT" ] && ok "late commit: worktree kept" || bad "late commit: worktree kept"
+case "$ERR" in *"left: checkout $WT: build/late has commits that were not landed"*) ok "late commit: says why" ;; *) bad "late commit: says why, got '$ERR'" ;; esac
 : > "$DELEGATIONS_DIR/late/scorecard.md"
-( . ./close-done-leads.sh; delete_landed_branches ) 2>/dev/null
+( . ./cleanup.sh; delete_landed_branches ) 2>/dev/null
 assert_eq LATE "$(git -C "$REPO" log -1 --format=%s build/late 2>/dev/null)" "late commit: the sweep keeps the branch, LATE still reachable"
+
+# ---- land runs the task's cleanup: tmp/ and the listed things go with the worktree, the records stay ----------
+setup clean build done
+mkdir -p "$DELEGATIONS_DIR/clean/tmp/x" "$DELEGATIONS_DIR/clean/artifacts"
+: > "$DELEGATIONS_DIR/clean/cleanup.list"; : > "$DELEGATIONS_DIR/clean/artifacts/report.md"
+git -C "$REPO" worktree add -q --detach "$DELEGATIONS_DIR/clean/tmp/extra" main
+run_land clean
+assert_eq "0 " "$RC $(ls "$DELEGATIONS_DIR/clean/tmp" 2>/dev/null)" "cleanup on land: tmp/ is gone"
+assert_eq 1 "$(git -C "$REPO" worktree list | wc -l | tr -d ' ')" "cleanup on land: the extra checkout and the worktree are gone"
+[ -f "$DELEGATIONS_DIR/clean/artifacts/report.md" ] && ok "cleanup on land: artifacts stay" || bad "cleanup on land: artifacts stay"
+assert_eq landed "$(sed -n '1s/.*(\([a-z]*\)).*/\1/p' "$DELEGATIONS_DIR/clean/cleanup.md")" "cleanup on land: marked for the landed state"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

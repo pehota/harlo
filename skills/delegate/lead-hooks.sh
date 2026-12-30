@@ -105,13 +105,6 @@ task_id() {
   printf '%s\n' "$id"
 }
 
-# Print the names of live terminals labelled task=<id> role=lead, in the
-# session of the task. Args: <task.md> <task id>
-live_leads() {
-  hc_for_task "$1" ls --json --label "task=$2" --label role=lead 2>/dev/null \
-    | jq -r '.terminals[] | select(.state=="live") | .name // empty' 2>/dev/null
-}
-
 # SessionStart: kill this task's leftover leads.
 start() {
   local id file name names=()

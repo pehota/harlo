@@ -8,7 +8,9 @@
 # and runs `HC_SESSION=<session> hc send <target> <text>`: terminal ids are
 # unique only per session, so a bare `hc send <target>` from the leads session
 # could land on the wrong terminal. With `Ping: board` (tasks started by an intake) it appends
-# `<YYYY-MM-DD HH:MM:SS><TAB><id><TAB><text>` to DELEGATIONS_DIR/.pings instead and exits 0. Exits non-zero, loud, when the task.md or
+# `<YYYY-MM-DD HH:MM:SS><TAB><id><TAB><text>` to DELEGATIONS_DIR/.pings instead and exits 0.
+# A text starting with `done:` is refused unless `cleanup.sh check` passes, and gets what the cleanup left.
+# Exits non-zero, loud, when the task.md or
 # the target is missing or hc refuses; hc's exit code and stderr pass through.
 # task.md under DELEGATIONS_DIR (default ~/.harlo/delegations).
 
@@ -21,6 +23,16 @@ text="${2:-}"
 
 task_md="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/$id/task.md"
 [ -f "$task_md" ] || { echo "ping.sh: no task.md for $id ($task_md)" >&2; exit 1; }
+
+# A task is not done before its cleanup ran; what it could not remove goes with the ping, so the user hears it.
+case "$text" in
+  done:*)
+    here="$(dirname "${BASH_SOURCE[0]}")"
+    why="$(bash "$here/cleanup.sh" check "$id" 2>&1)" \
+      || { echo "ping.sh: done ping refused: ${why#cleanup: }. Run: bash $here/cleanup.sh run $id, then ping again." >&2; exit 1; }
+    left="$(sed -n 's/^left: //p' "${task_md%/task.md}/cleanup.md" | awk 'NR > 1 { printf "; " } { printf "%s", $0 }')"
+    [ -z "$left" ] || text="$text Not cleaned up: $left." ;;
+esac
 
 target="$(task_field "$task_md" "Ping")"
 [ -n "$target" ] || { echo "ping.sh: no Ping: target in $task_md" >&2; exit 1; }

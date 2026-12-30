@@ -10,6 +10,7 @@
 set -u
 cd "$(dirname "$0")" || exit 1
 . ./close-done-leads.sh || { echo "cannot source close-done-leads.sh" >&2; exit 1; }
+export CLEANUP_SH=/usr/bin/true   # only the cases below that say so start a sweep
 
 PASS=0
 FAIL=0
@@ -229,7 +230,8 @@ dependent() {
   : > "$BR/d/$1/scorecard.md"
 }
 has_branch() { git -C "$REPO" rev-parse -q --verify "refs/heads/build/$1" >/dev/null && echo yes || echo no; }
-delete_pass() { DELEGATIONS_DIR="$BR/d" delete_landed_branches >"$BR/out" 2>"$BR/err"; }
+# the branches are deleted by the cleanup sweep, which close-done-leads.sh starts detached
+delete_pass() { DELEGATIONS_DIR="$BR/d" bash ./cleanup.sh sweep >"$BR/out" 2>"$BR/err"; }
 
 landed_task gone
 git -C "$REPO" config branch.build/gone.remote origin
@@ -253,13 +255,10 @@ done
 landed_task read; dependent dep-read "done | Now: report written" read research
 landed_task fan-a; landed_task fan-b; dependent dep-fan "queued | Now: waits" "fan-a, fan-b"
 
-: > "$HC_LOG"
-PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$BR/d" SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SCORE_LOG" \
-  bash ./close-done-leads.sh --sweep </dev/null >"$BR/out" 2>"$BR/err"
-assert_eq 0 "$?" "branches: --sweep exits 0"
-assert_eq "" "$(cat "$BR/out")" "branches: nothing on stdout"
+delete_pass
+assert_eq 0 "$?" "branches: the sweep exits 0"
 assert_eq no "$(has_branch gone)" "branches: a landed and scored build loses its branch"
-assert_eq 1 "$(grep -c 'deleted branch build/gone ' "$BR/err")" "branches: one stderr line per deleted branch"
+assert_eq 1 "$(grep -c '^removed: branch .*:build/gone (was ' "$BR/out")" "branches: one line per deleted branch"
 assert_eq "" "$(git -C "$REPO" config --get branch.build/gone.remote)" "branches: its config section goes too"
 assert_eq yes "$(has_branch no-score)" "branches: kept while the scorecard is missing"
 assert_eq yes "$(has_branch moved)" "branches: kept when the tip moved"
@@ -278,11 +277,28 @@ assert_eq "no no" "$(has_branch fan-a) $(has_branch fan-b)" "branches: deleted o
 delete_pass
 assert_eq "" "$(cat "$BR/out" "$BR/err")" "branches: a pass over deleted branches says nothing"
 
-# the hook's pass does it too
-landed_task by-hook
-printf '{"hook_event_name":"UserPromptSubmit"}\n' | PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$BR/d" \
-  SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SCORE_LOG" bash ./close-done-leads.sh >"$BR/out" 2>"$BR/err"
-assert_eq "no " "$(has_branch by-hook) $(cat "$BR/out")" "branches: the hook's pass deletes, silent on stdout"
+# ---- the cleanup sweep is started from the watcher's call and from the hook, detached ------------------------
+cat > "$TMP/bin/cleanup.sh" <<'EOF'
+#!/bin/bash
+# waits for CLEAN_GATE, so a caller that waits for the sweep is caught
+for _ in $(seq 1 200); do [ -e "$CLEAN_GATE" ] && break; sleep 0.05; done
+echo "$1 $DELEGATIONS_DIR" >> "$CLEAN_LOG"
+EOF
+export CLEAN_LOG="$TMP/clean.log" CLEAN_GATE="$TMP/clean.release" HC_LOG   # the stub hc logs next to HC_LOG
+swept() { for _ in $(seq 1 200); do [ "$(grep -c . "$CLEAN_LOG" 2>/dev/null)" -ge "$1" ] && return 0; sleep 0.05; done; return 1; }
+for call in --sweep hook; do
+  : > "$CLEAN_LOG"; rm -f "$CLEAN_GATE"
+  if [ "$call" = hook ]; then
+    printf '{"hook_event_name":"UserPromptSubmit"}\n' | PATH="$TMP/bin:$PATH" DELEGATIONS_DIR="$BR/d" CLEANUP_SH="$TMP/bin/cleanup.sh" \
+      SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SCORE_LOG" bash ./close-done-leads.sh 2>"$BR/err" | cat > "$BR/out"
+  else
+    PATH="$TMP/bin:$PATH" DELEGATIONS_DIR="$BR/d" CLEANUP_SH="$TMP/bin/cleanup.sh" \
+      SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SCORE_LOG" bash ./close-done-leads.sh --sweep </dev/null 2>"$BR/err" | cat > "$BR/out"
+  fi
+  assert_eq "" "$(cat "$CLEAN_LOG" "$BR/out")" "cleanup ($call): the call returns while the sweep is held, silent on stdout"
+  : > "$CLEAN_GATE"; swept 1
+  assert_eq "sweep $BR/d" "$(cat "$CLEAN_LOG")" "cleanup ($call): the sweep is started on the same delegations folder"
+done
 
 echo "# pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

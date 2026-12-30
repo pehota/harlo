@@ -37,7 +37,8 @@
 #   cap and no progress  handoff-gate.sh (PreToolUse on the lead's handoff `hc run`)
 #   handoff leftovers    lead-hooks.sh start (SessionStart of the successor lead)
 #   blocked              lead-hooks.sh blocked (Notification permission_prompt)
-#   done-lead cleanup    close-done-leads.sh (/delegate skill's UserPromptSubmit hook)
+#   done-lead cleanup    close-done-leads.sh (/delegate skill's UserPromptSubmit hook), which also starts
+#                        `cleanup.sh sweep`
 # A lead that stops with a recent file change needs no ping: /goal keeps it going.
 #
 # A chained task (Status queued, empty Lead:, After: <pred> on the Repo line) has no
@@ -94,7 +95,7 @@ LOADED_SUM="$(code_sum)"   # before the sourcing below, so an edit during the lo
 # status_line, status_word and header_field live in handoff-gate.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" && declare -F hook >/dev/null || { echo "cannot source handoff-gate.sh, or it is cut off" >&2; exit 1; }
 # hc_for_task, task_field, HARLO_LEADS_SESSION live in hc-session.sh.
-. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" && declare -F hc_for_task >/dev/null || { echo "cannot source hc-session.sh, or it is cut off" >&2; exit 1; }
+. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" && declare -F restore_worktree >/dev/null || { echo "cannot source hc-session.sh, or it is cut off" >&2; exit 1; }
 
 # Print the ping text for a ping action: he gets the context to act on.
 # Args: <action> <id> <status line> <restart command or ""> <lead> <lead's hc session, default the leads session>
@@ -520,8 +521,23 @@ set_status() {
   bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" set-line "$T_DIR/task.md" Status "$line"
 }
 
+# The cleanup of a task that ended without a lead. The end stands whatever it says, so it is only logged.
+clean_up() {
+  local out
+  out="$(DELEGATIONS_DIR="$DELEGATIONS_DIR" bash "$(dirname "${BASH_SOURCE[0]}")/cleanup.sh" run "$T_ID" 2>&1)" || true
+  [ -z "$out" ] || printf '%s\n' "$out" | sed "s/^/$(date '+%F %T') $T_ID: /"
+}
+
+# True when the task was dropped while its start ran (Status done): then it is cleaned up, not paused or launched.
+dropped_meanwhile() {
+  [ "$(status_word "$(status_line < "$T_DIR/task.md")")" = "done" ] || return 1
+  echo "$(date '+%F %T') $T_ID: dropped while it was starting, not launched"
+  clean_up
+}
+
 # Chain start failed: pause the task so it never loops, ping the user. Args: <short error>
 chain_failed() {
+  ! dropped_meanwhile || return 0
   local err
   err="$(printf '%s' "$1" | head -n 1 | tr '|' '/' | cut -c1-100)"
   set_status paused "chain start failed: $err" "-"
@@ -572,10 +588,12 @@ start_next() {
     out="$(git -C "$repo" worktree add -b "build/$T_ID" "$worktree" "$base" 2>&1)" \
       || { chain_failed "worktree add: $out"; return; }
     out="$(bash "$(dirname "${BASH_SOURCE[0]}")/worktree-setup.sh" "$repo" "$worktree" "$T_DIR/setup.log" 2>&1)" \
-      || { set_status paused "can't launch: worktree setup failed" "fix the repo's setup, then retry"
+      || { ! dropped_meanwhile || return 0
+           set_status paused "can't launch: worktree setup failed" "fix the repo's setup, then retry"
            ping "can't launch: $T_ID after $T_PRED: worktree setup failed (log: $T_DIR/setup.log)"; return; }
   fi
   [ -f "$T_DIR/launch.sh" ] || { chain_failed "no launch.sh in $T_DIR"; return; }
+  ! dropped_meanwhile || return 0
   bash "$(dirname "${BASH_SOURCE[0]}")/task-field.sh" set "$T_DIR/task.md" Lead "t-$T_ID" \
     && set_status plan "chain start after $T_PRED" plan \
     || { ping "chain start failed: $T_ID after $T_PRED: could not write task.md (see the watcher log)"; return; }
@@ -588,6 +606,7 @@ chain_cancel() {
   local why
   why="$(cancel_why "$T_PRED_EXISTS" "$T_PRED_NOW")"
   set_status done "cancelled, $T_PRED $why, never launched" "-"
+  clean_up
   ping "chain cancelled: $T_ID, $T_PRED $why, never launched"
 }
 

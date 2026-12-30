@@ -26,15 +26,17 @@ How to check
   minutes, stop and return what you have and what blocks you, in the format below, rather than
   running on unseen; the lead checks on you in the same way.
 - Do not change the code. Edit and Write are withheld; Bash is still there for running things, so
-  this part is on you. Scratch files (logs, screenshots, test data) go in the task folder, never
-  in the worktree, because any file there changes the diff hash the checks are bound to.
+  this part is on you. Nothing of yours goes in the worktree, because any file there changes the diff hash the
+  checks are bound to; a screenshot the lead must keep goes in the task folder's `raw/`.
+- Throwaway files go in the task folder's `tmp/`, nowhere else. What you create anywhere else you write down right
+  away: `bash "$HARLO_DELEGATE/cleanup.sh" add <kind> <value>`, with `pid <pid>`, `container <id>`, `worktree <path>`,
+  `branch <repo>:<name>` or `path <path>`. The task's cleanup removes what is on that list, and only that.
 - The app you run may write files into the worktree too (logs, a database, build output). Note
   `git -C <worktree> status --porcelain` before you start and compare it before you return; remove
   every file that appeared during your run, and only those, for the same diff-hash reason.
 - Containers: before you start anything that may start containers (an app's dev script, compose,
   Testcontainers-using tests), snapshot the running ids (`podman ps -q` / `docker ps -q`). Right after
-  the start, take them again; the new ids (after minus before) are yours. Put them in your returned
-  evidence. Skip an id that a parallel task started in between; when unsure, match the container's
+  the start, take them again; the new ids (after minus before) are yours. Record each with `cleanup.sh add container <id>`. Skip an id that a parallel task started in between; when unsure, match the container's
   name, label or project to this worktree.
 - Clean up before you return: stop servers and processes you started, close browser pages you
   opened. Stop exactly your recorded container ids (`podman stop <ids>` / `docker stop <ids>`, then

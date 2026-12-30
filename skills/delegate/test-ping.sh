@@ -52,7 +52,8 @@ out="$(PATH="$TMP/bin:$PATH" HC_SESSION=leads bash "$PING" newer "hi")"
 assert_eq "session=mine args=send t9 hi" "$out" "Ping-session wins over the caller's HC_SESSION"
 
 # ---- Ping: board — a line in the board's inbox, no hc send ------------------------------------
-printf 'Status: x\nType: build | Iteration: 0/8 | Lead: t-x | Ping: board | Ping-session: leads\n' > "$(task_dir boardtask)"
+printf 'Status: done | Now: all green\nType: research | Iteration: 0/8 | Lead: t-x | Ping: board | Ping-session: leads\n' > "$(task_dir boardtask)"
+bash ./cleanup.sh run boardtask >/dev/null
 rm -f "$DELEGATIONS_DIR/.pings"
 out="$(PATH="$TMP/bin:$PATH" bash "$PING" boardtask "done: b-1 ready to land")"; rc=$?
 assert_eq "0" "$rc" "Ping: board exits 0"
@@ -74,6 +75,27 @@ if [ "$rc" -ne 0 ] && [ -n "$err" ]; then ok "missing Ping target fails loud"; e
 err="$(PATH="$TMP/bin:$PATH" STUB_FAIL=1 bash "$PING" legacy hi 2>&1 >/dev/null)"; rc=$?
 assert_eq "7" "$rc" "hc refusal passes its exit code through"
 assert_eq "hc: refused" "$err" "hc refusal passes its stderr through"
+
+# ---- a done ping waits for the task's cleanup ---------------------------------------------------
+done_md="$(task_dir gated)"; gated="${done_md%/task.md}"
+printf 'Status: done | Now: report ready\nType: research | Iteration: 0/8 | Lead: t-x | Ping: t9 | Ping-session: mine\n' > "$done_md"
+mkdir -p "$gated/tmp"; : > "$gated/cleanup.list"; echo x > "$gated/tmp/note"
+gate() { out="$(PATH="$TMP/bin:$PATH" bash "$PING" gated "$1" 2>"$TMP/err")"; rc=$?; err="$(cat "$TMP/err")"; }
+gate "done: gated is ready"
+assert_eq "1 " "$rc $out" "done ping refused before the cleanup ran, nothing sent"
+case "$err" in *"done ping refused:"*"cleanup.sh run gated, then ping again."*) ok "the refusal says what to run" ;; *) bad "the refusal says what to run: '$err'" ;; esac
+gate "need you: a question"
+assert_eq "session=mine args=send t9 need you: a question" "$out" "other pings are unaffected"
+bash ./cleanup.sh run gated >/dev/null
+gate "done: gated is ready"
+assert_eq "session=mine args=send t9 done: gated is ready" "$out" "done ping allowed after the cleanup ran"
+mkdir -p "$TMP/extra"
+HOME="$TMP" TMPDIR="$TMP" bash ./cleanup.sh add path "$TMP/extra" gated >/dev/null
+gate "done: gated is ready"
+assert_eq "1 " "$rc $out" "done ping refused again after a new add"
+printf 'cleanup: gated (done): 0 removed, 2 left\nleft: path /a: why a\nleft: container c1: why b\nat now\n' > "$gated/cleanup.md"
+gate "done: gated is ready"
+assert_eq "session=mine args=send t9 done: gated is ready Not cleaned up: path /a: why a; container c1: why b." "$out" "what the cleanup left goes with the ping"
 
 # ---- end to end, real hc in two scratch sessions ------------------------------
 if command -v hc >/dev/null 2>&1; then

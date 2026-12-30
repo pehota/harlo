@@ -313,10 +313,11 @@ branch that is behind when the repo wants it up to date. It merges with
 `--match-head-commit` and never uses `--admin`. The method is rebase, or squash when the repo does not allow
 rebase; never a merge commit. With a merge queue GitHub merges later, and the watcher finishes it. A merge deploys, so the board asks for a second `M`.
 
-The cleanup is shared with `land.sh`, in one sourced file (`deliver-lib.sh`): the tree checks, the Status
-writes and the worktree removal move there. The one difference is the proof that no work is lost:
+The tree checks and the Status writes are shared with `land.sh`, in one sourced file (`deliver-lib.sh`). The worktree is
+removed by `cleanup.sh`, for both ([build-tasks.md](build-tasks.md) §9, Cleanup), when nothing in it is uncommitted and the
+branch's tip is recorded as `Landed:` or is in local main. The tip is recorded when:
 
-| Delivery | The worktree may be removed when |
+| Delivery | The branch counts as delivered when |
 |---|---|
 | `L` | `build/<id>` is in local main |
 | PR | GitHub says merged and the merged head equals `build/<id>` or has it as an ancestor, for example after GitHub's Update branch button (a squash or rebase merge gives new commits, so ancestry in main proves nothing) |
@@ -333,10 +334,14 @@ overwrite, another branch, diverged) the Status stays `pr | Now: merged, update 
 each poll. Only then is it `landed`, because tasks with several predecessors build from local main.
 
 Before `landed`, both `L` and the PR flow record the branch's tip in task.md as `Landed: <sha>`; the PR flow only
-when that tip was merged, so a branch with unmerged commits stays. The sweep deletes the local branch later
+when that tip was merged, so a branch with unmerged commits stays. The cleanup deletes the local branch later
 ([build-tasks.md](build-tasks.md), worktree lifecycle).
 
-A PR closed without a merge returns the task to `done`; `L` and `P` both work again. A new `P` moves the old
+The cleanup also runs after each published round and after a PR closed without a merge; both keep the worktree. A task the
+user stopped during a round loses its worktree but keeps the branch, and `P` brings the worktree back from it.
+
+A PR closed without a merge returns the task to `done`; `L` and `P` both work again. The watcher does not poll a paused or
+stopped task: there `pr.sh finish <id>` does it. A new `P` moves the old
 `pr/` folder to `pr-old-<k>/`. `L` refuses while the PR is open (Status `pr`, or a `PR:` line).
 
 ## 6. Watcher

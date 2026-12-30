@@ -57,6 +57,7 @@ case "$1" in
          : > "$HC_STATE/argv"; for a in "$@"; do printf '%s\0' "$a" >> "$HC_STATE/argv"; done ;;
     esac ;;
   events) echo '{}' ;;
+  ls) echo '{"terminals":[]}' ;;
   read) echo "SCREEN: trust this folder?" ;;
 esac
 EOS
@@ -235,6 +236,7 @@ echo 20 > "$TMP/repo/.nvmrc"
 OUT="$(cd "$TMP" && bash "$SKILL/intake.sh" new b-0101-thing --type build --repo repo/sub < "$TMP/b.md" 2>&1)"; RC=$?
 assert_eq 0 "$RC" "new build: exit 0 ($OUT)"
 assert_eq "Repo: $TMP/repo | Worktree: $D/b-0101-thing/worktree" "$(line_of b-0101-thing Repo:)" "new build: absolute git top level and worktree"
+assert_eq "yes yes" "$([ -d "$D/b-0101-thing/tmp" ] && echo yes) $([ -f "$D/b-0101-thing/cleanup.list" ] && echo yes)" "new build: tmp/ and cleanup.list"
 assert_eq "all changes committed on build/b-0101-thing, rebased onto local main (nothing pushed)" "$(body b-0101-thing "Stop point" | grep .)" "new build: Stop point"
 assert_eq "$(sed -e "s#<delegations folder>#$D#g" -e "s#<id>#b-0101-thing#g" "$SKILL/goal-build.txt")" "$(cat "$D/b-0101-thing/goal.txt")" "new build: goal.txt"
 restart="$(body b-0101-thing Restart | grep -- '--agent lead')"
@@ -599,6 +601,22 @@ intake "" start b-0101-n
 assert_has "- Intake: setup: none" "$(body b-0101-n "Decisions I made")" "setup: none recorded"
 assert_has "settings.local.json: not valid JSON" "$OUT" "scan: a settings file jq cannot read is named"
 rm "$TMP/repo/.claude/settings.local.json"
+
+# declined after its worktree was made: cleaned up; a retry brings the checkout back from the branch and sets it up again
+reset; trust_all
+intake "$TMP/b.md" new b-0101-r --type build --repo "$TMP/repo"
+intake "" start b-0101-r --only-setup --setup "echo ran >> '$TMP/setups'"
+rm -f "$TMP/setups.first"; mv "$TMP/setups" "$TMP/setups.first"
+git -C "$D/b-0101-r/worktree" commit -q --allow-empty -m kept-work
+echo x > "$D/b-0101-r/tmp/note"
+intake "" decline b-0101-r
+assert_eq "0 declined: b-0101-r" "$RC $OUT" "decline with a worktree: exit 0, nothing left"
+assert_eq "no no" "$([ -d "$D/b-0101-r/worktree" ] || echo no) $([ -d "$D/b-0101-r/tmp" ] || echo no)" "decline: worktree and tmp/ are removed"
+sed -i.bak 's/^Status: done.*/Status: launching | Now: x/' "$D/b-0101-r/task.md"
+intake "" start b-0101-r --setup "echo ran >> '$TMP/setups'"
+assert_eq 0 "$RC" "start after a cleanup: exit 0 ($OUT)"
+assert_eq kept-work "$(git -C "$D/b-0101-r/worktree" log -1 --format=%s 2>/dev/null)" "start after a cleanup: the checkout comes back from the branch"
+assert_eq ran "$(cat "$TMP/setups" 2>/dev/null)" "start after a cleanup: the new checkout is set up again"
 
 # setup failures
 reset; trust_all

@@ -249,7 +249,7 @@ main() {
   now="$(date '+%Y-%m-%d %H:%M')"
   while IFS= read -r unit; do
     id="$(printf '%s' "$ids_json" | jq -r --arg k "$(printf '%s' "$unit" | jq -r .key)" '.[$k]')"
-    mkdir -p "$DELEGATIONS_DIR/$id/artifacts" && task_md "$unit" "$ids_json" "$now" | write_atomic "$DELEGATIONS_DIR/$id/task.md" \
+    mkdir -p "$DELEGATIONS_DIR/$id/artifacts" "$DELEGATIONS_DIR/$id/tmp" && : >> "$DELEGATIONS_DIR/$id/cleanup.list" && task_md "$unit" "$ids_json" "$now" | write_atomic "$DELEGATIONS_DIR/$id/task.md" \
       || { echo "split: cannot write $DELEGATIONS_DIR/$id/task.md" >&2; exit 2; }
   done < "$units"
   jq --argjson ids "$ids_json" '. + {ids: $ids}' "$plan" | write_atomic "$DELEGATIONS_DIR/$given/split.json" \
