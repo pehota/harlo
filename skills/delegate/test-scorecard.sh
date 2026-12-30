@@ -100,6 +100,9 @@ assert_eq false "$({ bl 1 "- a.sh:10 null deref$ROW"; bl 2 "- a.sh:10 null deref
 cp -R "$FIX/tasks" "$TMP/tasks"
 export HOME=/x CLAUDE_PROJECTS_DIR="$FIX/projects"
 card() { awk -F' \\| ' -v k="| $2" '$1 == k { v = $2; sub(/ \|$/, "", v); print v; exit }' "$1/scorecard.md"; }
+times() { echo "$(card "$1" lead_seconds)|$(card "$1" cycle_seconds)"; }
+# Args: <task dir> <YYYY-MM-DDTHH:MM:SS> — a timeline.log whose first lead started then (+0100)
+started() { printf '%s+0100\tstatus\tlaunching\t-\n%s+0100\tstarted\tt-x\n' "$2" "$2" > "$1/timeline.log"; }
 
 out="$(bash "$SCORECARD" "$TMP/tasks/b-1210-fix" --diff "$FIX/b-1210-fix.diff" 2>&1)"
 assert_eq 0 "$?" "build: exit 0 ($out)"
@@ -122,7 +125,9 @@ assert_eq "2 (checks 1, rebased 1)" "$(card "$B" gate_runs)" "gate runs: a plain
 assert_eq 367 "$(card "$B" gate_seconds)" "background run paired with its completion notification (365.3 s) + 1.3 s"
 assert_eq 154 "$(card "$B" intake_seconds)" "intake: /delegate turn to launch"
 assert_eq "plan 15s, implement 66s, check 1030s, review 73s, paused 105s" "$(card "$B" phases)" "phases from Status writes across both lead sessions"
-assert_eq 1446 "$(card "$B" total_seconds)" "total: /delegate turn to done"
+assert_eq "n/a (not landed)|n/a (not landed)" "$(times "$B")" "a build that is done but not landed has no lead or cycle time"
+assert_eq "" "$(card "$B" total_seconds)" "no total_seconds row any more"
+assert_eq "phases lead_seconds cycle_seconds agent_seconds" "$(grep -oE '^\| (phases|[a-z]+_seconds) ' "$B/scorecard.md" | awk '{print $2}' | grep -vE '^(gate|intake)_' | paste -sd' ' -)" "the two rows stand where total_seconds stood"
 assert_eq 2 "$(card "$B" lead_sessions)" "two lead sessions"
 assert_eq "4 (implementor 1, reviewer 1, verifier 2)" "$(card "$B" spawns)" "spawns by role"
 assert_eq "37 (lead 16, implementor 3, reviewer 2, verifier 7, intake 9)" "$(card "$B" tokens_input)" "input tokens deduped by message id; decoy and other task excluded"
@@ -173,9 +178,11 @@ assert_eq 12 "$(card "$G2" gate_seconds)" "the chained call's 12 s counts once, 
 assert_eq "4 (lead 4)" "$(card "$G2" env_reads)" "the cp -n copies are no env read; plain cp, cat, source, --env-file are"
 
 # ---- scorecard of a research task ---------------------------------------------------
-bash "$SCORECARD" "$TMP/tasks/r-1210-fix" >/dev/null 2>&1
-assert_eq 0 "$?" "research: exit 0"
 R="$TMP/tasks/r-1210-fix"
+started "$R" 2026-12-10T10:47:30
+TZ=Etc/GMT-1 bash "$SCORECARD" "$R" >/dev/null 2>&1
+assert_eq 0 "$?" "research: exit 0"
+assert_eq "720|570" "$(times "$R")" "finished research: Created: to Updated:, and the first lead's start to Updated:"
 assert_eq research "$(card "$R" type)" "type research"
 assert_eq "n/a" "$(card "$R" files_changed)" "research: no diff"
 assert_eq "n/a" "$(card "$R" gate_runs)" "research: no gate"
@@ -187,7 +194,6 @@ assert_eq "2 (FAIL, FAIL)" "$(card "$R" refuter_rounds)" "two refuter spawns: ha
 assert_eq 2 "$(card "$R" blocking_findings)" "blocking findings only from judges, the lead's quote adds none"
 assert_eq 1 "$(card "$R" blocking_overruled)" "round-1 blocker answered by round 2; round-2 blocker on a done task is overruled, the lead's later quote does not hide it"
 assert_eq "plan 9s, research 642s, report 137s, verify 98s" "$(card "$R" phases)" "phases sorted by time across sessions whose file names are not in time order"
-assert_eq 887 "$(card "$R" total_seconds)" "total without intake: lead start to done"
 assert_eq "3 (refuter 2, researcher 1)" "$(card "$R" spawns)" "research spawns"
 assert_eq "13 (lead 7, refuter 2, researcher 4)" "$(card "$R" tokens_input)" "research input tokens"
 
@@ -402,7 +408,7 @@ at_score() { TZ=Etc/GMT-1 CLAUDE_PROJECTS_DIR="${2:-$AT/projects}" bash "$SCOREC
 at_time() { TZ=Etc/GMT-1 CLAUDE_PROJECTS_DIR="${2:-$AT/projects}" bash "$SCORECARD" --agent-time "$1" 2>&1; }
 at_score "$AT/b-at"
 assert_eq 1990 "$(card "$AT/b-at" agent_seconds)" "agent_seconds: turns, roles and background commands counted once; idle, answer wait and paused time left out"
-assert_eq "total_seconds agent_seconds" "$(grep -E '^\| (total|agent)_seconds ' "$AT/b-at/scorecard.md" | awk '{print $2}' | paste -sd' ' -)" "agent_seconds follows total_seconds"
+assert_eq "cycle_seconds agent_seconds" "$(grep -E '^\| (cycle|agent)_seconds ' "$AT/b-at/scorecard.md" | awk '{print $2}' | paste -sd' ' -)" "agent_seconds follows cycle_seconds"
 
 cp -R "$AT/b-at" "$AT/b-nocreated"
 sed -i.bak 's/ | Created: [0-9: -]*$//' "$AT/b-nocreated/task.md"
@@ -428,6 +434,55 @@ rm "$OLD/scorecard.md"
 at_time "$OLD" >/dev/null
 assert_eq "1 no" "$? $([ -e "$OLD/scorecard.md" ] && echo yes || echo no)" "--agent-time without a scorecard.md: exit 1, writes none"
 
+# --times: the old card's total_seconds row makes way for the two, --agent-time still finds its place
+printf '# Scorecard b-at\n\n| key | value |\n|---|---|\n| total_seconds | 7200 |\n| agent_seconds | 1990 |\n| tokens_input | 5 |\n\n## Evidence\n- kept\n' > "$OLD/scorecard.md"
+cp "$AT/b-at/task.md" "$OLD/task.md"
+sed -i.bak 's/^Status: [a-z]* /Status: landed /; s/Updated: [0-9: -]*$/Updated: 2026-12-10 12:00/; s/Created: [0-9: -]*$/Created: 2026-12-10 10:00/' "$OLD/task.md"
+started "$OLD" 2026-12-10T10:05:00
+tm() { TZ=Etc/GMT-1 bash "$SCORECARD" --times "$1" 2>&1; }
+want="$(sed 's/^| total_seconds | 7200 |$/| lead_seconds | 7200 |\
+| cycle_seconds | 6900 |/' "$OLD/scorecard.md"; echo .)"
+tm "$OLD" >/dev/null
+assert_eq "$want" "$(cat "$OLD/scorecard.md"; echo .)" "--times on an old card: the two rows in place of total_seconds, every other byte kept"
+tm "$OLD" >/dev/null
+assert_eq "$want" "$(cat "$OLD/scorecard.md"; echo .)" "--times again replaces them"
+at_time "$OLD" "$TMP/none" >/dev/null
+assert_eq "cycle_seconds|6900 agent_seconds|n/a (no lead transcript)" "$(grep -A1 '^| cycle_seconds ' "$OLD/scorecard.md" | awk -F' [|] ' '{ sub(/^[|] /, "", $1); sub(/ [|]$/, "", $2); print $1 "|" $2 }' | paste -sd' ' -)" "--agent-time on a new card puts its row after cycle_seconds"
+
+# every state the two rows can be in, each set on the same task. Args: <sed script for task.md>
+state() { cp "$AT/b-at/task.md" "$OLD/task.md"; sed -i.bak "s/Created: [0-9: -]*$/Created: 2026-12-10 10:00/; s/Updated: [0-9: -]*$/Updated: 2026-12-10 12:00/; $1" "$OLD/task.md"; tm "$OLD" >/dev/null; times "$OLD"; }
+assert_eq "n/a (not landed)|n/a (not landed)" "$(state 's/^Status: [a-z]* /Status: done /')" "done build not landed"
+assert_eq "n/a (not landed)|n/a (not landed)" "$(state 's/^Status: [a-z]* /Status: landing /')" "landing"
+assert_eq "n/a (not landed)|n/a (not landed)" "$(state 's/^Status: [a-z]* /Status: pr /')" "in a pull request"
+assert_eq "n/a (not finished)|n/a (not finished)" "$(state 's/^Status: [a-z]* /Status: implement /')" "still going"
+assert_eq "7200|6900" "$(state 's/^Status: .* Updated:/Status: done | Now: stopped, dropped | Updated:/')" "a stopped build is over"
+assert_eq "n/a (no Created:)|6900" "$(state 's/^Status: [a-z]* /Status: landed /; s/ | Created: .*$//')" "no Created: -> no lead time, cycle time stays"
+assert_eq "n/a (bad Updated:)|n/a (bad Updated:)" "$(state 's/^Status: [a-z]* /Status: landed /; s/Updated: [0-9: -]*$/Updated: soon/')" "unreadable Updated:"
+assert_eq "n/a (bad Created:)|6900" "$(state 's/^Status: [a-z]* /Status: landed /; s/Created: .*$/Created: today/')" "unreadable Created:"
+started "$OLD" 2026-12-10T12:00:40
+assert_eq "7200|0" "$(state 's/^Status: [a-z]* /Status: landed /')" "a start under a minute after the minute-precise end is 0"
+started "$OLD" 2026-12-10T12:01:00
+assert_eq "7200|n/a (end before start)" "$(state 's/^Status: [a-z]* /Status: landed /')" "a start a minute after the end is no number"
+printf 'yesterday\tstarted\tt-x\n' > "$OLD/timeline.log"
+assert_eq "7200|n/a (bad start)" "$(state 's/^Status: [a-z]* /Status: landed /')" "unreadable start time"
+printf '2026-12-10T10:00:00+0100\tstatus\tlaunching\t-\n' > "$OLD/timeline.log"
+assert_eq "7200|n/a (no saved start)" "$(state 's/^Status: [a-z]* /Status: landed /')" "a log without a started line"
+rm "$OLD/timeline.log"
+assert_eq "7200|n/a (no saved start)" "$(state 's/^Status: [a-z]* /Status: landed /')" "no log"
+assert_eq "" "$(find "$OLD" -name 'scorecard.md.*')" "--times leaves no temp file"
+rm "$OLD/scorecard.md"
+tm "$OLD" >/dev/null
+assert_eq "1 no" "$? $([ -e "$OLD/scorecard.md" ] && echo yes || echo no)" "--times without a scorecard.md: exit 1, writes none"
+
+# after the land: the same card, scored before it, gets its numbers
+cp "$B/scorecard.md" "$TMP/card-before"; cp "$B/task.md" "$TMP/task-before"
+sed -i.bak 's/^Status: done /Status: landed /; s/Updated: 2026-12-10 11:05/Updated: 2026-12-10 11:40/' "$B/task.md"
+started "$B" 2026-12-10T10:44:00
+tm "$B" >/dev/null
+assert_eq "3540|3360" "$(times "$B")" "after landing --times writes lead and cycle time"
+assert_eq "$(grep -vE '^\| (lead|cycle)_seconds ' "$TMP/card-before")" "$(grep -vE '^\| (lead|cycle)_seconds ' "$B/scorecard.md")" "nothing else of the card changes"
+cp "$TMP/card-before" "$B/scorecard.md"; cp "$TMP/task-before" "$B/task.md"; rm "$B/timeline.log" "$B/task.md.bak"
+
 # ---- usage errors ----------------------------------------------------------------------
 bash "$SCORECARD" "$TMP/nope" >/dev/null 2>&1
 assert_eq 2 "$?" "no task.md -> exit 2"
@@ -443,6 +498,13 @@ assert_eq 1 "$(printf '%s\n' "$sum" | grep -c -- '- test_files_outside_unit > 0:
 assert_eq 1 "$(printf '%s\n' "$sum" | grep -c -- '- info_block retyped: 0 of 1 tasks')" "summary: info block recurrence"
 assert_eq 1 "$(printf '%s\n' "$sum" | grep -c '^Totals: .*tokens_output 4685')" "summary: totals line sums tokens"
 assert_eq 1 "$(printf '%s\n' "$sum" | grep -c '^Totals: .*escapes 0')" "summary: totals line sums escapes"
+mkdir -p "$TMP/mix/old" "$TMP/mix/new"
+printf '| key | value |\n|---|---|\n| task | old |\n| total_seconds | 303 |\n' > "$TMP/mix/old/scorecard.md"
+printf '| key | value |\n|---|---|\n| task | new |\n| lead_seconds | 900 |\n| cycle_seconds | n/a (no saved start) |\n' > "$TMP/mix/new/scorecard.md"
+mix="$(bash "$SCORECARD" --summary "$TMP/mix/old" "$TMP/mix/new")"
+assert_eq "| task | lead_seconds | cycle_seconds | unusual |" "$(printf '%s\n' "$mix" | head -1)" "summary: an old card's total_seconds is no column"
+assert_eq 1 "$(printf '%s\n' "$mix" | grep -c '^Totals: .*lead_seconds 900, cycle_seconds 0,')" "summary: totals sum lead and cycle time, not the old total_seconds"
+assert_eq 0 "$(printf '%s\n' "$mix" | grep -c 'total_seconds')" "summary: total_seconds appears nowhere"
 sum2="$(bash "$SCORECARD" --summary "$L" "$V")"
 assert_eq 1 "$(printf '%s\n' "$sum2" | grep -c '^Totals: .*escapes 4')" "summary: escapes summed across tasks"
 assert_eq 1 "$(bash "$SCORECARD" --summary "$TMP/tasks/b-1210-fix" | grep -c '^| b-1210-fix ')" "summary: a task dir works too"

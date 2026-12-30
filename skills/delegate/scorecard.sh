@@ -9,6 +9,9 @@
 #       per signal; a count's value starts with its number), then evidence lists.
 #   scorecard.sh --agent-time <task dir>
 #       adds or replaces only the `agent_seconds` row of an existing scorecard.md.
+#   scorecard.sh --times <task dir>
+#       replaces only the `lead_seconds` and `cycle_seconds` rows of an existing scorecard.md,
+#       on an older one its `total_seconds` row.
 #   scorecard.sh --summary [dir...]
 #       prints one markdown row per task with a scorecard.md, plus recurrence and
 #       totals lines. A dir is a task dir or a parent of task dirs; default
@@ -49,6 +52,10 @@
 # A background Bash command also runs from its call to its task notification, but not
 # past the lead's next `Status: paused` write. Without a lead transcript: n/a.
 #
+# Lead and cycle time: `lead_seconds` runs from `Created:`, `cycle_seconds` from the `started`
+# line of timeline.log, both to the Status line's `Updated:` of a task that is over (timeline_over).
+# Before that, or without the start: `n/a (<reason>)`.
+#
 # Ticket: `ticket` is none (no `Ticket:` line in task.md), else the text of the `Tracker:`
 # line after `Tracker: ` (its `|` escaped for the table), or `not recorded` without one.
 #
@@ -75,9 +82,11 @@ set -u
 
 CLAUDE_PROJECTS_DIR="${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"
 
-# task_field lives in hc-session.sh; status_line, status_word in handoff-gate.sh.
+# task_field lives in hc-session.sh; status_line, status_word in handoff-gate.sh;
+# timeline_read, timeline_over in timeline.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/timeline.sh" || exit 1
 
 # jq definitions shared by every jq call below.
 # shellcheck disable=SC2016  # jq source: $names are jq variables
@@ -558,6 +567,49 @@ agent_seconds() {
   echo "n/a (no lead transcript)"
 }
 
+# ---- lead and cycle time -----------------------------------------------------------
+
+# A timeline.log time (`YYYY-MM-DDTHH:MM:SS+ZZZZ`) as epoch seconds, or null. BSD date, else GNU date.
+# Args: <time>
+log_epoch() {
+  { date -j -f '%Y-%m-%dT%H:%M:%S%z' "$1" +%s 2>/dev/null || date -d "$1" +%s 2>/dev/null; } || echo null
+}
+
+# Seconds from <start epoch> to <end epoch>. The end has minutes only, so a start less than a minute
+# after it is 0. Args: <start> <end>
+seconds_between() {
+  local s=$(($2 - $1))
+  if [ "$s" -ge 0 ]; then echo "$s"
+  elif [ "$s" -gt -60 ]; then echo 0
+  else echo "n/a (end before start)"; fi
+}
+
+# The lead_seconds and cycle_seconds values of a task, into LEAD_SECONDS and CYCLE_SECONDS.
+# Args: <task dir>
+task_times() {
+  local dir="$1" day='^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$' end=null created started="" epoch why=""
+  if ! timeline_over "$dir/task.md"; then
+    case "$TL_PHASE" in done|landing|pr) why="not landed" ;; *) why="not finished" ;; esac
+  else
+    [[ "$TL_UPDATED" =~ $day ]] && end="$(stamp_epoch "$TL_UPDATED")"
+    [ "$end" != null ] || why="bad Updated:"
+  fi
+  if [ -n "$why" ]; then LEAD_SECONDS="n/a ($why)"; CYCLE_SECONDS="n/a ($why)"; return; fi
+
+  created="$(task_field "$dir/task.md" Created)"
+  epoch=null
+  [[ "$created" =~ $day ]] && epoch="$(stamp_epoch "$created")"
+  if [ -z "$created" ]; then LEAD_SECONDS="n/a (no Created:)"
+  elif [ "$epoch" = null ]; then LEAD_SECONDS="n/a (bad Created:)"
+  else LEAD_SECONDS="$(seconds_between "$epoch" "$end")"; fi
+
+  [ -f "$dir/timeline.log" ] && started="$(awk -F'\t' '$2 == "started" { print $1; exit }' "$dir/timeline.log")"
+  if [ -z "$started" ]; then CYCLE_SECONDS="n/a (no saved start)"; return; fi
+  epoch="$(log_epoch "$started")"
+  if [ "$epoch" = null ]; then CYCLE_SECONDS="n/a (bad start)"
+  else CYCLE_SECONDS="$(seconds_between "$epoch" "$end")"; fi
+}
+
 # ---- one task ----------------------------------------------------------------------
 
 # The task id of a task.md, or exit 2. Args: <task.md>
@@ -582,9 +634,24 @@ lead_dir() {
   echo "$CLAUDE_PROJECTS_DIR/$(escape_path "$cwd")"
 }
 
-# Add or replace only the agent_seconds row of <dir>/scorecard.md, after total_seconds:
-# a full re-score of an old task would overwrite values whose sources are gone.
-# Args: <task dir>
+# Puts <rows> into <card> after or in place of the first row matching <at>, and drops every row matching
+# <drop>; the rest stays byte for byte. Fails, changing nothing, without an <at> row.
+# Args: <card> <rows> <drop regex> <at regex>
+replace_rows() {
+  local card="$1" tmp="$1.$$"
+  ROWS="$2" awk -v drop="$3" -v at="$4" '
+    $0 !~ drop { print }
+    !added && $0 ~ at { print ENVIRON["ROWS"]; added = 1 }
+    END { exit !added }' "$card" > "$tmp" && mv "$tmp" "$card" && return
+  rm -f "$tmp"
+  return 1
+}
+
+# The two rows below touch an existing scorecard.md only: a full re-score of an old task would overwrite
+# values whose sources are gone.
+
+# Add or replace only the agent_seconds row of <dir>/scorecard.md, after the cycle_seconds row (an older
+# card: total_seconds). Args: <task dir>
 score_agent_time() {
   local dir="$1" task_md="$1/task.md" card="$1/scorecard.md" id intake intake_json=null value
   id="$(task_id "$task_md")" || return 2
@@ -592,14 +659,19 @@ score_agent_time() {
   intake="$(find_intake "$id")" && intake_json="$(intake_facts "$intake" "$id")"
   value="$(agent_seconds "$task_md" "$(lead_dir "$task_md" "$id")" "$intake_json")" \
     || { echo "scorecard: agent time of $id failed" >&2; return 1; }
-  local tmp="$card.$$"
-  awk -v row="| agent_seconds | $value |" '
-    /^\| agent_seconds \|/ { next }
-    { print }
-    /^\| total_seconds \|/ { print row; added = 1 }
-    END { exit !added }' "$card" > "$tmp" \
-    || { rm -f "$tmp"; echo "scorecard: no total_seconds row in $card" >&2; return 1; }
-  mv "$tmp" "$card"
+  replace_rows "$card" "| agent_seconds | $value |" '^[|] agent_seconds [|]' '^[|] (cycle|total)_seconds [|]' \
+    || { echo "scorecard: no cycle_seconds or total_seconds row in $card" >&2; return 1; }
+}
+
+# Replace only the lead_seconds and cycle_seconds rows of <dir>/scorecard.md (an older card: its
+# total_seconds row). Args: <task dir>
+score_times() {
+  local dir="$1" card="$1/scorecard.md" rows='^[|] (total|lead|cycle)_seconds [|]'
+  task_id "$dir/task.md" >/dev/null || return 2
+  [ -f "$card" ] || { echo "scorecard: no scorecard.md in '$dir'" >&2; return 1; }
+  task_times "$dir"
+  replace_rows "$card" "| lead_seconds | $LEAD_SECONDS |"$'\n'"| cycle_seconds | $CYCLE_SECONDS |" "$rows" "$rows" \
+    || { echo "scorecard: no total_seconds or lead_seconds row in $card" >&2; return 1; }
 }
 
 # Write <dir>/scorecard.md. Args: <task dir> <diff file or ""> <intake jsonl or "">
@@ -691,6 +763,8 @@ score_task() {
     ticket="${tracker:-not recorded}"
   fi
 
+  task_times "$dir"
+
   local tmp="$dir/scorecard.md.$$"
   printf '%s\n' "$events" | jq -sr "$SC_JQ_LIB"'
     def counts: group_by(.) | map("\(.[0]) \(length)") | join(", ");
@@ -737,8 +811,6 @@ score_task() {
          | {w: $tl[$i].w, s: (($tl[$i + 1].t | secs) - ($tl[$i].t | secs))}] end) as $segs
     | ($segs | map(.w) | reduce .[] as $w ([]; if index([$w]) then . else . + [$w] end)) as $words
     | ($segs | [$words[] as $w | "\($w) \([$segs[] | select(.w == $w) | .s] | add | rnd)s"] | join(", ")) as $phases
-    | (if $done_i == null then null else $tl[$done_i].t end) as $done_t
-    | (if $intake != null then $intake.from else $lead_start end) as $start
     | "n/a (intake transcript not found)" as $no_intake
     | "n/a (no lead transcript)" as $no_lead
     # a lead transcript jq cannot read (a cut-off last line) yields no request facts
@@ -764,7 +836,7 @@ score_task() {
         ["ticket", ($ticket | gsub("\\|"; "\\|"))],
         ["intake_seconds", (if $intake != null then ($intake.seconds | rnd | tostring) else $no_intake end)],
         ["phases", (if $has_lead then (if $phases == "" then "n/a (no done Status write)" else $phases end) else $no_lead end)],
-        ["total_seconds", (if $done_t != null and $start != null then (($done_t | secs) - ($start | secs) | rnd | tostring) else "n/a (no done Status write)" end)],
+        ["lead_seconds", $lead_s], ["cycle_seconds", $cycle_s],
         ["agent_seconds", $agent],
         ["lead_sessions", ($lead | tostring)],
         ["spawns", withroles($spawns | length; $spawns | counts)],
@@ -815,6 +887,7 @@ score_task() {
     --argjson lead "$lead_count" --argjson spawns "$spawns" --argjson intake "$intake_json" \
     --argjson reqs "$reqs_json" --argjson ctx "$ctx_json" \
     --arg fc_source "$fc_source" --argjson fc_lines "$fc_lines" --argjson escapes "$escapes_json" --arg ticket "$ticket" --arg agent "$agent" \
+    --arg lead_s "$LEAD_SECONDS" --arg cycle_s "$CYCLE_SECONDS" \
     --argjson polish "$polish" --argjson open_needyou "$open_needyou" \
     --argjson changed_ok "$([ "$changed_ok" = yes ] && echo true || echo false)" --arg diff_note "$diff_note" \
     --argjson files "$files_json" --argjson outside "$outside_json" > "$tmp" \
@@ -847,6 +920,8 @@ summary() {
     on { on = 0 }
     function cell(v) { sub(/ \(.*$/, "", v); return v }
     function isnum(v) { return v ~ /^[0-9]+$/ }
+    # no column: phases is text, total_seconds is the wrong time of an older card
+    function hidden(k) { return k == "phases" || k == "total_seconds" }
     END {
       # unusual: cache reads over 2x the median of the runs (3 or more runs with a value),
       # gate_runs over 4, a peak context over 150000
@@ -867,11 +942,11 @@ summary() {
         unusual[i] = (why == "" ? "-" : why)
       }
       hdr = "|"; sep = "|"
-      for (j = 1; j <= nk; j++) { if (keys[j] == "phases") continue; hdr = hdr " " keys[j] " |"; sep = sep "---|" }
+      for (j = 1; j <= nk; j++) { if (hidden(keys[j])) continue; hdr = hdr " " keys[j] " |"; sep = sep "---|" }
       print hdr " unusual |"; print sep "---|"
       for (i = 1; i <= t; i++) {
         row = "|"
-        for (j = 1; j <= nk; j++) { if (keys[j] == "phases") continue; row = row " " cell(val[i, keys[j]]) " |" }
+        for (j = 1; j <= nk; j++) { if (hidden(keys[j])) continue; row = row " " cell(val[i, keys[j]]) " |" }
         print row " " unusual[i] " |"
       }
       print ""
@@ -886,9 +961,9 @@ summary() {
       for (i = 1; i <= t; i++) { c = cell(val[i, "info_block"]); if (c == "verbatim" || c == "retyped") { of++; if (c == "retyped") hit++ } }
       printf "- info_block retyped: %d of %d tasks\n", hit, of
       print ""
-      split("tokens_input tokens_output tokens_cache_read tokens_cache_create gate_seconds total_seconds escapes", tk, " ")
+      split("tokens_input tokens_output tokens_cache_read tokens_cache_create gate_seconds lead_seconds cycle_seconds escapes", tk, " ")
       out = "Totals:"
-      for (r = 1; r <= 7; r++) {
+      for (r = 1; r <= 8; r++) {
         s = 0
         for (i = 1; i <= t; i++) { c = cell(val[i, tk[r]]); if (isnum(c)) s += c }
         out = out (r > 1 ? "," : "") " " tk[r] " " s
@@ -904,8 +979,9 @@ main() {
   command -v jq >/dev/null || { echo "scorecard: jq not on PATH" >&2; exit 2; }
   if [ "${1:-}" = "--summary" ]; then shift; summary "$@"; exit $?; fi
   if [ "${1:-}" = "--agent-time" ]; then score_agent_time "${2:-}"; exit $?; fi
+  if [ "${1:-}" = "--times" ]; then score_times "${2:-}"; exit $?; fi
   local dir="${1:-}" diff_file="" intake=""
-  [ -n "$dir" ] || { echo "usage: scorecard.sh <task dir> [--diff <file>] [--intake <jsonl>] | --agent-time <task dir> | --summary [dir...]" >&2; exit 2; }
+  [ -n "$dir" ] || { echo "usage: scorecard.sh <task dir> [--diff <file>] [--intake <jsonl>] | --agent-time <task dir> | --times <task dir> | --summary [dir...]" >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
     case "$1" in

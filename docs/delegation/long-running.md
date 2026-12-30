@@ -396,6 +396,14 @@ has a `scorecard.md` without it (scored before the row existed): one detached jo
 task, because a task whose transcripts or branch are gone would lose values. Cost per sweep: one `grep`
 over the scorecards of the tasks without the marker.
 
+In the same way the sweep refreshes `lead_seconds` and `cycle_seconds`: for a task that is over (landed, or
+done and not a build that waits to be landed) whose scorecard.md has an `agent_seconds` row and no number in
+`lead_seconds`, it runs `scorecard.sh --times`, with output and started marker in `times.log`. That gives a
+build scored at `done` its times once it has landed, and an older scorecard its lead time. A card without
+`agent_seconds` is taken by a later sweep, so the two jobs never rewrite one card at once. Cost per sweep: one
+`grep` over the scorecards of the tasks without the marker, then a read of task.md's header for each card
+without a number.
+
 Why right after done: Claude Code deletes
 transcripts after 30 days (`cleanupPeriodDays`), and most signals come from transcripts; task.md, checks.md
 and the diff stay. The first sweep after install scores every old finished task once.
@@ -409,14 +417,19 @@ has a scored, landed task with no worktree. Each task's result is in its `cleanu
 **Usage.**
 - `bash skills/delegate/scorecard.sh <task dir>`: score one task (also an archived copy anywhere).
 - `bash skills/delegate/scorecard.sh --agent-time <task dir>`: add or replace only the `agent_seconds` row
-  (after `total_seconds`) of an existing scorecard.md; exit 1 without one.
+  (after `cycle_seconds`, on an older scorecard after `total_seconds`) of an existing scorecard.md; exit 1
+  without one.
+- `bash skills/delegate/scorecard.sh --times <task dir>`: replace only the `lead_seconds` and `cycle_seconds`
+  rows of an existing scorecard.md (on an older one, put them in place of its `total_seconds` row); every
+  other byte stays; exit 1 without one.
 - `--diff <file>`: use a saved diff instead of `git -C <Repo> diff --name-only <Base>..build/<id>` (once the
   branch is deleted: `<Base>..<Landed: sha>`, as long as git still has the commit).
 - `--intake <jsonl>`: use this intake transcript instead of discovery.
 - `bash skills/delegate/scorecard.sh --summary [dir...]`: a markdown table, one row per task with a
   scorecard.md (a dir is a task dir or a parent of task dirs; default `DELEGATIONS_DIR`), each cell the
   value's leading word, then one recurrence line per count (`env_reads > 0: 3 of 6 tasks`, n/a values left
-  out of the count), `info_block retyped: x of y tasks`, and a totals line (tokens, gate and total seconds).
+  out of the count), `info_block retyped: x of y tasks`, and a totals line (tokens, gate, lead and cycle seconds,
+  escapes). `phases` and an older scorecard's `total_seconds` are no columns and not summed.
   A last column, `unusual`, marks a run worth a manual look with its reasons: `tokens_cache_read` over 2x the
   median of the runs in the summary (only with at least 3 runs), `gate_runs` over 4, a `context_peak` over
   150000; a final `Unusual runs:` line lists them.
@@ -453,7 +466,7 @@ summary can parse it. `n/a (<reason>)` when a source is missing (research: no di
 | `ticket` | `none` when task.md has no `Ticket:` line; else the text of its `Tracker:` line after `Tracker: ` (what the `ticket` skill last did to the ticket, or what the user must fix), its `\|` escaped for the table; `not recorded` when no `Tracker:` line exists (build-tasks.md §Ticket tracking) |
 | `intake_seconds` | `/delegate` turn to the launch |
 | `phases` | Seconds per Status word, from the lead's writes to task.md (Bash sed/python or Edit/Write) whose new text holds `Status: <word>`, sorted by time across all lead sessions; `plan` runs from the lead's first message to the first write; repeated words are summed; up to the first `done` |
-| `total_seconds` | `/delegate` turn (else the lead's first message) to the first `Status: done` write |
+| `lead_seconds`, `cycle_seconds` | To the task's end from `Created:` (lead) and from the `started` line of `timeline.log`, §3.8 (cycle). The end is the Status line's `Updated:` of a task that is over: landed, or done and not a build that waits to be landed. `Created:` and `Updated:` are local time with minute precision, so a start less than a minute after the end gives 0. Never a guess: `n/a (not landed)` for a build that is done and waits, landing or in `pr`, `n/a (not finished)` for any other task not over, `n/a (no Created:)`, `n/a (no saved start)` without a `started` line, `n/a (bad Updated:)`, `n/a (bad Created:)`, `n/a (bad start)`, `n/a (end before start)` |
 | `agent_seconds` | Clock time in which at least one agent of the task worked: the length of the union of the working intervals of every lead session, role transcript and the intake (its window only, as for the tokens), clipped to `Created:`..Status `Updated:` (local time, minute precision; no `Created:`: not clipped at the start), so agents working at once count once and it is never more than the task's total on the board. Per transcript a turn runs from the last user line before its first assistant line (prompt, notification, tool result; a command echo alone starts nothing) to the last line of its `end_turn` message, an `AskUserQuestion` call (the wait for the answer does not count), a `SubagentHandback` call (the role may be resumed much later), an interrupt or an API error message; a turn that never ends stops at its last line. A Bash command with `run_in_background` also counts from its call to its task notification while the agent idles, but not past the lead's next `Status: paused` write; without a notification only the turn counts. `n/a (no lead transcript)`, never a guess |
 | `lead_sessions`, `spawns` | Lead `*.jsonl` files; role meta files by `agentType` |
 | `tokens_input`, `tokens_output`, `tokens_cache_read`, `tokens_cache_create` | Sums of assistant `message.usage`, deduplicated by `message.id` (Claude Code writes one line per content block, each repeating the usage), by role; `intake` covers the intake window from the `/delegate` turn to his next typed turn after the launch |

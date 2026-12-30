@@ -104,6 +104,10 @@ cat > "$TMP/bin/scorecard.sh" <<'EOF'
 if [ -n "${SCORE_GATE:-}" ]; then
   for _ in $(seq 1 200); do [ -e "$SCORE_GATE" ] && break; sleep 0.05; done
 fi
+if [ "$1" = --times ]; then
+  echo "$2" >> "$SCORE_LOG.times"
+  exit 0
+fi
 if [ "$1" = --agent-time ]; then
   echo "$2" >> "$SCORE_LOG.agent"
   echo "| agent_seconds | 7 |" >> "$2/scorecard.md"
@@ -201,6 +205,44 @@ assert_eq "" "$([ -f "$SW/d/b-3-paused/scorecard.log" ] && echo started)" "--swe
 PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$SW/d" SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$SW_SCORE" \
   bash ./close-done-leads.sh </dev/null >/dev/null 2>&1
 assert_eq "" "$(cat "$HC_LOG")" "hook mode is unchanged: empty stdin sweeps nothing"
+
+# ---- lead and cycle time: refreshed once a task is over, after its agent time is there ------------------
+TI="$TMP/times"
+TI_SCORE="$TI/score.log"
+# Args: <id> <status and Now> <type> [<scorecard row>...]
+timed() {
+  mkdir -p "$TI/d/$1"
+  printf '# %s Task\n\nStatus: %s | Updated: 2026-12-06 20:00\nType: %s | Iteration: 0/8 | Lead: t-%s | Ping: t9\n' "$1" "$2" "$3" "$1" > "$TI/d/$1/task.md"
+  : > "$TI/d/$1/scorecard.log"
+  local card="$TI/d/$1/scorecard.md"
+  shift 3
+  printf '%s\n' "# Scorecard" "$@" > "$card"
+}
+agent='| agent_seconds | 5 |'
+na='| lead_seconds | n/a (not landed) |'
+timed landed "landed | Now: x" build "$na" "$agent"
+timed old "landed | Now: x" build '| total_seconds | 303 |' "$agent"
+timed research "done | Now: report written" research '| total_seconds | 303 |' "$agent"
+timed stopped "done | Now: stopped, dropped" build "$na" "$agent"
+timed numbered "landed | Now: x" build '| lead_seconds | 900 |' "$agent"
+timed unlanded "done | Now: ready to land" build "$na" "$agent"
+timed running "implement | Now: x" build "$na" "$agent"
+timed no-agent "landed | Now: x" build "$na"; : > "$TI/d/no-agent/agent-time.log"
+ti_sweep() {
+  PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" DELEGATIONS_DIR="$TI/d" SCORECARD_SH="$TMP/bin/scorecard.sh" SCORE_LOG="$TI_SCORE" \
+    bash ./close-done-leads.sh --sweep </dev/null > "$TI/out" 2> "$TI/err"
+}
+timed_runs() { for _ in $(seq 1 200); do [ "$(grep -c . "$TI_SCORE.times" 2>/dev/null)" -ge "$1" ] && break; sleep 0.05; done
+  xargs -n1 basename < "$TI_SCORE.times" | sort | tr '\n' ' '; }
+ti_sweep
+assert_eq "landed old research stopped " "$(timed_runs 4)" "sweep refreshes the times of each task that is over and has no number yet"
+assert_eq "landed old research stopped " "$(cd "$TI/d" && ls -- */times.log | sed 's,/.*,,' | tr '\n' ' ')" "only those get the times.log marker: not a done unlanded build, a running task or a card without agent time"
+ti_sweep
+assert_eq "" "$(grep 'cycle time' "$TI/err")" "a second sweep refreshes nothing again"
+assert_eq "" "$(cat "$TI/out")" "times backfill: nothing on stdout"
+echo "$agent" >> "$TI/d/no-agent/scorecard.md"
+ti_sweep
+assert_eq "landed no-agent old research stopped " "$(timed_runs 5)" "a card gets its times in a later sweep, once it has agent time"
 
 # ---- the branch of a landed build is deleted once nothing needs it --------------------------------
 # shellcheck disable=SC2046

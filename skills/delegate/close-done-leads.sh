@@ -22,6 +22,8 @@
 # log is the started marker: delete it to score the task again.
 # A done or landed task whose scorecard.md has no agent_seconds row (scored before there was one) gets only
 # that row (`scorecard.sh --agent-time`), the same way, with agent-time.log as the marker.
+# A task that is over (timeline_over: a build once landed) whose card has an agent_seconds row but no number
+# in lead_seconds gets its lead and cycle time (`scorecard.sh --times`), with times.log as the marker.
 # Last it starts `cleanup.sh sweep` detached (see there): it cleans every ended task that is not clean yet and
 # deletes the branches of landed builds that nothing needs.
 # Never prints to stdout (UserPromptSubmit stdout joins his context); logs go
@@ -41,6 +43,8 @@ CLEANUP_SH="${CLEANUP_SH:-$(dirname "${BASH_SOURCE[0]}")/cleanup.sh}"
 . "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 0
 # hc_leads, HARLO_LEADS_SESSION live in hc-session.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 0
+# timeline_over lives in timeline.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/timeline.sh" || exit 0
 
 # ---- pure ------------------------------------------------------------------------
 
@@ -165,23 +169,41 @@ score_done_tasks() {
   echo "close-done-leads: scoring ${#todo[@]} finished task(s) in the background" >&2
 }
 
-# Add the agent_seconds row to the scorecards of finished tasks that lack it, once (agent-time.log).
-# One grep over the cards not yet tried: the sweep runs every watcher cycle.
-backfill_agent_time() {
-  local card dir cards=() todo=()
+# Runs `scorecard.sh <flag>` once (marker <log>) for the tasks whose scorecard has no line matching
+# <pattern> and whose dir passes <due>. One grep over the cards not yet tried: the sweep runs every
+# watcher cycle. Args: <log> <flag> <pattern> <due function> <what is added>
+backfill() {
+  local log="$1" flag="$2" pattern="$3" due="$4" what="$5" card dir cards=() todo=()
   for card in "$DELEGATIONS_DIR"/*/scorecard.md; do
     dir="${card%/*}"
-    if [ -f "$card" ] && [ -f "$dir/task.md" ] && [ ! -e "$dir/agent-time.log" ]; then cards+=("$card"); fi
+    if [ -f "$card" ] && [ -f "$dir/task.md" ] && [ ! -e "$dir/$log" ]; then cards+=("$card"); fi
   done
   [ ${#cards[@]} -gt 0 ] || return 0
   while IFS= read -r card; do
     [ -n "$card" ] || continue
     dir="${card%/*}"
-    [ "$(score_due_in "$dir")" = yes ] && todo+=("$dir")
-  done <<< "$(grep -L '^| agent_seconds |' "${cards[@]}")"
+    "$due" "$dir" && todo+=("$dir")
+  done <<< "$(grep -L "$pattern" "${cards[@]}")"
   [ ${#todo[@]} -gt 0 ] || return 0
-  start_scoring agent-time.log --agent-time "${todo[@]}"
-  echo "close-done-leads: adding agent time to ${#todo[@]} scorecard(s) in the background" >&2
+  start_scoring "$log" "$flag" "${todo[@]}"
+  echo "close-done-leads: adding $what to ${#todo[@]} scorecard(s) in the background" >&2
+}
+
+# Succeeds when the task in <dir> gets its agent time. Args: <task dir>
+agent_time_due() {
+  [ "$(score_due_in "$1")" = yes ]
+}
+
+# Succeeds when the task in <dir> gets its lead and cycle time. Not before its card has the agent time:
+# both jobs rewrite the card, and at once one would lose the other's row. Args: <task dir>
+times_due() {
+  timeline_over "$1/task.md" && grep -q '^| agent_seconds |' "$1/scorecard.md"
+}
+
+# Add what a finished task's scorecard lacks: its agent time, then its lead and cycle time.
+backfill_scorecards() {
+  backfill agent-time.log --agent-time '^| agent_seconds |' agent_time_due "agent time"
+  backfill times.log --times '^| lead_seconds | [0-9]' times_due "lead and cycle time"
 }
 
 # Starts `cleanup.sh sweep` detached: it cleans every ended task that is not clean yet (a lead stopped by the
@@ -196,7 +218,7 @@ main() {
   if [ "${1:-}" = --sweep ]; then   # the watcher's call: no hook JSON, sweep and score now
     sweep
     score_done_tasks
-    backfill_agent_time
+    backfill_scorecards
     start_cleanup
     exit 0
   fi
@@ -205,7 +227,7 @@ main() {
   if [ "$event" = UserPromptSubmit ]; then
     sweep
     score_done_tasks
-    backfill_agent_time
+    backfill_scorecards
     start_cleanup
   fi
   exit 0
