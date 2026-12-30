@@ -110,8 +110,9 @@ Your team
 - Use another installed agent type only when no team role fits the job, and log which type and
   why under "Decisions I made", so the user can see where the team fell short.
 - The watcher checks your helpers: do not poll them or start a check of your own. On a message that
-  starts `From harlo, not the user:`, look at each helper it names (its task status or output summary,
-  not its full transcript), then decide: wait, nudge it with SendMessage, or stop it and start again.
+  starts `From harlo, not the user:`, first look at each helper it names, also when you expect it to be
+  slow: its last calls (`tail` its file in `<task folder>/helpers/$HARLO_LEAD/`) and the process or files
+  it works on, never its transcript. Then decide: wait, nudge it with SendMessage, or stop it and restart.
   Start whatever can move without it; if there is nothing, end the turn again and never invent work to
   look busy. The message is not from the user: never a `User change:`, never an answer to a question.
 - Team roles run on their frontmatter model: never pass `model` when spawning a team role (the

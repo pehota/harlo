@@ -1417,7 +1417,7 @@ hw_asks 'Implementor "Go code"' 'Verifier "Real run"'
 
 hw_reset
 hw_helper a1 implementor "returned" 0; hw_rec a1 do @0 h1 SubagentHandback ""; hw_rec a1 stop @0; hw_rec a1 did @0 h1
-hw_helper a2 implementor "stopped by the lead" 0
+hw_helper a2 implementor "stopped by the lead" -1   # before the turn that stopped it ended
 HWR="$HWT/helpers/t-b-1-h-old"; mkdir -p "$HWR"; hw_helper a3 implementor "earlier lead" 0; HWR="$HWT/helpers/t-b-1-h"
 hw_idle a1 a3
 hw_at 30; assert_eq 0 "$(hw_sends)" "helper: returned, stopped and earlier lead's helpers are quiet"

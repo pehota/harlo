@@ -102,7 +102,7 @@ helper_record() {
 # what will have been said once it is sent (the caller moves it over <said> only after a send that worked).
 # Pure: records, now, limits and the last wake-ups in. Nothing unless the lead's turn has ended. A helper
 # is looked at while the lead's turn end lists it as running or it started since, or when it ended its turn
-# without a report and its own background command is listed. Silent: no record for <silent min>, said again
+# without a report and the same holds for its own background command. Silent: no record for <silent min>, said again
 # after twice the silence; long: active and started <long min> ago, said once per start.
 # Args: <records dir> <now epoch> <silent min> <long min> <said file> <new said file>
 # A said line: <agent id> <epoch of the last record> <seconds of silence said> <start epoch of the long finding>
@@ -144,17 +144,18 @@ helper_findings() {
       n = ++calls[a]; began[a, n] = $2; use[a, n] = $3; tool[a, n] = $4; desc[a, n] = $5; byuse[a, $3] = n
       if ($4 == "SubagentHandback") handback[a] = 1
     }
-    $1 == "did" { done[a, $3] = 1; if ($4 != "") { bgs[a]++; bg[a, bgs[a]] = $4; bguse[a, bgs[a]] = $3 } }
+    $1 == "did" { done[a, $3] = 1; if ($4 != "") { bgs[a]++; bg[a, bgs[a]] = $4; bgat[a, bgs[a]] = $2; bguse[a, bgs[a]] = $3 } }
     END {
       if (!idle) exit
       for (h = 1; h <= helpers; h++) {
         a = order[h]
         if (a in quiet) { said_quiet = quiet[a]; said_after = after[a]; said_long = longsaid[a] }
         else { said_quiet = "-"; said_after = 0; said_long = "-" }
+        # out are helpers and commands the last turn end does not list, unless they started since: a helper that
+        # goes on by itself, or stops to wait for its own command, gives the lead no turn and so no new list
         waits = ""
         if (state[a] == "stop" && !handback[a])
-          for (i = 1; i <= bgs[a]; i++) if (bg[a, i] in listed) waits = i
-        # listed, or resumed by its own background command since: that gives the lead no turn, so no new list
+          for (i = 1; i <= bgs[a]; i++) if ((bg[a, i] in listed) || bgat[a, i] >= ended) waits = i
         runs = state[a] == "start" && ((a in listed) || started[a] >= ended)
         if (waits == "" && !runs) { keep(a); continue }
         silence = now - last[a]
@@ -181,10 +182,10 @@ helper_findings() {
       if (!count) exit
       head = "From harlo, not the user: why are you idle?"
       ask = "Is there anything else you can do now?"
-      if (count == 1) { print head " " lines[1] " Check on it. " ask; exit }
+      if (count == 1) { print head " " lines[1] " Look at it first, then decide: wait, nudge or restart. " ask; exit }
       print head
       for (i = 1; i <= count; i++) print lines[i]
-      print "Look at each one. " ask
+      print "Look at each one first, then decide: wait, nudge or restart. " ask
     }
     function keep(a) { if (a in quiet) print a "\t" quiet[a] "\t" after[a] "\t" longsaid[a] > newfile }
   ' "$dir/turn" "$said" "${files[@]}"

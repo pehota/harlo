@@ -159,14 +159,24 @@ hook "$(ev PostToolUse a1 "$(tool Bash u1 "Run the tests" '"tool_response":{"bac
 hook "$(ev SubagentStop a1)"
 hook "$(ev Stop "" '"background_tasks":[{"id":"bg7","type":"shell","status":"running"}]')"
 assert_eq "" "$(findings 300)" "waiting for 5 min: quiet"
-assert_eq "From harlo, not the user: why are you idle? Implementor \"Go code\" ended its turn 12 min ago without a report and waits for its background command \"Run the tests\". Check on it. Is there anything else you can do now?" \
+assert_eq "From harlo, not the user: why are you idle? Implementor \"Go code\" ended its turn 12 min ago without a report and waits for its background command \"Run the tests\". Look at it first, then decide: wait, nudge or restart. Is there anything else you can do now?" \
   "$(findings 725)" "waiting for 12 min: the message"
+printf 'idle\t%s\n' "$(($(date +%s) + 5))" > "$R/turn"
+assert_eq "" "$(findings 725)" "a later turn end no longer lists its command: quiet"
 hook "$(ev Stop "" '"background_tasks":[]')"
-assert_eq "" "$(findings 725)" "its command is gone from the list: quiet"
 # a helper goes on by itself when its command ends: the lead gets no turn, so no new list names it
 hook "$(ev SubagentStart a1)"
-assert_eq "From harlo, not the user: why are you idle? Implementor \"Go code\" has been silent for 12 min, last: Bash \"Run the tests\". Check on it. Is there anything else you can do now?" \
+assert_eq "From harlo, not the user: why are you idle? Implementor \"Go code\" has been silent for 12 min, last: Bash \"Run the tests\". Look at it first, then decide: wait, nudge or restart. Is there anything else you can do now?" \
   "$(findings 725)" "resumed after the lead's turn end, then silent: the message"
+
+# its command began after the lead's turn end (or was moved to the background then): no list names it
+reset
+hook "$(ev SubagentStart a1)"; hook "$(agent_done a1 "Go code")"
+hook "$(ev PreToolUse a1 "$(tool Bash u1 "Run the tests")")"
+hook "$(ev Stop "" '"background_tasks":[{"id":"a1","type":"subagent","status":"running"}]')"
+hook "$(ev PostToolUse a1 "$(tool Bash u1 "Run the tests" '"tool_response":{"backgroundTaskId":"bg7"}')")"
+hook "$(ev SubagentStop a1)"
+assert_eq "yes" "$(findings 725 | grep -q 'Implementor "Go code" ended its turn 12 min ago without a report and waits for its background command "Run the tests"' && echo yes)" "a command that began after the lead's turn end: the message"
 
 # the same with a Monitor, whose input names the task taskId
 reset
@@ -175,7 +185,7 @@ hook "$(ev PreToolUse a1 "$(tool Monitor u1 "Wait for the lock")")"
 hook "$(ev PostToolUse a1 "$(tool Monitor u1 "Wait for the lock" '"tool_response":{"taskId":"mon7"}')")"
 hook "$(ev SubagentStop a1)"
 hook "$(ev Stop "" '"background_tasks":[{"id":"mon7","type":"monitor","status":"running"}]')"
-assert_eq "From harlo, not the user: why are you idle? Implementor \"Go code\" ended its turn 12 min ago without a report and waits for its background command \"Wait for the lock\". Check on it. Is there anything else you can do now?" \
+assert_eq "From harlo, not the user: why are you idle? Implementor \"Go code\" ended its turn 12 min ago without a report and waits for its background command \"Wait for the lock\". Look at it first, then decide: wait, nudge or restart. Is there anything else you can do now?" \
   "$(findings 725)" "waiting on a Monitor for 12 min: the message"
 
 # ---- the reader ----------------------------------------------------------------------------
@@ -187,7 +197,7 @@ rec() {  # <file> <field>...: one record line
 idle() { mkdir -p "$R"; { printf 'idle\t%s\n' "$NOW"; [ $# -eq 0 ] || printf '%s\n' "$@"; } > "$R/turn"; }
 at() { echo $((NOW - $1)); }
 read_now() { helper_findings "$R" "$NOW" 10 15 "$T/said" "$T/said.new"; }
-one() { printf 'From harlo, not the user: why are you idle? %s Check on it. Is there anything else you can do now?' "$1"; }
+one() { printf 'From harlo, not the user: why are you idle? %s Look at it first, then decide: wait, nudge or restart. Is there anything else you can do now?' "$1"; }
 
 reset; idle a1
 rec a1 name implementor "Go code"; rec a1 start "$(at 720)"
@@ -216,7 +226,7 @@ rec a2 name verifier "Real run"; rec a2 start "$(at 1020)"; rec a2 do "$(at 5)" 
 assert_eq 'From harlo, not the user: why are you idle?
 Implementor "Go code" has been silent for 12 min, no action yet.
 Verifier "Real run" has been running for 17 min, running: Edit (0 min).
-Look at each one. Is there anything else you can do now?' "$(read_now)" "several helpers: one message, one line each"
+Look at each one first, then decide: wait, nudge or restart. Is there anything else you can do now?' "$(read_now)" "several helpers: one message, one line each"
 mv "$T/said.new" "$T/said"
 assert_eq "" "$(read_now)" "what was said is not said again"
 assert_eq "" "$(helper_findings "$R" "$((NOW + 300))" 10 15 "$T/said" "$T/said.new" | grep 'running for')" "long: once per start"
