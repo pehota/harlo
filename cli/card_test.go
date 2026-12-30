@@ -316,25 +316,44 @@ func TestPlainCardsAreNeverCut(t *testing.T) {
 
 func TestPlanRow(t *testing.T) {
 	tests := []struct {
-		done, total, width int
-		want               string
+		done, started, total, width int
+		want                        string
+		half                        int // the faint blocks, after the finished ones
 	}{
-		{2, 5, 30, "  ▰▰▱▱▱ 2/5"},
-		{0, 1, 30, "  ▱ 0/1"},
-		{7, 12, 30, "  ▰▰▰▰▰▱▱▱▱▱ 7/12"},
-		{23, 24, 30, "  ▰▰▰▰▰▰▰▰▰▱ 23/24"},
-		{24, 24, 30, "  ▰▰▰▰▰▰▰▰▰▰ 24/24"},
-		{7, 12, 12, "  ▰▰▱▱▱ 7/12"},
-		{2, 5, 7, "  ▱ 2/5"},
-		{2, 5, 6, "  2/5"},
-		{2, 5, 4, " 2/5"},
-		{2, 5, 3, "2/5"},
-		{2, 5, 2, "2…"},
+		{2, 0, 5, 30, "  ▰▰▱▱▱ 2/5", 0},
+		{0, 0, 1, 30, "  ▱ 0/1", 0},
+		{7, 0, 12, 30, "  ▰▰▰▰▰▱▱▱▱▱ 7/12", 0},
+		{23, 0, 24, 30, "  ▰▰▰▰▰▰▰▰▰▱ 23/24", 0},
+		{24, 0, 24, 30, "  ▰▰▰▰▰▰▰▰▰▰ 24/24", 0},
+		{7, 0, 12, 12, "  ▰▰▱▱▱ 7/12", 0},
+		{2, 0, 5, 7, "  ▱ 2/5", 0},
+		{2, 0, 5, 6, "  2/5", 0},
+		{2, 0, 5, 4, " 2/5", 0},
+		{2, 0, 5, 3, "2/5", 0},
+		{2, 0, 5, 2, "2…", 0},
+		{0, 4, 7, 30, "  ▰▰▰▰▱▱▱ 0/7", 4},
+		{2, 1, 5, 30, "  ▰▰▰▱▱ 2/5", 1},
+		{0, 1, 24, 30, "  ▰▱▱▱▱▱▱▱▱▱ 0/24", 1},   // less than a block still shows
+		{12, 1, 24, 30, "  ▰▰▰▰▰▰▱▱▱▱ 12/24", 1}, // and so does one that rounds away
+		{12, 6, 24, 30, "  ▰▰▰▰▰▰▰▱▱▱ 12/24", 2},
+		{23, 1, 24, 30, "  ▰▰▰▰▰▰▰▰▰▰ 23/24", 1},
+		{2, 3, 5, 7, "  ▰ 2/5", 1},
+		{2, 3, 5, 6, "  2/5", 0},
 	}
 	for _, tt := range tests {
-		view := CardView{Title: "T", Type: "build", Path: "mbp/t-x", State: working, Plan: planProgress{tt.done, tt.total}}
-		if got := cardLines(view, tt.width, false)[3].Text; got != tt.want {
-			t.Errorf("%d/%d in %d: %q, want %q", tt.done, tt.total, tt.width, got, tt.want)
+		plan := planProgress{Done: tt.done, Started: tt.started, Total: tt.total}
+		view := CardView{Title: "T", Type: "build", Path: "mbp/t-x", State: working, Plan: plan}
+		row := cardLines(view, tt.width, false)[3]
+		at := fmt.Sprintf("%+v in %d", plan, tt.width)
+		if row.Text != tt.want {
+			t.Errorf("%s: %q, want %q", at, row.Text, tt.want)
+		}
+		faint := string([]rune(row.Text)[row.Faint.From:row.Faint.To])
+		if faint != strings.Repeat("▰", tt.half) {
+			t.Errorf("%s: faint %q, want %d blocks", at, faint, tt.half)
+		}
+		if tt.half > 0 && strings.Count(string([]rune(row.Text)[row.Faint.To:]), "▰") != 0 {
+			t.Errorf("%s: the faint blocks end the lit ones: %+v", at, row.Faint)
 		}
 	}
 }
@@ -342,33 +361,51 @@ func TestPlanRow(t *testing.T) {
 func TestPlanRowFitsEveryWidth(t *testing.T) {
 	for _, total := range []int{1, 5, 12, 24, 120} {
 		for done := 0; done <= total; done++ {
-			for width := 1; width <= 60; width++ {
-				view := CardView{State: working, Plan: planProgress{done, total}}
-				count := fmt.Sprintf("%d/%d", done, total)
-				screen := cardLines(view, width, false)[3].Text
-				var plain []string
-				rowOne, _ := cardRowOne(view, width, true)
-				for _, l := range cardLines(view, width, true)[len(rowOne):] {
-					plain = append(plain, l.Text)
+			for _, started := range []int{0, 1, (total - done) / 2, total - done} {
+				if done+started > total {
+					continue
 				}
-				at := fmt.Sprintf("%s in %d: screen %q plain %q", count, width, screen, plain)
-				for _, row := range append([]string{screen}, plain...) {
-					if runeLen(row) > width {
-						t.Fatalf("too wide: %s", at)
+				for width := 1; width <= 60; width++ {
+					view := CardView{State: working, Plan: planProgress{Done: done, Started: started, Total: total}}
+					count := fmt.Sprintf("%d/%d", done, total)
+					row := cardLines(view, width, false)[3]
+					screen := row.Text
+					var plain []string
+					rowOne, _ := cardRowOne(view, width, true)
+					for _, l := range cardLines(view, width, true)[len(rowOne):] {
+						plain = append(plain, l.Text)
 					}
-				}
-				if runeLen(count) <= width && (!strings.HasSuffix(screen, count) || len(plain) != 1 || plain[0] != screen) {
-					t.Fatalf("count not whole: %s", at)
-				}
-				full := strings.Contains(screen, "▰") && !strings.Contains(screen, "▱")
-				if done < total && full {
-					t.Fatalf("full bar before the end: %s", at)
-				}
-				if done == total && strings.Contains(screen, "▱") {
-					t.Fatalf("open block when all is done: %s", at)
-				}
-				if blocks := strings.Count(screen, "▰") + strings.Count(screen, "▱"); blocks > min(total, 10) {
-					t.Fatalf("too many blocks: %s", at)
+					at := fmt.Sprintf("%s (%d started) in %d: screen %q plain %q", count, started, width, screen, plain)
+					for _, row := range append([]string{screen}, plain...) {
+						if runeLen(row) > width {
+							t.Fatalf("too wide: %s", at)
+						}
+					}
+					if runeLen(count) <= width && (!strings.HasSuffix(screen, count) || len(plain) != 1 || plain[0] != screen) {
+						t.Fatalf("count not whole: %s", at)
+					}
+					full := strings.Contains(screen, "▰") && !strings.Contains(screen, "▱") && row.Faint == (runeSpan{})
+					if done < total && full {
+						t.Fatalf("full bright bar before the end: %s", at)
+					}
+					if done == total && strings.Contains(screen, "▱") {
+						t.Fatalf("open block when all is done: %s", at)
+					}
+					if blocks := strings.Count(screen, "▰") + strings.Count(screen, "▱"); blocks > min(total, 10) {
+						t.Fatalf("too many blocks: %s", at)
+					}
+					cells := strings.Count(screen, "▰") + strings.Count(screen, "▱")
+					half := row.Faint.To - row.Faint.From
+					bright := strings.Count(screen, "▰") - half
+					if bright != done*cells/total {
+						t.Fatalf("%d bright blocks: %s", bright, at)
+					}
+					if started == 0 && row.Faint != (runeSpan{}) {
+						t.Fatalf("faint without a started step: %s", at)
+					}
+					if started > 0 && cells > 0 && bright < cells && half < 1 {
+						t.Fatalf("no half-lit block for a started step: %s", at)
+					}
 				}
 			}
 		}
@@ -390,12 +427,35 @@ func TestPlanRowTakesTheUrgencyColour(t *testing.T) {
 		{"no triage turns it yellow", working, true, 2},
 	}
 	for _, tt := range tests {
-		view := CardView{State: tt.state, NoTriage: tt.noTriage, Path: "p", Plan: planProgress{1, 2}}
+		view := CardView{State: tt.state, NoTriage: tt.noTriage, Path: "p", Plan: planProgress{Done: 1, Total: 2}}
 		for _, plain := range []bool{false, true} {
 			rows := cardLines(view, 30, plain)
 			if last := rows[len(rows)-1]; last.Kind != tt.want || last.Text != "  ▰▱ 1/2" {
 				t.Errorf("%s (plain %v): %q kind %d, want kind %d", tt.name, plain, last.Text, last.Kind, tt.want)
 			}
+		}
+	}
+}
+
+// A plan bar on a screen: the started blocks are faint, the rest of the row and the background go on.
+func TestPlanRowColours(t *testing.T) {
+	half := planProgress{Done: 1, Started: 1, Total: 3}
+	tests := []struct {
+		name     string
+		plan     planProgress
+		selected bool
+		want     string
+	}{
+		{"no started step", planProgress{Done: 1, Total: 3}, false, " \x1b[32m  ▰▱▱ 1/3   \x1b[m"},
+		{"started", half, false, " \x1b[32m  ▰\x1b[m\x1b[2;32m▰\x1b[m\x1b[32m▱ 1/3   \x1b[m"},
+		{"started on a selected card", half, true,
+			"\x1b[32m▌\x1b[m\x1b[32;48;5;235m  ▰\x1b[m\x1b[2;32;48;5;235m▰\x1b[m\x1b[32;48;5;235m▱ 1/3   \x1b[m"},
+	}
+	for _, tt := range tests {
+		row := cardLines(CardView{State: working, Plan: tt.plan}, 12, false)[3]
+		row.Selected, row.Rank = tt.selected, row.Kind
+		if got := styleLine(row, 12); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
 		}
 	}
 }

@@ -23,7 +23,12 @@ type Line struct {
 	Selected bool
 
 	Mark, MarkColour string // a coloured end of the line: the sign and name of another machine
+
+	Faint runeSpan // the part of Text drawn faint on top of the line's colour: the started blocks of a plan bar
 }
+
+// runeSpan is the runes [From, To) of a text; the zero value is none.
+type runeSpan struct{ From, To int }
 
 // cardIndent is how far rows 2-4 of a card sit in from the sign of row 1.
 const cardIndent = 2
@@ -193,17 +198,27 @@ func cardRowOne(c CardView, width int, plain bool) ([]string, Kind) {
 // maxPlanBlocks is the longest plan bar; a longer plan is scaled down.
 const maxPlanBlocks = 10
 
-// planRow is row 4 of a task with a plan: "▰▰▱▱▱ 2/5", indented. The bar is cut to what the
-// width leaves beside the count, then the indent, so the count stays whole. Scaling rounds down:
-// the bar is full only when every step is done.
-func planRow(p planProgress, width int) string {
+// planRow is row 4 of a task with a plan: "▰▰▱▱▱ 2/5", indented, and the blocks of it that are
+// faint: the started ones, after the finished ones. The bar is cut to what the width leaves beside
+// the count, then the indent, so the count stays whole. Scaling rounds down: the bright blocks fill
+// the bar only when every step is done; a started step shows at least one faint block, room permitting.
+func planRow(p planProgress, width int) (string, runeSpan) {
 	count := fmt.Sprintf("%d/%d", p.Done, p.Total)
 	cells := min(p.Total, maxPlanBlocks, width-cardIndent-runeLen(count)-1)
 	if cells <= 0 {
-		return strings.Repeat(" ", max(0, min(cardIndent, width-runeLen(count)))) + count
+		return strings.Repeat(" ", max(0, min(cardIndent, width-runeLen(count)))) + count, runeSpan{}
 	}
 	full := p.Done * cells / p.Total
-	return strings.Repeat(" ", cardIndent) + strings.Repeat("▰", full) + strings.Repeat("▱", cells-full) + " " + count
+	lit := (p.Done + p.Started) * cells / p.Total
+	if p.Started > 0 {
+		lit = max(lit, min(full+1, cells))
+	}
+	var faint runeSpan
+	if lit > full {
+		faint = runeSpan{cardIndent + full, cardIndent + lit}
+	}
+	bar := strings.Repeat("▰", lit) + strings.Repeat("▱", cells-lit)
+	return strings.Repeat(" ", cardIndent) + bar + " " + count, faint
 }
 
 // cardLines renders one card to lines for a cell of width runes: row 1 (sign,
@@ -234,7 +249,8 @@ func cardLines(c CardView, width int, plain bool) []Line {
 		}
 		last := Line{Text: cut(c.Path), Kind: kindDim}
 		if c.Plan.Total > 0 {
-			last = Line{Text: cutEllipsis(planRow(c.Plan, width), width), Kind: rank}
+			row, faint := planRow(c.Plan, width) // only a count without a bar is ever cut
+			last = Line{Text: cutEllipsis(row, width), Kind: rank, Faint: faint}
 		}
 		typed := Line{Text: cut(c.Type), Kind: kindType}
 		if c.Machine != "" {
@@ -255,7 +271,8 @@ func cardLines(c CardView, width int, plain bool) []Line {
 		lines = append(lines, Line{Text: indent + cutRunes(c.Type, inner), Kind: kindType})
 	}
 	if c.Plan.Total > 0 {
-		for _, t := range hardWrap(planRow(c.Plan, width), width) {
+		row, _ := planRow(c.Plan, width) // no colour: started blocks look like finished ones
+		for _, t := range hardWrap(row, width) {
 			lines = append(lines, Line{Text: t, Kind: rank})
 		}
 		return lines

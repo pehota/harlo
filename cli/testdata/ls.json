@@ -80,6 +80,7 @@
       "on_unblock": "",
       "plan": {
         "done": 1,
+        "started": 0,
         "total": 2
       },
       "pr": "",
@@ -110,6 +111,7 @@
       "on_unblock": "",
       "plan": {
         "done": 0,
+        "started": 0,
         "total": 0
       },
       "pr": "",

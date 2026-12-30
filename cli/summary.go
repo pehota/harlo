@@ -301,8 +301,11 @@ func projectSummary(in SummaryInput) Summary {
 		item := SummaryItem{Label: fmt.Sprintf("Plan %d/%d", p.Done, p.Total)}
 		for _, step := range steps {
 			mark := "[ ] "
-			if step.Done {
+			switch {
+			case step.Done:
 				mark = "[x] "
+			case step.Started:
+				mark = "[~] "
 			}
 			item.Lines = append(item.Lines, mark+step.Text)
 		}

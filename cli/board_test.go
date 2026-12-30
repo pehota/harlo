@@ -493,11 +493,13 @@ func TestPlanSteps(t *testing.T) {
 	}{
 		{"open and done steps, notes between them are not counted",
 			"## Plan\n- [x] one\n  details\nfree note\n- [ ] two\n\n- plain bullet\n",
-			[]planStep{{"one", true}, {"two", false}}},
-		{"a heading with more words", "## Plan (rev 2)\n- [ ] one\n", []planStep{{"one", false}}},
+			[]planStep{{"one", true, false}, {"two", false, false}}},
+		{"a started step", "## Plan\n- [x] one\n- [~] two\n  - [~] a\n- [~]b\n- [ ] three\n",
+			[]planStep{{"one", true, false}, {"two", false, true}, {"three", false, false}}},
+		{"a heading with more words", "## Plan (rev 2)\n- [ ] one\n", []planStep{{"one", false, false}}},
 		{"indented, star and unknown marks are notes", "## Plan\n  - [ ] a\n\t- [x] b\n* [ ] c\n- [X] d\n- [-] e\n- [] f\n", nil},
 		{"steps of other sections", "## Planning\n- [ ] a\n## Done when\n- [x] b\n", nil},
-		{"the section ends at the next heading", "## Plan\n- [ ] a\n## Triage\n- [ ] b\n", []planStep{{"a", false}}},
+		{"the section ends at the next heading", "## Plan\n- [ ] a\n## Triage\n- [ ] b\n", []planStep{{"a", false, false}}},
 		{"no Plan", "# t\n\n## Goal\nx\n", nil},
 		{"a free-text plan", "## Plan\n1. read\n2. write\n", nil},
 	}
@@ -516,12 +518,12 @@ func TestLoadTasksCountsPlanSteps(t *testing.T) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(dir, "task.md"), "# b-1212-x T\n\nStatus: implement | Now: n | Updated: 2026-12-12 14:00\nType: build\n\n## Plan\n- [x] a\n- [ ] b\n- [ ] c\n")
+	write(t, filepath.Join(dir, "task.md"), "# b-1212-x T\n\nStatus: implement | Now: n | Updated: 2026-12-12 14:00\nType: build\n\n## Plan\n- [x] a\n- [~] b\n- [ ] c\n")
 	tasks, err := loadTasks(cfg, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tasks) != 1 || tasks[0].Plan != (planProgress{Done: 1, Total: 3}) {
+	if len(tasks) != 1 || tasks[0].Plan != (planProgress{Done: 1, Total: 3, Started: 1}) {
 		t.Errorf("tasks = %+v", tasks)
 	}
 }

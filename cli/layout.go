@@ -165,7 +165,7 @@ func styleLine(l Line, width int) string {
 		bar = style.Render(selBar)
 	}
 	if l.Mark == "" {
-		return bar + lineStyle(l).Render(padRunes(l.Text, width))
+		return bar + styleText(l, padRunes(l.Text, width))
 	}
 	mark := lipgloss.NewStyle().Foreground(lipgloss.Color(l.MarkColour))
 	if l.Selected {
@@ -173,6 +173,18 @@ func styleLine(l Line, width int) string {
 	}
 	rest := strings.Repeat(" ", max(0, width-runeLen(l.Text+l.Mark)))
 	return bar + lineStyle(l).Render(l.Text) + mark.Render(l.Mark) + lineStyle(l).Render(rest)
+}
+
+// styleText draws a line's padded text in the line's style, its faint runes dimmed as well. Each part
+// carries the whole style, so a selected card's background has no gap.
+func styleText(l Line, text string) string {
+	style := lineStyle(l)
+	if l.Faint == (runeSpan{}) {
+		return style.Render(text)
+	}
+	runes := []rune(text)
+	before, faint, after := runes[:l.Faint.From], runes[l.Faint.From:l.Faint.To], runes[l.Faint.To:]
+	return style.Render(string(before)) + style.Faint(true).Render(string(faint)) + style.Render(string(after))
 }
 
 func layoutBoard(in BoardInput) BoardOutput {

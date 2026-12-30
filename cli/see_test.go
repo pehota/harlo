@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -448,5 +449,18 @@ func TestParseTheNewCommands(t *testing.T) {
 		if _, err := parseArgs(strings.Fields(args)); err == nil {
 			t.Errorf("%s: accepted", args)
 		}
+	}
+}
+
+// An older harlo on another machine counts no started steps: its plan bar shows the finished ones only.
+func TestLsPlanOfAnOlderHarloHasNoStartedSteps(t *testing.T) {
+	out := fmt.Sprintf(`{"version":"1.0.0","compatibility":%d,"tasks":[{"plan":{"done":1,"total":3}}]}`, compatibility)
+	_, s, err := decodeLs([]byte(out))
+	if err != nil || len(s.Tasks) != 1 {
+		t.Fatalf("%+v %v", s.Tasks, err)
+	}
+	row := cardLines(CardView{State: working, Plan: s.Tasks[0].Plan}, 30, false)[3]
+	if row.Text != "  ▰▱▱ 1/3" || row.Faint != (runeSpan{}) {
+		t.Errorf("row = %q, faint %+v", row.Text, row.Faint)
 	}
 }

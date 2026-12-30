@@ -364,18 +364,18 @@ func TestProjectSummaryShowsTheInputsLines(t *testing.T) {
 func TestSummaryListsThePlanSteps(t *testing.T) {
 	in := loginInput(t)
 	without := projectSummary(in)
-	in.TaskMD = strings.Replace(in.TaskMD, "1. fix it\n", "- [x] one\n  a note\n- [ ] two\n", 1)
+	in.TaskMD = strings.Replace(in.TaskMD, "1. fix it\n", "- [x] one\n  a note\n- [ ] two\n- [~] three\n", 1)
 	s := projectSummary(in)
 	at := -1
 	for i, it := range s.Items {
-		if it.Label == "Plan 1/2" {
+		if it.Label == "Plan 1/3" {
 			at = i
 		}
 	}
 	if at < 1 || s.Items[at-1].Label != "" || at+1 >= len(s.Items) || s.Items[at+1].Label != "Your words" {
-		t.Fatalf("Plan 1/2 goes between the blank row and Your words: %+v", s.Items)
+		t.Fatalf("Plan 1/3 goes between the blank row and Your words: %+v", s.Items)
 	}
-	if got := strings.Join(s.Items[at].Lines, "|"); got != "[x] one|[ ] two" {
+	if got := strings.Join(s.Items[at].Lines, "|"); got != "[x] one|[ ] two|[~] three" {
 		t.Errorf("steps = %q", got)
 	}
 	if len(s.Items) != len(without.Items)+1 {

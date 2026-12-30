@@ -249,18 +249,20 @@ func noTriage(taskMD string) bool {
 
 // planStep is one step of a task.md's plan.
 type planStep struct {
-	Text string
-	Done bool
+	Text    string
+	Done    bool
+	Started bool // being worked on
 }
 
-// planProgress is how many of a plan's steps are done; the zero value is no steps.
+// planProgress is how many of a plan's steps are done and started; the zero value is no steps.
 type planProgress struct {
-	Done  int `json:"done"`
-	Total int `json:"total"`
+	Done    int `json:"done"`
+	Total   int `json:"total"`
+	Started int `json:"started"` // an older harlo on another machine sends none
 }
 
-// planSteps are the steps of the `## Plan` section: the lines that start `- [ ] ` (open) or
-// `- [x] ` (done), not indented. Every other line is a note.
+// planSteps are the steps of the `## Plan` section: the lines that start `- [ ] ` (open), `- [~] `
+// (started) or `- [x] ` (done), not indented. Every other line is a note.
 func planSteps(taskMD string) []planStep {
 	var steps []planStep
 	for _, s := range splitSections(taskMD) {
@@ -270,6 +272,8 @@ func planSteps(taskMD string) []planStep {
 		for _, line := range s.Body {
 			if text, ok := strings.CutPrefix(line, "- [ ] "); ok {
 				steps = append(steps, planStep{Text: strings.TrimSpace(text)})
+			} else if text, ok := strings.CutPrefix(line, "- [~] "); ok {
+				steps = append(steps, planStep{Text: strings.TrimSpace(text), Started: true})
 			} else if text, ok := strings.CutPrefix(line, "- [x] "); ok {
 				steps = append(steps, planStep{Text: strings.TrimSpace(text), Done: true})
 			}
@@ -284,6 +288,9 @@ func progressOf(steps []planStep) planProgress {
 	for _, s := range steps {
 		if s.Done {
 			p.Done++
+		}
+		if s.Started {
+			p.Started++
 		}
 	}
 	return p
