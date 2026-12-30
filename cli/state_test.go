@@ -135,7 +135,6 @@ func TestFmtAgeAndTotal(t *testing.T) {
 	}{
 		{fmtAge(12), "12m"}, {fmtAge(59), "59m"}, {fmtAge(200), "3h"}, {fmtAge(3000), "2d"}, {fmtAge(ageUnknown), "?"},
 		{fmtTotal(45), "45m"}, {fmtTotal(125), "2h05"}, {fmtTotal(120), "2h00"}, {fmtTotal(1620), "1d3h"}, {fmtTotal(3000), "2d2h"},
-		{fmtTime(12, 125), "12m (2h05)"}, {fmtTime(12, 3000), "12m (2d2h)"}, {fmtTime(12, 45), "12m (45m)"}, {fmtTime(12, ageUnknown), "12m"},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {

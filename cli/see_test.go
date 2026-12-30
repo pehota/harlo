@@ -51,6 +51,10 @@ func seeWorld(t *testing.T) (*world, Config) {
 		"Type: build | Iteration: 1/8 | Lead: t-b-1212-login | Ping: board | Created: 2026-12-12 11:55\n"+
 		"Repo: /home/fixture/app | Worktree: -\n\n## Plan\n- [x] read\n- [ ] write\n")
 	seed(t, filepath.Join(build, "goal.txt"), "goal\n")
+	seed(t, filepath.Join(build, "timeline.log"), "2026-12-12T11:55:30+0200\tstatus\tlaunching\t-\n"+
+		"2026-12-12T11:56:00+0200\tstarted\tt-b-1212-login\n"+
+		"2026-12-12T11:57:00+0200\tstatus\tplan\t-\n"+
+		"2026-12-12T14:20:00+0200\tstatus\timplement\t-\n")
 	mod := time.Date(2026, 12, 12, 9, 56, 0, 0, time.UTC)
 	os.Chtimes(filepath.Join(build, "goal.txt"), mod, mod)
 	research := filepath.Join(cfg.DelegationsDir, "r-1212-hosts")
@@ -128,8 +132,26 @@ func TestLsIsReadInTheReadersTime(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	cards := buildBoard(s.buildInput(sampleNow, "big-mac"), cfg)
-	if c := cards[ColDoing][0]; c.ID != "b-1212-login" || c.View.Path != "big-mac/t-b-1212-login" || !c.LeadLive || c.AgeMin != 10 {
+	if c := cards[ColDoing][0]; c.ID != "b-1212-login" || c.View.Path != "big-mac/t-b-1212-login" || !c.LeadLive || c.AgeMin != 10 || c.View.AgeText != "40m (3h04)" {
 		t.Errorf("card %+v", c)
+	}
+}
+
+// An older harlo sends no started and no status_since: its cards show only what is known.
+func TestLsOfAnOlderHarloShowsOnlyWhatIsKnown(t *testing.T) {
+	_, cfg := seeWorld(t)
+	out := regexp.MustCompile(`"(started|status_since)":"[^"]*",`).ReplaceAllString(string(reportJSON(t, cfg)), "")
+	_, s, err := decodeLs([]byte(out))
+	if err != nil || strings.Contains(out, "status_since") {
+		t.Fatal(err, out)
+	}
+	cards := buildBoard(s.buildInput(sampleNow, "big-mac"), cfg)
+	going, done := cards[ColDoing][0], cards[ColDone][1]
+	if going.View.AgeText != "" || going.Times != (taskTimes{ageUnknown, 185, ageUnknown, ageUnknown}) {
+		t.Errorf("going %q %+v", going.View.AgeText, going.Times)
+	}
+	if done.View.AgeText != "1h00" || done.Times != (taskTimes{ageUnknown, 60, ageUnknown, 10}) {
+		t.Errorf("done %q %+v", done.View.AgeText, done.Times)
 	}
 }
 
@@ -209,7 +231,7 @@ func TestLsForAPerson(t *testing.T) {
 	var s session
 	snap := localSnapshot(cfg, sampleNow)
 	writeList(s.io(true, ""), snap, cfg, snap.buildInput(sampleNow, "mbp"))
-	for _, want := range []string{"watcher: live", "Doing\n  b-1212-login  implement  10m (3h05)  Fix the login  ▶ writing",
+	for _, want := range []string{"watcher: live", "Doing\n  b-1212-login  implement  40m (3h04)  Fix the login  ▶ writing",
 		"r-1212-hosts  done", "Add a dark theme.", "intake failed"} {
 		if !strings.Contains(s.out.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, s.out.String())

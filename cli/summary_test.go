@@ -387,3 +387,17 @@ func TestSummaryListsThePlanSteps(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectSummaryNamesEachKnownTime(t *testing.T) {
+	for want, c := range map[string]Card{
+		"lead 2h05 · cycle 1h50 · agents 45m · last update 12m ago": {Times: taskTimes{Status: 3, Lead: 125, Cycle: 110, Agent: 45}, AgeMin: 12},
+		"lead 2h05 · last update 3h ago":                            {Times: taskTimes{Status: ageUnknown, Lead: 125, Cycle: ageUnknown, Agent: ageUnknown}, AgeMin: 200},
+		"":                                                          {Times: taskTimes{ageUnknown, ageUnknown, ageUnknown, ageUnknown}, AgeMin: ageUnknown},
+	} {
+		c.ID, c.Task = "b-x", TaskInfo{Row: TaskRow{Type: "build", Phase: "queued"}}
+		it, ok := item(projectSummary(SummaryInput{Card: c}), "Time")
+		if it.Value != want || ok != (want != "") {
+			t.Errorf("Time = %q (present %v), want %q", it.Value, ok, want)
+		}
+	}
+}

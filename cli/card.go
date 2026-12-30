@@ -37,8 +37,8 @@ const cardIndent = 2
 type CardView struct {
 	Title     string
 	Type      string
-	AgeText   string // right-aligned on row 1, e.g. "12m (2h05)"
-	TotalText string // a closed card whose AgeText is "<total> (<agent time>)": the total alone
+	AgeText   string // right-aligned on row 1, e.g. "12m (2h05)" (see timeText)
+	FirstTime string // the first of the two times of AgeText, "" when it shows one or none
 	Now       string
 	Path      string // <machine>/<lead>
 	State     State
@@ -172,16 +172,16 @@ func cardRowOne(c CardView, width int, plain bool) ([]string, Kind) {
 		return wrapText(strings.TrimSpace(sign+" "+text+" "+c.AgeText), width), Kind(rank)
 	}
 	line := sign + " " + text
-	age, pair := c.AgeText, c.TotalText != ""
+	age, pair := c.AgeText, c.FirstTime != ""
 	if pair && runeLen(sign+" "+age) > width {
-		age, pair = c.TotalText, false
+		age, pair = c.FirstTime, false
 	}
 	gap, avail := "", width
 	if age != "" {
 		avail = width - runeLen(age) - 1
 		gap = " "
 		switch {
-		case pair && avail == runeLen(sign): // the pair wins over the state word
+		case pair && avail == runeLen(sign): // the two times win over the state word
 			line = sign
 		case avail < 2:
 			avail, age, gap = width, "", ""

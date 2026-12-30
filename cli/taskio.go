@@ -231,6 +231,69 @@ func agentSeconds(taskDir string) *int {
 	return &n
 }
 
+const logTimeLayout = "2006-01-02T15:04:05-0700"
+
+// statusLine is a `status` line of timeline.log.
+type statusLine struct {
+	at      time.Time
+	phase   string
+	late    bool   // the change was caught later than it was made
+	updated string // of a late line: the Status line's Updated, "-" without one
+}
+
+// readTimeline reads a task's timeline.log (skills/delegate/timeline.sh): when its first lead started and
+// when the status word phase, the row's, began; zero where the log does not say. A line that cannot be read
+// is left out.
+func readTimeline(log, phase string) (started, since time.Time) {
+	var statuses []statusLine
+	for _, line := range strings.Split(log, "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) < 2 {
+			continue
+		}
+		at, err := time.Parse(logTimeLayout, f[0])
+		if err != nil {
+			continue
+		}
+		switch {
+		case f[1] == "started" && started.IsZero():
+			started = at.Local()
+		case f[1] == "status" && len(f) >= 4:
+			s := statusLine{at: at.Local(), phase: f[2], late: len(f) > 4}
+			if s.late {
+				s.updated = f[4]
+			}
+			statuses = append(statuses, s)
+		}
+	}
+	return started, statusSince(statuses, phase)
+}
+
+// statusSince is when the run of lines with this phase at the end of the log began: the same word waiting
+// for something else is the same status.
+func statusSince(statuses []statusLine, phase string) time.Time {
+	i := len(statuses) - 1
+	if i < 0 || statuses[i].phase != phase {
+		return time.Time{}
+	}
+	for i > 0 && statuses[i-1].phase == phase {
+		i--
+	}
+	first := statuses[i]
+	if !first.late {
+		return first.at
+	}
+	// A late first line: the log began on a task already under way, so nobody knows when that status began.
+	updated, ok := parseStamp(first.updated)
+	if i == 0 || !ok {
+		return time.Time{}
+	}
+	if before := statuses[i-1].at; updated.Before(before) {
+		return before
+	}
+	return updated
+}
+
 // noTriage reports a task.md with a `## Triage` heading and no `Verdict:` line between
 // that heading and the next `## ` heading.
 func noTriage(taskMD string) bool {
@@ -297,7 +360,7 @@ func progressOf(steps []planStep) planProgress {
 }
 
 // loadTasks reads every visible task: the rows, then per visible task its header
-// fields, task.md body and goal.txt mtime, and a closed task's agent time.
+// fields, task.md body, timeline.log and goal.txt mtime, and a closed task's agent time.
 func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
 	rows, err := readTaskRows(cfg, now)
 	if err != nil {
@@ -341,6 +404,9 @@ func loadTasks(cfg Config, now time.Time) ([]TaskInfo, error) {
 		if body, err := os.ReadFile(filepath.Join(dir, "task.md")); err == nil {
 			t.NoTriage = noTriage(string(body))
 			t.Plan = progressOf(planSteps(string(body)))
+		}
+		if log, err := os.ReadFile(filepath.Join(dir, "timeline.log")); err == nil {
+			t.Started, t.StatusSince = readTimeline(string(log), r.Phase)
 		}
 		if isClosedPhase(r.Phase) {
 			t.AgentSeconds = agentSeconds(dir)

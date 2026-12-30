@@ -126,21 +126,44 @@ own state, and the card reads `Next:` and `Blocked on:` from the `Status:` line 
 
 | Row | Content |
 |---|---|
-| 1 | `<sign> <text>` in the urgency colour, the time right-aligned; the text is cut with `…` where the time needs the room; a closed card's `<total> (<agent time>)` wins over the whole text, leaving the sign alone, and where even that does not fit the total shows alone |
+| 1 | `<sign> <text>` in the urgency colour, the time right-aligned; the text is cut with `…` where the time needs the room; two times win over the whole text, leaving the sign alone, and where even that does not fit the first time shows alone |
 | 2 | the title (the H1 after the id; the id when empty), indented 2 |
 | 3 | the type, `build` or `research`, grey 244, indented 2; a card of another machine adds ` · <machine>`, with the symbol and colour of [machines.md](machines.md) §3 (Cards), and is dim when that machine is offline |
 | 4 | a task under way whose plan has steps: its progress, `▰▰▱▱▱ 2/5`, in the urgency colour with the started steps half-lit or blinking, indented 2 (see Plan progress) |
 | 4, every other card | `<machine>/<lead>` dim, indented 2: the live lead's machine (this host, or the other machine's name, when no live lead), the `Lead:` name, `–` when none |
 
-Every row is cut with `…` at the column width; nothing wraps. Time on row 1: age since `Updated:` as
-one unit (`12m`, `3h`, `2d`), then the total in two units (`45m`, `2h05`, `1d3h`): `12m (2h05)`. The
-total runs from the task start (`Created:`, else `goal.txt`'s mtime) to now, or to `Updated:` for a
-done, landed or landing task; those show `<total> (<agent time>)`, both in two units: `1h12 (45m)`,
-and no time when the start is unknown. The agent time is how long agents worked on the task, so the
-rest of the total is waiting. It is the `agent_seconds` row of the task's `scorecard.md`, never above
-the total; without the file or the row, or with `n/a`, the total shows alone, as on a task that has
-just finished until the sweep has scored it. A queued card shows no time. An age that is missing, unparsable or in the future (a negative age) is
-unknown: it reads `?`, never marks a card stale, and hides a done or landed task.
+Every row is cut with `…` at the column width; nothing wraps.
+
+Time on row 1:
+
+| Card | Time |
+|---|---|
+| Done column (a landed build, finished research, a stopped build) | `<lead time> (<cycle time>)`: `2h05 (1h50)` |
+| every other card but a queued one (a done build waiting to land, `landing` and `pr` too) | `<time in status> (<cycle time>)`: `12m (1h50)` |
+| queued, Request, intake | none |
+
+| Time | From | To |
+|---|---|---|
+| in status | when the status word last changed; a new wait under the same word does not restart it | now |
+| lead | `Created:`, else `goal.txt`'s mtime | now; in the Done column `Updated:` |
+| cycle | the first lead's session start | as the lead time |
+| agents (Summary only) | the `agent_seconds` row of `scorecard.md` of a done, landed or landing task: how long agents worked, never above the lead time | |
+
+The time in status and the start of the cycle come from the task's `timeline.log`
+([long-running.md](long-running.md) §3.8); a change that was logged late counts from the `Updated:` of its Status
+line. A time that is not known is left out, never guessed: a time in status alone reads `12m`, a cycle time alone
+keeps its brackets, `(1h50)`, a lead time alone in Done reads `2h05`, and with neither the card shows no time. A
+card outside Done never shows the lead time (its Summary names it). Not known are the cycle time of a task whose
+log holds no start, the time in status when the log is missing or behind the Status line, or began on a task
+already under way, and both on a task of another machine with an older harlo, which sends neither. `agents` is
+missing without the file or the row, with `n/a`, and on a task that has just finished until the sweep has scored
+it.
+
+Time in status is one unit (`12m`, `3h`, `2d`), the others two (`45m`, `2h05`, `1d3h`).
+
+The age of `Updated:` is not on the card: it marks a card stale, hides an old Done card and is the Summary's last
+update. An age that is missing, unparsable or in the future (a negative age) is unknown: it never marks a card
+stale, and hides a done or landed task.
 
 #### Plan progress
 
@@ -342,6 +365,7 @@ when opened, never stored:
 │ Fix the login redirect loop                                             │
 │                                                                         │
 │ Status    check · Now: running full check · Next: review                │
+│ Time      lead 2h30 · cycle 2h05 · last update 4m ago                   │
 │ Blocked   -                                                             │
 │ Lead      t-b-1212-fix-login-2 · live · iteration 2/8                   │
 │ Repo      ~/Work/mine/app · build/b-1212-fix-login                      │
@@ -372,9 +396,10 @@ when opened, never stored:
 
 | Field | Source |
 |---|---|
-| Header: id, type, card sign and text, the card's time | the card: `age (total)`, or `total (agent time)` for a done, landed or landing task |
+| Header: id, type, card sign and text, the card's time | the card (see Card rows) |
 | Title | task.md H1 after the id |
 | Status, Now, Next, Blocked | the `Status:` line |
+| Time | `lead <time> · cycle <time> · agents <time> · last update <age> ago` (see Card rows), each part left out when unknown; hidden when none is known |
 | Lead, live or gone, iteration | `Lead:` and `Iteration:` fields, liveness from `hc ls` |
 | Repo, branch (build only) | `Repo:`, `build/<id>` |
 | Lead said (`done`, `pr`, `landing`, `landed` only) | the text of the last `done: ` ping of the task in `DELEGATIONS_DIR/.pings`, without `done: <id> ` |

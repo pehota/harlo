@@ -310,11 +310,3 @@ func fmtTotal(min int) string {
 	}
 	return fmt.Sprintf("%dd%dh", min/1440, min%1440/60)
 }
-
-// fmtTime prints "<age> (<total>)", or the age alone when the total is unknown.
-func fmtTime(age, total int) string {
-	if !ageKnown(total) {
-		return fmtAge(age)
-	}
-	return fmt.Sprintf("%s (%s)", fmtAge(age), fmtTotal(total))
-}

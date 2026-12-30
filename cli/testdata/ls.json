@@ -98,7 +98,9 @@
         "title": "Fix the login",
         "type": "build",
         "updated": "2026-12-12T14:50:00+02:00"
-      }
+      },
+      "started": "2026-12-12T11:56:00+02:00",
+      "status_since": "2026-12-12T14:20:00+02:00"
     },
     {
       "after": "",

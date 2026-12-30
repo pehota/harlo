@@ -60,20 +60,20 @@ func TestBuildBoardColumnsRankAndOrder(t *testing.T) {
 	}
 }
 
+// at is a time of testNow's day.
+func at(hour, min int) time.Time { return time.Date(2026, 12, 12, hour, min, 0, 0, time.Local) }
+
 func TestBuildBoardCardContents(t *testing.T) {
 	live := []LiveLead{{Name: "t-a", HCStatus: "working", Machine: "big-mac"}}
 	a := task("a", "implement", "2026-12-12 14:48")
-	a.Created = "2026-12-12 12:55"
+	a.Started, a.StatusSince = at(13, 10), at(14, 40)
 	queued := task("q", "queued", "2026-12-12 14:00")
-	queued.After = "a"
-	done := task("d", "done", "2026-12-12 14:00")
-	done.Row.Now = "committed abc"
-	done.Created = "2026-12-12 12:00"
-	cols := buildBoard(BuildInput{Tasks: []TaskInfo{a, queued, done}, Live: live, Now: testNow, Host: "mbp"}, testCfg)
+	queued.After, queued.StatusSince = "a", at(14, 0)
+	cols := buildBoard(BuildInput{Tasks: []TaskInfo{a, queued}, Live: live, Now: testNow, Host: "mbp"}, testCfg)
 
 	doing := cols[ColDoing][0]
-	if doing.View.AgeText != "12m (2h05)" {
-		t.Errorf("working card time = %q, want 12m (2h05)", doing.View.AgeText)
+	if doing.View.AgeText != "20m (1h50)" {
+		t.Errorf("working card time = %q, want the time in status (cycle time)", doing.View.AgeText)
 	}
 	if doing.View.Path != "big-mac/t-a" {
 		t.Errorf("a live lead's machine leads the path: %q", doing.View.Path)
@@ -88,63 +88,93 @@ func TestBuildBoardCardContents(t *testing.T) {
 	if q.View.Path != "mbp/t-q" {
 		t.Errorf("no live lead: host/lead, got %q", q.View.Path)
 	}
-	d := cols[ColNeeds][0]
-	if d.View.AgeText != "2h00" {
-		t.Errorf("done card shows the total alone, from Created to Updated: %q", d.View.AgeText)
-	}
 }
 
-func TestTimeTextShowsTheAgentTimeOfAClosedTask(t *testing.T) {
-	seconds := func(n int) *int { return &n }
+// Every task here: created 10:00, started 11:00, its status since 14:00, last update 14:30, 45m of agents.
+func TestTheTimesOfEachColumn(t *testing.T) {
+	agent := 2700
+	started, since := at(11, 0), at(14, 0)
+	going := taskTimes{Status: 60, Lead: 300, Cycle: 240, Agent: 45}
+	over := taskTimes{Status: 60, Lead: 270, Cycle: 210, Agent: 45}
+	unknown := ageUnknown
 	tests := []struct {
 		name  string
 		phase string
-		agent *int
+		edit  func(*TaskInfo)
+		col   Column
 		want  string
+		times taskTimes
 	}{
-		{"known", "done", seconds(2707), "2h00 (45m)"},
-		{"landed", "landed", seconds(3900), "2h00 (1h05)"},
-		{"landing", "landing", seconds(30), "2h00 (0m)"},
-		{"unknown", "done", nil, "2h00"},
-		{"capped at the total", "done", seconds(9000), "2h00 (2h00)"},
-		{"an open card is unchanged", "implement", seconds(2707), "12m (2h05)"},
+		{name: "plan", phase: "plan", col: ColPlan, want: "1h (4h00)", times: going},
+		{name: "doing", phase: "implement", col: ColDoing, want: "1h (4h00)", times: going},
+		{name: "checking", phase: "verify", col: ColChecking, want: "1h (4h00)", times: going},
+		{name: "paused", phase: "paused", col: ColNeeds, want: "1h (4h00)", times: going},
+		{name: "done build waits to land", phase: "done", col: ColNeeds, want: "1h (4h00)", times: going},
+		{name: "landing", phase: "landing", col: ColNeeds, want: "1h (4h00)", times: going},
+		{name: "pr", phase: "pr", col: ColChecking, want: "1h (4h00)", times: going},
+		{name: "landed", phase: "landed", col: ColDone, want: "4h30 (3h30)", times: over},
+		{name: "research done", phase: "done", edit: func(t *TaskInfo) { t.Row.Type = "research" }, col: ColDone, want: "4h30 (3h30)", times: over},
+		{name: "stopped build", phase: "done", edit: func(t *TaskInfo) { t.Row.Now = "stopped by him" }, col: ColDone, want: "4h30 (3h30)", times: over},
+		{name: "queued", phase: "queued", edit: func(t *TaskInfo) { t.Started = time.Time{} }, col: ColPlan, want: "",
+			times: taskTimes{Status: 60, Lead: 300, Cycle: unknown, Agent: 45}},
+		{name: "no saved start", phase: "implement", edit: func(t *TaskInfo) { t.Started = time.Time{} }, col: ColDoing, want: "1h",
+			times: taskTimes{Status: 60, Lead: 300, Cycle: unknown, Agent: 45}},
+		{name: "no saved status time", phase: "implement", edit: func(t *TaskInfo) { t.StatusSince = time.Time{} }, col: ColDoing, want: "(4h00)",
+			times: taskTimes{Status: unknown, Lead: 300, Cycle: 240, Agent: 45}},
+		{name: "no log: never the lead time", phase: "implement", edit: func(t *TaskInfo) { t.Started, t.StatusSince = time.Time{}, time.Time{} }, col: ColDoing, want: "",
+			times: taskTimes{Status: unknown, Lead: 300, Cycle: unknown, Agent: 45}},
+		{name: "done without a log", phase: "landed", edit: func(t *TaskInfo) { t.Started, t.StatusSince = time.Time{}, time.Time{} }, col: ColDone, want: "4h30",
+			times: taskTimes{Status: unknown, Lead: 270, Cycle: unknown, Agent: 45}},
+		{name: "done with a start and no Created", phase: "landed", edit: func(t *TaskInfo) { t.Created = "" }, col: ColDone, want: "(3h30)",
+			times: taskTimes{Status: 60, Lead: unknown, Cycle: 210, Agent: 45}},
+		{name: "no Created starts at goal.txt's mtime", phase: "landed", edit: func(t *TaskInfo) { t.Created, t.GoalMod = "", at(12, 30) }, col: ColDone, want: "2h00 (3h30)",
+			times: taskTimes{Status: 60, Lead: 120, Cycle: 210, Agent: 45}},
+		{name: "a start within the minute of the end is 0", phase: "landed", edit: func(t *TaskInfo) { t.Started = at(14, 30).Add(30 * time.Second) }, col: ColDone, want: "4h30 (0m)",
+			times: taskTimes{Status: 60, Lead: 270, Cycle: 0, Agent: 45}},
+		{name: "agents never above the lead time", phase: "landed", edit: func(t *TaskInfo) { t.Created = "2026-12-12 14:00" }, col: ColDone, want: "30m (3h30)",
+			times: taskTimes{Status: 60, Lead: 30, Cycle: 210, Agent: 30}},
+		{name: "unknown agent time", phase: "landed", edit: func(t *TaskInfo) { t.AgentSeconds = nil }, col: ColDone, want: "4h30 (3h30)",
+			times: taskTimes{Status: 60, Lead: 270, Cycle: 210, Agent: unknown}},
 	}
 	for _, tt := range tests {
-		ti := task("a", tt.phase, "2026-12-12 12:00")
-		ti.Created, ti.AgentSeconds = "2026-12-12 10:00", tt.agent
-		if tt.phase == "implement" {
-			ti.Row.Updated, ti.Created = "2026-12-12 14:48", "2026-12-12 12:55"
+		ti := task("a", tt.phase, "2026-12-12 14:30")
+		ti.Started, ti.StatusSince, ti.AgentSeconds = started, since, &agent
+		if tt.edit != nil {
+			tt.edit(&ti)
 		}
-		if got, _ := timeText(ti, testNow, minutesSince(ti.Row.Updated, testNow)); got != tt.want {
-			t.Errorf("%s: time = %q, want %q", tt.name, got, tt.want)
+		c := taskCard(ti, BuildInput{Tasks: []TaskInfo{ti}, Now: testNow, Host: "mbp"}, testCfg)
+		if c.Col != tt.col || c.View.AgeText != tt.want || c.Times != tt.times {
+			t.Errorf("%s: column %d time %q %+v, want %d %q %+v", tt.name, c.Col, c.View.AgeText, c.Times, tt.col, tt.want, tt.times)
 		}
-	}
-	nostart := task("n", "done", "2026-12-12 12:00")
-	nostart.Created, nostart.AgentSeconds = "", seconds(60)
-	if got, _ := timeText(nostart, testNow, 0); got != "" {
-		t.Errorf("an unknown total shows no time: %q", got)
 	}
 }
 
-func TestARowKeepsTheTimeOfAClosedCardAt80Columns(t *testing.T) {
+func TestANarrowColumnKeepsTheTimeAt80Columns(t *testing.T) {
 	tests := []struct {
-		name    string
-		phase   string
-		created string // the task ends 2026-12-12 12:00
-		agent   int
-		want    string
+		name        string
+		phase       string
+		lead, since time.Duration // before the end of a done task (12:00) and before now
+		cycle       time.Duration
+		want        string
 	}{
-		{"the pair takes the state word's room", "landed", "2026-12-11 19:30", 4668, "✓ 16h30 (1h17)"},
-		{"the pair takes the ellipsis' room", "done", "2026-12-11 19:30", 4668, "✓ 16h30 (1h17)"},
-		{"a pair that fits beside the ellipsis", "landed", "2026-12-12 10:00", 2700, "✓ … 2h00 (45m)"},
-		{"a pair too wide leaves the total", "landed", "2026-12-02 09:00", 43500, "✓ landed 10d3h"},
-		{"a pair too wide cuts the text for the total", "landing", "2026-12-02 09:00", 43500, "✓ → lan… 10d3h"},
+		{"the pair takes the state word's room", "landed", 990 * time.Minute, 0, 77 * time.Minute, "✓ 16h30 (1h17)"},
+		{"a pair that fits beside the ellipsis", "landed", 2 * time.Hour, 0, 45 * time.Minute, "✓ … 2h00 (45m)"},
+		{"a pair too wide leaves the first time", "landed", 243 * time.Hour, 0, 725 * time.Hour, "✓ landed 10d3h"},
+		{"an open card's pair takes the state word's room", "implement", 0, 12 * time.Minute, 2399 * time.Hour, "▶ 12m (99d23h)"},
+		{"an open card's pair too wide leaves the time in status", "implement", 0, 123 * 24 * time.Hour, 2399 * time.Hour, "▶ doing   123d"},
 	}
 	for _, tt := range tests {
 		ti := task("a", tt.phase, "2026-12-12 12:00")
-		ti.Created, ti.AgentSeconds = tt.created, &tt.agent
-		c := taskCard(ti, BuildInput{Tasks: []TaskInfo{ti}, Now: testNow, Host: "mbp"}, testCfg)
-		if rows, _ := cardRowOne(c.View, cellWidth(80), false); rows[0] != tt.want {
+		end := at(12, 0)
+		if tt.phase != "landed" {
+			ti.Row.Updated, end = "2026-12-12 14:59", testNow
+			ti.StatusSince = testNow.Add(-tt.since)
+		}
+		ti.Created, ti.Started = stampOf(end.Add(-tt.lead)), end.Add(-tt.cycle)
+		live := []LiveLead{{Name: "t-a", HCStatus: "working"}}
+		c := taskCard(ti, BuildInput{Tasks: []TaskInfo{ti}, Live: live, Now: testNow, Host: "mbp"}, testCfg)
+		rows, _ := cardRowOne(c.View, cellWidth(80), false)
+		if rows[0] != tt.want {
 			t.Errorf("%s: row 1 = %q, want %q", tt.name, rows[0], tt.want)
 		}
 	}
@@ -191,21 +221,6 @@ func TestLoadTasksReadsAgentSecondsOfClosedTasks(t *testing.T) {
 	want := map[string]string{"b-done": "2707", "b-landed": "60", "b-na": "unknown", "b-norow": "unknown", "b-nofile": "unknown", "b-open": "unknown"}
 	if !maps.Equal(got, want) {
 		t.Errorf("agent seconds = %v, want %v", got, want)
-	}
-}
-
-func TestBuildBoardLegacyStartAndNoTime(t *testing.T) {
-	legacy := task("legacy", "implement", "2026-12-12 14:48")
-	legacy.Created = ""
-	legacy.GoalMod = time.Date(2026, 12, 12, 13, 0, 0, 0, time.Local)
-	nostart := task("nostart", "done", "2026-12-12 14:00")
-	nostart.Created = ""
-	cols := buildBoard(BuildInput{Tasks: []TaskInfo{legacy, nostart}, Now: testNow, Host: "mbp"}, testCfg)
-	if got := cols[ColDoing][0].View.AgeText; got != "12m (2h00)" {
-		t.Errorf("a task with no Created starts at goal.txt's mtime: %q", got)
-	}
-	if got := cols[ColNeeds][0].View.AgeText; got != "" {
-		t.Errorf("a done card with an unknown start shows no time: %q", got)
 	}
 }
 

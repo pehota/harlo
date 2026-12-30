@@ -19,7 +19,7 @@ type SummaryItem struct {
 // Summary is the projection of one task.md (and checks.md) for display.
 type Summary struct {
 	HeaderLeft string // id, type, card sign and text
-	HeaderTime string // age (total)
+	HeaderTime string // the card's time
 	Title      string
 	Items      []SummaryItem
 }
@@ -230,6 +230,23 @@ func headerText(v CardView) string {
 	return rowOneText(v)
 }
 
+// timesLine names each known time of a task and the age of its last update.
+func timesLine(c Card) string {
+	var parts []string
+	for _, t := range []struct {
+		name    string
+		minutes int
+	}{{"lead", c.Times.Lead}, {"cycle", c.Times.Cycle}, {"agents", c.Times.Agent}} {
+		if ageKnown(t.minutes) {
+			parts = append(parts, t.name+" "+fmtTotal(t.minutes))
+		}
+	}
+	if ageKnown(c.AgeMin) {
+		parts = append(parts, "last update "+fmtAge(c.AgeMin)+" ago")
+	}
+	return strings.Join(parts, " · ")
+}
+
 // projectSummary computes the Summary of one task. Empty or template-only sections are hidden.
 func projectSummary(in SummaryInput) Summary {
 	c := in.Card
@@ -263,6 +280,7 @@ func projectSummary(in SummaryInput) Summary {
 		status += " · Next: " + in.Next
 	}
 	field("Status", status)
+	field("Time", timesLine(c))
 	field("Blocked", in.Blocked)
 
 	leadName, leadState := in.Lead, "gone"

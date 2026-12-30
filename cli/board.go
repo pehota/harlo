@@ -37,6 +37,10 @@ type TaskInfo struct {
 
 	AgentSeconds *int `json:"agent_seconds"` // agent_seconds of a closed task's scorecard.md; nil when unknown
 
+	// From timeline.log; zero when unknown, and from an older harlo on another machine.
+	Started     time.Time `json:"started,omitzero"`      // the first lead's session start
+	StatusSince time.Time `json:"status_since,omitzero"` // when the current status word began
+
 	PR      string `json:"pr"`       // PR: the pull request's URL
 	PRRound string `json:"pr_round"` // PR round: set while a round of the pull request runs
 
@@ -77,7 +81,7 @@ type Card struct {
 	Col      Column
 	View     CardView
 	AgeMin   int
-	TotalMin int
+	Times    taskTimes
 	Lead     LiveLead
 	LeadLive bool
 }
@@ -115,25 +119,22 @@ func parseStamp(s string) (time.Time, bool) {
 	return t, err == nil
 }
 
-// minutesBetween is whole minutes from start to end, ageUnknown when the start is
-// unknown or after the end.
+// minutesBetween is whole minutes from start to end, ageUnknown when one of them is unknown or the
+// start is a minute or more after the end: a stamp has no seconds.
 func minutesBetween(start, end time.Time) int {
-	if start.IsZero() || end.IsZero() || end.Before(start) {
+	if start.IsZero() || end.IsZero() {
 		return ageUnknown
 	}
-	return int(end.Sub(start) / time.Minute)
+	minutes := int(end.Sub(start) / time.Minute) // truncates toward zero
+	if !ageKnown(minutes) {
+		return ageUnknown
+	}
+	return minutes
 }
 
 func minutesSince(stamp string, now time.Time) int {
-	t, ok := parseStamp(stamp)
-	if !ok {
-		return ageUnknown
-	}
-	min := int(now.Sub(t) / time.Minute) // truncates toward zero
-	if !ageKnown(min) {                  // a future Updated: unknown
-		return ageUnknown
-	}
-	return min
+	t, _ := parseStamp(stamp)
+	return minutesBetween(t, now) // a future Updated: unknown
 }
 
 // updatedKey sorts by Updated; a missing or malformed one is the oldest.
@@ -175,37 +176,67 @@ func isClosedPhase(phase string) bool {
 	return phase == "done" || phase == "landed" || phase == "landing"
 }
 
-// timeText is the right-aligned time of a card: none when queued, "<total> (<agent time>)"
-// when the task is closed (the total alone when the agent time is unknown), else "<age> (<total>)".
-func timeText(t TaskInfo, now time.Time, ageMin int) (text string, total int) {
-	phase := t.Row.Phase
-	if phase == "queued" {
-		return "", ageUnknown
-	}
-	end := now
-	if isClosedPhase(phase) {
-		end, _ = parseStamp(t.Row.Updated)
-	}
-	start, ok := parseStamp(t.Created)
-	if !ok {
-		start = t.GoalMod
-	}
-	total = minutesBetween(start, end)
-	if isClosedPhase(phase) {
-		if !ageKnown(total) {
-			return "", total
-		}
-		return closedTime(total, t.AgentSeconds), total
-	}
-	return fmtTime(ageMin, total), total
+// taskTimes are the times of a task in minutes, ageUnknown where not known.
+type taskTimes struct {
+	Status int // in the current status
+	Lead   int // from Created to the end
+	Cycle  int // from the first lead's start to the end
+	Agent  int // with agents at work
 }
 
-// closedTime prints "<total> (<agent time>)", the agent time never above the total.
-func closedTime(total int, agentSeconds *int) string {
-	if agentSeconds == nil {
-		return fmtTotal(total)
+// isOver: the task sits in the Done column, so its lead and cycle time end at Updated.
+func isOver(row TaskRow) bool {
+	return row.Phase == "landed" || row.Phase == "done" && !waitsForLanding(row.Phase, row.Type, row.Now)
+}
+
+func timesOf(t TaskInfo, now time.Time) taskTimes {
+	end := now
+	if isOver(t.Row) {
+		end, _ = parseStamp(t.Row.Updated) // zero, so unknown, when it cannot be read
 	}
-	return fmt.Sprintf("%s (%s)", fmtTotal(total), fmtTotal(min(*agentSeconds/60, total)))
+	created, ok := parseStamp(t.Created)
+	if !ok {
+		created = t.GoalMod
+	}
+	times := taskTimes{
+		Status: minutesBetween(t.StatusSince, now),
+		Lead:   minutesBetween(created, end),
+		Cycle:  minutesBetween(t.Started, end),
+		Agent:  ageUnknown,
+	}
+	if t.AgentSeconds != nil {
+		times.Agent = *t.AgentSeconds / 60
+		if ageKnown(times.Lead) {
+			times.Agent = min(times.Agent, times.Lead)
+		}
+	}
+	return times
+}
+
+// timeText is the right-aligned time of a card: none when queued, "<lead> (<cycle>)" when the task is
+// over, else "<time in status> (<cycle>)". An unknown time is left out, the cycle time keeps its brackets.
+// first is the first of the two alone, "" when the text shows one or none.
+func timeText(row TaskRow, times taskTimes) (text, first string) {
+	if row.Phase == "queued" {
+		return "", ""
+	}
+	head := ""
+	switch {
+	case isOver(row):
+		if ageKnown(times.Lead) {
+			head = fmtTotal(times.Lead)
+		}
+	case ageKnown(times.Status):
+		head = fmtAge(times.Status)
+	}
+	if !ageKnown(times.Cycle) {
+		return head, ""
+	}
+	cycle := "(" + fmtTotal(times.Cycle) + ")"
+	if head == "" {
+		return cycle, ""
+	}
+	return head + " " + cycle, head
 }
 
 // blockerStateOf is where the task a paused task waits on stands: running, done (waits to land),
@@ -283,11 +314,8 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 	case "", "plan", "queued", "launching", "pr":
 		noTriage = false
 	}
-	ageText, total := timeText(t, in.Now, age)
-	totalText := ""
-	if isClosedPhase(row.Phase) && t.AgentSeconds != nil && ageKnown(total) {
-		totalText = fmtTotal(total)
-	}
+	times := timesOf(t, in.Now)
+	ageText, firstTime := timeText(row, times)
 	machine := lead.Machine
 	if machine == "" || in.Machine != "" {
 		machine = in.Host
@@ -307,10 +335,10 @@ func taskCard(t TaskInfo, in BuildInput, cfg Config) Card {
 		plan = planProgress{}
 	}
 	c := Card{
-		Kind: cardTask, ID: row.ID, Task: t, Pause: pauseOf(row.Phase, row.Now), AgeMin: age, TotalMin: total, Lead: lead, LeadLive: live,
+		Kind: cardTask, ID: row.ID, Task: t, Pause: pauseOf(row.Phase, row.Now), AgeMin: age, Times: times, Lead: lead, LeadLive: live,
 		Col: columnOf(ColumnInput{Phase: row.Phase, AgeMin: age, Type: row.Type, Now: row.Now}, cfg),
 		View: CardView{
-			Title: title, Type: row.Type, AgeText: ageText, TotalText: totalText, Now: row.Now,
+			Title: title, Type: row.Type, AgeText: ageText, FirstTime: firstTime, Now: row.Now,
 			Path: machine + "/" + leadName, State: st, NoTriage: noTriage,
 			FullState: pausedOnBlocker(si) || row.Phase == "pr", PRRound: t.PRRound != "",
 			Plan: plan, Blinks: plan.Started > 0 && row.Phase != "paused" && live && lead.HCStatus == "working" && !in.Outdated,
