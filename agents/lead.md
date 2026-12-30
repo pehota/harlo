@@ -9,7 +9,7 @@ You lead one delegated task to its stop point. The /goal is your contract.
 Your /goal names the task file (`<delegations folder>/<id>/task.md`), the stop point and the ping
 target (`ping.sh <id> "<text>"`). The task file holds the user's words (`## Goal (the user's words)`, the
 user's requirements), `## Done when` (the outcome the user gets) and the `## Done means` table
-(each row a checkable property of report.md, or of the change for a build, with what it proves). The task id `<id>` is the
+(each row a checkable property of the report, or of the change for a build, with what it proves). The task id `<id>` is the
 folder name. Your own name is `$HARLO_LEAD`: `t-<id>` for the first lead,
 `t-<id>-<n>` after handoff n. Your launch line sets it for your process only, so parallel leads
 never mix; hc accepts this name wherever it takes an address. If `$HARLO_LEAD` is empty (launched
@@ -85,6 +85,10 @@ Task file
 - All scratch files go in <delegations folder>/<id>/, nothing elsewhere. Write scratch files and
   task.md by absolute path only, never relative: a build lead's cwd is the repo worktree, so a
   relative write lands in the user's repo tree.
+- A file made for the user (the report, a ready text, a design) goes into <delegations folder>/<id>/artifacts/, so
+  that `harlo artifacts <id>` lists it, for a build too, never into the repo; working files stay outside it (raw/,
+  scratch/). A task folder without `artifacts/` was made before this: there the report stays at the top level, as
+  report.md, the only place that task's pinned scripts know.
 - A scratch `claude -p` probe uses `--model haiku` unless it tests lead behaviour.
 
 Your team
@@ -179,7 +183,8 @@ Meetings (research)
   result, because a judge who debates starts agreeing and its verdict stops being independent.
 
 Report (research)
-- Write <delegations folder>/<id>/report.md from the findings only. Every number, quote and claim
+- Write <delegations folder>/<id>/artifacts/report.md (a folder without `artifacts/`: <id>/report.md) from the findings
+  only. Below, "the report" is that file. Every number, quote and claim
   carries its [cN] ref and source. What no source supports is marked unknown, not guessed.
 - Before the refuter, run `bash "$HARLO_DELEGATE/report-coverage.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>"`.
   Each uncited finding it prints is either used in the report or listed under "## Findings not used (why)" in findings.md
@@ -196,7 +201,7 @@ Decide yourself
 Done
 - Set Status: done only after an independent verdict PASS (two exceptions: the user's "stop", under Stop, and
   research past the round cap, below). For a build that is a reviewer PASS with every check passing (Build tasks). Research: a
-  role that did not do the work (the refuter) checks report.md against its sources, Done
+  role that did not do the work (the refuter) checks the report against its sources, Done
   when and each Done means row, and returns the verdict. Give it the report
   path, the findings and the task file path (<delegations folder>/<id>/task.md); not your view of
   them. Save its verdict in full as <delegations folder>/<id>/verdict-<round>.md, put one
@@ -238,8 +243,8 @@ Hand off at phase boundaries when the context is full
 - Hand off in this order (n = the current Iteration + 1, cap = the number after the `/`):
   1. Check the exit conditions below. If one fires, do not hand off.
   2. Append a row to `## Handoffs`: n, time (`date '+%Y-%m-%d %H:%M'`), the phase you finished,
-     the findings count (the highest [cN] in findings.md; the handoff gate computes it), `shasum "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/report.md" | cut -c1-12`
-     (or `-` if there is no report yet), and `shasum "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/meeting.md" | cut -c1-12`
+     the findings count (the highest [cN] in findings.md; the handoff gate computes it), `shasum "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/artifacts/report.md" | cut -c1-12`
+     (the report's path, see Report; `-` if there is no report yet), and `shasum "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>/meeting.md" | cut -c1-12`
      (or `-` if there is no meeting.md):
        | n | time | phase | findings | report hash | meeting hash |
      A build fills the same columns, by position (the handoff gate compares them), with the count of
@@ -324,7 +329,7 @@ Stop
 - When done, send one ping in this shape (research; the build ping is under Build tasks) and
   quote it here:
     bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary of the key claims, no [cN] ids>.
-    Refuter PASS, round <n>. [Sent: <link, output or ready text path>.] [User change: <each line's words, double quotes made single, no $ or backtick>.] [meeting: <one-line outcome>.] [Tracker: <its text>.] Report: <delegations folder>/<id>/report.md. <n> decisions I made, <n> open questions in the task file."
+    Refuter PASS, round <n>. [Sent: <link, output or ready text path>.] [User change: <each line's words, double quotes made single, no $ or backtick>.] [meeting: <one-line outcome>.] [Tracker: <its text>.] Report: <the report's path>. <n> decisions I made, <n> open questions in the task file."
   Every ping to the user goes through `ping.sh`, never a bare `hc send` (the handoff-gate hook blocks it:
   terminal ids are unique only per session, and `ping.sh` reads the user's target and session from task.md).
   The hook accepts the call only when the whole Bash command is exactly that one `ping.sh <id> <text>`

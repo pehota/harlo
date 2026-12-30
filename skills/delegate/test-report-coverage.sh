@@ -128,6 +128,27 @@ fixture stray '[c1] a' '' 'only [c1]'
 run stray
 case "$out" in *"[c99]"*) bad "task.md [c99] wrongly read" ;; *) ok "task.md findings are not read" ;; esac
 
+# the report's place: artifacts/report.md, else the older report.md; messages name the file looked at
+fixture newplace '[c1] a
+[c2] b' '' 'only [c1]'
+mkdir "$TMP/newplace/artifacts"; mv "$TMP/newplace/report.md" "$TMP/newplace/artifacts/report.md"
+run newplace
+assert_eq 1 "$rc" "report in artifacts/: exit"
+case "$out" in *"cited in artifacts/report.md"*"[c2]"*) ok "report in artifacts/: message names it" ;; *) bad "report in artifacts/: $out" ;; esac
+
+case "$(bash "$COVERAGE" "$TMP/one" 2>&1)" in *"cited in report.md"*) ok "older place: message names report.md" ;; *) bad "older place: message does not name report.md" ;; esac
+
+fixture bothplaces '[c1] a' '' 'cites nothing'
+mkdir "$TMP/bothplaces/artifacts"; echo '[c1]' > "$TMP/bothplaces/artifacts/report.md"
+run bothplaces
+assert_eq 0 "$rc" "both places: artifacts/report.md wins"
+
+fixture neither '[c1] a' '' 'x'
+rm "$TMP/neither/report.md"
+run neither
+assert_eq 2 "$rc" "no report in either place: exit"
+case "$out" in *"missing $TMP/neither/artifacts/report.md"*) ok "no report: message names the new place" ;; *) bad "no report: $out" ;; esac
+
 run missing
 assert_eq 2 "$rc" "missing files: exit"
 case "$out" in *report.md*|*findings.md*) ok "missing files: message names the file" ;; *) bad "missing files: no message" ;; esac

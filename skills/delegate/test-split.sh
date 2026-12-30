@@ -101,6 +101,8 @@ assert_eq "auth-api 0101-given after -
 client 1221-client-refresh after 0101-given
 rotation 1221-rotation-practice after -
 rotate 1221-rotate-tokens after 1221-client-refresh,1221-rotation-practice" "$OUT" "valid: one line per unit in topological order, no edges"
+assert_eq "0101-given 1221-client-refresh 1221-rotate-tokens 1221-rotation-practice" \
+  "$(cd "$D" && ls -d */artifacts | sed 's|/artifacts$||' | tr '\n' ' ' | sed 's/ $//')" "valid: every unit has an artifacts/ folder"
 T="$D/0101-given/task.md"
 assert_eq "# 0101-given token refresh contract" "$(sed -n 1p "$T")" "valid: H1 of the given id (task.md replaced)"
 assert_eq "" "$(sed -n 2p "$T")" "valid: blank after H1"
@@ -120,7 +122,7 @@ sed -n 3p "$T" | grep -Eq '^Status: queued \| Now: waiting for 1221-client-refre
   && ok "valid: Status line of a fan-in" || bad "valid: Status line of a fan-in: $(sed -n 3p "$T")"
 assert_eq "Repo: $TMP/repo | Worktree: $D/1221-rotate-tokens/worktree | After: 1221-client-refresh, 1221-rotation-practice" "$(sed -n 5p "$T")" "valid: After lists both predecessors"
 assert_eq "## Inputs
-- 1221-rotation-practice: $D/1221-rotation-practice/report.md
+- 1221-rotation-practice: $D/1221-rotation-practice/artifacts/report.md
 - 0101-given: build/0101-given" "$(sed -n '/^## Inputs/,$p' "$T")" "valid: report and branch inputs"
 T="$D/1221-rotation-practice/task.md"
 assert_eq "Repo: $TMP/repo | Worktree: - | After: -" "$(sed -n 5p "$T")" "valid: Repo line of a research unit"

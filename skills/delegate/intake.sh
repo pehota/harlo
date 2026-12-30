@@ -221,7 +221,7 @@ field_edit() { bash "$HERE/task-field.sh" "$@" || exit 1; }
 # Args: <task.md> <whole Status line without the time>
 set_status() { field_edit set-line "$1" Status "$2 | Updated: $(now)"; }
 
-FINDINGS_HINT='(each [cN] finding that report.md does not cite, one line, starting with its [cN], then the reason; a research finding is one line `- [cN] <claim> source: <url> quote: "<verbatim text>"`)'
+FINDINGS_HINT='(each [cN] finding that artifacts/report.md does not cite, one line, starting with its [cN], then the reason; a research finding is one line `- [cN] <claim> source: <url> quote: "<verbatim text>"`)'
 
 # findings.md: written when missing (split.sh writes none, and the lead needs it); update adds its lines above the `not used` section.
 # Args: <file> <id> <lines file> <new|update>
@@ -494,6 +494,9 @@ write_task() {
   cp "$TMPD/restart" "$t/restart"
 
   mkdir -p "$tdir" || refuse "cannot make $tdir"
+  # the results go in artifacts/. Only for a new task: the lead of an older folder may run pinned scripts that
+  # know only report.md at its top level
+  [ "$mode" != new ] || mkdir -p "$tdir/artifacts" || refuse "cannot make $tdir/artifacts"
   write_findings "$tdir/findings.md" "$id" "$c/findings" "$mode" || refuse "cannot write findings.md"
   printf '%s\n' "$goal" | write_atomic "$tdir/goal.txt" || refuse "cannot write goal.txt"
   join_sections "$t" | write_atomic "$md" || refuse "cannot write $md"

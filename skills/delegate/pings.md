@@ -8,7 +8,7 @@ Several tasks: each lead pings on its own, done and need-you per task; handle ea
 report to the user:
 
 - The outcome, in one or two lines.
-- Build: the commit (branch `build/<id>` and the Land line from the ping: `bash ~/.claude/skills/delegate/land.sh <id>`; the user lands it by asking this session "land <id>", which runs it; land.sh rebases onto local main, removes the worktree last and never pushes; an interrupted land is rerun the same way). Chained on a build in the same repo: land the predecessor first, or this branch, which includes it. Research: the report path.
+- Build: the commit (branch `build/<id>` and the Land line from the ping: `bash ~/.claude/skills/delegate/land.sh <id>`; the user lands it by asking this session "land <id>", which runs it; land.sh rebases onto local main, removes the worktree last and never pushes; an interrupted land is rerun the same way). Chained on a build in the same repo: land the predecessor first, or this branch, which includes it. Research: the report, read with `harlo artifacts <id> report.md`. A build's diff: `harlo artifacts <id> change`. For a task on another machine add `--machine <name>`.
 - How each Done means row was verified: from findings.md and the `Verdict:` lines in task.md (verdict files `verdict-<round>.md`); a build also from
   `checks.md`. Mark every PROXY row as PROXY, and a row on faked data as `PROXY (faked: <what>)`.
 - Polish as a plain "skipped" list, one line each: what, and why it was skipped. Source: task.md
@@ -17,11 +17,14 @@ report to the user:
 
 ```
 <id> done: <outcome>
-Commit: build/<id>. Land: <the Land line>      (research: Report: <path>)
+Commit: build/<id>. Land: <the Land line>      (research: Report: harlo artifacts <id> report.md)
 - <Done means row>: <how verified> [PROXY]
 Skipped polish:
 - <what>: <why skipped>
 ```
+
+A file made for the user belongs in the task folder's `artifacts/`, so that `harlo artifacts <id>` lists it; working
+files stay outside it (`raw/`, `scratch/`).
 
 **Never ask the user about polish.** The task file already lists it and the default is skip. This
 overrides any global "I decide on non-blocking findings" rule for delegated tasks. If the user wants one

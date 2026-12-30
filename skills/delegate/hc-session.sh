@@ -9,8 +9,8 @@
 # user goes through ping.sh.
 #
 # Sourced: defines HARLO_LEADS_SESSION, INTAKE_DIR, HARLO_PERMISSION_MODE, task_field, pred_ids,
-# other_repo, repo_preds, chain_pred, write_atomic, hc_leads, watcher_state,
-# wait_watcher, session_for_task, hc_for_task.
+# other_repo, repo_preds, chain_pred, report_path, write_atomic, hc_leads,
+# watcher_state, wait_watcher, session_for_task, hc_for_task.
 # Executed: prints the leads session name, for launch lines:
 #   HC_SESSION="$(bash <dir>/hc-session.sh)" hc run ...
 
@@ -71,6 +71,16 @@ chain_pred() {
   [ "$(task_field "$2/$pred/task.md" Status)" != landed ] \
     || git -C "${repo/#\~/$HOME}" rev-parse -q --verify "refs/heads/build/$pred" >/dev/null 2>&1 || return 0
   echo "$pred"
+}
+
+# Where a task's research report is: artifacts/report.md, else the report.md of an older task folder; with
+# neither, artifacts/report.md. The only place bash has this rule. Args: <task dir>
+report_path() {
+  if [ ! -f "$1/artifacts/report.md" ] && [ -f "$1/report.md" ]; then
+    printf '%s\n' "$1/report.md"
+  else
+    printf '%s\n' "$1/artifacts/report.md"
+  fi
 }
 
 # Write stdin to a file through a temp file in its folder and mv it over. Arg: <file>

@@ -6,7 +6,7 @@ none (the watcher's start of each unit does). Follow [docs/delegation/task-graph
 - **Contract task**: when two or more parallel units share an interface (a schema, an API shape, file or type
   names, a migration), add one small build unit that only defines it, and make them depend on it.
 - **Edges** (`depends_on`, and `inputs` for what passes): build to build passes the branch (`inputs` artifact
-  `branch`); research to build and research to research pass `report.md` (artifact `report`); build to research
+  `branch`); research to build and research to research pass the report, `artifacts/report.md` (artifact `report`); build to research
   passes the branch the research reads. Several research units that feed one conclusion meet in one synthesize
   research unit.
 - **The plan**: write `split.json` in the given id's task folder: `repo` and `units` (at least 2), each unit with

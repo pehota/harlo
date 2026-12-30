@@ -627,7 +627,7 @@ assert_eq start-next "$CYCLE_ACTION" "graph: After: r1, b1 both done -> start-ne
 assert_eq "$(head_of build/b1)" "$(head_of build/s)" "graph: research + one build pred -> worktree from build/b1"
 assert_eq "" "$(git -C "$GR" branch --list build/r1)" "graph: no build/<research pred> branch used or made"
 assert_eq 1 "$(launched_s)" "graph: launched"
-assert_eq "- r1: $CH/d/r1/report.md" "$(grep '^- r1:' "$CH/d/s/task.md")" "graph: research pred report path in ## Inputs"
+assert_eq "- r1: $CH/d/r1/artifacts/report.md" "$(grep '^- r1:' "$CH/d/s/task.md")" "graph: research pred report path in ## Inputs"
 assert_eq 1 "$(grep -c '^## Inputs' "$CH/d/s/task.md")" "graph: one ## Inputs section"
 assert_eq "s" "$(head -n 1 "$CH/d/s/task.md" | cut -c3-)" "graph: task.md otherwise intact (H1)"
 assert_eq "t-s" "$(task_field "$CH/d/s/task.md" Lead)" "graph: Lead: written"
@@ -637,18 +637,28 @@ mk_succ "r1, b1"
 printf '\n## Inputs\n- other: /x/report.md\n\n## Plan\nz\n' >> "$CH/d/s/task.md"
 STUB_PRED=gone graph_cycle
 assert_eq "- other: /x/report.md
-- r1: $CH/d/r1/report.md" "$(grep '^- ' "$CH/d/s/task.md")" "graph: Inputs line appended to the existing section"
+- r1: $CH/d/r1/artifacts/report.md" "$(grep '^- ' "$CH/d/s/task.md")" "graph: Inputs line appended to the existing section"
 assert_eq "## Plan" "$(grep '^## Plan' "$CH/d/s/task.md")" "graph: the section after ## Inputs is kept"
 mk_succ "r1"
-printf '\n## Inputs\n- r1: %s/d/r1/report.md\n' "$CH" >> "$CH/d/s/task.md"
+printf '\n## Inputs\n- r1: %s/d/r1/artifacts/report.md\n' "$CH" >> "$CH/d/s/task.md"
 STUB_PRED=gone graph_cycle
 assert_eq 1 "$(grep -c '^- r1:' "$CH/d/s/task.md")" "graph: an Inputs line already there is not duplicated"
+
+# the report's place: artifacts/report.md, else the older report.md (neither: the cases above, the new place)
+input_line() { printf '# s\n' > "$CH/inputs.md"; add_input "$CH/inputs.md" r1; grep '^- r1:' "$CH/inputs.md"; }
+echo r > "$CH/d/r1/report.md"
+assert_eq "- r1: $CH/d/r1/report.md" "$(input_line)" "graph: Inputs names the older report.md when that is where it is"
+mkdir "$CH/d/r1/artifacts"; echo r > "$CH/d/r1/artifacts/report.md"
+assert_eq "- r1: $CH/d/r1/artifacts/report.md" "$(input_line)" "graph: Inputs prefers artifacts/report.md"
+rm "$CH/d/r1/report.md"
+assert_eq "- r1: $CH/d/r1/artifacts/report.md" "$(input_line)" "graph: Inputs names artifacts/report.md"
+rm -r "$CH/d/r1/artifacts"
 
 # research pred only: no build pred -> worktree from main (no origin), report in Inputs
 mk_succ "r1"
 STUB_PRED=gone graph_cycle
 assert_eq "$(head_of main)" "$(head_of build/s)" "graph: only a research pred -> worktree from main (no origin)"
-assert_eq "- r1: $CH/d/r1/report.md" "$(grep '^- r1:' "$CH/d/s/task.md")" "graph: only a research pred: report in Inputs"
+assert_eq "- r1: $CH/d/r1/artifacts/report.md" "$(grep '^- r1:' "$CH/d/s/task.md")" "graph: only a research pred: report in Inputs"
 
 # research successor: no worktree, Inputs still written
 mk_succ "r1" research

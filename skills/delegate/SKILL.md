@@ -87,7 +87,7 @@ Never ask the user what a lookup answers. Check, in order:
 
 - Earlier task files: `grep -ril --include=task.md --include=report.md --exclude-dir=worktree '<keyword>' "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/"`
   for related goals, findings and decisions. Reuse what is there. The includes keep it to `task.md` and
-  `report.md`, and the exclude keeps each task's worktree out; a glob that matches nothing aborts in zsh, so no globs.
+  `report.md` (in a task's `artifacts/`, at the top level in older tasks), and the exclude keeps each task's worktree out; a glob that matches nothing aborts in zsh, so no globs.
 - Research whose facts live in a database: name the read-only database tool as a source (e.g. the prod-db
   skill or a DB MCP), else list VPN (database) access as a blocker to ask about (step 6).
 - Repo docs, when the user's words name a repo or the current folder is one.
@@ -121,7 +121,7 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
   report." The outcome for the user, in plain words: no file names, roles, verdicts or other internals.
   Example: "It's done when you can decide whether to move our formatter from prettier to oxfmt
   from the report."
-- **Done means**: a table `| Done means | Proves |`. Each row is a checkable property of report.md
+- **Done means**: a table `| Done means | Proves |`. Each row is a checkable property of the report
   taken from the user's words: coverage (each topic the user named), sources, comparisons, constraints on the
   recommendation. `Proves` names the part of Done when the row proves. No process rows (refuter
   verdict, Status line, ping): the /goal carries those for every task.
@@ -196,7 +196,7 @@ Options:
   research. goal.txt and the Stop point then name it, or the lead would be forbidden to do it. `<action>` is the
   action and target from the user's words, with their condition. A lead can only post a Jira comment (ticket
   skill) or queue a new task (request.sh). For anything else (Teams, mail, Confluence, GitHub) the action is
-  `write the ready text for <target> into the task folder; the done ping says where`. It gets no Done means row:
+  `write the ready text for <target> into the task folder's artifacts/; the done ping says where`. It gets no Done means row:
   it happens after the PASS.
 
 A build's Done means table is linted by `new`. On `fail:` lines (each names the row and the problem; do not

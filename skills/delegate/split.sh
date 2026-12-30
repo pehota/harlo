@@ -16,7 +16,7 @@
 # the given id (its folder exists); every other `free_id "<MMDD>-<slug of its title>"`, ids given earlier in the
 # run counting as taken. An id that does not fit an hc name is one more `error:` line, listed with the others.
 # Only when every check passed it writes, per unit, DELEGATIONS_DIR/<id>/task.md (the header: status queued,
-# Goal, Inputs; temp file + mv) and DELEGATIONS_DIR/<given id>/split.json (the plan plus an `ids` map key -> id).
+# Goal, Inputs; temp file + mv) next to an empty artifacts/ folder, and DELEGATIONS_DIR/<given id>/split.json (the plan plus an `ids` map key -> id).
 # Stdout: exit 1: one `error: <what>` line per failed check, nothing written; exit 0: one
 # `<key> <id> after <id>,<id>|-` line per unit in topological order, then one
 # `edge: <from> -> <to> (shared: <path>)` line per overlap edge. Exit 2: usage or write error, message on stderr.
@@ -221,7 +221,7 @@ task_md() {
       "Repo: \(.repo) | Worktree: \(if .type == "build" then "\($dir)/\($id)/worktree" else "-" end) | After: \(if $after == "" then "-" else $after end)\n",
       "## Goal (the user'"'"'s words)", .words + "\n",
       "## Inputs",
-      (.inputs[] | "- \($ids[.from]): \(if .artifact == "report" then "\($dir)/\($ids[.from])/report.md" else "build/\($ids[.from])" end)")' <<< "$1"
+      (.inputs[] | "- \($ids[.from]): \(if .artifact == "report" then "\($dir)/\($ids[.from])/artifacts/report.md" else "build/\($ids[.from])" end)")' <<< "$1"
 }
 
 main() {
@@ -249,7 +249,7 @@ main() {
   now="$(date '+%Y-%m-%d %H:%M')"
   while IFS= read -r unit; do
     id="$(printf '%s' "$ids_json" | jq -r --arg k "$(printf '%s' "$unit" | jq -r .key)" '.[$k]')"
-    mkdir -p "$DELEGATIONS_DIR/$id" && task_md "$unit" "$ids_json" "$now" | write_atomic "$DELEGATIONS_DIR/$id/task.md" \
+    mkdir -p "$DELEGATIONS_DIR/$id/artifacts" && task_md "$unit" "$ids_json" "$now" | write_atomic "$DELEGATIONS_DIR/$id/task.md" \
       || { echo "split: cannot write $DELEGATIONS_DIR/$id/task.md" >&2; exit 2; }
   done < "$units"
   jq --argjson ids "$ids_json" '. + {ids: $ids}' "$plan" | write_atomic "$DELEGATIONS_DIR/$given/split.json" \

@@ -160,7 +160,9 @@ assert_eq '# r-0101-thing findings
 - earlier: $x & `y`
 
 ## Findings not used (why)
-(each [cN] finding that report.md does not cite, one line, starting with its [cN], then the reason; a research finding is one line `- [cN] <claim> source: <url> quote: "<verbatim text>"`)' "$(cat "$D/r-0101-thing/findings.md")" "new research: findings.md"
+(each [cN] finding that artifacts/report.md does not cite, one line, starting with its [cN], then the reason; a research finding is one line `- [cN] <claim> source: <url> quote: "<verbatim text>"`)' "$(cat "$D/r-0101-thing/findings.md")" "new research: findings.md"
+[ -d "$D/r-0101-thing/artifacts" ] && ok "new research: makes artifacts/" || bad "new research: no artifacts/"
+assert_has "artifacts/report.md in that folder" "$(cat "$D/r-0101-thing/goal.txt")" "new research: goal.txt names artifacts/report.md"
 assert_eq "" "$(ls "$D/r-0101-thing" | grep -e launch.sh -e '^\.')" "new research: no launch.sh, no temp files"
 
 # no trailing newline, and a title only
@@ -277,6 +279,7 @@ contract "$TMP/q.md" 'Q: A or B $x? rec: A'
 hl "$TMP/q.md" new 0101-q --type research
 assert_eq 0 "$RC" "question: exit 0 ($OUT)"
 assert_eq "Status: paused | Now: intake question | Next: answer it on the board | Blocked on: -" "$(status_of 0101-q)" "question: paused"
+[ -d "$D/0101-q/artifacts" ] && ok "question: paused task has artifacts/" || bad "question: paused task has no artifacts/"
 assert_eq 'Q: A or B $x? rec: A' "$(body 0101-q "Open questions (need you)" | grep .)" "question: copied"
 assert_has "do not launch" "$OUT" "question: says do not launch"
 printf '## Answer\nUse B & `b`\n## Done when\nnot a heading\n' > "$TMP/ans.md"
@@ -302,6 +305,7 @@ printf '# T\n## Goal (the user'\''s words)\ntriage this\n' > "$TMP/stop.md"
 hl "$TMP/stop.md" new 0101-stop --type research --pause "can't launch: unsupported kind" --next "ask for research, then retry"
 assert_eq 0 "$RC" "pause: exit 0 ($OUT)"
 assert_eq "Status: paused | Now: can't launch: unsupported kind | Next: ask for research, then retry | Blocked on: -" "$(status_of 0101-stop)" "pause: Status line"
+[ -d "$D/0101-stop/artifacts" ] && ok "pause: paused task has artifacts/" || bad "pause: no artifacts/"
 assert_eq "triage this" "$(body 0101-stop "Goal (the user's words)" | grep .)" "pause: Goal"
 hl "$TMP/stop.md" new 0101-repoq --type build --pause "intake question" --next "answer it on the board"
 assert_eq 0 "$RC" "pause: a build without a repo is fine ($OUT)"
@@ -347,6 +351,7 @@ intake "$TMP/b.md" new b-0101-one --type build --repo "$TMP/repo"
 intake "$TMP/b.md" new b-0101-two --type build --repo "$TMP/repo" --after b-0101-one --setup 'pnpm i && echo "$HOME"'
 assert_eq 0 "$RC" "chain: exit 0 ($OUT)"
 assert_eq "Status: queued | Now: waiting for b-0101-one | Next: plan | Blocked on: b-0101-one" "$(status_of b-0101-two)" "chain: queued"
+[ -d "$D/b-0101-two/artifacts" ] && ok "chain: queued task has artifacts/" || bad "chain: queued task has no artifacts/"
 assert_has "| Lead: | Ping: t42 |" "$(line_of b-0101-two Type:)" "chain: Lead empty"
 assert_eq "Repo: $TMP/repo | Worktree: $D/b-0101-two/worktree | After: b-0101-one" "$(line_of b-0101-two Repo:)" "chain: After on the Repo line"
 assert_has "rebased onto build/b-0101-one before that review" "$(cat "$D/b-0101-two/goal.txt")" "chain: chained goal"
@@ -435,6 +440,7 @@ printf '## Done when\nd\n## Done means\n| Done means | Proves | Check |\n|---|--
 hl "$TMP/unit.md" update 0101-unit
 assert_eq 0 "$RC" "split unit: exit 0 ($OUT)"
 assert_eq "# 0101-unit Unit title" "$(head -1 "$D/0101-unit/task.md")" "split unit: title kept"
+[ ! -e "$D/0101-unit/artifacts" ] && ok "update: an older task folder gets no artifacts/" || bad "update: made artifacts/ in an older task folder"
 assert_has "Created: 2026-01-01 00:00" "$(line_of 0101-unit Type:)" "split unit: header kept"
 assert_has "Ping-session: default" "$(line_of 0101-unit Type:)" "split unit: ping session kept"
 assert_has "After: 0101-base, 0101-res" "$(line_of 0101-unit Repo:)" "split unit: After kept"

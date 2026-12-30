@@ -26,3 +26,6 @@ harlo new --machine <name> --repo <path there> -- "$text"
    - 4: may have been sent. The user checks `harlo ls --machine <name>` before anyone sends again.
    - 5: no usable harlo there.
    - 1: refused; give the cause it printed.
+
+**Reading a result** of a task there: `harlo artifacts <id> --machine <name>` lists it; add `report.md` or `change` to
+print one.

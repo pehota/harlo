@@ -15,7 +15,7 @@ It's done when you can <decision or action the user can take> from the report.
 ## Done means
 | Done means | Proves |
 |---|---|
-| <checkable property of report.md, from the user's words> | <the part of Done when it proves> |
+| <checkable property of artifacts/report.md, from the user's words> | <the part of Done when it proves> |
 
 (build: rows are properties of the change and add a `| Check |` column: a command, pass = exit 0, or `verifier: <what to observe>`)
 

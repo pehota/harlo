@@ -84,9 +84,9 @@ benchmarks, migration effort. report with sources. only bring blockers.
 | 3 | Start, info | `bash ~/.claude/skills/delegate/pin.sh ~/.harlo/delegations/r-1202`, then `HC_SESSION="$(bash ~/.claude/skills/delegate/hc-session.sh)" hc run --bg --outlive-parent --parent delegation-watch --name t-r-1202 --label task=r-1202 --label role=lead --label type=research --cwd ~/.harlo/delegations/r-1202 env HARLO_DELEGATE=$HOME/.harlo/delegations/r-1202/harness HARLO_LEAD=t-r-1202 claude --agent lead --permission-mode auto --settings $HOME/.harlo/delegations/r-1202/harness/lead-settings.json "/goal ..."` (watcher started first with `--no-parent`; `~/.harlo/delegations` is trusted once, so /goal and hooks work). Then /delegate prints the info block (below). The lead's first step after reading task.md: quote Done when and every Done means row |
 | 4 | Plan | Lead splits into 4 sub-questions, writes them under `## Plan` as `- [ ]` steps, plus the closing steps (report, refuter), sets `Status: execute` |
 | 5 | Fan-out | 4 parallel Agent calls, one `researcher` each. Each returns `{claim, source, quote, date}`. Lead copies them into `findings.md` (next to task.md) as one line each, `- [cN] <claim> source: <url> quote: "<verbatim text>"` |
-| 6 | Report | Lead writes `~/.harlo/delegations/r-1202/report.md` from the findings only, one source ref per number or quote |
-| 6b | Coverage | Lead runs `skills/delegate/report-coverage.sh <task dir>` before the refuter. It reads findings.md and prints each `[cN]` that report.md does not cite and `## Findings not used (why)` (in findings.md) does not list, and each finding without a non-empty `quote:` (exit 1; 0 when covered, 2 on a missing file). Each is used in the report or listed with a one-line why, one line per unused finding starting with its `[cN]` (only that leading id counts); re-run until 0 |
-| 7 | Independent check | `refuter` subagent (opus, read-only) checks report.md against the sources, Done when and each Done means row. Blocking findings -> one fix round. Max 2 rounds, plus one per `User change:`; after a last-round FAIL the lead may finish only by removing or source-correcting every blocking claim (`no PASS after the last fix`). Lead saves the verdict in full as `verdict-<round>.md` and adds one `Verdict:` line per round to `## Verdict` in task.md |
+| 6 | Report | Lead writes `~/.harlo/delegations/r-1202/artifacts/report.md` from the findings only, one source ref per number or quote |
+| 6b | Coverage | Lead runs `skills/delegate/report-coverage.sh <task dir>` before the refuter. It reads findings.md and prints each `[cN]` that the report does not cite and `## Findings not used (why)` (in findings.md) does not list, and each finding without a non-empty `quote:` (exit 1; 0 when covered, 2 on a missing file). Each is used in the report or listed with a one-line why, one line per unused finding starting with its `[cN]` (only that leading id counts); re-run until 0 |
+| 7 | Independent check | `refuter` subagent (opus, read-only) checks the report against the sources, Done when and each Done means row. Blocking findings -> one fix round. Max 2 rounds, plus one per `User change:`; after a last-round FAIL the lead may finish only by removing or source-correcting every blocking claim (`no PASS after the last fix`). Lead saves the verdict in full as `verdict-<round>.md` and adds one `Verdict:` line per round to `## Verdict` in task.md |
 | 8 | Stop | Lead sets `Status: done`, then `hc send me "done: ..."`. /goal evaluator sees the verdict, status and ping in the transcript and clears |
 | 9 | Board meanwhile | `hc ls --label task=r-1202` shows the lead working. `grep -H '^Status:' ~/.harlo/delegations/*/task.md` shows the phase |
 
@@ -112,7 +112,7 @@ Wrong? Stop it: hc send t-r-1202 "stop". I'll ping you when it's done or needs y
 ```
 /goal Deliver the research task in ~/.harlo/delegations/r-1202/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
-Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation (or a last-round FAIL with each blocking claim removed or source-corrected, and "no PASS after the last fix" in the done ping); task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
+Done means: artifacts/report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation (or a last-round FAIL with each blocking claim removed or source-corrected, and "no PASS after the last fix" in the done ping); task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
@@ -126,7 +126,7 @@ Ping: hc send me.
 done: r-1202 oxfmt vs prettier. Done when: It's done when you can decide whether to move our formatter
 from prettier to oxfmt from the report. Worth it for speed (X times faster on our repo size [c3]), not yet for
 plugin parity (Y of our Z prettier plugins have no equivalent [c7]). Refuter PASS, round 1.
-Report: ~/.harlo/delegations/r-1202/report.md. 2 decisions I made, 1 open question in the task file.
+Report: ~/.harlo/delegations/r-1202/artifacts/report.md. 2 decisions I made, 1 open question in the task file.
 ```
 
 (X, Y, Z, N are placeholders, not research results.)
@@ -225,7 +225,7 @@ All files, no scripts. Smallest shape.
 | Role files (5) | `~/Work/mine/harlo/agents/{lead,researcher,refuter,implementor,verifier}.md` | See table below. `~/.claude/agents` is empty today |
 | Links into `~/.claude` | `./install.sh`, which runs `harlo install`: every folder of `skills/`, every file of `agents/` and every hook of `hooks/`, plus `~/.local/bin/harlo` ([machines.md](machines.md) §5) | Sources stay in the harlo repo; Claude Code reads the links |
 | Other machines | `harlo machine add\|ls\|login\|rm`, `harlo version\|install\|update\|ls\|show\|attach\|pings seen\|watcher start\|new\|answer\|retry\|request\|intake\|land\|pr\|push\|trust --machine <name>` ([machines.md](machines.md)) | `hc exec` for short calls, a named hc terminal there for long work and logins, plain ssh when the two hc cannot talk |
-| State folder | `~/.harlo/delegations/<id>/` (task.md, report.md, scratch) | All delegation state and temp files, nothing elsewhere |
+| State folder | `~/.harlo/delegations/<id>/` (task.md, artifacts/report.md, scratch) | All delegation state and temp files, nothing elsewhere |
 | Trusted folder | `~/.harlo/delegations` | Trust once (open question 2); `/delegate` checks it before every launch |
 | hc templates | optional | Skip: `hc run` with `claude --agent <role>` is one line |
 
@@ -351,7 +351,7 @@ every Done means row into its conversation at start (and again after a compactio
 ```
 /goal Deliver the research task in ~/.harlo/delegations/<id>/task.md.
 Start or continue from task.md: read it first; it is the only memory. Its Done when line and every Done means row are quoted in this conversation (at any point).
-Done means: report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation (or a last-round FAIL with each blocking claim removed or source-corrected, and "no PASS after the last fix" in the done ping); task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
+Done means: artifacts/report.md in that folder meets the task's Done when and every Done means row, each named as met in the refuter's Checked line; every claim has a source; a refuter verdict PASS is quoted in this conversation (or a last-round FAIL with each blocking claim removed or source-corrected, and "no PASS after the last fix" in the done ping); task.md says Status: done; and the done ping was sent, or hc send refused it and the refusal plus the ping text are quoted here and in task.md.
 Paused exit (also counts as met): a "need you" ping was sent (or refused, refusal quoted) and its text is quoted in this conversation and in task.md, and task.md says Status: paused.
 Handed-off exit (also counts as met): task.md Lead: names another lead and this conversation quotes either a `started:` line for that lead from launch-checks.sh (after this lead's own handoff) or that lead's hc state live (when it found the task already owned).
 Stopped exit (also counts as met): the user sent "stop"; task.md says Status: done | Now: stopped, and that line is quoted in this conversation.
@@ -663,7 +663,7 @@ Research PoC built from §4 and §6.
 | File | Role |
 |---|---|
 | `skills/delegate/SKILL.md` | `/delegate`: research and build types, ids `r-<MMDD>-<slug>` / `b-<MMDD>-<slug>`, lookups, Done when + Done means from his words, fixed /goal into `goal.txt`, task.md, a question only on two readings or a his-only blocker, launch, info block. `intake-mode.md` (headless intake), `split.md`, `several-units.md` and `pings.md` are read only by the runs that need them |
-| `skills/delegate/intake.sh` | The mechanical part of `/delegate`: writes task.md, goal.txt (from `goal-research.txt`, `goal-build.txt`) and findings.md, then checks trust, makes the worktree, starts the watcher, pins and launches |
+| `skills/delegate/intake.sh` | The mechanical part of `/delegate`: writes task.md, goal.txt (from `goal-research.txt`, `goal-build.txt`) and findings.md and makes `artifacts/`, then checks trust, makes the worktree, starts the watcher, pins and launches |
 | `skills/delegate/task-template.md` | Task file sections as in the §4 sample, plus `Meeting: auto | Created: <YYYY-MM-DD HH:MM>` at the end of the `Type:` line and an empty `## Triage` after `## Plan` |
 | `cli/` (`harlo board`) | Terminal kanban board of the task files (`cd cli && go build -o harlo . && ./harlo board`, `q` quits): one card per task, of this machine and the others on harlo's list, in the column of its `Status:` phase, selectable, with popups to read a task, answer its intake question, start a new task and read the ping inbox. Columns, card rows, signs, colours, sort, times, thresholds and the no-tty output are specified in [board.md](board.md) (Screen); the queue it writes to in [intake-queue.md](intake-queue.md). It reads every task file in one awk pass (`task_rows` in `handoff-gate.sh`) and every lead's liveness from one `hc ls --json` per session |
 | `agents/lead.md` | Lead (opus), research shape, the §6 lead instructions |

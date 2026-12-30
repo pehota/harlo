@@ -45,6 +45,16 @@ assert_eq "session=default args=get t1" "$(HC_SESSION=leads hc_for_task "$legacy
 assert_eq "leads" "$(bash ./hc-session.sh)" "executed prints the leads session name"
 assert_eq "scratch" "$(HARLO_LEADS_SESSION=scratch bash ./hc-session.sh)" "executed prints the overridden name"
 
+# report_path: artifacts/report.md, else the older report.md, else (neither) artifacts/report.md
+rp="$TMP/rp"
+mkdir -p "$rp/none" "$rp/new/artifacts" "$rp/old" "$rp/both/artifacts"
+: > "$rp/new/artifacts/report.md"; : > "$rp/old/report.md"
+: > "$rp/both/artifacts/report.md"; : > "$rp/both/report.md"
+assert_eq "$rp/new/artifacts/report.md" "$(report_path "$rp/new")" "report_path: new place"
+assert_eq "$rp/old/report.md" "$(report_path "$rp/old")" "report_path: older place"
+assert_eq "$rp/both/artifacts/report.md" "$(report_path "$rp/both")" "report_path: both -> new place"
+assert_eq "$rp/none/artifacts/report.md" "$(report_path "$rp/none")" "report_path: neither -> new place"
+
 # ---- guard: no bare hc call outside hc-session.sh, ping.sh and tests ---------
 offenders=""
 for f in ./*.sh; do

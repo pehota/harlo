@@ -50,8 +50,8 @@ predecessor, so they branch from `build/<contract id>` (§4.3).
 | Predecessor → successor | What passes | How the successor starts |
 |---|---|---|
 | build → build | the branch | one build predecessor: from `build/<pred>`; two or more: from local main after all landed (§4.3) |
-| research → build | `report.md` path as an input | from origin/main as an unchained build, once the research is done |
-| research → research | `report.md` path as an input | when the predecessors are done; several research units that feed one conclusion meet in a synthesize research task whose Done when is that conclusion |
+| research → build | the report's path as an input | from origin/main as an unchained build, once the research is done |
+| research → research | the report's path as an input | when the predecessors are done; several research units that feed one conclusion meet in a synthesize research task whose Done when is that conclusion |
 | build → research | the branch name as an input (the research reads code on it) | when the build is done |
 
 ## 2. The split plan
@@ -172,7 +172,7 @@ taken. An id for which `name_fits` fails is one more error line, listed with the
 ### What it writes
 
 Only when every check passed. For each unit, `DELEGATIONS_DIR/<id>/task.md` with the
-header only, through a temp file in the folder and `mv` (the given id's task.md is
+header only and an empty `artifacts/` (for its results, [machines.md](machines.md) §2), task.md through a temp file in the folder and `mv` (the given id's task.md is
 replaced the same way):
 
 ```
@@ -186,7 +186,7 @@ Repo: <repo or -> | Worktree: <DELEGATIONS_DIR>/<id>/worktree or - | After: <id>
 <words>
 
 ## Inputs
-- <pred id>: <DELEGATIONS_DIR>/<pred id>/report.md      (artifact report)
+- <pred id>: <DELEGATIONS_DIR>/<pred id>/artifacts/report.md   (artifact report)
 - <pred id>: build/<pred id>                             (artifact branch)
 ```
 

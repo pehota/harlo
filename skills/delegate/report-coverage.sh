@@ -1,26 +1,30 @@
 #!/bin/bash
 #
 # report-coverage.sh <task dir> — checks the research findings in findings.md
-# (not task.md) against report.md. Prints and exits 1 for:
-#   - every [cN] finding that report.md never cites and that findings.md
+# (not task.md) against the report (report_path in hc-session.sh: artifacts/report.md,
+# else report.md). Prints and exits 1 for:
+#   - every [cN] finding that the report never cites and that findings.md
 #     "## Findings not used (why)" does not list;
 #   - every [cN] finding with no quote or an empty one.
 # Exit 0 when all are fine; exit 2 (message on stderr) when findings.md or
-# report.md is missing.
+# the report is missing.
 #
 # Finding format: one line per finding starting with [cN] (after an optional
 # "- " bullet) that carries quote: "<verbatim text>", e.g.
 #   - [c3] Hooks run before the tool call. source: <url> quote: "PreToolUse runs before"
 # Findings are the leading-[cN] lines outside the "## Findings not used (why)"
 # section. Each line there starts with its [cN]; only that leading id counts.
-# A cite in report.md is [cN] or several ids in one bracket group, e.g. [c3, c4];
+# A cite in the report is [cN] or several ids in one bracket group, e.g. [c3, c4];
 # [c3][c4] is two groups.
 
 set -u
 
+# report_path
+. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 2
+
 dir="${1:?usage: report-coverage.sh <task dir>}"
 findings_file="$dir/findings.md"
-report="$dir/report.md"
+report="$(report_path "$dir")"
 for f in "$findings_file" "$report"; do
   [ -f "$f" ] || { echo "report-coverage: missing $f" >&2; exit 2; }
 done
@@ -53,7 +57,7 @@ quoteless="$(printf '%s\n' "$leading" \
 
 rc=0
 if [ -n "$uncited" ]; then
-  echo "report-coverage: findings neither cited in report.md nor listed under 'Findings not used (why)':"
+  echo "report-coverage: findings neither cited in ${report#"$dir"/} nor listed under 'Findings not used (why)':"
   printf '[%s]\n' $uncited
   rc=1
 fi

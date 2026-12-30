@@ -528,10 +528,11 @@ chain_failed() {
   ping "chain start failed: $T_ID after $T_PRED: $err"
 }
 
-# Adds `- <pred>: <DELEGATIONS_DIR>/<pred>/report.md` to the `## Inputs` section of a task.md (made when
+# Adds `- <pred>: <its report, report_path>` to the `## Inputs` section of a task.md (made when
 # missing, a line already there is kept once), copy then mv like task-field.sh. Args: <task.md> <pred id>
 add_input() {
-  local md="$1" line="- $2: $DELEGATIONS_DIR/$2/report.md" tmp
+  local md="$1" line tmp
+  line="- $2: $(report_path "$DELEGATIONS_DIR/$2")"
   grep -qxF -- "$line" "$md" && return 0
   tmp="$md.tmp.$$"
   if grep -q '^## Inputs[[:space:]]*$' "$md"; then
