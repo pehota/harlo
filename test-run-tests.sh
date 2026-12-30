@@ -144,6 +144,7 @@ run --changed
 assert_eq 1 "$RC" "a failing chosen suite: non-zero exit"
 assert_has "FAIL  test-top.sh  " "$OUT" "--changed runs the chosen suites"
 assert_has "cli (go test, 1 tests)  " "$OUT" "a focused Go run is labelled by its number of tests"
+assert_has "note: focused Go tests can miss a failure" "$OUT" "a focused Go run prints its limit"
 
 git checkout -q $D/leaf.sh
 printf '%s\n' '' 'func unrun() {' '	println()' '}' >>cli/a.go
@@ -153,6 +154,7 @@ SCRATCH_BREAK=1 run --changed
 assert_has "cli/a.go:11: no chosen test runs it, running all Go tests" "$OUT" "an unrun changed line is named"
 assert_has "FAIL  cli (go test, " "$OUT" "a failure among all Go tests fails the run"
 assert_eq 1 "$RC" "a failure among all Go tests: non-zero exit"
+assert_lacks "note: focused Go tests" "$OUT" "all Go tests ran: no limit printed"
 
 git checkout -q cli/a.go
 put $D/new.sh 'echo untracked'

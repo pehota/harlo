@@ -232,7 +232,8 @@ is not run by default. How to write a test: `skills/delegate/house-rules.md`.
 
 **The full check: must pass on the final code.** The lead also writes a
 `## Full check` section into task.md: each touched project's own composite check (e.g. a
-`frontend:complete-check` script), or in a repo with a focused runner the focused run, one line each,
+`frontend:complete-check` script), or in a repo with a focused runner the focused run (what harlo adds
+to it for a Go change: `agents/lead.md`, Build tasks), one line each,
 same format and mandatory reason as the scoped checks.
 The lead chooses when to run `run-checks.sh --full <task dir> <worktree>`, in the background; before the
 last review round it has already passed. The parts are the first of these that exists:

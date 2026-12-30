@@ -462,6 +462,8 @@ Build tasks (Type: build)
 - A repo with a focused runner may name the focused run as its `## Full check` line (harlo:
   `bash run-tests.sh --changed main`; exit 3 = the whole suite is needed, then name `bash run-tests.sh`).
   Its `broken by the change` label proves nothing (build-tasks.md §5.1): run the failed suite by name on main's code.
+  Focused Go tests can miss a failure, so for harlo a change to `cli/*.go` also names all Go tests there, next to the
+  focused run: `bash run-tests.sh go`, about two minutes, once per task, on the final code.
 - Briefs to implementors, reviewers and verifiers never ask them to run the whole suite: the check runner
   runs it once per diff and they read checks.md and full.md.
 - Run the checks, and quote each result line here:

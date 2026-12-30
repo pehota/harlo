@@ -108,7 +108,7 @@ Decisions: [`docs/adr/`](docs/adr/). Terms: [`CONTEXT.md`](CONTEXT.md).
 ## Conventions
 
 - use conventional commits
-- tests: while building, `bash run-tests.sh --changed [<base>]` (default main): runs the tests of what changed and says why; `--list` only prints; exit 3, nothing run, when the whole suite is needed. When the chosen Go tests do not run a changed line of `cli/*.go` (coverage), all Go tests run too. Then name suites: `bash run-tests.sh pr test-pr.sh:poll go:<regex> shellcheck` (unknown name: exit 2). `PATH=/bin:$PATH` runs macOS bash.
+- tests: while building, `bash run-tests.sh --changed [<base>]` (default main): runs the tests of what changed and says why; `--list` only prints; exit 3, nothing run, when the whole suite is needed. When the chosen Go tests do not run a changed line of `cli/*.go` (coverage), all Go tests run too. Focused Go tests can miss a failure; `bash run-tests.sh go` runs all of them. Then name suites: `bash run-tests.sh pr test-pr.sh:poll go:<regex> shellcheck` (unknown name: exit 2). `PATH=/bin:$PATH` runs macOS bash.
 - whole suite: `bash run-tests.sh`, only when the blast radius is big (the git hooks run it): the root's `test-*.sh`, `skills/*/test-*.sh`, `hooks/`, `quality/`, `.githooks/test-*.sh`, 4 at a time, one PASS/FAIL line per suite and the log of each failed one.
 - test times: each run prints the seconds per suite and the slowest, and warns, never fails, when one is over its line in `test-budgets.txt`. How to write a test: the Tests rules in `skills/delegate/house-rules.md`.
 

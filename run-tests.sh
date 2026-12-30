@@ -16,7 +16,8 @@
 #
 # What --changed chooses is read from the code, see the awk program in choose(); no map is kept. Chosen Go
 # tests can miss the tests that cover a change, so after them unrun_line() looks for a changed line of cli/*.go
-# they did not run, and then all Go tests run.
+# they did not run, and then all Go tests run. Focused Go tests can still miss a failure (coverage shows that a
+# line ran, not that a test checks it); a run that stays focused prints that.
 #
 # The suites run in parallel, 4 at a time, through the built-in `xargs -P 4` (no other dependency; bash 3.2
 # safe). Each suite is one job and writes its output to its own log in a mktemp dir (removed on exit); when all
@@ -541,7 +542,7 @@ budget_of() {
 
 # report: run the queued jobs, print the result, return 1 when one failed.
 report() {
-  local i=1 fail=0 label id secs budget key
+  local i=1 fail=0 label id secs budget key some_go="" every_go=""
   [ "$n" -gt 0 ] || return 0
   # 4 at a time; each worker exits 0, its result is in <id>.rc.
   while [ "$i" -le "$n" ]; do echo "$i"; i=$((i + 1)); done | xargs -n 1 -P 4 bash "$self" --job
@@ -566,6 +567,9 @@ report() {
       fail=1
     fi
     [ ! -f "$tmp/$id.note" ] || cat "$tmp/$id.note"
+    if [ "$(cat "$tmp/$id.kind")" = go ]; then
+      if [ -z "$(cat "$tmp/$id.part")" ] || [ -f "$tmp/$id.note" ]; then every_go=1; else some_go=1; fi
+    fi
     echo "${secs:-0} $label" >>"$tmp/times"
     # A budget is for a whole run of a suite, not for a part of it or a `go test -run`.
     [ -z "$(cat "$tmp/$id.part")" ] || continue
@@ -573,6 +577,8 @@ report() {
     [ -n "$budget" ] && [ "${secs:-0}" -gt "$budget" ] &&
       echo "WARN  $key took $secs s, its budget is $budget s (test-budgets.txt)" >>"$tmp/warnings"
   done <"$tmp/order"
+  [ -z "$some_go" ] || [ -n "$every_go" ] ||
+    echo "note: focused Go tests can miss a failure; \`bash run-tests.sh go\` runs all of them"
   echo "slowest: $(LC_ALL=C sort -rn "$tmp/times" | head -n 5 | sed 's/^\([0-9]*\) \(.*\)$/\2 \1 s/' | paste -sd ',' - | sed 's/,/, /g')"
   cat "$tmp/warnings"
 
