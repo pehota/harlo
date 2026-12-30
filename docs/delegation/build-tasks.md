@@ -572,7 +572,7 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    `cleanup: <id> (<state>): <n> removed, <m> left`; the same goes to `<task dir>/cleanup.md`, written last, so a run
    that was cut off counts as not run and can be repeated. The /goal asks for that line, and `ping.sh` refuses a
    `done:` ping until `cleanup.sh check` passes: it ran for this state, nothing was
-   recorded since, and `tmp/` holds nothing but what a `left:` line names. What was left does not hold up
+   recorded since, and `tmp/` is empty or a `left:` line names something in it. What was left does not hold up
    done; `ping.sh` adds it to the ping.
 
    *Dropping.* `drop.sh <id>` sets `Status: done | Now: stopped, dropped`, stops the task's lead and runs the cleanup.
