@@ -174,12 +174,13 @@ hc_leads() { HC_SESSION="$HARLO_LEADS_SESSION" hc "$@"; }
 # The delegation-watch terminal's state: live, finished or missing.
 watcher_state() { hc_leads get delegation-watch --json 2>/dev/null | jq -r '.state // "missing"' 2>/dev/null; }
 
-# Waits for the watcher to be live, 10 checks. Returns 1 when it does not come up.
+# Waits for the watcher to be live, 10 checks, WATCHER_POLL_SEC (0.5; tests shorten it) apart. Returns 1 when it
+# does not come up.
 wait_watcher() {
   local i
   for i in 1 2 3 4 5 6 7 8 9 10; do
     [ "$(watcher_state)" != live ] || return 0
-    sleep 0.5
+    sleep "${WATCHER_POLL_SEC:-0.5}"
   done
   return 1
 }

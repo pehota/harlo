@@ -110,18 +110,31 @@ TEMPLATE="$TMP/template"
 git init -q -b main "$TEMPLATE"
 echo base > "$TEMPLATE/f"; git -C "$TEMPLATE" add f; git -C "$TEMPLATE" commit -qm base
 
+# The repo, remote and worktree every case starts from, built by the first one and copied by each.
+SET="$TMP/.set"
+build_set() {
+  mkdir -p "$SET"
+  cp -R "$TEMPLATE" "$SET/repo"
+  git init -q --bare -b main "$SET/remote.git"
+  git -C "$SET/repo" remote add origin git@github.com:o/r.git
+  git -C "$SET/repo" config "url.$SET/remote.git.insteadOf" git@github.com:o/r.git
+  git -C "$SET/repo" push -q origin main 2>/dev/null
+  git -C "$SET/repo" worktree add -q -b build/set "$SET/wt"
+  echo branch > "$SET/wt/f"; git -C "$SET/wt" commit -qam work
+}
+
 # A done build <id> with one commit. Sets ID REPO WT TASK DIR, exports GHS REMOTE BRANCH. Args: <id> [<After>]
 setup() {
   ID="$1"; REPO="$TMP/$1/repo"; WT="$TMP/$1/wt"; DIR="$DELEGATIONS_DIR/$1"; TASK="$DIR/task.md"
   export GHS="$TMP/$1/gh" REMOTE="$TMP/$1/remote.git" BRANCH="build/$1"
   mkdir -p "$GHS" "$DIR"
-  cp -R "$TEMPLATE" "$REPO"
-  git init -q --bare -b main "$REMOTE"
-  git -C "$REPO" remote add origin git@github.com:o/r.git
-  git -C "$REPO" config "url.$REMOTE.insteadOf" git@github.com:o/r.git
-  git -C "$REPO" push -q origin main 2>/dev/null
-  git -C "$REPO" worktree add -q -b "$BRANCH" "$WT"
-  echo branch > "$WT/f"; git -C "$WT" commit -qam work
+  [ -d "$SET" ] || build_set
+  cp -R "$SET/repo" "$SET/remote.git" "$SET/wt" "$TMP/$1/"
+  # the copy points at the set's paths and branch: move both to this case
+  printf 'gitdir: %s\n' "$REPO/.git/worktrees/wt" > "$WT/.git"
+  printf '%s\n' "$WT/.git" > "$REPO/.git/worktrees/wt/gitdir"
+  git -C "$REPO" config --rename-section "url.$SET/remote.git" "url.$REMOTE"
+  git -C "$WT" branch -m "$BRANCH"
   cat > "$TASK" <<TASKMD
 # $1 t
 
@@ -164,13 +177,28 @@ comment() {
     author_association: $a, body: $b, html_url: "u/\($id)", created_at: "2026-01-01T00:00:00Z"} + '"$extra"']' "$GHS/$1" > "$GHS/new" && mv "$GHS/new" "$GHS/$1"
 }
 status_of() { sed -n 's/^Status: //p' "$TASK" | head -n 1 | sed 's/ | Next:.*//'; }
-set_task_status() { bash ./task-field.sh set-line "$TASK" Status "Status: $1 | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"; }
+# Writes a header line of TASK in bash, no program start: for a test's setup only (what pr.sh writes goes through
+# task-field.sh). Replaces the first line above the first `## ` that starts <prefix>, else adds it under Status.
+# Args: <prefix> <line>
+put_header() {
+  local l head=1 found="" past="" top="" rest=""
+  while IFS= read -r l || [ -n "$l" ]; do
+    [[ $l == "## "* ]] && head=""
+    if [ -n "$head" ] && [ -z "$found" ] && [[ $l == "$1"* ]]; then l="$2"; found=1; fi
+    if [ -n "$past" ]; then rest+="$l"$'\n'; continue; fi
+    top+="$l"$'\n'
+    [[ $l != Status:* ]] || past=1
+  done < "$TASK"
+  [ -n "$found" ] || top+="$2"$'\n'
+  printf '%s%s' "$top" "$rest" > "$TASK"
+}
+set_task_status() { put_header Status: "Status: $1 | Next: x | Blocked on: - | Updated: 2026-01-01 00:00"; }
 # An open PR in `waiting for review`, the branch pushed. Args: as setup
 setup_waiting() {
   setup "$@"
   git -C "$WT" push -q origin "$BRANCH" 2>/dev/null
   echo '[{"number": 7, "url": "https://github.com/o/r/pull/7", "baseRefName": "main", "isCrossRepository": false}]' > "$GHS/prs.json"
-  bash ./task-field.sh put-line "$TASK" PR "PR: https://github.com/o/r/pull/7"
-  bash ./task-field.sh set "$TASK" Lead ""
+  put_header PR: "PR: https://github.com/o/r/pull/7"
+  put_header Type: "Type: build | Iteration: 0/8 | Lead:  | Ping: board | Ping-session: leads"
   set_task_status "pr | Now: waiting for review"
 }

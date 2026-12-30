@@ -573,7 +573,7 @@ assert_has 'rebase onto `build/<pred-id>` instead' "$(tr '\n' ' ' < "$LEAD_MD" |
 LS_D="$CH/ls-delegations"; mkdir -p "$LS_D/b-0101-pred" "$CH/ls-repo"
 printf '# b-0101-pred p\n\nStatus: plan | Now: x\nType: build | Lead: t-b-0101-pred\nRepo: %s | Worktree: x\n' "$CH/ls-repo" > "$LS_D/b-0101-pred/task.md"
 printf '# t\n## Goal (the user'"'"'s words)\ng\n## Done when\nd\n## Done means\n| Done means | Proves | Check |\n|---|---|---|\n| w | a | `true` |\n' \
-  | DELEGATIONS_DIR="$LS_D" HARLO_PING=board bash "$INTAKE" new b-0101-ls --type build --repo "$CH/ls-repo" --after b-0101-pred --setup 'repo setup "$x"' >/dev/null
+  | DELEGATIONS_DIR="$LS_D" HARLO_PING=board WATCHER_POLL_SEC=0.01 bash "$INTAKE" new b-0101-ls --type build --repo "$CH/ls-repo" --after b-0101-pred --setup 'repo setup "$x"' >/dev/null
 LS_TPL="$(cat "$LS_D/b-0101-ls/launch.sh" 2>/dev/null)"
 DELEG_EXPR='${DELEGATIONS_DIR:-$HOME/.harlo/delegations}'
 LS_WT="$CH/ls-worktree"; LS_REC="$CH/ls-setup-pwd"; mkdir -p "$LS_WT" "$CH/ls-elsewhere"
@@ -834,16 +834,16 @@ run_main() {  # args: <dispatches to wait for>; env: DISPATCH_EVERY_SEC, CHECK_E
 }
 export DELEGATIONS_DIR INTAKE_DIR DISPATCH_SH PATH WATCH_DIR="$ID/watch"
 rm -f "$ID/q/sent"/*; rm -f "$ID/live.json"
-out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=5 run_main 2)"
+out="$(DISPATCH_EVERY_SEC=0.1 CHECK_EVERY_MIN=5 run_main 2)"
 assert_eq alive "$out" "with the checks 5 min apart the watcher keeps looping (no idle exit between checks)"
 n="$(grep -c dispatch "$ID/calls")"
 [ "$n" -ge 2 ] && ok "the loop dispatches every DISPATCH_EVERY_SEC (got $n calls)" || bad "the loop dispatches every DISPATCH_EVERY_SEC (got $n calls)"
 
 printf 'Source: cli\n\nhello\n' > "$ID/q/20261213-100000-1.md"
-out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 2)"
+out="$(DISPATCH_EVERY_SEC=0.1 CHECK_EVERY_MIN=0 run_main 2)"
 assert_eq alive "$out" "no task active but a Request pending: the watcher does not exit"
 rm -f "$ID/q/20261213-100000-1.md"
-out="$(DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 run_main 1000)"
+out="$(DISPATCH_EVERY_SEC=0.1 CHECK_EVERY_MIN=0 run_main 1000)"
 assert_eq "exit 0" "$out" "no task, no Request, no live intake: the watcher exits"
 
 # ---- reload: the watcher picks up its own changed code -----------------------------------------
@@ -895,7 +895,7 @@ rl_ticks() {
   echo no
 }
 : > "$ID/calls"
-DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=5 bash "$RL/delegation-watch.sh" < /dev/null > "$ID/rl.out" 2>&1 &
+DISPATCH_EVERY_SEC=0.1 CHECK_EVERY_MIN=5 bash "$RL/delegation-watch.sh" < /dev/null > "$ID/rl.out" 2>&1 &
 rl_pid=$!
 rl_ticks 3 >/dev/null
 assert_eq 0 "$(grep -c reloading "$ID/rl.out")" "reload: unchanged code does not reload"
@@ -947,7 +947,7 @@ kill "$rl_pid" 2>/dev/null; wait "$rl_pid" 2>/dev/null
 
 # the time of the last check survives a reload: with it long past, the first tick runs the check and leaves (nothing is active)
 rm -f "$ID/live.json"
-DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=5 bash ./delegation-watch.sh "$(($(date +%s) - 300))" < /dev/null > "$ID/rl.out" 2>&1 &
+DISPATCH_EVERY_SEC=0.1 CHECK_EVERY_MIN=5 bash ./delegation-watch.sh "$(($(date +%s) - 300))" < /dev/null > "$ID/rl.out" 2>&1 &
 rl_pid=$!
 assert_eq 1 "$(rl_wait "no active task, exiting" 1)" "reload: the next check stays on time"
 kill "$rl_pid" 2>/dev/null; wait "$rl_pid" 2>/dev/null
@@ -973,7 +973,7 @@ rm -f "$ID/live.json"
 # a request.sh holding the lock: the watcher waits, then sees the Request published under it
 mkdir -p "$INTAKE_DIR/.lock"; sleep 5 & holder=$!
 echo "request $holder" > "$INTAKE_DIR/.lock/owner"
-( sleep 1; printf 'Source: cli\n\npublished\n' > "$INTAKE_DIR/20261213-100001-1.md"; rm -rf "$INTAKE_DIR/.lock" ) &
+( sleep 0.3; printf 'Source: cli\n\npublished\n' > "$INTAKE_DIR/20261213-100001-1.md"; rm -rf "$INTAKE_DIR/.lock" ) &
 idle_exit_ok; assert_eq 1 "$?" "idle_exit_ok waits for a publishing request.sh and then stays (the Request was published under its lock)"
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 rm -f "$INTAKE_DIR"/*.md

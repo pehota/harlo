@@ -104,8 +104,23 @@ settle() {
   for i in $(seq 1 100); do pr_tick >/dev/null; pr_jobs_open || return 0; sleep 0.1; done
   bad "a job never ended"
 }
+# A scripted pr.sh needs only the task.md of an open pull request, no repo and no remote. Args: <id>
+light_waiting() {
+  ID="$1"; DIR="$DELEGATIONS_DIR/$1"; TASK="$DIR/task.md"; mkdir -p "$DIR"
+  cat > "$TASK" <<TASKMD
+# $1 t
+
+Status: pr | Now: waiting for review | Next: x | Blocked on: - | Updated: 2026-01-01 00:00
+Type: build | Iteration: 0/8 | Lead:  | Ping: board | Ping-session: leads
+Repo: $TMP/none | Worktree: $TMP/none-wt | After: -
+PR: https://github.com/o/r/pull/7
+
+## Goal (the user's words)
+x
+TASKMD
+}
 fake_case() {
-  setup_waiting "$1"; set_task_status "pr | Now: $2"; : > "$TMP/fake.log"; : > "$HCS/live"; : > "$HCS/log"
+  light_waiting "$1"; set_task_status "pr | Now: $2"; : > "$TMP/fake.log"; : > "$HCS/live"; : > "$HCS/log"
   rm -f "$DELEGATIONS_DIR/.pings" "$TMP"/answer-* "$TMP"/rc-*
 }
 end_case() { rm -rf "$DIR"; }
@@ -170,7 +185,7 @@ assert_has "press P on its card on the board (or run: bash $TMP/fake-pr.sh open 
 end_case
 
 fake_case w-lost "publish round 2"; echo '{"verdict": "lost", "reason": "round 2 ended"}' > "$TMP/answer-poll"; echo ok > "$TMP/answer-round"
-bash ./task-field.sh put-line "$TASK" "PR round" "PR round: 2"; pr_job_start w-lost poll; while [ "$(pr_job_state w-lost)" = running ]; do sleep 0.05; done; pr_tick >/dev/null
+put_header "PR round:" "PR round: 2"; pr_job_start w-lost poll; while [ "$(pr_job_state w-lost)" = running ]; do sleep 0.05; done; pr_tick >/dev/null
 assert_eq "2 1 yes" "$(cat "$WATCH_DIR/w-lost.prback")" "lost round: back to its lead"
 pr_job_start w-lost poll; while [ "$(pr_job_state w-lost)" = running ]; do sleep 0.05; done; pr_tick >/dev/null
 assert_eq "paused | Now: PR publish failed 1" "$(status_of) $(pings)" "lost round again: paused, one ping"
@@ -178,7 +193,7 @@ assert_eq 3 "$(cat "$DIR/pr/go-on")" "a pause for the user's answer starts the r
 end_case
 
 # a round paused on a held reply keeps the watcher alive, any other paused task does not
-fake_case w-held x; bash ./task-field.sh put-line "$TASK" "PR round" "PR round: 2"; set_task_status "paused | Now: reply held"
+fake_case w-held x; put_header "PR round:" "PR round: 2"; set_task_status "paused | Now: reply held"
 check_cycle >/dev/null 2>&1; assert_eq 1 "$ACTIVE" "reply held: the watcher stays"
 bash ./task-field.sh drop-line "$TASK" "PR round"; check_cycle >/dev/null 2>&1; assert_eq 0 "$ACTIVE" "paused without a round: it may leave"
 end_case
@@ -190,7 +205,7 @@ published_case() {
   setup_waiting "$1"; edit view.json '.reviewDecision = "APPROVED"'
   [ -z "$2" ] || { echo x >> "$WT/f"; git -C "$WT" commit -qam more; }
   mkdir -p "$DIR/pr"; echo '{"replies": []}' > "$DIR/pr/round-1.json"
-  bash ./task-field.sh put-line "$TASK" "PR round" "PR round: 1"; set_task_status "pr | Now: publish round 1"
+  put_header "PR round:" "PR round: 1"; set_task_status "pr | Now: publish round 1"
   date +%s > "$WATCH_DIR/$ID.prtry"
 }
 # Ticks until the Status holds <text>, at most <ticks> times. Args: <text> <ticks>
@@ -233,7 +248,7 @@ LEAD
 run_pr() { OUT="$(bash "$PR" "$1" "$ID" 2>&1)"; RC=$?; }
 run_pr open; assert_eq "0 pr | Now: waiting for review" "$RC $(status_of)" "flow: the open pull request is adopted"
 
-DISPATCH_EVERY_SEC=1 CHECK_EVERY_MIN=0 bash "$HARNESS/skills/delegate/delegation-watch.sh" </dev/null > "$TMP/watch.log" 2>&1 &
+DISPATCH_EVERY_SEC=0.1 CHECK_EVERY_MIN=0 bash "$HARNESS/skills/delegate/delegation-watch.sh" </dev/null > "$TMP/watch.log" 2>&1 &
 watcher=$!
 trap 'kill "$watcher" 2>/dev/null; rm -rf "$TMP"' EXIT
 for _ in $(seq 1 50); do [ -s "$HCS/live" ] || break; sleep 0.2; done

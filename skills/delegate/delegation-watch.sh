@@ -696,11 +696,13 @@ count_nostart() {
   nostart_count "$prev" "$T_TERM" "$T_PROG" "$1" | tee "$file"
 }
 
-# Waits <secs> (whole seconds: bash 3.2 read -t takes integers) while reading
-# and discarding stdin, so hc notes typed into this terminal never fill the
-# pty input. read returns 1 on timeout and on EOF alike (bash 3.2); on EOF the
-# rest of the interval is slept, so a closed stdin is no busy loop.
+# Waits <secs> while reading and discarding stdin, so hc notes typed into this
+# terminal never fill the pty input. read returns 1 on timeout and on EOF alike
+# (bash 3.2); on EOF the rest of the interval is slept, so a closed stdin is no
+# busy loop. A fraction of a second (the tests' short tick) is only slept, with
+# no drain: bash 3.2 read -t takes integers.
 wait_draining() {
+  case "$1" in *.*) sleep "$1"; return 0 ;; esac
   local end=$(( $(date +%s) + $1 )) left
   while left=$(( end - $(date +%s) )); [ "$left" -gt 0 ]; do
     read -t "$left" -r _ && continue
