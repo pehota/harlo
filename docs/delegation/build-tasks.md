@@ -223,8 +223,9 @@ change without one touches nothing but Markdown that no test reads. How to write
 `skills/delegate/house-rules.md`.
 
 - One full run per diff: the intake writes the full run as the tests row (`skills/delegate/SKILL.md`), the lead's
-  `## Full check` copies that command, and whichever of the two runs second reuses the pass (Reuse, below). So the
-  lead starts them one after the other, and only at verification (`agents/lead.md`, Build tasks).
+  `## Full check` copies that command, and whichever of the two runs second reuses the pass (Reuse, below). A
+  failed run is never reused. So the lead starts the plain checks only once the full check has passed, and both only at
+  verification (`agents/lead.md`, Build tasks).
 - harlo's commands: its CLAUDE.md, Conventions.
 
 **The full check: must pass on the final code.** The lead also writes a

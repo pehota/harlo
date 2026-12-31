@@ -459,9 +459,10 @@ Build tasks (Type: build)
 - Tests: while building only focused runs, called directly (harlo: `bash run-tests.sh --changed`), not through
   `run-checks.sh`: the Done means rows hold the full run. At verification always one full run, on the committed and
   rebased code (a rebase changes the diff hash): `run-checks.sh --full` in the background, beside the review if you
-  like, and when it has ended the plain `run-checks.sh`, which reuses its pass. A later fix changes the diff, so both
-  run again. Only a change to nothing but Markdown that no test reads needs no full run (harlo:
-  `bash run-tests.sh --changed main --list` names no test): say so in plain text, no `- ` line, under `## Full check`.
+  like, and once it has passed the plain `run-checks.sh`, which reuses its pass. After a fail fix first: a failed run is
+  never reused, so the plain one would repeat it. A later fix changes the diff, so both run again. Only a change to
+  nothing but Markdown that no test reads needs no full run (harlo: `bash run-tests.sh --changed main --list` names no
+  test): say so in plain text, no `- ` line, under `## Full check`.
 - Briefs to implementors, reviewers and verifiers never ask them to run the whole suite: the check runner
   runs it once per diff and they read checks.md and full.md.
 - Run the checks, and quote each result line here:
@@ -473,7 +474,7 @@ Build tasks (Type: build)
 - A failing row or part: max 2 fix attempts, then a need-you ping with the row, its output and your safe rec. The full
   check labels a failing part: `broken by the change` is yours to fix; `failing on main` is a need-you ping (the user
   fixes main, or accepts it; never accept it on your own; an accept goes under Decisions, to the reviewer and into the done ping). `full: none (...)`: write a `## Full check`, or say why no
-  touched project has one.
+  touched project has one or only Markdown that no test reads changed.
 - Review: give the reviewer the worktree and the task file path, not your view of the change. Max 2 rounds plus the
   user change rounds (the hook denies the spawn past that). Round 2 gets the round-1 blocking list and everything
   changed since round 1, and judges only those. Before the last round you have, rule 1 holds: a fix
