@@ -41,7 +41,8 @@ set -u
 DELEGATIONS_DIR="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}"
 CLEANUP_WAIT_SEC="${CLEANUP_WAIT_SEC:-5}"
 CLEANUP_LOCK_SEC="${CLEANUP_LOCK_SEC:-30}"
-CLEANUP_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLEANUP_HERE="${BASH_SOURCE[0]%/*}"; [ "$CLEANUP_HERE" != "${BASH_SOURCE[0]}" ] || CLEANUP_HERE=.
+CLEANUP_HERE="$(cd "$CLEANUP_HERE" && pwd)"
 
 # status_line, status_word, status_now, header_field, own_line
 . "$CLEANUP_HERE/handoff-gate.sh" || exit 1
@@ -256,6 +257,7 @@ remove_pid() {
 # A running full check of the task: its own --stop-full ends it, only when the pid is still a run-checks.sh.
 stop_full_check() {
   local pid cmd rc
+  [ -f "$TDIR/full.pid" ] || return 0
   pid="$(cat "$TDIR/full.pid" 2>/dev/null)"
   case "$pid" in ''|*[!0-9]*) return 0 ;; esac
   started_at "$pid" >/dev/null; rc=$?
@@ -363,7 +365,7 @@ delete_tree() {
 # True when git still lists the worktree. Args: <repo> <worktree>
 worktree_registered() {
   local repo="$1" worktree="$2" physical
-  physical="$(cd "$(dirname "$worktree")" 2>/dev/null && pwd -P)/$(basename "$worktree")"
+  physical="$(physical_path "$worktree")" || physical="$worktree"
   git -C "$repo" worktree list --porcelain | grep -qxF -e "worktree $worktree" -e "worktree $physical"
 }
 
@@ -770,7 +772,7 @@ wait_leads_gone() {
   done
 }
 
-added_count() { grep -c '^add' "$TDIR/cleanup.list" 2>/dev/null; }
+added_count() { [ ! -f "$TDIR/cleanup.list" ] || grep -c '^add' "$TDIR/cleanup.list" 2>/dev/null; }
 
 remove_own_checkout() {
   local repo wt rc
@@ -799,7 +801,7 @@ cmd_run() {
   [ -n "$key" ] || refused "$(goes_on)"
   timeline_sync "$TASK_MD" late   # every end comes through here
   [ "$key" != ended ] || wait_leads_gone
-  rm -f "$TDIR/cleanup.md"
+  [ ! -e "$TDIR/cleanup.md" ] || rm -f "$TDIR/cleanup.md"
   added="$(added_count)"
   stop_full_check
   each_listed pid remove_pid
@@ -912,7 +914,7 @@ cmd_add() {
       [ -z "$why" ] || refused "$name: $why"
       value="$main:$name"; extra="$main" ;;
   esac
-  rm -f "$TDIR/cleanup.md"
+  [ ! -e "$TDIR/cleanup.md" ] || rm -f "$TDIR/cleanup.md"
   printf 'add\t%s\t%s\t%s\n' "$kind" "$value" "$extra" >> "$TDIR/cleanup.list" || refused "cannot write $TDIR/cleanup.list"
   echo "recorded: $kind $value"
 }

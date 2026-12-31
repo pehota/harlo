@@ -102,6 +102,35 @@ bash "$TF" set "$T" Lead t-x
 assert_eq "" "$(ls -A "$TMP" | grep -vxE 'task.md|timeline.log')" "no tmp file and no lock left in the folder"
 assert_eq "640" "$(stat -f %Lp "$T" 2>/dev/null || stat -c %a "$T")" "the file mode is kept"
 
+# ---- batch: several operations, one swap ------------------------------------------
+fixture
+bash "$TF" batch "$T" put-line PR "PR: u/1" put-line "PR round" "PR round: 0" set Lead t-b-1 \
+  set-line Status "Status: pr | Now: go" drop-line "PR round"; rc=$?
+assert_eq "0
+Status: pr | Now: go
+PR: u/1
+Type: build | Iteration: 0/8 | Lead: t-b-1 | Ping: t5 | Ping-session: mine" "$rc
+$(sed -n 3,5p "$T")" "batch: every operation is applied, each on what the one before it left"
+assert_eq "Repo: /r | Worktree: /w" "$(sed -n 6p "$T")" "batch: nothing else moves"
+
+fixture; before="$(cksum < "$T")"
+err="$(bash "$TF" batch "$T" set Lead t-x drop-line Repo set Nope x 2>&1)"; rc=$?
+assert_eq "1 task-field: Nope not found in the header of $T, nothing written" "$rc $err" "batch: a failing operation exits 1 and is named"
+assert_eq "$before" "$(cksum < "$T")" "batch: a failing operation leaves task.md byte-identical"
+assert_eq "task.md" "$(ls -A "$TMP" | grep -vx timeline.log)" "batch: a failing operation leaves no tmp file and no lock"
+bash "$TF" batch "$T" drop-line Repo set Lead 'a|b' 2>/dev/null; rc=$?
+assert_eq "2 $before" "$rc $(cksum < "$T")" "batch: a refused value writes nothing"
+bash "$TF" batch "$T" drop-line Repo set Lead 2>/dev/null; rc=$?
+assert_eq "2 $before" "$rc $(cksum < "$T")" "batch: a cut-off operation writes nothing"
+bash "$TF" batch "$T" 2>/dev/null; rc=$?
+assert_eq 2 "$rc" "batch: no operation is bad usage"
+
+fixture; chmod 640 "$T"; rm -f "$TMP/timeline.log"
+bash "$TF" batch "$T" set Status plan set Lead t-x set Status review
+assert_eq "640" "$(stat -f %Lp "$T" 2>/dev/null || stat -c %a "$T")" "batch: the file mode is kept"
+assert_eq "status|build|-|2026-01-01 00:00
+status|review|-" "$(cut -f2- "$TMP/timeline.log" | tr '\t' '|')" "batch: one timeline line, for the final status"
+
 # ---- lock -----------------------------------------------------------------------
 fixture; before="$(cksum < "$T")"
 mkdir "$T.lock"; echo "$$" > "$T.lock/pid"      # held by a live pid (this shell)

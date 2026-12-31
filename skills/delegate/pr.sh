@@ -38,16 +38,17 @@ PR_QUIET_SEC="${PR_QUIET_SEC:-300}"
 PR_LOCK_WAIT_SEC="${PR_LOCK_WAIT_SEC:-30}"
 export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0
 
-PR_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 1
+PR_HERE="${BASH_SOURCE[0]%/*}"; [ "$PR_HERE" != "${BASH_SOURCE[0]}" ] || PR_HERE=.
+PR_HERE="$(cd "$PR_HERE" && pwd)" || exit 1
 DELIVER_CMD="pr"
 . "$PR_HERE/deliver-lib.sh" || exit 1
 
 LOCK=""
 WORK=""
 
+# one rm, the lock first
 cleanup() {
-  [ -z "$LOCK" ] || rm -f "$LOCK"
-  [ -z "$WORK" ] || rm -rf "$WORK"
+  [ -z "$LOCK$WORK" ] || rm -rf ${LOCK:+"$LOCK"} ${WORK:+"$WORK"}
 }
 
 # ---- the task ----------------------------------------------------------------------------------
@@ -97,13 +98,15 @@ take_lock() {
 }
 
 put_line() { bash "$DELIVER_TASK_FIELD" put-line "$TASK_MD" "$1" "$1: $2"; }
-drop_line() { bash "$DELIVER_TASK_FIELD" drop-line "$TASK_MD" "$1"; }
+# The writes of one state change, in one swap of task.md: all or none. Args: <task-field.sh operation>...
+write_fields() { bash "$DELIVER_TASK_FIELD" batch "$TASK_MD" "$@"; }
 cannot_write() { refuse "could not write $TASK_MD, rerun it"; }
 
-# The waiting state: no lead, no round. The round line goes before the Status, so a crash in between
-# leaves `publishing round <n>`, which publish can run again. Args: <Now>
+# The waiting state: no lead, no round. Args: <Now> [<task-field.sh operation to write with it>...]
 set_waiting() {
-  drop_line "PR round" && bash "$DELIVER_TASK_FIELD" set "$TASK_MD" Lead "" && set_status "$TASK_MD" pr "$1" "$(next_for "$1")"
+  local now="$1"
+  shift
+  write_fields "$@" drop-line "PR round" set Lead "" set-line Status "$(format_status pr "$now" "$(next_for "$now")")"
 }
 
 next_for() {
@@ -184,14 +187,23 @@ open_prs() {
 read_view() {
   gh_read pr view "$1" -R "$GH" --json number,url,state,isDraft,headRefOid,mergeCommit,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup \
     > "$WORK/view.json" || return 1
-  PR_STATE="$(jq -r .state "$WORK/view.json")"
-  PR_HEAD="$(jq -r .headRefOid "$WORK/view.json")"
+  local both rc
+  both="$(jq -r '.state, .headRefOid' "$WORK/view.json")"; rc=$?
+  PR_STATE="${both%%$'\n'*}"; PR_HEAD="${both#"$PR_STATE"}"; PR_HEAD="${PR_HEAD#$'\n'}"
+  return "$rc"
 }
 
 # Reads all comments of the PR (every page) and works out $WORK/facts.json. Args: <number> [<round being
 # published>, whose outbox says nothing about what is handled yet]. Needs read_view.
 read_facts() {
-  local n="$1" login perm k since resumed
+  fetch_facts "$1" || return 1
+  work_out_facts "${2:-}"
+}
+
+# Every gh read of read_facts: sets ME, writes $WORK/inline.json, reviews.json, issue.json, threads.json and
+# perms.json. Args: <number>
+fetch_facts() {
+  local n="$1" login perm
   ME="$(gh_read api user --jq .login)" && [ -n "$ME" ] || return 1
   gh_read api --paginate "repos/$GH/pulls/$n/comments?per_page=100" > "$WORK/inline.json" || return 1
   gh_read api --paginate "repos/$GH/pulls/$n/reviews?per_page=100" > "$WORK/reviews.json" || return 1
@@ -204,9 +216,9 @@ read_facts() {
 
   # people GitHub does not call owner or member: ask for their access
   echo '{}' > "$WORK/perms.json"
-  jq -r --arg me "$ME" '.[] | select(.user != null and .user.type != "Bot" and .user.login != $me
-      and (.author_association | IN("OWNER", "MEMBER") | not)) | .user.login' \
-    "$WORK/inline.json" "$WORK/reviews.json" "$WORK/issue.json" | sort -u > "$WORK/outsiders" || return 1
+  jq -n -r --arg me "$ME" '[inputs[] | select(.user != null and .user.type != "Bot" and .user.login != $me
+      and (.author_association | IN("OWNER", "MEMBER") | not)) | .user.login] | unique[]' \
+    "$WORK/inline.json" "$WORK/reviews.json" "$WORK/issue.json" > "$WORK/outsiders" || return 1
   while IFS= read -r login; do
     case "$login" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
     if ! perm="$(gh_read api "repos/$GH/collaborators/$login/permission" --jq .permission)"; then
@@ -216,20 +228,26 @@ read_facts() {
     jq -c --arg l "$login" --arg p "$perm" '.[$l] = $p' "$WORK/perms.json" > "$WORK/perms.new" \
       && mv "$WORK/perms.new" "$WORK/perms.json" || return 1
   done < "$WORK/outsiders"
+}
+
+# $WORK/facts.json from what fetch_facts wrote, $WORK/view.json and $PR_DIR; sets NEXT_ROUND. No gh, no git.
+# Args: [<round being published>]
+work_out_facts() {
+  local k since resumed
 
   # the outboxes and inputs of the finished rounds, oldest first
   next_round; : > "$WORK/outboxes.json"; : > "$WORK/inputs.json"
   k=0
   while [ "$k" -lt "$NEXT_ROUND" ]; do
-    [ "$k" = "${2:-}" ] || [ ! -f "$PR_DIR/round-$k.json" ] || jq -c --argjson k "$k" '. + {round: $k}' "$PR_DIR/round-$k.json" >> "$WORK/outboxes.json" || return 1
+    [ "$k" = "${1:-}" ] || [ ! -f "$PR_DIR/round-$k.json" ] || jq -c --argjson k "$k" '. + {round: $k}' "$PR_DIR/round-$k.json" >> "$WORK/outboxes.json" || return 1
     [ ! -f "$PR_DIR/input-$k.json" ] || jq -c . "$PR_DIR/input-$k.json" >> "$WORK/inputs.json" || return 1
     k=$((k + 1))
   done
 
   # the first round the caps count from: the user looked before it
-  since="$(cat "$PR_DIR/go-on" 2>/dev/null)"; [[ "$since" =~ ^[0-9]+$ ]] || since=1
+  since=""; [ ! -r "$PR_DIR/go-on" ] || since="$(< "$PR_DIR/go-on")"; [[ "$since" =~ ^[0-9]+$ ]] || since=1
   # the first round after pr.sh open went on: the leads of the rounds before it are gone, and so are their held replies
-  resumed="$(cat "$PR_DIR/resumed" 2>/dev/null)"; [[ "$resumed" =~ ^[0-9]+$ ]] || resumed=0
+  resumed=""; [ ! -r "$PR_DIR/resumed" ] || resumed="$(< "$PR_DIR/resumed")"; [[ "$resumed" =~ ^[0-9]+$ ]] || resumed=0
 
   jq -n --arg me "$ME" --argjson quiet "$PR_QUIET_SEC" --argjson since "$since" --argjson resumed "$resumed" --argjson last "$((NEXT_ROUND - 1))" \
     --slurpfile view "$WORK/view.json" --slurpfile perms "$WORK/perms.json" \
@@ -314,7 +332,7 @@ fact() { jq -r "$1" "$WORK/facts.json"; }
 
 # <task dir>/pr/state.json, the board's display cache. Nothing decides on it.
 write_state() {
-  mkdir -p "$PR_DIR" \
+  { [ -d "$PR_DIR" ] || mkdir -p "$PR_DIR"; } \
     && jq -c --arg url "$PR_URL" '{url: $url, checks, review, ignored: (.ignored | map({author, url}))}' "$WORK/facts.json" > "$PR_DIR/.state.json.$$" \
     && mv "$PR_DIR/.state.json.$$" "$PR_DIR/state.json"
 }
@@ -356,12 +374,13 @@ fork_from() {
 # new commits, so the old ones must be rebased away: refused only with <strict> (publish; at open the round-0
 # lead still has to do it). Args: <strict: yes|no>
 check_foreign_commits() {
-  local from pred
+  local from pred preds
   from="$(git -C "$REPO" merge-base refs/heads/main "refs/heads/$BRANCH")"
   if [ -n "$from" ] && ! is_ancestor "$from" refs/remotes/origin/main; then
     refuse "$BRANCH holds commits of local main that are not on origin/main: push main first (git -C $REPO push), or they show up in the PR"
   fi
-  for pred in $(task_field "$TASK_MD" After | tr ',' ' '); do
+  preds="$(task_field "$TASK_MD" After)"
+  for pred in ${preds//,/ }; do
     git -C "$REPO" rev-parse -q --verify "refs/heads/build/$pred" >/dev/null || continue
     from="$(fork_from "$pred" "refs/heads/$BRANCH")"
     [ -n "$from" ] && ! is_ancestor "$from" refs/remotes/origin/main || continue
@@ -501,7 +520,7 @@ unpublished_advice() {
 }
 
 cmd_open() {
-  local prs url="" base head notes
+  local prs found url="" base head notes
   check_done
   [ "$RESUME" = no ] || bring_back_worktree || refuse "could not bring back the worktree $WT: $(git_error)"
   check_worktree
@@ -509,12 +528,13 @@ cmd_open() {
   fetch_main || refuse "could not fetch origin/main: $(git_error)"
   notes="$(check_foreign_commits no)" || exit 1
   prs="$(open_prs)" || refuse "could not list the open pull requests of $BRANCH: $(gh_error)"
-  if [ "$(printf '%s' "$prs" | jq length)" -gt 0 ]; then
-    # the one against main, else the first: its base is refused below
-    prs="$(printf '%s' "$prs" | jq -c '(map(select(.baseRefName == "main")) + .)[0]')"
-    url="$(printf '%s' "$prs" | jq -r .url)"
-    base="$(printf '%s' "$prs" | jq -r .baseRefName)"
-    head="$(printf '%s' "$prs" | jq -r .headRefOid)"
+  # url, base and head, a line each, of the open PR against main, else of the first (its base is refused
+  # below); nothing when there is none
+  found="$(printf '%s' "$prs" | jq -r 'if length > 0 then (map(select(.baseRefName == "main")) + .)[0]
+    | .url, .baseRefName, .headRefOid else empty end')"
+  if [ -n "$found" ]; then
+    url="${found%%$'\n'*}"; found="${found#"$url"}"; found="${found#$'\n'}"
+    base="${found%%$'\n'*}"; head="${found#"$base"}"; head="${head#$'\n'}"
     [ "$base" = main ] || refuse "the open pull request $url is against '$base', not main"
     pr_number "$url" >/dev/null || refuse "unexpected pull request URL '$url' for $GH"
     if ! sync_branch "$head"; then
@@ -532,15 +552,15 @@ cmd_open() {
   else
     archive_pr_dir || refuse "could not move the old $PR_DIR away"
   fi
-  # the Status comes last: until then the task is done and open can run again
+  # task.md comes last, in one swap: until then the task is done and open can run again
   if [ -n "$url" ]; then
-    { put_line PR "$url" && set_waiting "waiting for review"; } || cannot_write
+    set_waiting "waiting for review" put-line PR "PR: $url" || cannot_write
     if [ "$RESUME" = yes ]; then echo "Going on with the pull request $url."; else echo "Adopted the open pull request $url."; fi
     echo "Its title and description stay as they are, nothing was pushed."
     echo "The watcher picks up its comments and checks."
   else
-    { drop_line PR && put_line "PR round" 0 && bash "$DELIVER_TASK_FIELD" set "$TASK_MD" Lead "" \
-      && set_status "$TASK_MD" pr "opening PR" "a lead writes the PR text"; } || cannot_write
+    write_fields drop-line PR put-line "PR round" "PR round: 0" set Lead "" \
+      set-line Status "$(format_status pr "opening PR" "a lead writes the PR text")" || cannot_write
     echo "Opening a pull request for $BRANCH on $GH."
     echo "A lead writes the title and the description, then it is pushed and opened."
   fi
@@ -589,7 +609,7 @@ write_round_body() {
 lead_live() { [ -n "$1" ] && [ "$(hc_for_task "$TASK_MD" get "$1" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" = live ]; }
 
 cmd_round() {
-  local n back="" lead line iter m original round_was out
+  local n back="" lead line iter m original round_was out undo
   [ "$PHASE" = pr ] || refuse "Status is '${PHASE:-none}', not pr"
   case "$NOW" in
     "opening PR") n=0 ;;
@@ -603,7 +623,8 @@ cmd_round() {
   lead="$(header_field Lead < "$TASK_MD")"
 
   if [ -n "$back" ] && lead_live "$lead"; then
-    { put_line "PR round" "$n" && set_status "$TASK_MD" implement "fix publish of round $n" "publish round $n"; } || cannot_write
+    write_fields put-line "PR round" "PR round: $n" \
+      set-line Status "$(format_status implement "fix publish of round $n" "publish round $n")" || cannot_write
     # the /goal was met at the end of the round, so it is set again
     if ! out="$(hc_for_task "$TASK_MD" send "$lead" "$(cat "$TASK_DIR/goal.txt")
 Publish sent this round back: $PR_DIR/problem.txt says why. What was quoted here before this message does not count." 2>&1)"; then
@@ -631,14 +652,11 @@ Publish sent this round back: $PR_DIR/problem.txt says why. What was quoted here
   round_goal > "$TASK_DIR/goal.txt" || refuse "could not write $TASK_DIR/goal.txt"
   # the cap counts from here: each round has its own handoffs. Lead and Status before the launch, as in a handoff
   { write_round_body "$(name_lead "$line" "t-$ID-$((m + 1))")" "$n" \
-    && put_line "PR round" "$n" \
-    && bash "$DELIVER_TASK_FIELD" set "$TASK_MD" Iteration "$m/$((m + DEFAULT_CAP))" \
-    && bash "$DELIVER_TASK_FIELD" set "$TASK_MD" Lead "t-$ID-$m" \
-    && set_status "$TASK_MD" plan "lead starting" "round $n"; } || cannot_write
+    && write_fields put-line "PR round" "PR round: $n" set Iteration "$m/$((m + DEFAULT_CAP))" set Lead "t-$ID-$m" \
+      set-line Status "$(format_status plan "lead starting" "round $n")"; } || cannot_write
   if ! out="$(bash -c "$line" 2>&1 </dev/null)"; then
-    { bash "$DELIVER_TASK_FIELD" set "$TASK_MD" Lead "$lead"
-      if [ -n "$round_was" ]; then put_line "PR round" "$round_was"; else drop_line "PR round"; fi
-      set_status_line "$TASK_MD" "$original"; } || cannot_write
+    if [ -n "$round_was" ]; then undo=(put-line "PR round" "PR round: $round_was"); else undo=(drop-line "PR round"); fi
+    write_fields set Lead "$lead" "${undo[@]}" set-line Status "$original" || cannot_write
     refuse "the launch failed: $(printf '%s' "$out" | tail -n 1 | cut -c1-200)"
   fi
   echo "Started t-$ID-$m for PR round $n."
@@ -652,20 +670,22 @@ published() {
   local rc=1 question
   case "$1" in
     done|gone)
-      rc=0; rm -f "$PR_DIR/problem.txt"
+      rc=0; [ ! -e "$PR_DIR/problem.txt" ] || rm -f "$PR_DIR/problem.txt"
       question=""
       [ "$1" = gone ] || question="$(jq -r 'first(.replies[] | select(.hold == true) | .question) // empty' "$PR_DIR/round-$ROUND.json")"
       if [ -n "$question" ]; then
         # the lead stays and goes on as the next round once the user has answered
-        { put_line "PR round" "$((ROUND + 1))" && set_status "$TASK_MD" paused "reply held" "$question" "your call"; } || cannot_write
+        write_fields put-line "PR round" "PR round: $((ROUND + 1))" \
+          set-line Status "$(format_status paused "reply held" "$question" "your call")" || cannot_write
       else
         set_waiting "waiting for review" || cannot_write
         run_cleanup
       fi ;;
     *)
       printf 'Publish of round %s stopped (%s): %s\n' "$ROUND" "$1" "${2:-}" > "$PR_DIR/problem.txt"
-      # the round line first: an earlier publish may have died after it moved it
-      { put_line "PR round" "$ROUND" && set_status "$TASK_MD" pr "publish round $ROUND" "publish"; } || cannot_write ;;
+      # the round line too: an older pr.sh may have died after it moved it
+      write_fields put-line "PR round" "PR round: $ROUND" \
+        set-line Status "$(format_status pr "publish round $ROUND" "publish")" || cannot_write ;;
   esac
   jq -nc --arg v "$1" --argjson n "$ROUND" --arg r "${2:-}" --argjson p "$POLL_NOW" '{publish: $v, round: $n, reason: $r, poll_now: ($v == "done" and $p)}'
   exit "$rc"
@@ -740,10 +760,11 @@ lost_commits() {
 # local one with the same patch, as often as before. Else sets LOST, a line per commit that has no such match
 # (empty: there was no merged predecessor to drop). Args: <origin's head> <local tip>
 only_merged_dropped() {
-  local pred from sha lost
+  local pred preds from sha lost
   local -a merged=()
   LOST=""
-  for pred in $(task_field "$TASK_MD" After | tr ',' ' '); do
+  preds="$(task_field "$TASK_MD" After)"
+  for pred in ${preds//,/ }; do
     [ "$(status_word "$(status_line < "$DELEGATIONS_DIR/$pred/task.md" 2>/dev/null)")" = landed ] \
       && [ -n "$(own_line "$DELEGATIONS_DIR/$pred/task.md" PR)" ] || continue
     from="$(fork_from "$pred" "$1")"
@@ -808,7 +829,7 @@ open_pr() {
   prs="$(open_prs)" || published retry "could not list the open pull requests: $(gh_error)"
   url="$(printf '%s' "$prs" | jq -r 'map(select(.baseRefName == "main"))[0].url // empty')"
   if [ -z "$url" ]; then
-    title="$(sed -n 1p "$PR_DIR/body.md" | tr -d '\r')"
+    title="$(sed -n 1p "$PR_DIR/body.md")"; title="${title//$'\r'/}"
     sed 1d "$PR_DIR/body.md" | awk 'NF { seen = 1 } seen' > "$WORK/body.md"
     url="$(gh_read pr create -R "$GH" --base main --head "$BRANCH" --title "$title" --body-file "$WORK/body.md")" \
       || published retry "could not open the pull request: $(gh_error)"
@@ -862,7 +883,7 @@ cmd_publish() {
   esac
   [ "$PHASE" = pr ] && [[ "$ROUND" =~ ^[0-9]+$ ]] || refuse "nothing to publish, the Status is '$PHASE | $NOW'"
   outbox="$PR_DIR/round-$ROUND.json"
-  mkdir -p "$PR_DIR"
+  [ -d "$PR_DIR" ] || mkdir -p "$PR_DIR"
   if [ "$ROUND" = 0 ]; then
     [ -f "$outbox" ] || echo '{"replies": [], "rerun": []}' > "$outbox"
     { sed -n 1p "$PR_DIR/body.md" | grep -q '[^[:space:]]' && sed 1d "$PR_DIR/body.md" | grep -q '[^[:space:]]'; } 2>/dev/null \
@@ -933,8 +954,29 @@ round_lost() {
   set_status "$TASK_MD" pr "publish round $round" "back to its lead" || cannot_write
 }
 
+# What poll says about $WORK/facts.json: sets POLL_WORD (round|capped|ready|wait), POLL_WHY and POLL_TEXT, the
+# waiting Now. No gh, no git, no task.md write.
+decide_poll() {
+  local found
+  found="$(jq -r --argjson max "$MAX_AUTO_ROUNDS" '
+    if (.open | length > 0) or (.new_failed | length > 0) or .new_conflict then
+      if .fresh then "fresh" elif .person or .auto_rounds < $max then "round" else "capped" end
+    elif .given_up | length > 0 then "given_up " + (.given_up | join(", "))
+    elif .mergeable and (.held | length == 0) then (if .review == "approved" then "approved" else "mergeable" end)
+    else "wait" end' "$WORK/facts.json")"
+  POLL_WORD=wait; POLL_WHY=""; POLL_TEXT="waiting for review"
+  case "$found" in
+    fresh) POLL_WHY="a comment is under $PR_QUIET_SEC seconds old" ;;
+    round) POLL_WORD=round ;;
+    capped) POLL_WORD=capped; POLL_WHY="$MAX_AUTO_ROUNDS rounds in a row were started by bots, CI or conflicts only, and there is more" ;;
+    "given_up "*) POLL_WORD=capped; POLL_WHY="${found#given_up } still fails after 2 fix attempts" ;;
+    mergeable) POLL_WORD=ready; POLL_TEXT="mergeable, ready to merge" ;;
+    approved) POLL_WORD=ready; POLL_TEXT="approved, ready to merge" ;;
+  esac
+}
+
 cmd_poll() {
-  local number now word=wait why=""
+  local number line
   if round_lost; then verdict lost "$LOST_WHY"; return 0; fi
   [ -n "$PR_URL" ] || refuse "no pull request yet (no PR: line in $TASK_MD)"
   if round_running; then verdict busy "a round is running"; return 0; fi
@@ -948,31 +990,19 @@ cmd_poll() {
   read_facts "$number" || poll_error "$(gh_error)"
   write_state || poll_error "could not write $PR_DIR/state.json"
 
-  now="waiting for review"
-  if ! sync_branch "$PR_HEAD"; then
-    word=diverged; why="$SYNC_WHY"
-  elif [ "$(fact '(.open | length > 0) or (.new_failed | length > 0) or .new_conflict')" = true ]; then
-    if [ "$(fact .fresh)" = true ]; then
-      why="a comment is under $PR_QUIET_SEC seconds old"
-    elif [ "$(fact ".person or .auto_rounds < $MAX_AUTO_ROUNDS")" = true ]; then
-      word=round
-    else
-      word=capped; why="$MAX_AUTO_ROUNDS rounds in a row were started by bots, CI or conflicts only, and there is more"
-    fi
-  elif [ "$(fact '.given_up | length > 0')" = true ]; then
-    word=capped; why="$(fact '.given_up | join(", ")') still fails after 2 fix attempts"
-  elif [ "$(fact '.mergeable and (.held | length == 0)')" = true ]; then
-    word=ready; now="mergeable, ready to merge"
-    [ "$(fact .review)" != approved ] || now="approved, ready to merge"
+  if sync_branch "$PR_HEAD"; then
+    decide_poll
+  else
+    POLL_WORD=diverged; POLL_WHY="$SYNC_WHY"; POLL_TEXT="waiting for review"
   fi
-  [ "$NOW" = "$now" ] || set_waiting "$now" || poll_error "could not write $TASK_MD"
-  verdict "$word" "$why" "$WORK/facts.json" > "$WORK/verdict.json"
-  if [ "$word" = round ]; then
+  [ "$NOW" = "$POLL_TEXT" ] || set_waiting "$POLL_TEXT" || poll_error "could not write $TASK_MD"
+  line="$(verdict "$POLL_WORD" "$POLL_WHY" "$WORK/facts.json")"
+  if [ "$POLL_WORD" = round ]; then
     # what the round is given; publish checks its outbox against it, later polls do not report it again
-    cp "$WORK/verdict.json" "$PR_DIR/.input.$$" && mv "$PR_DIR/.input.$$" "$PR_DIR/input-$NEXT_ROUND.json" \
+    printf '%s\n' "$line" > "$PR_DIR/.input.$$" && mv "$PR_DIR/.input.$$" "$PR_DIR/input-$NEXT_ROUND.json" \
       || poll_error "could not write $PR_DIR/input-$NEXT_ROUND.json"
   fi
-  cat "$WORK/verdict.json"
+  printf '%s\n' "$line"
 }
 
 # ---- merge and finish --------------------------------------------------------------------------
@@ -1024,7 +1054,7 @@ remove_merged_worktree() {
 # After a merge; needs read_view. Returns 1 while something is left: main not updated (Status stays pr) or
 # the worktree still there (Status landed).
 finish_merged() {
-  local tip
+  local tip landed
   if [ "$PHASE" != landed ]; then
     if ! update_main; then
       [ "$NOW" = "merged, update main" ] || set_waiting "merged, update main" || cannot_write
@@ -1034,8 +1064,9 @@ finish_merged() {
     fi
     rm -f "$TASK_DIR/scorecard.md" "$TASK_DIR/scorecard.log"   # the one of the build: the sweep scores it again, rounds included
     tip="$(local_tip)"
-    ! tip_was_merged || record_landed "$TASK_MD" "$tip" || cannot_write   # unmerged commits: no line, the branch stays
-    set_status "$TASK_MD" landed "PR merged, local main updated" "-" || cannot_write
+    landed=()
+    ! tip_was_merged || landed=(put-line Landed "Landed: $tip")   # unmerged commits: no line, the branch stays
+    write_fields ${landed[@]+"${landed[@]}"} set-line Status "$(format_status landed "PR merged, local main updated" "-")" || cannot_write
   elif [ -z "$(own_line "$TASK_MD" Landed)" ] && tip_was_merged; then
     record_landed "$TASK_MD" "$(local_tip)" || cannot_write
   fi
@@ -1066,8 +1097,9 @@ cmd_finish() {
     CLOSED)
       [ "$PHASE" != landed ] || refuse "Status is landed, but $PR_URL was closed without a merge"
       rm -f "$TASK_DIR/scorecard.md" "$TASK_DIR/scorecard.log"
-      # Status first: with the PR line still there a rerun finds its way
-      { set_status "$TASK_MD" "done" "PR closed without a merge" "land it or open a PR" && drop_line "PR round" && drop_line PR; } || cannot_write
+      # one swap: a rerun finds the task still in pr, or done without its PR
+      write_fields set-line Status "$(format_status "done" "PR closed without a merge" "land it or open a PR")" \
+        drop-line "PR round" drop-line PR || cannot_write
       bring_back_worktree || echo "pr: could not bring back the worktree $WT" >&2
       run_cleanup
       echo "$PR_URL was closed without a merge."

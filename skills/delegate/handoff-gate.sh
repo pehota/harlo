@@ -205,7 +205,8 @@ handoffs_noprog() {
 }
 
 # HARLO_LEADS_SESSION lives in hc-session.sh.
-. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
+GATE_HERE="${BASH_SOURCE[0]%/*}"; [ "$GATE_HERE" != "${BASH_SOURCE[0]}" ] || GATE_HERE=.
+. "$GATE_HERE/hc-session.sh" || exit 1
 
 # ---- gate (pure) -----------------------------------------------------------------
 

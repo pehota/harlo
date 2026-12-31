@@ -92,8 +92,9 @@ report_path() {
 
 # Write stdin to a file through a temp file in its folder and mv it over. Arg: <file>
 write_atomic() {
-  local tmp
-  tmp="$(mktemp "$(dirname "$1")/.tmp.XXXXXX")" || return 1
+  local tmp dir="${1%/*}"
+  [ "$dir" != "$1" ] || dir=.
+  tmp="$(mktemp "$dir/.tmp.XXXXXX")" || return 1
   cat > "$tmp" && mv "$tmp" "$1" || { rm -f "$tmp"; return 1; }
 }
 
@@ -224,7 +225,7 @@ restore_worktree() {
   # a folder deleted by hand is still registered: drop only this one registration
   [ -e "$wt" ] || git -C "$repo" worktree remove "$wt" >/dev/null 2>&1
   git -C "$repo" worktree add "$wt" "build/$(basename "$1")" || return 1
-  rm -f "$1/cleanup.md"
+  [ ! -e "$1/cleanup.md" ] || rm -f "$1/cleanup.md"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

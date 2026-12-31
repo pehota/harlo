@@ -7,12 +7,13 @@
 #
 # Sourced only. The caller sets DELIVER_CMD (land or pr), the prefix of every refusal.
 
-. "$(dirname "${BASH_SOURCE[0]}")/handoff-gate.sh" || exit 1
-. "$(dirname "${BASH_SOURCE[0]}")/hc-session.sh" || exit 1
-. "$(dirname "${BASH_SOURCE[0]}")/cleanup.sh" || exit 1
+DELIVER_HERE="${BASH_SOURCE[0]%/*}"; [ "$DELIVER_HERE" != "${BASH_SOURCE[0]}" ] || DELIVER_HERE=.
+. "$DELIVER_HERE/handoff-gate.sh" || exit 1
+. "$DELIVER_HERE/hc-session.sh" || exit 1
+. "$DELIVER_HERE/cleanup.sh" || exit 1
 
-DELIVER_TASK_FIELD="$(dirname "${BASH_SOURCE[0]}")/task-field.sh"
-DELIVER_CLEANUP="$(dirname "${BASH_SOURCE[0]}")/cleanup.sh"
+DELIVER_TASK_FIELD="$DELIVER_HERE/task-field.sh"
+DELIVER_CLEANUP="$DELIVER_HERE/cleanup.sh"
 
 refuse() {
   echo "$DELIVER_CMD: refused: $*" >&2
@@ -47,9 +48,14 @@ set_status_line() {
   bash "$DELIVER_TASK_FIELD" set-line "$1" Status "$2"
 }
 
+# The full Status line, stamped now. Args: <phase> <Now text> <Next text> [<Blocked on>]
+format_status() {
+  printf '%s\n' "Status: $1 | Now: $2 | Next: $3 | Blocked on: ${4:--} | Updated: $(date '+%Y-%m-%d %H:%M')"
+}
+
 # Args: <task.md> <phase> <Now text> <Next text> [<Blocked on>]
 set_status() {
-  set_status_line "$1" "Status: $2 | Now: $3 | Next: $4 | Blocked on: ${5:--} | Updated: $(date '+%Y-%m-%d %H:%M')"
+  set_status_line "$1" "$(format_status "${@:2}")"
 }
 
 # ---- the landed branch -------------------------------------------------------------------------

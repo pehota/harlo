@@ -20,7 +20,8 @@
 
 set -u
 
-. "$(dirname "${BASH_SOURCE[0]}")/personal-setup.sh" || { echo "pin.sh: cannot source personal-setup.sh" >&2; exit 1; }
+PIN_HERE="${BASH_SOURCE[0]%/*}"; [ "$PIN_HERE" != "${BASH_SOURCE[0]}" ] || PIN_HERE=.
+. "$PIN_HERE/personal-setup.sh" || { echo "pin.sh: cannot source personal-setup.sh" >&2; exit 1; }
 
 # render_settings <lead-settings.json>: merges the personal parts into it, in place.
 render_settings() {
@@ -39,7 +40,7 @@ if [ -d "$task_dir/harness" ]; then
   exit 0
 fi
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+here="$(cd "$PIN_HERE" && pwd -P)"
 checkout="$(git -C "$here" rev-parse --show-toplevel 2>/dev/null)" \
   || { echo "pin.sh: $here is not inside a git checkout" >&2; exit 1; }
 commit="$(git -C "$checkout" rev-parse HEAD)" || { echo "pin.sh: no HEAD commit in $checkout" >&2; exit 1; }

@@ -8,6 +8,9 @@
 #                                                     `<field>:`; with <old line> only while it is still that
 #   task-field.sh put-line <task.md> <field> <line>   the same, or insert it under the Status line when there is none
 #   task-field.sh drop-line <task.md> <field>         delete that line (none there: exit 0)
+#   task-field.sh batch <task.md> <operation>...      several of the above under one lock and one mv, in order,
+#                                                     each `set|set-line|put-line <field> <value>` (no <old line>)
+#                                                     or `drop-line <field>`; one fails: nothing is written
 #
 # The header is every line before the first `## ` heading. `set` finds the first `|`-separated
 # `<field>: <value>` segment (Lead on the Type line, the phase word of the Status line) and keeps the
@@ -26,7 +29,8 @@ set -u
 TASK_FIELD_WAIT_SEC="${TASK_FIELD_WAIT_SEC:-10}"
 LOCK=""
 
-. "$(dirname "${BASH_SOURCE[0]}")/timeline.sh" 2>/dev/null || timeline_sync() { :; }
+TF_HERE="${BASH_SOURCE[0]%/*}"; [ "$TF_HERE" != "${BASH_SOURCE[0]}" ] || TF_HERE=.
+. "$TF_HERE/timeline.sh" 2>/dev/null || timeline_sync() { :; }
 
 release_lock() {
   [ -n "$LOCK" ] || return 0
@@ -55,95 +59,122 @@ take_lock() {
   LOCK="$lock"
 }
 
-# Rewrites <task.md> with an awk program that sees FIELD and VALUE in ENVIRON and must print every
-# line, and exit 3 when it found nothing to replace. Args: <task.md> <awk program>
+# Puts the operations into the environment for OPS_PROG: TF_N, and TF_OP<i> TF_FIELD<i> TF_VALUE<i> TF_OLD<i>.
+# Fails on a list that is not whole operations. Args: <operation>...
+export_ops() {
+  local i=0 args value
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      set|set-line|put-line) args=3 ;;
+      drop-line) args=2 ;;
+      *) return 1 ;;
+    esac
+    [ "$#" -ge "$args" ] && [ -n "$2" ] || return 1
+    i=$((i + 1))
+    value=""; [ "$args" -eq 2 ] || value="$3"
+    export "TF_OP$i=$1" "TF_FIELD$i=$2" "TF_VALUE$i=$value" "TF_OLD$i="
+    shift "$args"
+  done
+  export TF_N="$i"
+  [ "$i" -gt 0 ]
+}
+
+# Refuses (2) a value that would break the header.
+check_values() {
+  local i=1 op value
+  while [ "$i" -le "$TF_N" ]; do
+    op="TF_OP$i"; value="TF_VALUE$i"
+    case "${!value}" in *$'\n'*) echo "task-field: a value must be one line" >&2; return 2 ;; esac
+    if [ "${!op}" = set ]; then
+      case "${!value}" in *"|"*) echo "task-field: a value cannot contain |" >&2; return 2 ;; esac
+    fi
+    i=$((i + 1))
+  done
+}
+
+# awk: applies the operations in order to the lines of the file, then prints them. The header ends at the first
+# `## ` heading. Operation <i> finds nothing to replace: exit 10 + <i>, nothing printed.
+OPS_PROG='
+function header_end(   i) {
+  for (i = 1; i <= len; i++) if (line[i] ~ /^## /) return i - 1
+  return len
+}
+# The first header line that starts with <prefix> and, when <old> is given, is <old>; 0 when none.
+function find(prefix, old,   i, end) {
+  end = header_end()
+  for (i = 1; i <= end; i++)
+    if (index(line[i], prefix) == 1 && (old == "" || line[i] "" == old)) return i
+  return 0
+}
+function set_segment(field, value,   i, j, n, end, seg, out, s, lead, body, trail, found) {
+  end = header_end()
+  for (i = 1; i <= end && !found; i++) {
+    n = split(line[i], seg, "|"); out = ""
+    for (j = 1; j <= n; j++) {
+      s = seg[j]; lead = s; sub(/[^ ].*$/, "", lead); body = substr(s, length(lead) + 1)
+      if (!found && (body == field ":" || index(body, field ": ") == 1)) {
+        trail = (body ~ / $/ && j < n) ? " " : ""
+        s = lead field ": " value trail; found = 1
+      }
+      out = out (j > 1 ? "|" : "") s
+    }
+    line[i] = out
+  }
+  return found
+}
+function apply(op, field, value, old,   at, i) {
+  if (op == "set") return set_segment(field, value)
+  at = find(field ":", old)
+  if (op == "drop-line") {
+    if (at) { for (i = at; i < len; i++) line[i] = line[i + 1]; len-- }
+    return 1
+  }
+  if (at) { line[at] = value; return 1 }
+  if (op != "put-line" || !(at = find("Status:", ""))) return 0
+  for (i = len; i > at; i--) line[i + 1] = line[i]
+  line[at + 1] = value; len++
+  return 1
+}
+{ line[++len] = $0 }
+END {
+  for (o = 1; o <= ENVIRON["TF_N"] + 0; o++)
+    if (!apply(ENVIRON["TF_OP" o], ENVIRON["TF_FIELD" o], ENVIRON["TF_VALUE" o], ENVIRON["TF_OLD" o])) exit 10 + o
+  for (i = 1; i <= len; i++) print line[i]
+}'
+
+# Rewrites <task.md> by the exported operations. Args: <task.md>
 rewrite() {
-  local task_md="$1" prog="$2" tmp="$1.tmp.$$" rc
+  local task_md="$1" tmp="$1.tmp.$$" rc failed
   take_lock "$task_md" || return 1
-  if cp -p "$task_md" "$tmp" && awk "$prog" "$task_md" > "$tmp"; then
+  if cp -p "$task_md" "$tmp" && awk "$OPS_PROG" "$task_md" > "$tmp"; then
     mv "$tmp" "$task_md" && { release_lock; return 0; }   # tmp is gone, nothing to remove
     rc=$?
   else
+    rc=$?
+    failed=TF_FIELD1; [ "$rc" -le 10 ] || failed="TF_FIELD$((rc - 10))"
     rc=1
-    echo "task-field: ${TF_FIELD:-field} not found in the header of $task_md, nothing written" >&2
+    echo "task-field: ${!failed} not found in the header of $task_md, nothing written" >&2
   fi
   rm -f "$tmp"
   release_lock
   return "$rc"
 }
 
-# awk: stop searching at the first `## ` heading.
-SET_PROG='
-BEGIN { field = ENVIRON["TF_FIELD"]; value = ENVIRON["TF_VALUE"]; header = 1; found = 0 }
-header && /^## / { header = 0 }
-header && !found {
-  n = split($0, seg, "|"); out = ""
-  for (i = 1; i <= n; i++) {
-    s = seg[i]; lead = s; sub(/[^ ].*$/, "", lead); body = substr(s, length(lead) + 1)
-    if (!found && (body == field ":" || index(body, field ": ") == 1)) {
-      trail = (body ~ / $/ && i < n) ? " " : ""
-      s = lead field ": " value trail; found = 1
-    }
-    out = out (i > 1 ? "|" : "") s
-  }
-  print out; next
-}
-{ print }
-END { if (!found) exit 3 }'
-
-SET_LINE_PROG='
-BEGIN { field = ENVIRON["TF_FIELD"]; value = ENVIRON["TF_VALUE"]; header = 1; found = 0 }
-header && /^## / { header = 0 }
-header && !found && index($0, field ":") == 1 && (ENVIRON["TF_OLD"] == "" || $0 "" == ENVIRON["TF_OLD"]) { print value; found = 1; next }
-{ print }
-END { if (!found) exit 3 }'
-
-# Two passes over the file: the first finds the line to replace, the second writes; no Status line: exit 3.
-PUT_LINE_PROG='
-BEGIN { field = ENVIRON["TF_FIELD"]; value = ENVIRON["TF_VALUE"]; at = 0; status = 0
-  while ((getline line < ARGV[1]) > 0) {
-    n++
-    if (line ~ /^## /) break
-    if (!at && index(line, field ":") == 1) at = n
-    if (!status && index(line, "Status:") == 1) status = n
-  }
-}
-NR == at { print value; next }
-{ print }
-!at && NR == status { print value }
-END { if (!at && !status) exit 3 }'
-
-DROP_LINE_PROG='
-BEGIN { field = ENVIRON["TF_FIELD"]; header = 1; found = 0 }
-header && /^## / { header = 0 }
-header && !found && index($0, field ":") == 1 { found = 1; next }
-{ print }'
-
 main() {
-  local cmd="${1:-}" task_md="${2:-}" field="${3:-}" value="${4:-}" prog
+  local cmd="${1:-}" task_md="${2:-}" ok=""
   case "$cmd" in
-    set|put-line) [ "$#" -eq 4 ] || cmd="" ;;
-    set-line) [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || cmd="" ;;
-    drop-line) [ "$#" -eq 3 ] || cmd="" ;;
-    *) cmd="" ;;
+    set|put-line) [ "$#" -eq 4 ] && export_ops "$cmd" "$3" "$4" && ok=yes ;;
+    set-line) { [ "$#" -eq 4 ] || [ "$#" -eq 5 ]; } && export_ops "$cmd" "$3" "$4" && export TF_OLD1="${5:-}" && ok=yes ;;
+    drop-line) [ "$#" -eq 3 ] && export_ops "$cmd" "$3" && ok=yes ;;
+    batch) [ "$#" -gt 2 ] && export_ops "${@:3}" && ok=yes ;;
   esac
-  [ -n "$cmd" ] && [ -n "$field" ] || { echo "usage: task-field.sh set|set-line|put-line <task.md> <field> <value>, or drop-line <task.md> <field>" >&2; return 2; }
+  [ -n "$ok" ] || { echo "usage: task-field.sh set|set-line|put-line <task.md> <field> <value>, or drop-line <task.md> <field>" >&2; return 2; }
   [ -f "$task_md" ] || { echo "task-field: no task.md at $task_md" >&2; return 1; }
-  case "$value" in *$'\n'*) echo "task-field: a value must be one line" >&2; return 2 ;; esac
-  if [ "$cmd" = set ]; then
-    case "$value" in *"|"*) echo "task-field: a value cannot contain |" >&2; return 2 ;; esac
-    prog="$SET_PROG"
-  else
-    case "$cmd" in
-      set-line) prog="$SET_LINE_PROG" ;;
-      put-line) prog="$PUT_LINE_PROG" ;;
-      drop-line) prog="$DROP_LINE_PROG" ;;
-    esac
-  fi
+  check_values || return
   trap release_lock EXIT
   # a Status somebody else wrote and nobody logged, before it is gone
   [ "${TIMELINE_LATE:-}" = no ] || timeline_sync "$task_md" late
-  TF_FIELD="$field" TF_VALUE="$value" TF_OLD="${5:-}" rewrite "$task_md" "$prog" || return
+  rewrite "$task_md" || return
   timeline_sync "$task_md"
 }
 
