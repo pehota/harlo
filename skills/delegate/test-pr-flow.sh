@@ -134,7 +134,8 @@ pr_tick >/dev/null; assert_eq "publish round " "$(tr '\n' ' ' < "$TMP/fake.log")
 once; assert_eq "paused | Now: PR publish failed" "$(status_of)" "invalid again: paused"
 assert_has "Next: comment 5 / has no reply | Blocked on: your call" "$(sed -n 3p "$TASK")" "invalid again: the reason, no pipe in it"
 assert_eq 1 "$(pings)" "invalid again: one ping"
-assert_has "HC_SESSION=leads hc attach t-w-inv-1" "$(cat "$DELEGATIONS_DIR/.pings")" "invalid again: how to answer"
+assert_has "answer it: harlo lead attach w-inv" "$(cat "$DELEGATIONS_DIR/.pings")" "invalid again: how to answer"
+case "$(cat "$DELEGATIONS_DIR/.pings")" in *"hc attach"*|*HC_SESSION*) bad "invalid again: the ping names hc" ;; *) ok "invalid again: no hc command in the ping" ;; esac
 end_case
 
 fake_case w-retry "publish round 1"; echo '{"publish": "retry", "round": 1, "reason": "offline"}' > "$TMP/answer-publish"

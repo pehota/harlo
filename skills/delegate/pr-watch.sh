@@ -157,7 +157,7 @@ pr_capped() {
 # answer the round count starts again. Args: <reason> <round>
 pr_pause() {
   local reply="its lead is gone, restart it with the Restart line in $T_DIR/task.md"
-  [ "$T_TERM" != live ] || reply="answer it: HC_SESSION=$T_SESSION hc attach $T_LEAD"
+  [ "$T_TERM" != live ] || reply="answer it: harlo lead attach $T_ID"
   set_status paused "PR publish failed" "$(pr_short "$1")" "your call" || return 0
   [[ "$2" =~ ^[0-9]+$ ]] && mkdir -p "$T_DIR/pr" && echo "$(($2 + 1))" > "$T_DIR/pr/go-on"
   rm -f "$WATCH_DIR/$T_ID.prfail" "$WATCH_DIR/$T_ID.prback"
