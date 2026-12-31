@@ -47,10 +47,17 @@ undecided. For a task on another machine the table is the record: read its task.
 Ask the user only when a fix changes behaviour the user agreed to, or the scope: that is case 3 below, and the item's
 decision in the table is `asked`. Follow-ups of older tasks are not reopened.
 
+**A build at its review cap.** When what is left is a small, low-risk fix with a known solution, and the task has no
+`Tech lead round:` line under `## Goal` yet, allow one more review round yourself, without asking the user:
+`harlo task answer <id> "From the tech lead, not the user: one more review round, only for <the fix>."` You are the tech
+lead of that task here, with or without the `tech-lead` skill. Keep that opening: the lead records other replies as the
+user's words. It works once per task, not in a pull request round, and the review still has to PASS. Tell the user in
+your report that you allowed it.
+
 **Ask the user only for these five.** Each ask carries exactly one recommendation, safe to accept.
 
 1. A blocking finding the lead could not resolve.
-2. The review-round cap hit with blockers left.
+2. The review-round cap hit with blockers left, unless the rule above allows one more round.
 3. A scope change.
 4. Push.
 5. A step that needs the user's credentials.

@@ -73,9 +73,10 @@ Leads ping this session; do not poll them. On each ping, follow the `delegate` s
   Check first what the user's words, the spec, the repo or a test say; when still unsure, have a fresh agent argue
   against your answer, then take the option that is easiest to undo. Log the decision. Start the answer with `From the
   tech lead, not the user:`, because a lead records replies as the user's words.
-- **A lead hit a cap:** iteration cap: continue when the last handoffs show progress. Review cap or no progress: more of
-  the same will not help, so stop the task and delegate what is left as a new one that names the open findings and the
-  old branch, with a different approach or a smaller cut. A failed check or an open blocking finding is fixed, never waved
+- **A lead hit a cap:** iteration cap: continue when the last handoffs show progress. Review cap with only a
+  small, low-risk fix with a known solution left: allow one more round, once per task, as `pings.md` of the `delegate`
+  skill says ("A build at its review cap"). Any other review cap, or no progress: more of the same will not help, so
+  stop the task and delegate what is left as a new one that names the open findings and the old branch, with a different approach or a smaller cut. A failed check or an open blocking finding is fixed, never waved
   through: the lead's rule that only the user can accept one stands.
 - **A chunk is done:** its reviewer judged that chunk alone. Check what it could not see: does it fit the other chunks
   and the overall goal, and does it change what later chunks must do? Correct a held chunk in the plan file and a

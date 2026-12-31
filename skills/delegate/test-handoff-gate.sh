@@ -410,6 +410,24 @@ assert_has "the cap is 3" "$ERR" "hook: the deny names the raised cap"
 change_task "User change: also the footer" "" "PR round: 1"
 for n in 1 2; do AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 0 "$RC" "hook: PR round with a User change, reviewer $n -> exit 0"; done
 AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 2 "$RC" "hook: PR rounds ignore User change lines -> exit 2"
+# one `Tech lead round:` line of the Goal section buys one more reviewer, once per task
+TL_LINE="Tech lead round: From the tech lead, not the user: one more round for the typo"
+rm "$FIX_DIR/$UC_ID/spawn-counts.log"
+change_task "" "$TL_LINE"
+for n in 1 2; do AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; done
+AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 2 "$RC" "hook: a Tech lead round line outside the Goal section does not count -> exit 2"
+change_task "$TL_LINE" ""
+AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 0 "$RC" "hook: one Tech lead round line, third reviewer -> exit 0"
+AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 2 "$RC" "hook: one Tech lead round line, fourth reviewer -> exit 2"
+change_task "$TL_LINE
+$TL_LINE" ""
+AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 2 "$RC" "hook: a second Tech lead round line allows nothing more -> exit 2"
+change_task "$TL_LINE
+User change: also the footer" ""
+AGENT_LEAD=t-$UC_ID run_agent Agent reviewer ""; assert_eq 0 "$RC" "hook: a User change still adds its own round -> exit 0"
+for n in 1 2; do AGENT_LEAD=t-$UC_ID run_agent Agent refuter ""; done
+change_task "$TL_LINE" ""
+AGENT_LEAD=t-$UC_ID run_agent Agent refuter ""; assert_eq 2 "$RC" "hook: a Tech lead round is for the reviewer, third refuter -> exit 2"
 # the deny says what each role does past the cap
 change_task "" ""
 for n in 1 2 3; do AGENT_LEAD=t-$UC_ID run_agent Agent refuter ""; done

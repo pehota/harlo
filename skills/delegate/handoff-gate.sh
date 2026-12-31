@@ -535,10 +535,18 @@ lead_task_dir() {
   printf '%s\n' "$dir/$id"
 }
 
+# Prints 1 when the `## Goal` section of task.md has a line starting `Tech lead round:`, however many, else 0.
+# Args: <task.md>
+tech_lead_round() {
+  awk '/^## / { goal = /^## Goal/; next } goal && /^Tech lead round:/ { n = 1 } END { print n + 0 }' "$1"
+}
+
 # The review-round cap (agents/lead.md: max 2 rounds) in code: the first 2 reviewer
 # and the first 2 refuter spawns of a task are allowed, the 3rd of each is denied
 # (exit 2). Each line starting `User change:` in task.md's `## Goal` section (the
-# lead adds one when the user asks for a change to the result) allows one more. Spawns are counted in spawn-counts.log next to task.md, one line
+# lead adds one when the user asks for a change to the result) allows one more.
+# A `Tech lead round:` line there (the tech lead allows the review of a small fix) allows one more reviewer, once
+# per task. Spawns are counted in spawn-counts.log next to task.md, one line
 # "<role> <time>" per allowed spawn; call this after the other denies so only an
 # allowed spawn is counted. The task folder is lead_task_dir's. No task folder: allowed, nothing counted.
 # In a round of a pull request (`PR round: <n>` in the header) the cap is 2 per round: its lines end in
@@ -557,6 +565,7 @@ count_review_spawn() {
   else
     n="$(grep "^$role " "$log" 2>/dev/null | grep -vc ' round [0-9]*$')"
     cap=$(( cap + $(user_changes "$dir/task.md") ))
+    [ "$role" != reviewer ] || cap=$(( cap + $(tech_lead_round "$dir/task.md") ))
   fi
   if [ "${n:-0}" -ge "$cap" ]; then
     next="Send a need-you ping with what is still blocking and your safe rec, as agents/lead.md says, and end your turn."

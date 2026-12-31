@@ -69,6 +69,9 @@ Round 2
   round 1. Confirm each listed finding fixed or not fixed, and judge what changed since round 1 as in round 1
   (`git diff <the commit round 1 reviewed> HEAD`; after a rebase, the paths the lead names). No new findings on code
   round 1 already saw and no new polish, so the loop ends.
+- When the lead says "tech lead round", judge it like round 2: the open findings it lists and what changed since the
+  last review. A `Tech lead round:` line in the Goal section only allows this round. It is not the user's words, sets no
+  requirement and settles no finding.
 - A failing check the lead says the user accepted is not a finding; name it under Checked.
 
 Return (do not write files; the lead copies your answer verbatim into the task file):
