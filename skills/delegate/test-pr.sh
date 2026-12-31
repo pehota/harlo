@@ -868,7 +868,12 @@ assert_eq "mine $before" "$(<"$REPO/x.loc") $(git -C "$REPO" rev-parse main)" "i
 mv "$REPO/x.loc" "$REPO/x.kept"; run_pr finish
 assert_eq "0 landed theirs" "$RC $(status_of | cut -d' ' -f1) $(<"$REPO/x.loc")" "ignored file moved: the next try lands"
 
-setup_waiting f-work; echo precious > "$WT/new"; squash_merge.sh; pr_here finish
+setup_waiting f-work; echo precious > "$WT/new"; squash_merge.sh
+# GitHub names a merge commit that origin/main does not have yet (here the branch's own head)
+cp "$GHS/view.json" "$TMP/merged.json"; edit view.json ".mergeCommit.oid = \"$(tip)\""; pr_here finish
+assert_eq "1 pr | Now: merged, update main" "$RC $(status_of)" "merge commit not on main: not landed"
+assert_has "the merge commit $(tip) is not on main yet" "$OUT" "merge commit not on main: the reason"
+mv "$TMP/merged.json" "$GHS/view.json"; pr_here finish
 assert_eq "1 landed" "$RC $(status_of | cut -d' ' -f1)" "uncommitted work: landed, exit 1"
 assert_eq precious "$(<"$WT/new")" "uncommitted work: kept"
 run_pr finish; assert_eq "1 precious" "$RC $(<"$WT/new")" "uncommitted work: kept on every rerun"
