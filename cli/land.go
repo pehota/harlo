@@ -180,15 +180,6 @@ func (m model) start(a action, c Card) (tea.Model, tea.Cmd) {
 	return m, actionCmd(m.cfg, a, c.ID)
 }
 
-// startLand handles L on a card: land.sh for an eligible one, else a footer hint.
-func (m model) startLand(c Card) (tea.Model, tea.Cmd) {
-	if !canLand(c) {
-		m.actErr = "L: " + c.ID + " is not a done build"
-		return m, nil
-	}
-	return m.start(landAction, c)
-}
-
 // startOpenPR handles P on a card.
 func (m model) startOpenPR(c Card) (tea.Model, tea.Cmd) {
 	if !canOpenPR(c) {
@@ -205,10 +196,25 @@ type confirmKey struct {
 	applies func(Card) bool
 	refusal func(Card) string // the footer hint on a card it does not apply to
 	ask     func(task string) string
+	pause   time.Duration // a press that comes sooner after the last one is the same held key
 }
 
-// confirmKeys: a merge deploys, and a drop removes a checkout.
+// landPause is longer than a held key waits before it repeats (up to about half a second by default).
+// Most terminals do not tell a repeat from a press, so time has to.
+const landPause = time.Second
+
+// confirmKeys: a land changes local main, a merge deploys, and a drop removes a checkout. L is what l, a key
+// one holds to move, sends with Caps Lock on, so only L has a pause.
 var confirmKeys = map[string]confirmKey{
+	"L": {
+		action:  landAction,
+		applies: canLand,
+		refusal: func(c Card) string { return c.ID + " is not a done build" },
+		ask: func(task string) string {
+			return "wait 1s, then press L again to land " + task + " (local main, no push)"
+		},
+		pause: landPause,
+	},
 	"M": {
 		action:  mergeAction,
 		applies: canMerge,
@@ -233,11 +239,11 @@ var confirmKeys = map[string]confirmKey{
 // armed is the key a first press armed and the address of its card; the next key decides.
 type armed struct{ key, address string }
 
-// startConfirmed handles M and D on a card.
+// startConfirmed handles L, M and D on a card.
 func (m model) startConfirmed(key string, c Card) (tea.Model, tea.Cmd) {
 	k := confirmKeys[key]
-	before := m.armed
-	m.armed = armed{}
+	before, sinceLast := m.armed, time.Since(m.pressed)
+	m.armed, m.pressed = armed{}, time.Now()
 	if !k.applies(c) {
 		m.actErr = key + ": " + k.refusal(c)
 		return m, nil
@@ -249,7 +255,7 @@ func (m model) startConfirmed(key string, c Card) (tea.Model, tea.Cmd) {
 		}
 	}
 	now := armed{key, c.address()}
-	if before != now && m.runningOn(c).id == "" {
+	if (before != now || sinceLast < k.pause) && m.runningOn(c).id == "" {
 		m.armed = now
 		return m, nil
 	}

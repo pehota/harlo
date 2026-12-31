@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -95,17 +96,89 @@ func cardByID(m model, id string) (Card, bool) {
 	return Card{}, false
 }
 
+// land presses L, waits out the pause and presses L again.
+func land(m model) (model, tea.Cmd) {
+	m, _ = press(m, "L")
+	return press(pauseOver(m), "L")
+}
+
+// pauseOver is the board once the pause after the last press of L is over.
+func pauseOver(m model) model {
+	m.pressed = m.pressed.Add(-landPause)
+	return m
+}
+
+func TestLandNeedsASecondLOnTheSameCard(t *testing.T) {
+	const ask = "wait 1s, then press L again to land d (local main, no push)"
+	onBoard := landBoard("d")
+	inPopup := landBoard("d")
+	c, _ := inPopup.selected()
+	inPopup.popup = &popup{kind: popupSummary, card: c, summary: Summary{Title: "t"}}
+	for name, start := range map[string]model{"board": onBoard, "Summary popup": inPopup} {
+		m, cmd := press(start, "L")
+		if cmd != nil || m.running.id != "" || m.armed != (armed{"L", "d"}) {
+			t.Fatalf("%s: first L only asks: cmd=%v armed=%q", name, cmd != nil, m.armed)
+		}
+		shown := m.footer()
+		if m.popup != nil {
+			shown = strings.Join(m.popupBox(m.popup).all(), "\n")
+		}
+		if !strings.Contains(ansi.Strip(shown), ask) {
+			t.Errorf("%s does not ask: %q", name, shown)
+		}
+		for _, k := range []string{"h", "l", "left", "x"} {
+			cancelled, cmd := press(m, k)
+			if cmd != nil || cancelled.armed != (armed{}) {
+				t.Errorf("%s: %s did not cancel", name, k)
+			}
+			cancelled.follow("d")
+			again, cmd := press(pauseOver(cancelled), "L")
+			if cmd != nil || again.armed != (armed{"L", "d"}) {
+				t.Errorf("%s: after %s the next L asks again: cmd=%v armed=%q", name, k, cmd != nil, again.armed)
+			}
+		}
+		m, cmd = press(pauseOver(m), "L")
+		if cmd == nil || m.running.id != "d" || m.armed != (armed{}) {
+			t.Errorf("%s: second L lands: cmd=%v running=%q", name, cmd != nil, m.running.id)
+		}
+	}
+}
+
+func TestAHeldLNeverLands(t *testing.T) {
+	m, _ := press(landBoard("d"), "L")
+	for i := range 5 { // together longer than the pause
+		m.pressed = m.pressed.Add(-landPause / 2)
+		var cmd tea.Cmd
+		m, cmd = press(m, "L")
+		if cmd != nil || m.running.id != "" || m.armed != (armed{"L", "d"}) {
+			t.Fatalf("repeat %d: cmd=%v armed=%q", i, cmd != nil, m.armed)
+		}
+	}
+	if m, cmd := press(pauseOver(m), "L"); cmd == nil || m.running.id != "d" {
+		t.Error("a press after the pause lands")
+	}
+}
+
+func TestLandOnAChangedSelectionAsksForThatCard(t *testing.T) {
+	m, _ := press(landBoard("d"), "L")
+	m.follow("g")
+	m, cmd := press(pauseOver(m), "L")
+	if cmd != nil || m.armed != (armed{"L", "g"}) {
+		t.Errorf("cmd=%v armed=%q", cmd != nil, m.armed)
+	}
+}
+
 func TestLandKeyOnTheBoardRunsLandShForTheSelectedID(t *testing.T) {
 	fakeLandScript(t, `echo "landed $1 in $DELEGATIONS_DIR"
 echo "push with: git push"`)
 	start := landBoard("d")
 	start.actErr = "an old error"
-	m, cmd := press(start, "L")
+	m, cmd := land(start)
 	if m.actErr != "" {
 		t.Errorf("an eligible land clears the old error, got %q", m.actErr)
 	}
 	if cmd == nil || m.running.id != "d" {
-		t.Fatalf("L on a done build starts land.sh: cmd=%v running=%q", cmd != nil, m.running.id)
+		t.Fatalf("L twice on a done build starts land.sh: cmd=%v running=%q", cmd != nil, m.running.id)
 	}
 	done := cmd().(actionDoneMsg)
 	if done.err != nil || done.id != "d" || !strings.Contains(done.out, "landed d in "+testCfg.DelegationsDir) {
@@ -116,10 +189,10 @@ echo "push with: git push"`)
 	}
 	again, cmd2 := press(m, "L")
 	if cmd2 != nil {
-		t.Error("a second L while land.sh runs must not start another one")
+		t.Error("another L while land.sh runs must not start another one")
 	}
 	if !strings.Contains(again.actErr, "landing d already running") {
-		t.Errorf("a second L says so on the footer, got %q", again.actErr)
+		t.Errorf("another L says so on the footer, got %q", again.actErr)
 	}
 }
 
@@ -139,9 +212,9 @@ func TestLandKeyInTheSummaryPopupRunsLandShForItsTask(t *testing.T) {
 	m := landBoard("g")
 	c, _ := m.selected()
 	m.popup = &popup{kind: popupSummary, card: c, summary: Summary{Title: "t"}}
-	m, cmd := press(m, "L")
+	m, cmd := land(m)
 	if cmd == nil || m.running.id != "g" {
-		t.Fatalf("L in the Summary popup of a landing build starts land.sh: cmd=%v running=%q", cmd != nil, m.running.id)
+		t.Fatalf("L twice in the Summary popup of a landing build starts land.sh: cmd=%v running=%q", cmd != nil, m.running.id)
 	}
 	if done := cmd().(actionDoneMsg); done.id != "g" {
 		t.Errorf("land.sh runs for the popup's task, got %q", done.id)

@@ -248,7 +248,7 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 | `o` | | open task.md in a text popup | | |
 | `n` | open the new task popup | | | |
 | `b` | on a queued card with an unfinished `After:` predecessor select that predecessor's card; else on a card with `Blocked by:` select its blocker's card (nothing otherwise, or when the card is missing) | | | |
-| `L` | land the selected build (`done`, `landing` or `landed`) | land this build (same rule) | | |
+| `L` | land the selected build (`done`, `landing` or `landed`), on the second press | land this build (same rule) | | |
 | `P` | open a pull request for the selected done build | the same for this build | | |
 | `M` | merge the selected PR that is ready, on the second press | the same for this PR | | |
 | `D` | drop the selected task (not landed, no pull request), on the second press | the same for this task | | |
@@ -266,7 +266,10 @@ failed` with the error and the output otherwise. The Summary popup of an eligibl
 On any other card (not a build, or a Status other than `done`, `landing`, `landed`) `L` only puts a hint
 on the footer. The board adds no landing logic and never pushes: `land.sh` decides, refuses safely
 (dirty main, conflict, wrong state, open PR) and changes the Status, and the next refresh moves the card.
-`L` has no confirmation step.
+The first `L` only shows `wait 1s, then press L again to land <id> (local main, no push)` on the footer (in the
+Summary popup: on its footer); `L` again on the same card lands. Any other key cancels, and so does a refresh after
+which the card cannot be landed any more. An `L` less than a second after the last one does not count and starts the
+second anew: with Caps Lock on a held `l` sends `L` again and again, and most terminals do not tell that from presses.
 
 `P` runs `skills/delegate/pr.sh open <id>` for a done build that waits for landing (not stopped, not
 never launched), and for one with a `PR:` line that was stopped or is paused with `PR rounds stopped`, whose pull request it resumes. `M` runs `pr.sh merge <id>` for a task in `pr` whose Now is `approved, ready to merge`
@@ -282,7 +285,7 @@ after 10, a drop after 5.
 paused, queued, dead or done. It stops the lead, removes what the task created and its checkout, and keeps the branch,
 the results and the records ([build-tasks.md](build-tasks.md) §9, Cleanup). The first `D` only shows
 `press D again to drop <id> (stops it, keeps the branch)`; `D` again on the same card drops it, and any other key
-cancels, as with `M`. The card moves to Done as `✗ stopped`, and nothing asks to land it. On a landed card or one with
+cancels, as with `L` and `M`. The card moves to Done as `✗ stopped`, and nothing asks to land it. On a landed card or one with
 a pull request `D` puts the reason on the footer.
 
 `L`, `P`, `M` and `D` share one guard per machine: one of them runs at a time there (the footer shows `landing <id>…`,

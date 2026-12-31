@@ -229,11 +229,9 @@ func (m model) remoteKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch k {
-	case "L":
-		return m.startLand(p.card)
 	case "P":
 		return m.startOpenPR(p.card)
-	case "M", "D":
+	case "L", "M", "D":
 		return m.startConfirmed(k, p.card)
 	case "a":
 		return m.askArtifacts(p.card, "")

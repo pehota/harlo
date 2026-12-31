@@ -133,7 +133,8 @@ type model struct {
 	reload   bool          // an action asked for a load while one was running
 	sending  bool          // request.sh is running for the open popup
 	running  runningAction // the land, open PR or merge in flight: one at a time
-	armed    armed         // M or D pressed once
+	armed    armed         // L, M or D pressed once
+	pressed  time.Time     // the last press of L, M or D
 	watching bool          // the watcher is being started
 
 	events     <-chan struct{} // change signals from the watchers; nil: the tick is the only refresh
@@ -855,11 +856,9 @@ func (m model) popupKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch k {
-	case "L":
-		return m.startLand(p.card)
 	case "P":
 		return m.startOpenPR(p.card)
-	case "M", "D":
+	case "L", "M", "D":
 		return m.startConfirmed(k, p.card)
 	case "a":
 		return m.askArtifacts(p.card, "")
@@ -910,15 +909,11 @@ func (m model) boardKey(k string) (tea.Model, tea.Cmd) {
 		return m.openSelected(true)
 	case "i":
 		return m.openSelected(false)
-	case "L":
-		if c, ok := m.selected(); ok {
-			return m.startLand(c)
-		}
 	case "P":
 		if c, ok := m.selected(); ok {
 			return m.startOpenPR(c)
 		}
-	case "M", "D":
+	case "L", "M", "D":
 		if c, ok := m.selected(); ok {
 			return m.startConfirmed(k, c)
 		}

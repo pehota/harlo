@@ -99,6 +99,17 @@ func TestLandAndPRActOnTheMachineOfTheCard(t *testing.T) {
 	w := newFleetWorld(t)
 	m := on(t, w.board(doneBuild()), "id-vps/a")
 	m, cmd := press(m, "L")
+	if cmd != nil || m.armed != (armed{"L", "id-vps/a"}) {
+		t.Fatalf("first L asks: %q %q", m.armed, m.actErr)
+	}
+	wantShows(t, m.footer(), "press L again to land vps/a (local main, no push)")
+	m, _ = press(m, "h")
+	m = on(t, m, "id-vps/a")
+	m, cmd = press(pauseOver(m), "L")
+	if cmd != nil || m.armed != (armed{"L", "id-vps/a"}) {
+		t.Fatalf("after another key L asks again: %q %q", m.armed, m.actErr)
+	}
+	m, cmd = press(pauseOver(m), "L")
 	wantShows(t, m.footer(), "landing vps/a…")
 	m = finish(t, m, cmd)
 	if got := w.ran("land.sh"); got != [3]int{0, 1, 0} {
@@ -154,18 +165,18 @@ func TestOneActionAtATimeOnEachMachine(t *testing.T) {
 	m := w.board(doneBuild())
 	m, _ = send(m, localTasks(task("a", "done", "2026-12-12 14:00")))
 	m = on(t, m, "id-vps/a")
-	m, _ = press(m, "L")
+	m, _ = land(m)
 	m, cmd := press(m, "P")
 	if cmd != nil || m.actErr != "landing vps/a already running" {
 		t.Errorf("%v %q", cmd != nil, m.actErr)
 	}
 	m = on(t, m, "id-mac/a")
-	m, cmd = press(m, "L")
+	m, cmd = land(m)
 	if cmd == nil {
 		t.Fatalf("mac is free: %q", m.actErr)
 	}
 	m = on(t, m, "a")
-	m, cmd = press(m, "L")
+	m, cmd = land(m)
 	if cmd == nil {
 		t.Fatalf("this machine is free: %q", m.actErr)
 	}
