@@ -12,11 +12,13 @@
 # (every plugin -> false, every skill dir -> "off", every CLAUDE.md file -> claudeMdExcludes), minus
 # the keep-list. The cases run against a fake HOME with a fake settings.json, skills and a CLAUDE.md
 # with @imports (relative, absolute, ~/, nested, missing); the committed static keys survive, a
-# settings file without enabledPlugins gives {}, invalid JSON fails loud and leaves no harness.
+# settings file without enabledPlugins gives only the built-in one, invalid JSON fails loud and leaves no harness.
 # Also "off" entries for the synced claude.ai skills (key anthropic-skills:<name>) and plugins (bare name),
 # named only from each synced manifest.json (decoy dirs on disk never appear), and for the user commands
 # (<name>, namespaced <ns>:<name>); missing folders give none, an invalid manifest fails loud with no
 # harness; the committed lead-settings.json has no syncClaudeAiSkills key.
+# Also off: the bundled skills (disableBundledSkills), the built-in plugin that brings the skill
+# plugin-authoring, each synced plugin's id (<name>@synced) and the MCP server sequential-thinking.
 # Exits non-zero on any failure.
 
 set -u
@@ -132,7 +134,9 @@ assert_eq "mcp__claude-artifacts" "$(jq -r '.permissions.deny[0]' "$S")" "commit
 assert_eq "array" "$(jq -r '.hooks.SessionStart|type' "$S")" "committed hooks survive"
 
 assert_eq "" "$(jq -r '.enabledPlugins | keys[] | select(startswith("dev-toolkit@"))' "$S")" "keep-list: dev-toolkit@<marketplace> is not in enabledPlugins"
-assert_eq "dev-toolkit-extra@some-market other@some-market third@elsewhere" "$(jq -r '.enabledPlugins | keys | join(" ")' "$S")" "every other plugin key is listed"
+assert_eq "cc-plugin-plugin-authoring@builtin dev-toolkit-extra@some-market other@some-market third@elsewhere" "$(jq -r '.enabledPlugins | keys | join(" ")' "$S")" "every other plugin key is listed, and the built-in plugin with a skill"
+assert_eq "true" "$(jq -r '.disableBundledSkills' "$S")" "the bundled skills are off"
+assert_eq '[{"serverName":"sequential-thinking"}]' "$(jq -c '.deniedMcpServers' "$S")" "only sequential-thinking is denied: chrome-devtools and db-mcp stay"
 assert_eq "true" "$(jq -r '[.enabledPlugins[]] | all(. == false) | tostring' "$S")" "every listed plugin is false"
 assert_eq "alpha beta" "$(jq -r '.skillOverrides | keys | join(" ")' "$S")" "skillOverrides: every skill dir (or symlink to one) except ticket, delegate, dot-dirs, dirs without SKILL.md"
 assert_eq "true" "$(jq -r '[.skillOverrides[]] | all(. == "off") | tostring' "$S")" "every skill override is off"
@@ -152,17 +156,17 @@ HOME_NP="$TMP_ROOT/home-noplugins"
 mkdir -p "$HOME_NP/.claude" "$TMP_ROOT/tasks/NP" "$TMP_ROOT/tasks/NS"
 printf '{"theme": "dark"}\n' > "$HOME_NP/.claude/settings.json"
 HOME="$HOME_NP" bash "$D/pin.sh" "$TMP_ROOT/tasks/NP" >/dev/null
-assert_eq "{}" "$(jq -c '.enabledPlugins' "$TMP_ROOT/tasks/NP/harness/lead-settings.json")" "settings without enabledPlugins -> {}"
+assert_eq '{"cc-plugin-plugin-authoring@builtin":false}' "$(jq -c '.enabledPlugins' "$TMP_ROOT/tasks/NP/harness/lead-settings.json")" "settings without enabledPlugins -> only the built-in plugin"
 assert_eq "[]" "$(jq -c '.claudeMdExcludes' "$TMP_ROOT/tasks/NP/harness/lead-settings.json")" "no CLAUDE.md -> claudeMdExcludes []"
 assert_eq "{}" "$(jq -c '.skillOverrides' "$TMP_ROOT/tasks/NP/harness/lead-settings.json")" "no skills dir -> skillOverrides {}"
 rm "$HOME_NP/.claude/settings.json"
 HOME="$HOME_NP" bash "$D/pin.sh" "$TMP_ROOT/tasks/NS" >/dev/null
-assert_eq "{}" "$(jq -c '.enabledPlugins' "$TMP_ROOT/tasks/NS/harness/lead-settings.json")" "missing settings file -> {}"
+assert_eq '{"cc-plugin-plugin-authoring@builtin":false}' "$(jq -c '.enabledPlugins' "$TMP_ROOT/tasks/NS/harness/lead-settings.json")" "missing settings file -> only the built-in plugin"
 
 # The render is not redone on a re-pin.
 printf '{"enabledPlugins": {"late@m": true}}\n' > "$FAKE/.claude/settings.json"
 bash "$D/pin.sh" "$TMP_ROOT/tasks/T1" >/dev/null
-assert_eq "dev-toolkit-extra@some-market other@some-market third@elsewhere" "$(jq -r '.enabledPlugins | keys | join(" ")' "$S")" "re-pin keeps the rendered harness"
+assert_eq "cc-plugin-plugin-authoring@builtin dev-toolkit-extra@some-market other@some-market third@elsewhere" "$(jq -r '.enabledPlugins | keys | join(" ")' "$S")" "re-pin keeps the rendered harness"
 
 # Invalid JSON in the user's settings: loud failure, no harness, no temp dir.
 HOME_BAD="$TMP_ROOT/home-bad"
@@ -199,6 +203,9 @@ SY="$TMP_ROOT/tasks/SY/harness/lead-settings.json"
 assert_eq "anthropic-skills:docx anthropic-skills:pdf anthropic-skills:xlsx lnk ns2:inner synced-plugin team:some-command top" \
   "$(jq -r '.skillOverrides | keys | join(" ")' "$SY")" "skillOverrides: synced skills (prefixed), synced plugins (bare), commands; no decoy dirs"
 assert_eq "true" "$(jq -r '[.skillOverrides[]] | all(. == "off") | tostring' "$SY")" "every synced and command override is off"
+
+assert_eq "cc-plugin-plugin-authoring@builtin synced-plugin@synced" "$(jq -r '.enabledPlugins | keys | join(" ")' "$SY")" "enabledPlugins: a synced plugin by its id"
+assert_eq "true" "$(jq -r '[.enabledPlugins[]] | all(. == false) | tostring' "$SY")" "the synced plugin is false"
 
 # Missing synced folders and commands folder: no entries, pin succeeds (the main fake HOME has none).
 assert_eq "alpha beta" "$(jq -r '.skillOverrides | keys | join(" ")' "$TMP_ROOT/tasks/T2/harness/lead-settings.json")" "no synced or commands folders -> no extra entries"

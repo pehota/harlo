@@ -94,7 +94,7 @@ fit: while a Request is pending and fewer than `MAX_INTAKES` (default 3) termina
    (built once by `intake_command` in `dispatch.sh`; the mode is set here because a headless session in the
    machine's own default mode is refused every call that needs approval, `intake.sh` included
    ([long-running.md](long-running.md) §3.2, the flag table); `intake_settings` renders the
-   settings at each start: the default output style, auto-memory off and the user's personal setup off, as for
+   settings at each start: the default output style, auto-memory off and the user's personal setup, the bundled skills and `sequential-thinking` off, as for
    a lead ([long-running.md](long-running.md) §3.2), with two differences. The claude.ai connectors stay on,
    because the intake reads the user's Jira and Confluence pages for the lead, which has none. `profile.md` stays
    loaded, because the intake decides in the user's place, and `docs-in-sync.md`, because the contract must name

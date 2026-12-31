@@ -11,6 +11,7 @@
 # synced claude.ai skill (key anthropic-skills:<name>, so a repo's own skill of that name stays visible),
 # synced plugin (bare name) and user command, the synced names read from each account's manifest.json, and
 # claudeMdExcludes = $HOME/.claude/CLAUDE.md plus every file its @imports reach (exact paths, recursive).
+# Off too: each synced plugin's id (<name>@synced), Claude Code's bundled skills and the MCP server sequential-thinking.
 # Accepted risk: a skill synced after the pin shows in that task's lead listing (context only).
 # The keep-list in personal-setup.sh is left on. Nothing is written to $HOME/.claude; the live lead-settings.json is untouched.
 # An existing <task dir>/harness is kept (successors and restarts reuse it). The checkout is found

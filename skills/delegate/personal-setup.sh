@@ -8,6 +8,9 @@
 # Keep-list, left on in the render. dev-toolkit: its hook guards prod-db. ticket, delegate: the lead's skills.
 KEEP_PLUGINS="dev-toolkit"
 KEEP_SKILLS="ticket delegate"
+# Off by name. The built-in plugin brings the skill plugin-authoring, which disableBundledSkills leaves on.
+OFF_BUILTIN_PLUGINS="cc-plugin-plugin-authoring@builtin"
+OFF_MCP_SERVERS="sequential-thinking"
 
 in_list() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
@@ -59,10 +62,12 @@ command_names() {
   done
 }
 
-# personal_setup_off [<kept instruction file names>]: prints {enabledPlugins, skillOverrides, claudeMdExcludes}.
-# The names (space-separated basenames) are left out of claudeMdExcludes. Fails on invalid JSON.
+# personal_setup_off [<kept instruction file names>]: prints {enabledPlugins, skillOverrides, claudeMdExcludes,
+# disableBundledSkills, deniedMcpServers}. The names (space-separated basenames) are left out of claudeMdExcludes.
+# skillOverrides does not reach a marketplace plugin's skills, so a kept plugin keeps all of its skills.
+# Fails on invalid JSON.
 personal_setup_off() {
-  local keep_md="${1:-}" settings="$HOME/.claude/settings.json" plugins skills excludes name f
+  local keep_md="${1:-}" settings="$HOME/.claude/settings.json" plugins synced skills excludes name f
   if [ -f "$settings" ]; then
     plugins="$(jq -c --arg keep "$KEEP_PLUGINS" '
       (.enabledPlugins // {}) | to_entries
@@ -71,6 +76,10 @@ personal_setup_off() {
   else
     plugins="{}"
   fi
+  synced="$(synced_names "$HOME/.claude/plugins/synced" plugins '')" || return 1
+  plugins="$(jq -n -c --argjson p "$plugins" --arg synced "$synced" --arg builtin "$OFF_BUILTIN_PLUGINS" '
+    $p + ([($synced | split("\n")[] | select(length > 0) + "@synced"), ($builtin | split(" ")[])]
+      | map({key: ., value: false}) | from_entries)')" || return 1
   skills=""
   for f in "$HOME/.claude/skills"/*/; do
     [ -f "${f}SKILL.md" ] || continue
@@ -79,12 +88,13 @@ personal_setup_off() {
     skills="$skills$name"$'\n'
   done
   skills="$skills$(synced_names "$HOME/.claude/skills/synced" skills 'anthropic-skills:')"$'\n' || return 1
-  skills="$skills$(synced_names "$HOME/.claude/plugins/synced" plugins '')"$'\n' || return 1
+  skills="$skills$synced"$'\n'
   skills="$skills$(command_names "$HOME/.claude/commands")"$'\n'
   skills="$(printf '%s' "$skills" | jq -R -s -c 'split("\n") | map(select(length > 0) | {key: ., value: "off"}) | from_entries')" || return 1
   SEEN=" "
   excludes="$(claude_md_files "$HOME/.claude/CLAUDE.md" | jq -R -s -c --arg keep "$keep_md" '
     split("\n") | map(select(length > 0) | select((split("/") | last) as $n | ($keep | split(" ") | index($n)) == null))')" || return 1
-  jq -n -c --argjson p "$plugins" --argjson s "$skills" --argjson e "$excludes" \
-    '{enabledPlugins: $p, skillOverrides: $s, claudeMdExcludes: $e}'
+  jq -n -c --argjson p "$plugins" --argjson s "$skills" --argjson e "$excludes" --arg mcp "$OFF_MCP_SERVERS" \
+    '{enabledPlugins: $p, skillOverrides: $s, claudeMdExcludes: $e, disableBundledSkills: true,
+      deniedMcpServers: ($mcp | split(" ") | map({serverName: .}))}'
 }
