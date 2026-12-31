@@ -344,9 +344,9 @@ up to that maximum; the Summary and the pings popup are at most 100 columns. Lon
 wraps at the maximum. The New task and Answer forms keep their fixed width.
 
 Attach is `HC_SESSION=<leads session> hc attach <current lead>`; `ctrl+\` detaches
-and returns to the board. The current lead is the live terminal labelled
-`task=<id>` (`hc ls --json --label task=<id>`), so a handoff (`t-<id>-<n>`) needs no
-action from the user. A task with no live lead (launching, queued, dead, done,
+and returns to the board. The current lead is the live terminal that
+`Lead:` in task.md names, else the first live one labelled `task=<id>`, so a handoff (`t-<id>-<n>`) needs no
+action from the user, also while the old lead is still live. A task with no live lead (launching, queued, dead, done,
 landed) opens its Summary popup instead. On another machine the board opens a terminal there that runs
 `harlo lead attach <id>`, attaches to it, and removes it when the user is back, or once the machine can be read again when the line was lost; the lead keeps running. Summary, task.md
 and the output of a failed intake there come from `harlo task show <id>`, artifacts from `harlo task artifacts <id>`. While that machine cannot be used, `Enter` and `i`
