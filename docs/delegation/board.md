@@ -198,15 +198,16 @@ cards show no half-lit blocks.
 The last row of the board. With a card selected it reads
 `<id> · <state> · <actions> │ <n> unseen pings · n new task · q quit`:
 
-- `<id>` is the task id (`<machine>/<id>` for a card of another machine), the Request's file name or
-  `intake-<id>`. A date header shows its own text (`2026-12-12 (3)`) and no state.
-- `<state>` is the text of row 1 without the keys after its `→`: `ready to land` for a build that waits for
+- `<id>` is the task id (`<machine>/<id>` for a card of another machine), the Request's file name
+  (`failed/<file name>` when it could not start) or `intake-<id>`. A date header shows its own text (`2026-12-12 (3)`) and no state.
+- `<state>` is the state behind row 1 without what follows its `→`: `ready to land` for a build that waits for
   landing, `ready to merge` (`no approval yet, ready to merge`), `queued: …` and `PR: …` for the `queued → …` and
   `PR → …` rows, `running` for a live intake.
-- `<actions>` are the keys that do something on this card now, and only those, in this order: `Enter` with what it
+- `<actions>` are the keys that do something on this card now, in this order; no other action key does anything,
+  but for `i` where it opens the same as `Enter`, which is not named: `Enter` with what it
   opens (`open chat`, `summary`, `answer`, `see the answer sent`, `see the retry sent`, `why it can't launch`,
   `open the request`, `see why it failed`, `open this date`, `fold this date`), `i summary` where `i` opens
-  something else than `Enter`, `L land`, `M merge`, `P open PR` or `P resume the PR`, `b go to blocker`, `D drop`.
+  something other than `Enter`, `L land`, `M merge`, `P open PR` or `P resume the PR`, `b go to blocker`, `D drop`.
 - After the one `│` come the unseen pings, when there are any, and the general keys.
 
 With no card selected (an empty column) there is no `│`: `h/l column · j/k card · n new task · m machines · q quit`,
@@ -267,7 +268,8 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 ## Keys
 
 A key that does not fit the selected card does nothing, on the board and in the Summary popup: no text, no
-question, no script. The footer and the Summary popup's last line name the ones that fit. A key that needs another
+question, no script. The footer and the Summary popup's last line name the ones that fit; the footer leaves out `i`
+where it opens the same as `Enter`. A key that needs another
 machine fits only while that machine can be used; `b`, a Request's text, a date header and an answer the board kept
 need no machine.
 
@@ -275,16 +277,16 @@ need no machine.
 |---|---|---|---|---|
 | `h` `l` `←` `→` | select column | | | |
 | `j` `k` `↓` `↑` | select card in the column (a Done date header counts as a card) | scroll | scroll | choose a file |
-| `Enter` | live lead: attach to it; otherwise: open the Summary popup | live lead: attach to it | | open the file in a text popup |
+| `Enter` | what the footer says: attach to a live lead, the answer form of an intake question, why a task can't launch, the text of a Request, the output of a failed intake; otherwise the Summary popup | live lead: attach to it | | open the file in a text popup |
 | `Enter` on a Done date header | open that date and fold the open one; on the open date's header: fold it (every date folded) | | | |
 | `i` | open the Summary popup of a task card (a Request or failed intake card: what `Enter` opens) | | | |
 | `o` | | open task.md in a text popup | | |
 | `n` | open the new task popup | | | |
 | `b` | on a queued card with an unfinished `After:` predecessor select that predecessor's card; else on a card with `Blocked by:` select its blocker's card (nothing otherwise, or when the card is not on the board) | | | |
 | `L` | land the selected build (waiting for landing or `landing`, no pull request), on the second press | land this build (same rule) | | |
-| `P` | open a pull request for the selected done build | the same for this build | | |
+| `P` | open a pull request for the selected done build, or resume the one of a stopped or `PR rounds stopped` build | the same for this build | | |
 | `M` | merge the selected PR that is ready, on the second press | the same for this PR | | |
-| `D` | drop the selected task (not landed, no pull request), on the second press | the same for this task | | |
+| `D` | drop the selected task (not landing or landed, no pull request), on the second press | the same for this task | | |
 | `x` | | | Request popup: delete it; failed intake: remove it; failed Request: delete it | |
 | `r` | | | can't-launch popup: retry the task; failed Request: re-queue it | |
 | `m` | with other machines on the list: choose whose cards show, all or one machine | | | |
