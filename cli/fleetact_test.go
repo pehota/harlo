@@ -282,9 +282,9 @@ func TestSeveralLinesAskWhichMachine(t *testing.T) {
 	if cmd == nil || m.popup != nil {
 		t.Error("Enter runs it")
 	}
-	m, _ = press(m, "u")
-	if m.actErr != "no machine needs u" {
-		t.Errorf("%q", m.actErr)
+	m, cmd = press(m, "u")
+	if cmd != nil || m.popup != nil || m.actErr != "" {
+		t.Errorf("no line offers u, so it does nothing: %q", m.actErr)
 	}
 }
 
@@ -427,13 +427,13 @@ func TestRemoteCardOpensItsChatSummaryAndTaskMD(t *testing.T) {
 	}
 }
 
-func TestActionsOffSayWhy(t *testing.T) {
-	for state, says := range map[string]string{"unreachable": "vps is not reachable", "connecting": "vps is reconnecting"} {
+func TestActionsOffDoNothing(t *testing.T) {
+	for _, state := range []string{"unreachable", "connecting"} {
 		m := onVps(t, task("c", "implement", "2026-12-12 14:00"), true)
 		m, _ = send(m, listed(testNow, onList("vps", state)))
 		for _, key := range []string{"enter", "i"} {
 			next, cmd := press(m, key)
-			if cmd != nil || next.popup != nil || next.actErr != says {
+			if cmd != nil || next.popup != nil || next.actErr != "" {
 				t.Errorf("%s %s: %q", state, key, next.actErr)
 			}
 		}

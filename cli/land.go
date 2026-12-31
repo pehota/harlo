@@ -55,17 +55,11 @@ type actionDoneMsg struct {
 	err           error
 }
 
-// canLand reports whether L applies to a card: a build task land.sh can start or resume. land.sh
-// itself still decides (dirty main, conflict, open PR) and sets the Status.
+// canLand reports whether L applies to a card: a build that waits for landing or whose landing was
+// interrupted, with no pull request. land.sh itself still decides (dirty main, conflict) and sets the Status.
 func canLand(c Card) bool {
-	if c.Kind != cardTask || c.Task.Row.Type != "build" {
-		return false
-	}
-	switch c.Task.Row.Phase {
-	case "done", "landing", "landed":
-		return true
-	}
-	return false
+	row := c.Task.Row
+	return c.Kind == cardTask && row.Type == "build" && c.Task.PR == "" && (waitsForLanding(row.Phase, row.Type, row.Now) || row.Phase == "landing")
 }
 
 // canOpenPR reports whether P applies: a done build that waits for delivery, or one that was stopped
@@ -83,19 +77,11 @@ func canMerge(c Card) bool {
 // canDrop reports whether D applies: a task that is not on main already and has no pull request.
 // drop.sh checks again.
 func canDrop(c Card) bool {
-	return c.Kind == cardTask && dropRefusal(c) == ""
-}
-
-// dropRefusal says why D does not apply to a task card, "" when it does.
-func dropRefusal(c Card) string {
 	switch c.Task.Row.Phase {
-	case "landing", "landed":
-		return c.ID + " is on main already: revert it there"
+	case "landing", "landed", "pr":
+		return false
 	}
-	if c.Task.Row.Phase == "pr" || c.Task.PR != "" || c.Task.PRRound != "" {
-		return "close the pull request of " + c.ID + " first"
-	}
-	return ""
+	return c.Kind == cardTask && c.Task.PR == "" && c.Task.PRRound == ""
 }
 
 // runAction runs the action's script for a task, with env on top of the usual one, and returns its
@@ -158,21 +144,13 @@ func (m model) label(address string) string {
 
 // start runs an action unless one is running on the card's machine already: L, P, M and D share this guard.
 func (m model) start(a action, c Card) (tea.Model, tea.Cmd) {
-	var there *remoteMachine
-	if c.Machine != "" {
-		r, why := m.reachable(c)
-		if r == nil {
-			m.actErr = why
-			return m, nil
-		}
-		there = r
-	}
 	if running := m.runningOn(c); running.id != "" {
 		m.actErr = running.action.running + " " + m.label(address(c.Machine, running.id)) + " already running"
 		return m, nil
 	}
 	m.actErr = ""
-	if there != nil {
+	if c.Machine != "" {
+		there := m.remote(c.Machine) // usable: the key fits the card
 		there.running = runningAction{action: a, id: c.ID}
 		return m, actionThereCmd(there.hc, a, c.ID)
 	}
@@ -182,8 +160,7 @@ func (m model) start(a action, c Card) (tea.Model, tea.Cmd) {
 
 // startOpenPR handles P on a card.
 func (m model) startOpenPR(c Card) (tea.Model, tea.Cmd) {
-	if !canOpenPR(c) {
-		m.actErr = "P: " + c.ID + " is not a done build"
+	if !m.fits(c, canOpenPR) {
 		return m, nil
 	}
 	return m.start(openPRAction, c)
@@ -194,7 +171,6 @@ func (m model) startOpenPR(c Card) (tea.Model, tea.Cmd) {
 type confirmKey struct {
 	action  action
 	applies func(Card) bool
-	refusal func(Card) string // the footer hint on a card it does not apply to
 	ask     func(task string) string
 	pause   time.Duration // a press that comes sooner after the last one is the same held key
 }
@@ -209,7 +185,6 @@ var confirmKeys = map[string]confirmKey{
 	"L": {
 		action:  landAction,
 		applies: canLand,
-		refusal: func(c Card) string { return c.ID + " is not a done build" },
 		ask: func(task string) string {
 			return "wait 1s, then press L again to land " + task + " (local main, no push)"
 		},
@@ -218,18 +193,11 @@ var confirmKeys = map[string]confirmKey{
 	"M": {
 		action:  mergeAction,
 		applies: canMerge,
-		refusal: func(c Card) string { return c.ID + " is not ready to merge" },
 		ask:     func(task string) string { return "press M again to merge " + task + " (this deploys)" },
 	},
 	"D": {
 		action:  dropAction,
 		applies: canDrop,
-		refusal: func(c Card) string {
-			if c.Kind != cardTask {
-				return c.ID + " is not a task"
-			}
-			return dropRefusal(c)
-		},
 		ask: func(task string) string {
 			return "press D again to drop " + task + " (stops it, keeps the branch)"
 		},
@@ -244,15 +212,8 @@ func (m model) startConfirmed(key string, c Card) (tea.Model, tea.Cmd) {
 	k := confirmKeys[key]
 	before, sinceLast := m.armed, time.Since(m.pressed)
 	m.armed, m.pressed = armed{}, time.Now()
-	if !k.applies(c) {
-		m.actErr = key + ": " + k.refusal(c)
+	if !m.fits(c, k.applies) {
 		return m, nil
-	}
-	if c.Machine != "" {
-		if r, why := m.reachable(c); r == nil {
-			m.actErr = why
-			return m, nil
-		}
 	}
 	now := armed{key, c.address()}
 	if (before != now || sinceLast < k.pause) && m.runningOn(c).id == "" {
@@ -274,11 +235,7 @@ func (m model) stillArmed() bool {
 	for _, col := range m.cols {
 		for _, c := range col {
 			if c.address() == m.armed.address {
-				if c.Machine == "" {
-					return applies(c)
-				}
-				r, _ := m.reachable(c)
-				return r != nil && applies(c)
+				return m.fits(c, applies)
 			}
 		}
 	}

@@ -126,7 +126,6 @@ func (m model) onLineKey(key string) (tea.Model, tea.Cmd) {
 	ids, ok := m.targets(key)
 	switch {
 	case !ok:
-		m.actErr = "no machine needs " + key
 		return m, nil
 	case len(ids) == 1:
 		return m, m.runOwn(key, ids[0])

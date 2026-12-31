@@ -39,9 +39,9 @@ func landBoard(id string) model {
 	return m
 }
 
-func TestCanLandOnlyForDoneLandingLandedBuilds(t *testing.T) {
+func TestCanLandOnlyForBuildsThatWaitForLandingOrAreLanding(t *testing.T) {
 	m := landBoard("d")
-	for id, want := range map[string]bool{"d": true, "g": true, "l": true, "w": false, "r": false} {
+	for id, want := range map[string]bool{"d": true, "g": true, "l": false, "w": false, "r": false} {
 		c, ok := cardByID(m, id)
 		if !ok {
 			t.Fatalf("no card %s", id)
@@ -196,14 +196,14 @@ echo "push with: git push"`)
 	}
 }
 
-func TestLandKeyRefusesWithAHintOnAnyOtherCard(t *testing.T) {
-	for _, id := range []string{"w", "r"} {
+func TestLandKeyDoesNothingOnAnyOtherCard(t *testing.T) {
+	for _, id := range []string{"w", "r", "l"} {
 		m, cmd := press(landBoard(id), "L")
 		if cmd != nil || m.running.id != "" || m.popup != nil {
 			t.Errorf("L on %s must do nothing: cmd=%v running=%q popup=%v", id, cmd != nil, m.running.id, m.popup)
 		}
-		if !strings.Contains(m.actErr, "not a done build") {
-			t.Errorf("L on %s leaves a footer hint, got %q", id, m.actErr)
+		if m.actErr != "" || m.armed != (armed{}) {
+			t.Errorf("L on %s says nothing and arms nothing: %q %v", id, m.actErr, m.armed)
 		}
 	}
 }
@@ -223,8 +223,8 @@ func TestLandKeyInTheSummaryPopupRunsLandShForItsTask(t *testing.T) {
 	w := landBoard("w")
 	cw, _ := w.selected()
 	w.popup = &popup{kind: popupSummary, card: cw, summary: Summary{Title: "t"}}
-	if w, cmd = press(w, "L"); cmd != nil || w.actErr == "" {
-		t.Errorf("L in the Summary popup of a build in progress does nothing but hint: cmd=%v err=%q", cmd != nil, w.actErr)
+	if w, cmd = press(w, "L"); cmd != nil || w.actErr != "" || w.armed != (armed{}) {
+		t.Errorf("L in the Summary popup of a build in progress does nothing: cmd=%v err=%q", cmd != nil, w.actErr)
 	}
 }
 

@@ -185,21 +185,21 @@ func TestOneActionAtATimeOnEachMachine(t *testing.T) {
 	wantShows(t, m.footer(), "landing vps/a…", "landing mac/a…")
 }
 
-func TestKeysThereAreRefusedWhileTheMachineCannotBeRead(t *testing.T) {
+func TestKeysThereDoNothingWhileTheMachineCannotBeRead(t *testing.T) {
 	w := newFleetWorld(t)
 	s := readyPR()
 	s.Tasks = append(s.Tasks, task("d", "done", "2026-12-12 14:00"))
-	for state, says := range map[string]string{"unreachable": "vps is not reachable", "connecting": "vps is reconnecting"} {
+	for _, state := range []string{"unreachable", "connecting"} {
 		m := w.board(s)
 		m, _ = send(m, listed(testNow, onList("vps", state), onList("mac", "connected")))
 		for _, key := range []string{"L", "P"} {
 			next, cmd := press(on(t, m, "id-vps/d"), key)
-			if cmd != nil || next.actErr != says {
+			if cmd != nil || next.actErr != "" {
 				t.Errorf("%s %s: %q", state, key, next.actErr)
 			}
 		}
 		next, cmd := press(on(t, m, "id-vps/a"), "M")
-		if cmd != nil || next.armed != (armed{}) || next.actErr != says {
+		if cmd != nil || next.armed != (armed{}) || next.actErr != "" {
 			t.Errorf("%s M: %q", state, next.actErr)
 		}
 	}

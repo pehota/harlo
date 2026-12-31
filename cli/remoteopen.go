@@ -121,37 +121,28 @@ func (m model) chatDone(msg chatDoneMsg) (model, tea.Cmd) {
 
 // openRemote acts on a card of another machine, as openSelected does on one of this machine.
 func (m model) openRemote(c Card, attach bool) (tea.Model, tea.Cmd) {
-	switch c.Kind {
-	case cardRequest:
+	o := m.opens(c, attach)
+	switch o {
+	case opensNothing:
+		return m, nil
+	case opensRequest:
 		m.popup = &popup{kind: popupText, card: c, title: c.Request.Name + " · request · " + c.View.Machine, text: c.Request.Content, request: c.Request.Name}
 		return m, nil
-	case cardFailedRequest:
+	case opensFailedRequest:
 		m.popup = &popup{kind: popupText, card: c, title: c.Request.Name + " · dispatch failed · " + c.View.Machine, text: c.Request.Content, failed: c.Request.Name}
 		return m, nil
-	case cardIntake:
-		if c.Intake.Live {
-			return m, nil // running: nothing to read yet
-		}
+	case opensKeptAnswer:
+		return m.restore(m.followUp(c, false)), nil
 	}
-	// A kept answer comes back without a read of the machine.
-	if attach && c.Answered == "" && c.Pause == "question" {
-		if d := m.followUp(c, false); d != nil {
-			return m.restore(d), nil
-		}
-	}
-	r, why := m.reachable(c)
-	if r == nil {
-		m.actErr = why
-		return m, nil
-	}
-	switch {
-	case c.Kind == cardIntake:
+	r := m.remote(c.Machine) // the rest opens on a usable machine only
+	switch o {
+	case opensIntakeOutput:
 		return m, showThereCmd(r.hc, c, "intake")
-	case attach && c.Answered != "":
+	case opensAnswered:
 		return m, showThereCmd(r.hc, c, "answered")
-	case attach && c.Pause != "":
+	case opensQuestion, opensCantLaunch:
 		return m, showThereCmd(r.hc, c, c.Pause)
-	case attach && c.LeadLive:
+	case opensChat:
 		m.popup = nil
 		return m, m.chatThere(r, c.ID)
 	}
@@ -203,8 +194,8 @@ func (m model) openShown(msg remoteShowMsg) model {
 	return m
 }
 
-// remoteKey handles a key of a popup over a card of another machine, beyond closing and scrolling: each
-// acts on that machine.
+// remoteKey handles a key of a text popup over a card of another machine, beyond closing and scrolling:
+// each acts on that machine.
 func (m model) remoteKey(k string) (tea.Model, tea.Cmd) {
 	p := m.popup
 	if p.kind == popupText {
@@ -224,30 +215,6 @@ func (m model) remoteKey(k string) (tea.Model, tea.Cmd) {
 			}
 			return next, cmd
 		}
-	}
-	if p.kind != popupSummary {
-		return m, nil
-	}
-	switch k {
-	case "P":
-		return m.startOpenPR(p.card)
-	case "L", "M", "D":
-		return m.startConfirmed(k, p.card)
-	case "a":
-		return m.askArtifacts(p.card, "")
-	case "o":
-		m.popup = &popup{kind: popupText, card: p.card, title: p.card.ID + " · task.md · " + p.card.View.Machine, text: p.taskMD, from: p}
-	case "enter":
-		if !p.card.LeadLive {
-			return m, nil
-		}
-		r, why := m.reachable(p.card)
-		if r == nil {
-			m.actErr = why
-			return m, nil
-		}
-		m.popup = nil
-		return m, m.chatThere(r, p.card.ID)
 	}
 	return m, nil
 }

@@ -14,8 +14,9 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
 - This machine and the other machines on harlo's list (`harlo machine add`). The other machines' part of
   the board (cards, machine lines, refresh, pings) is specified in [machines.md](machines.md) §3; this
   document says how it shows here. With no other machine on the list the board reads only this one.
-- Every key works on a card of another machine and acts there. While that machine is reconnecting, offline or its
-  `harlo task ls` fails, the keys that act say why and do nothing.
+- Every key works on a card of another machine and acts there. While that machine is reconnecting, offline,
+  incompatible or its `harlo task ls` fails, the keys that need it do nothing (see Keys); its line above the footer
+  says why.
 - No herdr app calls, so no workspace or tab placement.
 
 ## Stack and layout
@@ -192,6 +193,33 @@ Without colour (a pipe) started and done blocks are the same `▰`; the count te
 that is dim as a whole they look alike. An older harlo on another machine sends no started count, so its
 cards show no half-lit blocks.
 
+### Footer
+
+The last row of the board. With a card selected it reads
+`<id> · <state> · <actions> │ <n> unseen pings · n new task · q quit`:
+
+- `<id>` is the task id (`<machine>/<id>` for a card of another machine), the Request's file name or
+  `intake-<id>`. A date header shows its own text (`2026-12-12 (3)`) and no state.
+- `<state>` is the text of row 1 without the keys after its `→`: `ready to land` for a build that waits for
+  landing, `ready to merge` (`no approval yet, ready to merge`), `queued: …` and `PR: …` for the `queued → …` and
+  `PR → …` rows, `running` for a live intake.
+- `<actions>` are the keys that do something on this card now, and only those, in this order: `Enter` with what it
+  opens (`open chat`, `summary`, `answer`, `see the answer sent`, `see the retry sent`, `why it can't launch`,
+  `open the request`, `see why it failed`, `open this date`, `fold this date`), `i summary` where `i` opens
+  something else than `Enter`, `L land`, `M merge`, `P open PR` or `P resume the PR`, `b go to blocker`, `D drop`.
+- After the one `│` come the unseen pings, when there are any, and the general keys.
+
+With no card selected (an empty column) there is no `│`: `h/l column · j/k card · n new task · m machines · q quit`,
+then the unseen pings and the time of the last load (`updated 15:04:05`); `m machines` only with other machines on
+the list. The card's actions and the unseen pings are in the terminal's normal colour, the rest is dim.
+
+On a terminal too narrow for the line of a card, `n new task · q quit` goes first (with the `│` when no pings are
+left behind it), then the end of the id and state is cut with `…`; the actions and the pings are cut only when that is
+not enough. The line of an empty column is cut at its end.
+
+In place of all this the footer shows, the first of: the question of a key pressed once, an error, what is running,
+that the tasks or the list of machines cannot be read, and that `harlo` on this machine was updated.
+
 ### Sort
 
 Within a column cards group by urgency (red, magenta, yellow, green, dim), each group newest
@@ -228,7 +256,7 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 - A column taller than the screen scrolls on its own to keep the selected card visible: a column
   that does not fit shows `↑ N more` and `↓ N more` rows (blank when nothing is hidden).
 - With other machines on the list: each one that needs attention has one line above the footer
-  ([machines.md](machines.md) §3, Machine lines), and the footer names `m machines`. While one machine is chosen,
+  ([machines.md](machines.md) §3, Machine lines). While one machine is chosen,
   the top line reads `Showing <name> · m to change`. A machine has one line even with several causes, the first of:
   unknown to this machine (`<id>: unknown · harlo machine rm <id>`), offline, reconnecting, `harlo task ls` failed,
   incompatible, Claude logged out, `cannot start the watcher: <cause>`, needs an update, an older or newer version, a read that
@@ -238,17 +266,22 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 
 ## Keys
 
+A key that does not fit the selected card does nothing, on the board and in the Summary popup: no text, no
+question, no script. The footer and the Summary popup's last line name the ones that fit. A key that needs another
+machine fits only while that machine can be used; `b`, a Request's text, a date header and an answer the board kept
+need no machine.
+
 | Key | Board | Summary popup | Text popup (task.md, Request, artifact) | Artifacts popup |
 |---|---|---|---|---|
 | `h` `l` `←` `→` | select column | | | |
 | `j` `k` `↓` `↑` | select card in the column (a Done date header counts as a card) | scroll | scroll | choose a file |
 | `Enter` | live lead: attach to it; otherwise: open the Summary popup | live lead: attach to it | | open the file in a text popup |
 | `Enter` on a Done date header | open that date and fold the open one; on the open date's header: fold it (every date folded) | | | |
-| `i` | open the Summary popup of any card | | | |
+| `i` | open the Summary popup of a task card (a Request or failed intake card: what `Enter` opens) | | | |
 | `o` | | open task.md in a text popup | | |
 | `n` | open the new task popup | | | |
-| `b` | on a queued card with an unfinished `After:` predecessor select that predecessor's card; else on a card with `Blocked by:` select its blocker's card (nothing otherwise, or when the card is missing) | | | |
-| `L` | land the selected build (`done`, `landing` or `landed`), on the second press | land this build (same rule) | | |
+| `b` | on a queued card with an unfinished `After:` predecessor select that predecessor's card; else on a card with `Blocked by:` select its blocker's card (nothing otherwise, or when the card is not on the board) | | | |
+| `L` | land the selected build (waiting for landing or `landing`, no pull request), on the second press | land this build (same rule) | | |
 | `P` | open a pull request for the selected done build | the same for this build | | |
 | `M` | merge the selected PR that is ready, on the second press | the same for this PR | | |
 | `D` | drop the selected task (not landed, no pull request), on the second press | the same for this task | | |
@@ -262,9 +295,9 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 
 `L` runs `skills/delegate/land.sh <id>` in the background and, when it ends, opens a text popup
 with its combined output: `<id> · landed` on exit 0 (the output includes the last full check's result, a first-line warning when it failed, and the push command), `<id> · land
-failed` with the error and the output otherwise. The Summary popup of an eligible card shows `L land`, `P open PR`, `M merge` or `D drop`.
-On any other card (not a build, or a Status other than `done`, `landing`, `landed`) `L` only puts a hint
-on the footer. The board adds no landing logic and never pushes: `land.sh` decides, refuses safely
+failed` with the error and the output otherwise.
+`L` fits a build with no `PR:` line that waits for landing (`done`, not stopped, not never launched) or whose
+Status is `landing`. The board adds no landing logic and never pushes: `land.sh` decides, refuses safely
 (dirty main, conflict, wrong state, open PR) and changes the Status, and the next refresh moves the card.
 The first `L` only shows `wait 1s, then press L again to land <id> (local main, no push)` on the footer (in the
 Summary popup: on its footer); `L` again on the same card lands. Any other key cancels, and so does a refresh after
@@ -276,7 +309,7 @@ never launched), and for one with a `PR:` line that was stopped or is paused wit
 or `mergeable, ready to merge`. A merge deploys, so the first `M` only shows
 `press M again to merge <id> (this deploys)` on the footer (in the Summary popup: on its footer); `M`
 again on the same card merges. Any other key cancels, and so does a refresh after which the card is not
-ready any more. On any other card `P` and `M` only put a hint on the footer. `pr.sh` decides and refuses;
+ready any more. `pr.sh` decides and refuses;
 the result popup is as for `L`: `<id> · opening PR` or `<id> · merged` on exit 0, `<id> · open PR failed`
 or `<id> · merge failed` otherwise. A land is cut off after 2 minutes, opening a PR after 5, a merge
 after 10, a drop after 5.
@@ -285,8 +318,7 @@ after 10, a drop after 5.
 paused, queued, dead or done. It stops the lead, removes what the task created and its checkout, and keeps the branch,
 the results and the records ([build-tasks.md](build-tasks.md) §9, Cleanup). The first `D` only shows
 `press D again to drop <id> (stops it, keeps the branch)`; `D` again on the same card drops it, and any other key
-cancels, as with `L` and `M`. The card moves to Done as `✗ stopped`, and nothing asks to land it. On a landed card or one with
-a pull request `D` puts the reason on the footer.
+cancels, as with `L` and `M`. The card moves to Done as `✗ stopped`, and nothing asks to land it.
 
 `L`, `P`, `M` and `D` share one guard per machine: one of them runs at a time there (the footer shows `landing <id>…`,
 `opening PR for <id>…`, `merging <id>…` or `dropping <id>…` meanwhile, and another press says it is already running). The
@@ -298,7 +330,8 @@ second board that presses the same key waits for the same run. Its popup names t
 `… failed` (it ran and failed), `… not confirmed` (the line was lost, it may have run) or `… not started` (nothing was
 sent). A land there shows `harlo task push <id> --machine <machine>`.
 
-`u` and `a` run `harlo update`, `harlo install` or `harlo machine login` in the whole terminal, wait for
+`u` and `a` run `harlo update`, `harlo install` or `harlo machine login` (with no machine line that offers the key
+they do nothing) in the whole terminal, wait for
 `Press Enter to return to the board.` and read that machine again. When several lines offer the key, a popup asks
 which machine. After an update of this machine the footer asks to press `q` and open the board again.
 
@@ -314,8 +347,9 @@ and returns to the board. The current lead is the live terminal labelled
 action from the user. A task with no live lead (launching, queued, dead, done,
 landed) opens its Summary popup instead. On another machine the board opens a terminal there that runs
 `harlo lead attach <id>`, attaches to it, and removes it when the user is back, or once the machine can be read again when the line was lost; the lead keeps running. Summary, task.md
-and the output of a failed intake there come from `harlo task show <id>`, artifacts from `harlo task artifacts <id>`. While that machine cannot be read, Enter
-says why. A fix that must run there shows as `on <machine>: <command>`, a missing repo trust as `run: harlo task trust <id> --machine <machine>`. A Request card (see New task) opens its text in a text popup instead.
+and the output of a failed intake there come from `harlo task show <id>`, artifacts from `harlo task artifacts <id>`. While that machine cannot be used, `Enter` and `i`
+on its task and intake cards and `a` in a Summary of one of its tasks do nothing (`Enter` still brings back a kept
+answer), and Enter on a ping of one of its tasks says why. A fix that must run there shows as `on <machine>: <command>`, a missing repo trust as `run: harlo task trust <id> --machine <machine>`. A Request card (see New task) opens its text in a text popup instead.
 
 ## State
 
@@ -364,37 +398,37 @@ The view of one task, computed from its task.md, timeline.log, scorecard.md, che
 `pr/` folder and the ping inbox when opened, never stored:
 
 ```
-┌ b-1212-fix-login · build · ⊘ prompt → attach, answer it      12m (2h05) ┐
-│ Fix the login redirect loop                                             │
-│                                                                         │
-│ Status    check · Now: running full check · Next: review                │
-│ Time      lead 2h30 · cycle 2h05 · last update 4m ago                   │
-│ Blocked   -                                                             │
-│ Lead      t-b-1212-fix-login-2 · live · iteration 2/8                   │
-│ Repo      ~/Work/mine/app · build/b-1212-fix-login                      │
-│                                                                         │
-│ Plan 2/5                                                                │
-│   [x] Reproduce the loop                                                │
-│   [x] Keep the session cookie on the redirect                           │
-│   [ ] Checks                                                            │
-│   [ ] Commit and rebase, full check                                     │
-│   [ ] Review                                                            │
-│ Your words                                                              │
-│   login redirects back to /login after SSO on Safari, fix it…           │
-│ Inputs                                                                  │
-│   - b-1210-schema: build/b-1210-schema                                  │
-│ Done when                                                               │
-│   It's done when you can log in via SSO on Safari without a loop.       │
-│ Open questions (need you)                                               │
-│   1. Keep the legacy cookie fallback? (rec: drop)                       │
-│ Intake read                                                             │
-│   build: the words ask to fix a redirect loop in a repo                 │
-│   repo taken from the words, ~/Work/mine/app                            │
-│ Verdict   FAIL round 1 (verdict-1.md)                                   │
-│ Checks    4/5 pass @ diff 3f2a…                                         │
-│                                                                         │
-│ Enter attach · o task.md · a artifacts · j/k scroll · esc close         │
-└─────────────────────────────────────────────────────────────────────────┘
+┌ b-1212-fix-login · build · ⊘ prompt → attach, answer it       12m (2h05) ┐
+│ Fix the login redirect loop                                              │
+│                                                                          │
+│ Status    check · Now: running full check · Next: review                 │
+│ Time      lead 2h30 · cycle 2h05 · last update 4m ago                    │
+│ Blocked   -                                                              │
+│ Lead      t-b-1212-fix-login-2 · live · iteration 2/8                    │
+│ Repo      ~/Work/mine/app · build/b-1212-fix-login                       │
+│                                                                          │
+│ Plan 2/5                                                                 │
+│   [x] Reproduce the loop                                                 │
+│   [x] Keep the session cookie on the redirect                            │
+│   [ ] Checks                                                             │
+│   [ ] Commit and rebase, full check                                      │
+│   [ ] Review                                                             │
+│ Your words                                                               │
+│   login redirects back to /login after SSO on Safari, fix it…            │
+│ Inputs                                                                   │
+│   - b-1210-schema: build/b-1210-schema                                   │
+│ Done when                                                                │
+│   It's done when you can log in via SSO on Safari without a loop.        │
+│ Open questions (need you)                                                │
+│   1. Keep the legacy cookie fallback? (rec: drop)                        │
+│ Intake read                                                              │
+│   build: the words ask to fix a redirect loop in a repo                  │
+│   repo taken from the words, ~/Work/mine/app                             │
+│ Verdict   FAIL round 1 (verdict-1.md)                                    │
+│ Checks    4/5 pass @ diff 3f2a…                                          │
+│                                                                          │
+│ Enter attach · o task.md · a artifacts · D drop · j/k scroll · esc close │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
 
 | Field | Source |

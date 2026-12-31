@@ -139,7 +139,11 @@ func (m model) jumpTo(machine, id string) (tea.Model, tea.Cmd) {
 	m.syncScroll()
 	c, _ := m.selected()
 	if c.Machine != "" {
-		return m.openRemote(c, c.Kind == cardTask && c.LeadLive)
+		attach := c.Kind == cardTask && c.LeadLive
+		if m.opens(c, attach) == opensNothing {
+			_, m.actErr = m.reachable(c) // the user chose a ping: say why nothing opens
+		}
+		return m.openRemote(c, attach)
 	}
 	if c.Kind == cardTask && c.LeadLive {
 		return m, leadCmd(m.cfg, c)

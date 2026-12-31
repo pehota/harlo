@@ -102,8 +102,8 @@ func TestDropKeyIsDisarmedByAnyOtherKey(t *testing.T) {
 func TestDropKeyAndMergeKeyNeverConfirmEachOther(t *testing.T) {
 	fakeDropScripts(t)
 	m, cmd := press(dropBoard(t, "ready"), "M", "D")
-	if cmd != nil || m.armed != (armed{}) || m.actErr == "" {
-		t.Errorf("D on a ready PR disarms M and hints: armed=%+v err=%q", m.armed, m.actErr)
+	if cmd != nil || m.armed != (armed{}) || m.actErr != "" {
+		t.Errorf("D on a ready PR disarms M and does nothing else: armed=%+v err=%q", m.armed, m.actErr)
 	}
 	m, cmd = press(m, "M")
 	if cmd != nil || m.armed != (armed{"M", "ready"}) {
@@ -124,14 +124,9 @@ func TestDropKeyOnAChangedSelectionArmsThatCard(t *testing.T) {
 	}
 }
 
-func TestDropKeyRefusesWithAHint(t *testing.T) {
+func TestDropKeyDoesNothingOnMainOrWithAPR(t *testing.T) {
 	fakeDropScripts(t)
-	for id, want := range map[string]string{
-		"landed":     "D: landed is on main already: revert it there",
-		"landing":    "D: landing is on main already: revert it there",
-		"pr":         "D: close the pull request of pr first",
-		"stopped-pr": "D: close the pull request of stopped-pr first",
-	} {
+	for _, id := range []string{"landed", "landing", "pr", "stopped-pr"} {
 		m := dropBoard(t, "run")
 		if !m.follow(id) {
 			m.openDate = "2026-12-12"
@@ -141,7 +136,7 @@ func TestDropKeyRefusesWithAHint(t *testing.T) {
 			t.Fatalf("no card %s", id)
 		}
 		m, cmd := press(m, "D", "D")
-		if cmd != nil || m.running.id != "" || m.armed != (armed{}) || m.actErr != want {
+		if cmd != nil || m.running.id != "" || m.armed != (armed{}) || m.actErr != "" || m.popup != nil {
 			t.Errorf("%s: running=%q armed=%+v err=%q", id, m.running.id, m.armed, m.actErr)
 		}
 	}
@@ -185,12 +180,6 @@ func TestDropKeyInTheSummaryPopup(t *testing.T) {
 	}
 	if m, cmd = press(m, "D"); cmd == nil || m.running.id != "paused" {
 		t.Errorf("the second D drops from the popup: %q", m.actErr)
-	}
-}
-
-func TestDropHintOfTheBoardFooter(t *testing.T) {
-	if hint := ansi.Strip(dropBoard(t, "run").footer()); !strings.Contains(hint, "M merge · D drop · b blocker") {
-		t.Errorf("footer %q", hint)
 	}
 }
 
@@ -252,7 +241,7 @@ func TestDropKeyOnAMachineThatCannot(t *testing.T) {
 	m, _ = send(m, readFailed("mac", &remoteError{Kind: needsUpdate, Machine: "mac"}))
 	m = on(t, m, "id-mac/a")
 	m, cmd = press(m, "D")
-	if cmd != nil || m.armed != (armed{}) || m.actErr == "" {
+	if cmd != nil || m.armed != (armed{}) || m.actErr != "" {
 		t.Errorf("a machine that cannot be read arms nothing: %+v %q", m.armed, m.actErr)
 	}
 }

@@ -128,8 +128,8 @@ func TestPOpensAPRForADoneBuildOnly(t *testing.T) {
 		t.Errorf("result popup: %+v", p)
 	}
 	other, cmd := press(prBoard("w"), "P")
-	if cmd != nil || other.actErr != "P: w is not a done build" {
-		t.Errorf("P elsewhere hints: cmd=%v err=%q", cmd != nil, other.actErr)
+	if cmd != nil || other.actErr != "" || other.running.id != "" {
+		t.Errorf("P elsewhere does nothing: cmd=%v err=%q", cmd != nil, other.actErr)
 	}
 }
 
@@ -187,11 +187,11 @@ func TestOneActionAtATimeForLPAndM(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.footer()), "opening PR for d…") {
 		t.Errorf("footer %q", m.footer())
 	}
-	for _, k := range []string{"L", "P"} {
-		again, cmd := press(m, k)
-		if cmd != nil || again.actErr != "opening PR for d already running" {
-			t.Errorf("%s while running: cmd=%v err=%q", k, cmd != nil, again.actErr)
-		}
+	if again, cmd := press(m, "P"); cmd != nil || again.actErr != "opening PR for d already running" {
+		t.Errorf("P while running: cmd=%v err=%q", cmd != nil, again.actErr)
+	}
+	if again, cmd := press(m, "L"); cmd != nil || again.actErr != "" { // d has a PR: L does not fit it
+		t.Errorf("L while running: cmd=%v err=%q", cmd != nil, again.actErr)
 	}
 	m.follow("r")
 	again, cmd := press(m, "M")
@@ -255,10 +255,10 @@ func TestARefreshThatEndsReadinessDisarms(t *testing.T) {
 	}
 }
 
-func TestMOnACardThatIsNotReadyHints(t *testing.T) {
+func TestMOnACardThatIsNotReadyDoesNothing(t *testing.T) {
 	for _, id := range []string{"d", "w"} {
 		m, cmd := press(prBoard(id), "M")
-		if cmd != nil || m.armed != (armed{}) || m.actErr != "M: "+id+" is not ready to merge" {
+		if cmd != nil || m.armed != (armed{}) || m.actErr != "" || m.running.id != "" {
 			t.Errorf("%s: cmd=%v err=%q", id, cmd != nil, m.actErr)
 		}
 	}
