@@ -109,14 +109,14 @@ LOADED_SUM="$(code_sum)"   # before the sourcing below, so an edit during the lo
 . "$(dirname "${BASH_SOURCE[0]}")/timeline.sh" && declare -F timeline_go_on >/dev/null || { echo "cannot source timeline.sh, or it is cut off" >&2; exit 1; }
 
 # Print the ping text for a ping action: he gets the context to act on.
-# Args: <action> <id> <status line> <restart command or ""> <lead> <lead's hc session, default the leads session>
+# Args: <action> <id> <status line> <restart command or ""> <lead>
 ping_text() {
-  local action="$1" id="$2" status="$3" restart="$4" lead="${5:-}" session="${6:-$HARLO_LEADS_SESSION}"
+  local action="$1" id="$2" status="$3" restart="$4" lead="${5:-}"
   case "$action" in
     dead)      printf 'dead: %s, last Status: %s. Restart: %s\n' "$id" "$status" "${restart:-no Restart line in task.md}" ;;
     ping-spin) printf 'no progress: %s, last Status: %s\n' "$id" "$status" ;;
     ping-stalled) printf 'stalled: %s, last Status: %s\n' "$id" "$status" ;;
-    not-started)  printf 'not started: %s, lead %s is live but never started working (likely at a dialog), last Status: %s. Look: HC_SESSION=%s hc attach %s\n' "$id" "$lead" "$status" "$session" "$lead" ;;
+    not-started)  printf 'not started: %s, lead %s is live but never started working (likely at a dialog), last Status: %s. Look: harlo lead attach %s\n' "$id" "$lead" "$status" "$id" ;;
   esac
 }
 
@@ -355,7 +355,7 @@ blocked_action() {
 
 # ---- impure: read one task folder -------------------------------------------------
 # Args: <task dir>. Sets T_DIR T_ID T_STATUS_LINE T_STATUS T_LEAD T_PING T_RESTART
-# T_TERM T_PROG T_RECENT T_SESSION, and for a queued task T_PRED T_PRED_EXISTS T_PRED_STATUS
+# T_TERM T_PROG T_RECENT, and for a queued task T_PRED T_PRED_EXISTS T_PRED_STATUS
 # T_PRED_NOW T_PRED_WORKING, and for a paused task T_BLOCKED T_ONUNBLOCK T_NEXT (the facts of its blocker
 # in T_PRED*). Calls hc only when there is a lead to ask about.
 read_task() {
@@ -369,9 +369,6 @@ read_task() {
   T_PING="$(printf '%s\n' "$task" | header_field Ping)"
   T_RESTART=""   # only a ping about a lead shows it, and a finished task gets none
   case "$T_STATUS" in done|landed) ;; *) T_RESTART="$(printf '%s\n' "$task" | restart_line)" ;; esac
-  # the lead's hc session, for the user's attach command: legacy tasks (no Ping-session:) live in default
-  T_SESSION="$HARLO_LEADS_SESSION"
-  [ -n "$(task_field "$dir/task.md" Ping-session)" ] || T_SESSION=default
   T_TERM="missing"; T_PROG=""; T_RECENT="no"; T_PRED_ARGS=(); T_PRED_ROOT=no
   [ "$T_STATUS" = queued ] && read_preds "$dir"
   T_BLOCKED=""; T_ONUNBLOCK=""; T_NEXT=""
@@ -666,7 +663,7 @@ act() {
   case "$action" in
     skip|pr)        drop_files "$base.pinged" "$base.dead" "$base.nostart" "$base.started" ;;
     clear)          rm -f "$base.pinged" "$base.dead" "$base.nostart" ;;
-    dead|ping-spin|ping-stalled|not-started) ping "$(ping_text "$action" "$T_ID" "$T_STATUS_LINE" "$T_RESTART" "$T_LEAD" "$T_SESSION")" ;;
+    dead|ping-spin|ping-stalled|not-started) ping "$(ping_text "$action" "$T_ID" "$T_STATUS_LINE" "$T_RESTART" "$T_LEAD")" ;;
     start-next)     rm -f "$base.landwait"; start_next ;;
     chain-cancel)   chain_cancel ;;
     land-wait)      land_wait ;;

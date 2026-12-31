@@ -746,7 +746,7 @@ start_one() {
     printf '%s\n' "$out"
     case "$out" in
       *"terminal live"*)
-        echo "The terminal is up, so its name is taken: give the user no lines to retry. Show them the output above; they can look and answer there with: HC_SESSION=$HARLO_LEADS_SESSION $CLI attach t-$id"
+        echo "The terminal is up, so its name is taken: give the user no lines to retry. Show them the output above; they can look and answer there with: harlo lead attach $id"
         echo "Never answer a dialog on the lead's screen and never kill its terminal: both are the user's. Leave task.md as it is." ;;
       *)
         echo "The screen above shows why it exited."

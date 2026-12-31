@@ -670,7 +670,8 @@ assert_eq "Status: launching" "$(status_of r-0101-nw | cut -d'|' -f1 | sed 's/ *
 OUT="$(LEAD_PROG=blocked bash "$SKILL/intake.sh" start r-0101-nw 2>&1)"; RC=$?
 assert_eq 1 "$RC" "dialog: exit 1"
 assert_has "SCREEN: trust this folder?" "$OUT" "dialog: the screen"
-assert_has "HC_SESSION=leads hc attach t-r-0101-nw" "$OUT" "dialog: how to attach"
+assert_has "answer there with: harlo lead attach r-0101-nw" "$OUT" "dialog: how to attach"
+assert_not "hc attach" "$OUT" "dialog: no hc attach line"
 assert_has "Never answer" "$OUT" "dialog: do not touch it"
 assert_not "--name t-r-0101-nw " "$OUT" "dialog: no retry lines"
 intake "$TMP/c.md" new r-0101-ex --type research

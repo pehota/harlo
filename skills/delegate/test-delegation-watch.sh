@@ -239,7 +239,7 @@ assert_eq "dead: t-a, last Status: research | Now: x. Restart: no Restart line i
 assert_eq "no progress: t-a, last Status: research" "$(ping_text ping-spin t-a research "hc run x")" "ping_text spin has no Restart"
 assert_eq "stalled: t-a, last Status: research" "$(ping_text ping-stalled t-a research "hc run x")" "ping_text stalled has no Restart"
 
-assert_eq "not started: t-a, lead t-a-1 is live but never started working (likely at a dialog), last Status: research | Now: x. Look: HC_SESSION=leads hc attach t-a-1" \
+assert_eq "not started: t-a, lead t-a-1 is live but never started working (likely at a dialog), last Status: research | Now: x. Look: harlo lead attach t-a" \
   "$(ping_text not-started t-a "research | Now: x" "" t-a-1)" "ping_text not-started names the lead and how to look"
 
 # act skip / clear: end the episode (clear <id>.pinged and <id>.dead)
@@ -289,10 +289,8 @@ printf 'Status: build\nType: build | Lead: t-old | Ping: t5\n' > "$SESS_DIR/t-ol
 hc() { printf '{"state":"live","status":{"state":"%s"}}\n' "$HC_SESSION"; }
 read_task "$SESS_DIR/t-new"
 assert_eq "leads" "$T_PROG" "read_task: task with Ping-session: asks the leads session"
-assert_eq "leads" "$T_SESSION" "read_task: task with Ping-session: attach hint names the leads session"
 read_task "$SESS_DIR/t-old"
 assert_eq "default" "$T_PROG" "read_task: legacy task asks the default session"
-assert_eq "default" "$T_SESSION" "read_task: legacy task attach hint names the default session"
 # launching and landed: no hc call, so no dead / not-started reading
 mkdir -p "$SESS_DIR/t-launch" "$SESS_DIR/t-land"
 printf 'Status: launching\nType: build | Lead: t-launch | Ping: t5 | Ping-session: mine\n' > "$SESS_DIR/t-launch/task.md"

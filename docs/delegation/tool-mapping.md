@@ -278,7 +278,7 @@ Steps:
 8. Success means the lead works, not that its terminal is live: `launch-checks.sh started t-<id>` re-reads
    `hc get` on each `hc events` line, for at most 60 s (`START_WAIT_SEC`), until `.status.state` is
    `working` or `done` (exit 0). `blocked`, `error`, an exited terminal or no status in time is a failed
-   launch: he gets the lead's screen (`hc read`) and, while the terminal is live, `hc attach t-<id>`
+   launch: he gets the lead's screen (`hc read`) and, while the terminal is live, `harlo lead attach <id>`
    instead of retry lines. The check never answers a dialog and never kills; task.md stays as it is.
    Phase words around the launch: task.md is written with `Status: launching` (step 4; no terminal
    exists until step 7, so the board shows `… setting up`, or `⧗ setup stuck → check /delegate` after
