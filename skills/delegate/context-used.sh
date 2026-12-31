@@ -5,6 +5,7 @@
 #
 # Usage:
 #   context-used.sh <lead cwd>      research: the task folder; build: its worktree
+#   context-used.sh <transcript>    that session's *.jsonl (lead-hooks.sh has it from Claude Code)
 #
 # Claude Code writes each session's transcript to
 # $CLAUDE_PROJECTS_DIR/<slug>/<session id>.jsonl, slug = the session's cwd with
@@ -85,7 +86,7 @@ newest_jsonl() {
 }
 
 usage() {
-  echo "usage: context-used.sh <task dir>" >&2
+  echo "usage: context-used.sh <task dir>|<transcript>" >&2
   exit 2
 }
 
@@ -95,8 +96,12 @@ main() {
   case "$t" in ''|*[!0-9]*) echo "context-used: CONTEXT_HANDOFF_TOKENS must be a number, got '$t'" >&2; exit 2 ;; esac
   command -v jq >/dev/null 2>&1 || { echo "context-used: jq not found" >&2; exit 2; }
 
-  proj="$(project_dir "$1")" || exit 2
-  file="$(newest_jsonl "$proj")" || exit 2
+  if [ -f "$1" ]; then
+    file="$1"
+  else
+    proj="$(project_dir "$1")" || exit 2
+    file="$(newest_jsonl "$proj")" || exit 2
+  fi
   # The last usage is near the end; read the whole file only when the tail has none.
   n="$(tail -n "$TAIL_LINES" "$file" | usage_sum)"
   [ -n "$n" ] || n="$(usage_sum < "$file")"

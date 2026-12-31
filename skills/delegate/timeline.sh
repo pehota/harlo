@@ -8,6 +8,7 @@
 #   started <lead name>        the first lead's session start, once
 #   wait    permission dialog  and `go on` when that agent works again
 #   answer  user | tech lead | task <id>
+#   context measured           the lead's context was measured in this phase (lead-hooks.sh status)
 # Never a command, prompt, message text or the free text of Now.
 #
 # timeline_sync runs after every tool call of a lead and on every watcher check: no program and no subshell
@@ -65,15 +66,17 @@ timeline_waits() {
 }
 
 # What the log holds: TL_LAST (`<phase><tab><waits>` of the last status line), TL_BEFORE (the one before), TL_FIRST (the first status),
-# TL_STARTED and TL_ANSWERED (`|<giver>|...` since the last status line). Args: <task dir>
+# TL_MEASURED (the context was measured since the phase began), TL_STARTED and TL_ANSWERED (`|<giver>|...` since the last status line). Args: <task dir>
 timeline_past() {
   local kind first second
-  TL_LAST="" TL_BEFORE="" TL_FIRST="" TL_STARTED="" TL_ANSWERED="|"
+  TL_LAST="" TL_BEFORE="" TL_FIRST="" TL_STARTED="" TL_MEASURED="" TL_ANSWERED="|"
   [ -f "$1/timeline.log" ] || return 0
   while IFS=$'\t' read -r _ kind first second _; do
     case "$kind" in
-      status) TL_BEFORE="$TL_LAST"; TL_LAST="$first"$'\t'"$second"; TL_ANSWERED="|"; [ -n "$TL_FIRST" ] || TL_FIRST="$first" ;;
+      status) [ "$first" = "${TL_LAST%%$'\t'*}" ] || TL_MEASURED=""
+        TL_BEFORE="$TL_LAST"; TL_LAST="$first"$'\t'"$second"; TL_ANSWERED="|"; [ -n "$TL_FIRST" ] || TL_FIRST="$first" ;;
       started) TL_STARTED=yes ;;
+      context) TL_MEASURED=yes ;;
       answer) TL_ANSWERED="$TL_ANSWERED$first|" ;;
     esac
   done < "$1/timeline.log"
@@ -137,6 +140,7 @@ timeline_log_status() {
   timeline_due "$dir" "$1"           # again: another writer may have been here
   if [ -n "$TL_NEW" ]; then
     timeline_append "$dir" status "$TL_PHASE" "$TL_WAITS" ${2:+"${TL_UPDATED:--}"}
+    [ "$TL_PHASE" = "${TL_LAST%%$'\t'*}" ] || TL_MEASURED=""
   fi
   rmdir "$dir/timeline.lock"
 }
@@ -149,6 +153,12 @@ timeline_started() {
     case "$TL_FIRST" in launching|queued) ;; *) return 0 ;; esac
   fi
   timeline_append "$1" started "$2" 2>/dev/null
+  return 0
+}
+
+# The lead's context was measured in this phase. Args: <task dir>
+timeline_measured() {
+  timeline_append "$1" context measured 2>/dev/null
   return 0
 }
 

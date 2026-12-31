@@ -132,6 +132,9 @@ write_transcript "$TASK_PROJ/s.jsonl" 999
 out="$(env -u CONTEXT_HANDOFF_TOKENS bash "$SCRIPT" "$WT_TASK/worktree" 2>/dev/null)"; rc=$?
 assert_eq "0|context: 7 tokens (threshold 150000)" "$rc|$out" "e2e: worktree under a task folder -> its own transcript, not the task dir's"
 
+out="$(env -u CONTEXT_HANDOFF_TOKENS bash "$SCRIPT" "$TASK_PROJ/s.jsonl" 2>/dev/null)"; rc=$?
+assert_eq "0|context: 999 tokens (threshold 150000)" "$rc|$out" "e2e: a transcript is read itself"
+
 bash "$SCRIPT" >/dev/null 2>&1; rc=$?
 assert_eq 2 "$rc" "usage: no args -> exit 2"
 

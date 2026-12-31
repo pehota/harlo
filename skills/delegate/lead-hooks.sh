@@ -9,7 +9,8 @@
 #                          "blocked: <id>, last Status: <status line>" to Ping:.
 #   lead-hooks.sh status   PostToolUse hook (Bash, Edit, Write; PostToolUseFailure for Bash): a `pr` that this
 #                          lead wrote into its task.md, other than the line that ends a pull request round,
-#                          becomes `implement`, and the lead is told (exit 2: stderr reaches it).
+#                          becomes `implement`, and the lead is told (exit 2: stderr reaches it). In a new phase it
+#                          measures the lead's context once; a full one: the lead is told to hand off (exit 2).
 #
 #   lead-hooks.sh answer   UserPromptSubmit hook: while the task is paused, who answered goes into its timeline.log.
 #
@@ -17,7 +18,7 @@
 # (timeline.sh). Stdin is the hook JSON; start ignores it. Env: HARLO_LEAD (this lead's hc
 # name, set on its launch line), DELEGATIONS_DIR (default ~/.harlo/delegations).
 # The task id is this lead's hc label task=<id> (status: from HARLO_LEAD, no hc call). Logs go to stderr;
-# always exits 0, but for a correction, so a broken hook never breaks the lead's session.
+# always exits 0, but for those two messages, so a broken hook never breaks the lead's session.
 # Sourcing this file only defines the functions; main runs only when executed,
 # so test-lead-hooks.sh can drive leftover_targets with fixture values.
 
@@ -33,19 +34,19 @@ LEAD_HOOKS_DIR="${BASH_SOURCE[0]%/*}"
 # ---- status guard: before the sources and in plain bash, because it runs after every tool call --------------------
 # True when <lead> is the Lead: of <task.md> and its Status is a `pr` that no script leaves there while Lead: names a
 # lead: pr.sh empties Lead: before a waiting `pr`, and a returned `publish round <n>` has its round line.
-# `publishing round` stands while pr.sh moves the round line, so that number is not compared. Sets GUARD_STATUS (the whole line) and GUARD_ROUND. Args: <task.md> <lead>
+# `publishing round` stands while pr.sh moves the round line, so that number is not compared. Sets GUARD_STATUS (the whole line), GUARD_ROUND and GUARD_LEAD. Args: <task.md> <lead>
 wrong_pr() {
-  local line now lead=""
-  GUARD_STATUS=""; GUARD_ROUND=""
+  local line now
+  GUARD_STATUS=""; GUARD_ROUND=""; GUARD_LEAD=""
   while IFS= read -r line; do
     case "$line" in
       "## "*) break ;;
       "Status:"*) [ -n "$GUARD_STATUS" ] || GUARD_STATUS="$line" ;;
       "PR round: "*) GUARD_ROUND="${line#PR round: }" ;;
-      "Type:"*"| Lead: "*) lead="${line#*| Lead: }"; lead="${lead%%[ |]*}" ;;
+      "Type:"*"| Lead: "*) GUARD_LEAD="${line#*| Lead: }"; GUARD_LEAD="${GUARD_LEAD%%[ |]*}" ;;
     esac
   done < "$1"
-  [ "$lead" = "$2" ] || return 1
+  [ "$GUARD_LEAD" = "$2" ] || return 1
   case "$GUARD_STATUS" in "Status: pr"|"Status: pr"[\ \|]*) ;; *) return 1 ;; esac
   case "$GUARD_STATUS" in *"| Now: "*) now="${GUARD_STATUS#*| Now: }"; now="${now%% |*}" ;; *) now="" ;; esac
   case "$now" in
@@ -61,13 +62,38 @@ correct_pr() {
     set-line "$1" Status "Status: implement${GUARD_STATUS#Status: pr}" "$GUARD_STATUS"
 }
 
+# True when the phase of the task is new to this check and one in which its lead works. Needs wrong_pr and
+# timeline_sync. Not "this call logged the new phase": the watcher or a helper's call may have logged it first.
+context_due() {
+  [ "$GUARD_LEAD" = "$HARLO_LEAD" ] && [ -z "${TL_MEASURED-yes}" ] || return 1
+  case "$TL_PHASE" in paused|done|pr|landing|landed) return 1 ;; esac
+}
+
+# Measures the lead's context, once per phase, and tells a full lead to hand off (returns 2). Stdin: the hook
+# JSON. A helper's call is left out: the message would reach the helper. Args: <task dir>
+context_check() {
+  local role transcript said
+  { IFS= read -r role; IFS= read -r transcript; } < <(jq -r '.agent_type // "", .transcript_path // ""' 2>/dev/null)
+  case "$role" in ''|lead) ;; *) return 0 ;; esac
+  timeline_measured "$1"
+  [ -f "$transcript" ] || return 0
+  said="$(bash "$LEAD_HOOKS_DIR/context-used.sh" "$transcript" 2>/dev/null)"
+  [ $? -eq 1 ] && [ -n "$said" ] || return 0
+  echo "lead-hooks.sh: the phase is now $TL_PHASE and your context is full: $said. Hand off now, before you start new work: agents/lead.md, 'Hand off at phase boundaries', from the exit conditions on. If a background run or a helper of yours still works, first wait for its result and write it down, then hand off, so that nothing running is lost." >&2
+  return 2
+}
+
 status_guard() {
   local dir="${DELEGATIONS_DIR:-$HOME/.harlo/delegations}" id="${HARLO_LEAD:-}" file role
   id="${id#t-}"
   # t-<id>, or t-<id>-<n> after a handoff
   for file in "$dir/$id/task.md" "$dir/${id%-[0-9]*}/task.md"; do
     [ -n "$id" ] && [ -f "$file" ] || continue
-    wrong_pr "$file" "$HARLO_LEAD" || { timeline_sync "$file"; continue; }
+    wrong_pr "$file" "$HARLO_LEAD" || {
+      timeline_sync "$file"
+      context_due || continue
+      context_check "${file%/*}"; return
+    }
     # a role's call would tell the role: the lead's own call corrects it
     role="$(jq -r '.agent_type // empty' 2>/dev/null)"
     case "$role" in ''|lead) ;; *) return 0 ;; esac

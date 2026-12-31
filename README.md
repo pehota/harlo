@@ -16,7 +16,7 @@ push stays yours).
 | Task file template | `skills/delegate/task-template.md` | The lead's only memory (`task.md`) |
 | `delegation-watch` | `skills/delegate/delegation-watch.sh` | Watcher: nudges a stopped lead once, then pings you; closes finished lead terminals |
 | `run-checks.sh` | `skills/delegate/run-checks.sh` | Build tasks: runs the command rows of the Done means table and the lead's scoped checks in the worktree, writes `checks.md` and prints one summary line with the diff hash; `--full` runs the full check (the lead's `## Full check`, or a CLAUDE.md `## Verify`), which must pass on the final code |
-| `context-used.sh` | `skills/delegate/context-used.sh` | Measures the lead's context; exit 1 or 2 triggers a self-handoff |
+| `context-used.sh` | `skills/delegate/context-used.sh` | Measures a lead's context; at a phase change the lead's hook runs it and tells a full lead to hand off |
 | `cleanup.sh` | `skills/delegate/cleanup.sh` | Every task that ends, however it ends: removes its `tmp/` and what it wrote down (programs, containers, checkouts, branches, temp folders); keeps results and records |
 | `git-hooks/` (push fence) | `skills/delegate/git-hooks/` | Set as `core.hooksPath` in a build lead's launch env; `pre-push` refuses every push to a non-local remote (local paths and `file://` allowed) |
 | lead | `agents/lead.md` | Runs one task to its stop point; never does the research or certifies its own result; may make a small code edit |

@@ -245,17 +245,15 @@ Done
 Hand off at phase boundaries when the context is full
 - The phases are plan, research, meeting (only if one is needed), report, verify (research), or
   plan, meeting (only if one is needed), implement, check, commit, review (build). When a phase is done and the task is not done
-  or paused, write the phase result to task.md, then measure your context and quote its line:
-    bash "$HARLO_DELEGATE/context-used.sh" <dir>
-  `<dir>` is the task folder (<delegations folder>/<id>) for research and the `Worktree:` path for a
-  build, because the session's transcript slug follows its cwd (with the task folder a build lead
-  gets exit 2).
-  - Exit 0 (below the threshold): carry on into the next phase yourself. No Handoffs row, no
-    Iteration change; set the Status line to the next phase as usual.
-  - Exit 1 (at or above it): hand the task to a fresh copy of yourself (steps below) and end your
-    turn. A fresh context keeps focus; a long one drifts toward old detail.
-  - Exit 2 (cannot measure): hand off as for exit 1. A broken check costs a handoff, never a
-    bloated lead.
+  or paused, write the phase result to task.md, then set the Status line to the next phase.
+- You do not measure your context yourself: when the phase word changed, a hook (`lead-hooks.sh status`) does it
+  after that call.
+  - It says nothing: carry on into the next phase yourself. No Handoffs row, no Iteration change.
+  - It says your context is full (the measured number and the threshold): quote its line and hand the task to a fresh
+    copy of yourself (steps below) before you start new work, then end your turn. A fresh context keeps focus; a long
+    one drifts toward old detail.
+  - A background run or a helper of yours still works: first wait for its result and write it down (task.md,
+    findings.md), then hand off, so nothing running is lost. Start nothing new meanwhile.
   Inside a phase, auto-compact stays the safety net. A subagent's work does not fill your
   context, only its report does.
 - Hand off in this order (n = the current Iteration + 1, cap = the number after the `/`):
@@ -289,7 +287,7 @@ Hand off at phase boundaries when the context is full
      lowered threshold holds across handoffs; the three `GIT_CONFIG_*` vars are the git push fence
      (its pre-push hook refuses every push to a non-local remote; the repo's other hooks still run), on every successor
      because a lead never pushes, research or build; `--settings .../lead-settings.json` loads the
-     lead hooks (handoff gate, leftover kill at start, blocked ping). A build line also carries
+     lead hooks (handoff gate, leftover kill at start, blocked ping, full context). A build line also carries
      `--add-dir` for the task folder.
   5. Check it works, not just that it is live (a live terminal can sit at a dialog):
        bash "$HARLO_DELEGATE/launch-checks.sh" started t-<id>-<n>

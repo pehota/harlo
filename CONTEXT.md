@@ -185,8 +185,8 @@ verify. Build: plan, implement, check, commit, review.
 **Handoff**:
 At a phase boundary the lead hands the task to a fresh copy of itself
 (`t-<id>-<n>`), which carries on from task.md, only when its context is full:
-`skills/delegate/context-used.sh` exits 1 (at or above `CONTEXT_HANDOFF_TOKENS`,
-default 150000) or 2 (cannot measure). Below the threshold (exit 0) the same lead
+its hook measures it at each phase change and tells the lead at or above
+`CONTEXT_HANDOFF_TOKENS` (default 150000). Below the threshold the same lead
 carries on. Logged in `## Handoffs`.
 
 **Iteration / cap**:

@@ -103,6 +103,14 @@ task verify x
 for _ in 1 2 3 4 5 6; do timeline_sync "$D/task.md" & done; wait
 assert_eq "5 status|verify|-" "$(wc -l < "$LOG" | tr -d ' ') $(logged | tail -n 1)" "sync: writers at once leave one line"
 
+# ---- the lead's context was measured, once per phase ------------------------------
+measured() { timeline_past "$D"; assert_eq "$1" "$TL_MEASURED" "measured: $2"; }
+timeline_measured "$D"; measured yes "in this phase"
+timeline_append "$D" status verify user; measured yes "the same phase waits for something else"
+task report x; timeline_sync "$D/task.md"
+assert_eq "" "$TL_MEASURED" "measured: not in the phase that this sync logged"
+measured "" "not in a new phase"
+
 # ---- started --------------------------------------------------------------------
 timeline_started "$D" t-b-1-x
 timeline_started "$D" t-b-1-x

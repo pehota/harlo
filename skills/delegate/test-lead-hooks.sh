@@ -180,7 +180,8 @@ feed() { printf '%s' "$2" | PATH="$TMP/bin:$PATH" HC_LOG="$HC_LOG" HARLO_LEAD=t-
 rm -f "$L" "$TMP/d/b-1-x/timeline.dialog"; task_md t-b-1-x
 feed start '{}'; feed status '{}'
 assert_eq "started|t-b-1-x
-status|implement|-" "$(logged)" "timeline: the start without hc, and the Status after a tool call"
+status|implement|-
+context|measured" "$(logged)" "timeline: the start without hc, the Status after a tool call, and that its context was measured"
 feed blocked '{"agent_id":"a1"}'
 assert_eq "wait|permission dialog a1" "$(logged | tail -n 1) $(cat "$TMP/d/b-1-x/timeline.dialog")" "timeline: a permission dialog, without the ping's hc"
 sed -i.bak 's/^Status: implement/Status: paused/' "$TMP/d/b-1-x/task.md"
@@ -190,6 +191,46 @@ assert_eq "answer" "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' lead-s
 rm -f "$TMP/d/b-2-pr/timeline.log"
 pr_task "pr | Now: read round 1 comments" 1; guard '{"tool_name":"Bash","agent_type":"implementor"}'; guard
 assert_eq "status|implement|-" "$(cut -f2- "$TMP/d/b-2-pr/timeline.log" | tr '\t' '|')" "timeline: a wrong pr is never logged, its correction is"
+
+# ---- a new phase with a full context: the lead is told to hand off ---------------------------------------------
+C="$TMP/d/b-3-ctx"; mkdir -p "$C"
+transcript() { printf '{"type":"assistant","message":{"usage":{"input_tokens":%s}}}\n' "$1" > "$TMP/t.jsonl"; }
+phase() { printf '# x\n\nStatus: %s | Now: publish round 1 | Updated: 2026-12-31 12:00\nPR round: 1\nType: build | Lead: %s | Ping: board\n' "$1" "${2-t-b-3-ctx}" > "$C/task.md"; }
+# One tool call; sets RC and ERR. Args: [<agent_type>] [<transcript>]
+call() {
+  printf '{"agent_type":"%s","transcript_path":"%s"}' "${1-lead}" "${2-$TMP/t.jsonl}" \
+    | HARLO_LEAD=t-b-3-ctx DELEGATIONS_DIR="$TMP/d" CONTEXT_HANDOFF_TOKENS=100 bash ./lead-hooks.sh status > "$TMP/out" 2> "$TMP/err"; RC=$?
+  ERR="$(cat "$TMP/err")"
+}
+silent() { assert_eq "0||" "$RC|$ERR|$(cat "$TMP/out")" "context: $1: nothing said"; }
+told() {
+  assert_eq 2 "$RC" "context: $1: told"
+  case "$ERR" in *"phase is now $2 "*"context: $3 tokens (threshold 100). Hand off now"*"background run or a helper"*) ok "context: $1: the number, the threshold, hand off, and what still runs" ;; *) bad "context: $1: message: $ERR" ;; esac
+}
+transcript 99; phase plan; call; silent "below the threshold"
+transcript 100; call; silent "the same phase, full by now"
+phase implement; call; told "a new phase, at the threshold" implement 100
+call; silent "told already in this phase"
+transcript 250; phase check; call; told "still above at the next phase" check 250
+for word in paused "done" pr landing landed; do phase "$word"; call; silent "phase $word"; done
+phase implement; call; told "back at work after a pause" implement 250
+phase commit; call implementor; silent "a helper's call"
+call; told "the lead's own call after it" commit 250
+phase review; (. ./timeline.sh; timeline_sync "$C/task.md" late); call; told "a phase that the watcher logged first" review 250
+phase check t-b-3-ctx-1; call; silent "handed off: another lead's task"
+phase plan; call lead "$TMP/none.jsonl"; silent "no transcript"
+call; silent "after a failed measurement, the same phase"
+printf 'garbage\n' > "$TMP/t.jsonl"; phase implement; call; silent "an unreadable transcript"
+transcript 250; phase check; call ""; told "a lead without an agent type" check 250
+
+# a call that changes no phase starts one program, the cat that empties stdin
+mkdir "$TMP/count"
+for program in jq date mkdir rmdir find sleep tail head ls sed bash cat; do
+  printf '#!/bin/bash\necho %s >> "$COUNT_LOG"\nPATH="${PATH#*:}" exec %s "$@"\n' "$program" "$program" > "$TMP/count/$program"
+done
+chmod +x "$TMP/count"/*
+echo '{}' | COUNT_LOG="$TMP/ran" PATH="$TMP/count:$PATH" HARLO_LEAD=t-b-3-ctx DELEGATIONS_DIR="$TMP/d" /bin/bash ./lead-hooks.sh status
+assert_eq "cat" "$(cat "$TMP/ran")" "context: an unchanged phase starts one program"
 
 echo "# pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

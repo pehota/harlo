@@ -85,7 +85,7 @@ flowchart TD
 
 The order in the diagram is the usual one, not a rule: only its end is fixed (B11). Before the first role, every task (build and research) passes the triage (§4.1). When the triage says `meeting`, the build meeting (§4.2) comes before the change; the flow above is unchanged otherwise.
 
-Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the triage asks for one), implement, check, commit, review. They name what the lead is doing for the board and the handoff; it may repeat or overlap them. At each phase boundary the lead runs `context-used.sh` and hands off only when its context is at or above the threshold or the check fails; otherwise it carries on into the next phase itself.
+Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the triage asks for one), implement, check, commit, review. They name what the lead is doing for the board and the handoff; it may repeat or overlap them. At each phase change a hook measures the lead's context, and the lead hands off only when the hook says it is at or above the threshold; otherwise it carries on into the next phase itself.
 
 | Phase | Runs (no handoff inside a phase, so loops use no iterations) |
 |---|---|
