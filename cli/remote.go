@@ -1135,7 +1135,9 @@ func (w remoteWork) follow(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	run := longRun{ctx: ctx, out: out, m: m, name: workName(strings.Join(w.Words, "-"), w.ID)}
+	// The terminal is named after the action alone: `task` in it would cut the id short.
+	action := strings.TrimPrefix(strings.Join(w.Words, "-"), "task-")
+	run := longRun{ctx: ctx, out: out, m: m, name: workName(action, w.ID)}
 	result, err := run.earlier()
 	if err == nil && result == nil {
 		argv := append([]string{"sh", "-c", longPrelude + harloRun + `harlo_run "$@"`, "harlo"}, w.Words...)
@@ -1154,13 +1156,13 @@ func (w remoteWork) follow(ctx context.Context, out io.Writer) error {
 			otherwise = "it failed, its text was shown to the other caller"
 		}
 		return failedThere(m, thereEnd{Code: *result.Code, Text: result.Text, Otherwise: otherwise})
-	case w.Words[0] == "land":
-		fmt.Fprintf(out, "Push with: harlo push %s --machine %s\n", w.ID, m.Name)
+	case slices.Equal(w.Words, landAction.words):
+		fmt.Fprintf(out, "Push with: harlo task push %s --machine %s\n", w.ID, m.Name)
 	}
 	return nil
 }
 
-// trustOn runs `harlo trust <id>` there in a terminal the user is attached to.
+// trustOn runs `harlo task trust <id>` there in a terminal the user is attached to.
 func trustOn(c console, machine, id string) error {
 	m, err := findMachine(machine)
 	if err != nil {
@@ -1169,7 +1171,7 @@ func trustOn(c console, machine, id string) error {
 	return refusedTerminal(m, terminalOn(c, remoteTerminal{
 		m:    m,
 		name: workName("trust", id),
-		argv: []string{"sh", "-c", harloRun + `harlo_run "$@"`, "harlo", "trust", "--", id},
+		argv: []string{"sh", "-c", harloRun + `harlo_run "$@"`, "harlo", "task", "trust", "--", id},
 		left: "the trust question",
 		ended: func(address string) error {
 			state, err := terminalState(address)

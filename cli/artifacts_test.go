@@ -41,10 +41,10 @@ func symlink(t *testing.T, to, path string) {
 	}
 }
 
-// artifactsRun is one `harlo artifacts` command line, at a terminal or into a pipe.
+// artifactsRun is one `harlo task artifacts` command line, at a terminal or into a pipe.
 func artifactsRun(t *testing.T, tty bool, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
-	line, err := parseArgs(append([]string{"artifacts"}, args...))
+	line, err := parseArgs(append([]string{"task", "artifacts"}, args...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,11 +76,11 @@ func artifactPaths(list []artifact) []string {
 }
 
 func TestArtifactCommandLine(t *testing.T) {
-	line, err := parseArgs([]string{"artifacts", "b-1", "--machine", "vps", "--", "-notes.md"})
+	line, err := parseArgs([]string{"task", "artifacts", "b-1", "--machine", "vps", "--", "-notes.md"})
 	if err != nil || line.Operand != "b-1" || line.Path != "-notes.md" || line.Machine != "vps" {
 		t.Errorf("%+v %v", line, err)
 	}
-	for _, args := range [][]string{{"artifacts"}, {"artifacts", "b-1", "a", "b"}, {"show", "b-1", "a"}} {
+	for _, args := range [][]string{{"task", "artifacts"}, {"task", "artifacts", "b-1", "a", "b"}, {"task", "show", "b-1", "a"}} {
 		if _, err := parseArgs(args); err == nil {
 			t.Error("accepted", args)
 		}
@@ -88,7 +88,7 @@ func TestArtifactCommandLine(t *testing.T) {
 	artifactWorld(t)
 	for _, id := range []string{"r-none", "..", "a/b"} {
 		var s session
-		line, err := parseArgs([]string{"artifacts", id})
+		line, err := parseArgs([]string{"task", "artifacts", id})
 		if code := see(s.io(true, ""), line); err != nil || code != 1 || s.out.String() != "" || s.err.String() == "" {
 			t.Error(id, err, code, s.out.String(), s.err.String())
 		}

@@ -1,5 +1,5 @@
 // The artifacts of a task: what it produced, listed and read from its own folder and nowhere else
-// (`harlo artifacts`, here and with --machine; docs/delegation/machines.md §2). Read-only.
+// (`harlo task artifacts`, here and with --machine; docs/delegation/machines.md §2). Read-only.
 package main
 
 import (
@@ -50,7 +50,7 @@ type artifact struct {
 	Note string `json:"note"` // change: how much changed, or why there is none
 }
 
-// artifactsReport is what `harlo artifacts --json` prints: the list, or one artifact.
+// artifactsReport is what `harlo task artifacts --json` prints: the list, or one artifact.
 type artifactsReport struct {
 	versionInfo
 	ID        string     `json:"id"`
@@ -595,9 +595,9 @@ func writeNote(c console, r artifactsReport) {
 // artifactArgs is the command line that asks another machine.
 func artifactArgs(id, path string) []string {
 	if path == "" {
-		return []string{"artifacts", id}
+		return []string{"task", "artifacts", id}
 	}
-	return []string{"artifacts", id, "--", path}
+	return []string{"task", "artifacts", id, "--", path}
 }
 
 func decodeArtifacts(stdout []byte) (artifactsReport, error) {
@@ -606,7 +606,7 @@ func decodeArtifacts(stdout []byte) (artifactsReport, error) {
 	return r, err
 }
 
-// showArtifacts is `harlo artifacts`. The list is JSON when piped, as every command's output. An
+// showArtifacts is `harlo task artifacts`. The list is JSON when piped, as every command's output. An
 // artifact's content is not: a pipe gets it as it is, and only --json wraps it.
 func showArtifacts(c console, cfg Config, line commandLine) int {
 	raw := false // the content goes to a pipe as it is

@@ -316,11 +316,11 @@ func TestVersionOfAnotherMachine(t *testing.T) {
 	m := w.addMachine("vps")
 	installHarlo(t, m.Home, harloThere("1.1.0", compatibility, "ok"))
 	var s session
-	if code := remoteVersion(s.io(false, ""), "vps"); code != 0 || s.out.String() != `{"version":"1.1.0","commit":"abc","compatibility":1}`+"\n" {
+	if code := remoteVersion(s.io(false, ""), "vps"); code != 0 || s.out.String() != `{"version":"1.1.0","commit":"abc","compatibility":`+itoa(compatibility)+`}`+"\n" {
 		t.Fatal(code, s.out.String(), s.err.String())
 	}
 	var plain session
-	if code := remoteVersion(plain.io(true, ""), "vps"); code != 0 || plain.out.String() != "harlo 1.1.0 (commit abc, compatibility 1)\n" {
+	if code := remoteVersion(plain.io(true, ""), "vps"); code != 0 || plain.out.String() != "harlo 1.1.0 (commit abc, compatibility "+itoa(compatibility)+")\n" {
 		t.Fatal(code, plain.out.String())
 	}
 

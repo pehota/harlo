@@ -147,39 +147,39 @@ func TestNewAnswerAndRetryHereAndThereCarryTheTextUnchanged(t *testing.T) {
 		}
 		run := func(args ...string) ran { return a.harlo(append(machine, args...)...) }
 
-		r := run("new", "--repo", "~/code/my app", "--", nasty)
+		r := run("task", "new", "--repo", "~/code/my app", "--", nasty)
 		wants(t, r, 0, `{"request":"/q/20260101-000000-1.md"}`)
 		wantArgs(t, home, "request.sh", nasty, "--repo", home+"/code/my app", "--source", "harlo")
-		wants(t, run("new", "plain words"), 0)
+		wants(t, run("task", "new", "plain words"), 0)
 		wantArgs(t, home, "request.sh", "plain words", "--source", "harlo")
-		wants(t, run("answer", "b-1", "--", nasty), 0, "20260101-000000-1.md")
+		wants(t, run("task", "answer", "b-1", "--", nasty), 0, "20260101-000000-1.md")
 		wantArgs(t, home, "request.sh", nasty, "--id", "b-1", "--answer", "--source", "harlo")
-		wants(t, run("retry", "b-1"), 0)
+		wants(t, run("task", "retry", "b-1"), 0)
 		wantArgs(t, home, "request.sh", "-", "--id", "b-1", "--source", "harlo")
 		if env := contents(home + "/request.sh.env"); !strings.HasPrefix(env, "elsewhere= ") {
 			t.Errorf("what harlo starts believes it was asked from elsewhere: %s", env)
 		}
 	}
-	if namesHc.MatchString(a.harlo("new", "x", "--machine", "vps").said()) {
+	if namesHc.MatchString(a.harlo("task", "new", "x", "--machine", "vps").said()) {
 		t.Error("names what is hidden")
 	}
 }
 
 func TestNewRefusals(t *testing.T) {
 	a := newActWorld(t)
-	for _, args := range [][]string{{"new"}, {"new", "-fix it"}, {"new", "a", "b"}, {"answer", "b-1"}, {"retry"}, {"new", "x", "--repo"}} {
+	for _, args := range [][]string{{"task", "new"}, {"task", "new", "-fix it"}, {"task", "new", "a", "b"}, {"task", "answer", "b-1"}, {"task", "retry"}, {"task", "new", "x", "--repo"}} {
 		if r := a.harlo(args...); r.code != 2 {
 			t.Errorf("%q: %d %s", args, r.code, r.said())
 		}
 	}
 	for _, machine := range [][]string{nil, {"--machine", "vps"}} {
 		run := func(args ...string) ran { return a.harlo(append(machine, args...)...) }
-		wants(t, run("new", "  \n "), 1, "empty")
-		wants(t, run("answer", "../x", "y"), 1, "not a task id")
-		wants(t, run("retry", "a/b"), 1, "not a task id")
-		wants(t, run("new", "x", "--repo", "/nowhere/at/all"), 1, "/nowhere/at/all")
+		wants(t, run("task", "new", "  \n "), 1, "empty")
+		wants(t, run("task", "answer", "../x", "y"), 1, "not a task id")
+		wants(t, run("task", "retry", "a/b"), 1, "not a task id")
+		wants(t, run("task", "new", "x", "--repo", "/nowhere/at/all"), 1, "/nowhere/at/all")
 	}
-	wants(t, a.harlo("new", "x", "--repo", "rel/path", "--machine", "vps"), 1, "full path")
+	wants(t, a.harlo("task", "new", "x", "--repo", "rel/path", "--machine", "vps"), 1, "full path")
 	if runs(a.Home, "request.sh")+runs(a.vps.Home, "request.sh") != 0 {
 		t.Error("something was sent")
 	}
@@ -191,15 +191,15 @@ func TestAScriptsRefusalIsOneAndItsCauseShows(t *testing.T) {
 		put2(t, home+"/request.sh.err", "request: task b-1 is not paused\n")
 		put2(t, home+"/request.sh.exit", "2")
 	}
-	wants(t, a.harlo("retry", "b-1"), 1, "not paused")
-	wants(t, a.harlo("retry", "b-1", "--machine", "vps"), 1, "vps: request: task b-1 is not paused")
+	wants(t, a.harlo("task", "retry", "b-1"), 1, "not paused")
+	wants(t, a.harlo("task", "retry", "b-1", "--machine", "vps"), 1, "vps: request: task b-1 is not paused")
 }
 
 func TestAWarningOfAWrittenRequestShows(t *testing.T) {
 	a := newActWorld(t)
 	put2(t, a.Home+"/request.sh.out", "/q/1.md\n")
 	put2(t, a.Home+"/request.sh.err", "request: the watcher is not live\n")
-	r := a.harlo("new", "x")
+	r := a.harlo("task", "new", "x")
 	wants(t, r, 0, "the watcher is not live")
 	if strings.TrimSpace(r.out) != `{"request":"/q/1.md"}` {
 		t.Errorf("stdout: %q", r.out)
@@ -214,8 +214,8 @@ func TestNewMayHaveBeenSentOrNothingWas(t *testing.T) {
 		code   int
 		says   string
 	}{
-		{"line lost", func(m *fakeMachine) { m.ErrKind, m.ErrMessage = "unavailable", "lost the line to vps during the call" }, 4, "may have been sent, check harlo ls --machine vps"},
-		{"timed out", func(m *fakeMachine) { m.Exec = "timed_out" }, 4, "may have been sent, check harlo ls --machine vps"},
+		{"line lost", func(m *fakeMachine) { m.ErrKind, m.ErrMessage = "unavailable", "lost the line to vps during the call" }, 4, "may have been sent, check harlo task ls --machine vps"},
+		{"timed out", func(m *fakeMachine) { m.Exec = "timed_out" }, 4, "may have been sent, check harlo task ls --machine vps"},
 		{"signal", func(m *fakeMachine) { m.Exec = "signal" }, 4, "may have been sent"},
 		{"unreachable", func(m *fakeMachine) { m.ErrKind, m.ErrMessage = "unreachable", "vps is unreachable" }, 3, "nothing was sent"},
 		{"login", func(m *fakeMachine) { m.ErrKind, m.ErrMessage = "needs_login", "vps needs a login" }, 3, "nothing was sent"},
@@ -223,7 +223,7 @@ func TestNewMayHaveBeenSentOrNothingWas(t *testing.T) {
 		*a.vps = fakeMachine{ID: a.vps.ID, Name: "vps", State: "connected", Target: "vps", Home: a.vps.Home}
 		c.break_(a.vps)
 		a.save()
-		for _, args := range [][]string{{"new", "x"}, {"answer", "b-1", "y"}, {"retry", "b-1"}} {
+		for _, args := range [][]string{{"task", "new", "x"}, {"task", "answer", "b-1", "y"}, {"task", "retry", "b-1"}} {
 			r := a.harlo(append(args, "--machine", "vps")...)
 			wants(t, r, c.code, c.says)
 			if namesHc.MatchString(r.said()) {
@@ -231,7 +231,7 @@ func TestNewMayHaveBeenSentOrNothingWas(t *testing.T) {
 			}
 		}
 	}
-	wants(t, a.harlo("new", "x", "--machine", "nobody"), 3, "nobody")
+	wants(t, a.harlo("task", "new", "x", "--machine", "nobody"), 3, "nobody")
 }
 
 func TestARequestScriptThatWasKilledMayHaveWritten(t *testing.T) {
@@ -239,16 +239,16 @@ func TestARequestScriptThatWasKilledMayHaveWritten(t *testing.T) {
 	for _, home := range []string{a.Home, a.vps.Home} {
 		put2(t, home+"/request.sh.kill", "")
 	}
-	wants(t, a.harlo("new", "x"), 4, "may have been sent, check harlo ls")
-	wants(t, a.harlo("new", "x", "--machine", "vps"), 4, "may have been sent, check harlo ls --machine vps")
+	wants(t, a.harlo("task", "new", "x"), 4, "may have been sent, check harlo task ls")
+	wants(t, a.harlo("task", "new", "x", "--machine", "vps"), 4, "may have been sent, check harlo task ls --machine vps")
 }
 
 func TestOtherFailuresOfANewTaskThere(t *testing.T) {
 	a := newActWorld(t)
 	m := a.addMachine("bare")
-	wants(t, a.harlo("new", "x", "--machine", "bare"), 5, "not installed")
+	wants(t, a.harlo("task", "new", "x", "--machine", "bare"), 5, "not installed")
 	installHarlo(t, m.Home, "#!/bin/sh\nexit 2\n")
-	wants(t, a.harlo("new", "x", "--machine", "bare"), 5, "harlo update --machine bare")
+	wants(t, a.harlo("task", "new", "x", "--machine", "bare"), 5, "harlo update --machine bare")
 }
 
 func TestNewIsRefusedWhileClaudeCannotWork(t *testing.T) {
@@ -256,25 +256,25 @@ func TestNewIsRefusedWhileClaudeCannotWork(t *testing.T) {
 	bin, thereBin := a.dir+"/bin", a.vps.Home+"/.local/bin"
 	a.logins(a.Home, bin, false, true)
 	a.logins(a.vps.Home, thereBin, false, true)
-	r := a.harlo("new", "x")
+	r := a.harlo("task", "new", "x")
 	wants(t, r, 1, "Claude is logged out", "claude auth login")
-	there := a.harlo("new", "x", "--machine", "vps")
+	there := a.harlo("task", "new", "x", "--machine", "vps")
 	wants(t, there, 1, "vps: Claude is logged out", "harlo machine login vps")
 	if strings.Contains(r.said()+there.said(), "example.com") {
 		t.Error("shows what the status said")
 	}
 	os.Remove(bin + "/claude")
 	os.Remove(thereBin + "/claude")
-	wants(t, a.harlo("new", "x"), 1, "not installed", "harlo install --check")
-	wants(t, a.harlo("new", "x", "--machine", "vps"), 1, "not installed", "harlo install --check --machine vps")
+	wants(t, a.harlo("task", "new", "x"), 1, "not installed", "harlo install --check")
+	wants(t, a.harlo("task", "new", "x", "--machine", "vps"), 1, "not installed", "harlo install --check --machine vps")
 	if runs(a.Home, "request.sh")+runs(a.vps.Home, "request.sh") != 0 {
 		t.Error("something was sent")
 	}
 	// A check that gives no answer does not block; answer and retry have none.
 	writeExe(t, bin+"/claude", "#!/bin/sh\nexit 1\n")
-	wants(t, a.harlo("new", "x"), 0)
+	wants(t, a.harlo("task", "new", "x"), 0)
 	a.logins(a.Home, bin, false, false)
-	wants(t, a.harlo("retry", "b-1"), 0)
+	wants(t, a.harlo("task", "retry", "b-1"), 0)
 }
 
 func TestSmallerActionsHereAndThere(t *testing.T) {
@@ -338,7 +338,7 @@ func TestIntakeRemoveTakesFinishedIntakesOnly(t *testing.T) {
 func TestLandAndPRHere(t *testing.T) {
 	a := newActWorld(t)
 	put2(t, a.Home+"/land.sh.out", "Landed build/b-1.\nNot pushed.\nPush with: git -C /r push\n")
-	r := a.harlo("land", "b-1")
+	r := a.harlo("task", "land", "b-1")
 	wants(t, r, 0, `"id":"b-1"`, "Push with: git -C /r push")
 	wantArgs(t, a.Home, "land.sh", "b-1")
 	wants(t, a.harlo("pr", "open", "b-1"), 0)
@@ -352,16 +352,16 @@ func TestLandAndPRHere(t *testing.T) {
 		put2(t, a.Home+"/"+script+".out", "the tree is dirty\n")
 		put2(t, a.Home+"/"+script+".exit", "2")
 	}
-	wants(t, a.harlo("land", "b-1"), 1, "the tree is dirty")
+	wants(t, a.harlo("task", "land", "b-1"), 1, "the tree is dirty")
 	wants(t, a.harlo("pr", "merge", "b-1"), 1, "the tree is dirty")
 	put2(t, a.Home+"/land.sh.kill", "")
-	wants(t, a.harlo("land", "b-1"), 1, "failed")
-	for _, args := range [][]string{{"land"}, {"pr", "b-1"}, {"pr", "open"}, {"pr", "poll", "b-1"}} {
+	wants(t, a.harlo("task", "land", "b-1"), 1, "failed")
+	for _, args := range [][]string{{"task", "land"}, {"pr", "b-1"}, {"pr", "open"}, {"pr", "poll", "b-1"}} {
 		if r := a.harlo(args...); r.code != 2 {
 			t.Errorf("%q: %d %s", args, r.code, r.said())
 		}
 	}
-	wants(t, a.harlo("land", "a/b"), 1, "not a task id")
+	wants(t, a.harlo("task", "land", "a/b"), 1, "not a task id")
 }
 
 func TestPRIsRefusedWhileGitHubIsLoggedOut(t *testing.T) {
@@ -373,14 +373,14 @@ func TestPRIsRefusedWhileGitHubIsLoggedOut(t *testing.T) {
 	if runs(a.Home, "pr.sh")+runs(a.vps.Home, "pr.sh") != 0 {
 		t.Error("pr.sh ran")
 	}
-	wants(t, a.harlo("land", "b-1"), 0)
+	wants(t, a.harlo("task", "land", "b-1"), 0)
 }
 
 func TestLandThereRunsInATerminalAndShowsHowToPush(t *testing.T) {
 	a := newActWorld(t)
 	put2(t, a.vps.Home+"/land.sh.out", "Landed build/b-1.\nNot pushed.\nPush with: git -C /r push\n")
-	r := a.harlo("land", "b-1", "--machine", "vps")
-	wants(t, r, 0, `"id":"b-1"`, "Landed build/b-1.", `Push with: harlo push b-1 --machine vps`)
+	r := a.harlo("task", "land", "b-1", "--machine", "vps")
+	wants(t, r, 0, `"id":"b-1"`, "Landed build/b-1.", `Push with: harlo task push b-1 --machine vps`)
 	if strings.Contains(r.said(), "git -C /r push") || namesHc.MatchString(r.said()) {
 		t.Errorf("said: %q", r.said())
 	}
@@ -412,19 +412,19 @@ func TestLongWorkThereThatFails(t *testing.T) {
 	}
 	a.Next = fakeNext{ExitNull: true}
 	a.save()
-	wants(t, a.harlo("land", "b-1", "--machine", "vps"), 4, "signal")
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "vps"), 4, "signal")
 	a.Next = fakeNext{RunRefused: true}
 	a.save()
-	wants(t, a.harlo("land", "b-1", "--machine", "vps"), 3, "nothing was sent")
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "vps"), 3, "nothing was sent")
 	a.Next = fakeNext{Drops: 1000}
 	a.save()
 	wants(t, a.harlo("pr", "merge", "b-1", "--machine", "vps"), 4, "may have run")
 	a.Next = fakeNext{}
 	m := a.addMachine("bare")
-	wants(t, a.harlo("land", "b-1", "--machine", "bare"), 5, "not installed")
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "bare"), 5, "not installed")
 	installHarlo(t, m.Home, "#!/bin/sh\necho usage >&2\nexit 2\n")
-	wants(t, a.harlo("land", "b-1", "--machine", "bare"), 5, "harlo update --machine bare")
-	wants(t, a.harlo("land", "b-1", "--machine", "nobody"), 3)
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "bare"), 5, "harlo update --machine bare")
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "nobody"), 3)
 }
 
 // earlierRun is a terminal of long work that another call left on vps.
@@ -436,7 +436,7 @@ func (a actWorld) earlierRun(name string, live bool, code int, text string) {
 func TestARepeatedLandFollowsTheLiveRun(t *testing.T) {
 	a := newActWorld(t)
 	a.earlierRun("land-b-1", true, 0, "Landed by the first call.\n")
-	wants(t, a.harlo("land", "b-1", "--machine", "vps"), 0, "already going", "Landed by the first call.", "harlo push b-1 --machine vps")
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "vps"), 0, "already going", "Landed by the first call.", "harlo task push b-1 --machine vps")
 	if runs(a.vps.Home, "land.sh") != 0 || strings.Contains(a.log(), "hc run ") {
 		t.Errorf("started another one: %s", a.log())
 	}
@@ -446,7 +446,7 @@ func TestARepeatedLandShowsAFinishedRunAndStartsAnew(t *testing.T) {
 	a := newActWorld(t)
 	put2(t, a.vps.Home+"/land.sh.out", "second run\n")
 	a.earlierRun("land-b-1", false, 1, "the first one failed\n")
-	wants(t, a.harlo("land", "b-1", "--machine", "vps"), 0, "earlier run on vps failed", "the first one failed", "second run")
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "vps"), 0, "earlier run on vps failed", "the first one failed", "second run")
 	if runs(a.vps.Home, "land.sh") != 1 {
 		t.Error("land.sh did not run once")
 	}
@@ -457,20 +457,20 @@ func TestTheOtherCallerReadAndRemovedTheRunFirst(t *testing.T) {
 	a.earlierRun("land-b-1", true, 0, "text")
 	a.Next = fakeNext{ReadGone: true}
 	a.save()
-	wants(t, a.harlo("land", "b-1", "--machine", "vps"), 0, "shown to the other caller")
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "vps"), 0, "shown to the other caller")
 	a.earlierRun("land-b-1", true, 1, "text")
-	wants(t, a.harlo("land", "b-1", "--machine", "vps"), 1, "shown to the other caller")
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "vps"), 1, "shown to the other caller")
 	a.earlierRun("land-b-1", true, 0, "text")
 	a.Next = fakeNext{WaitGone: true}
 	a.save()
-	wants(t, a.harlo("land", "b-1", "--machine", "vps"), 4, "look at the task")
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "vps"), 4, "look at the task")
 }
 
 func TestTwoCallersStartingAtOnceEndInOneRun(t *testing.T) {
 	a := newActWorld(t)
 	a.Next = fakeNext{Taken: true}
 	a.save()
-	wants(t, a.harlo("land", "b-1", "--machine", "vps"), 0, "already going", "the other caller's run", "harlo push b-1")
+	wants(t, a.harlo("task", "land", "b-1", "--machine", "vps"), 0, "already going", "the other caller's run", "harlo task push b-1")
 	if runs(a.vps.Home, "land.sh") != 0 {
 		t.Error("ran a second time")
 	}
@@ -503,7 +503,7 @@ func pushRepo(t *testing.T, home, status string) (repo string, origin func() str
 func TestPush(t *testing.T) {
 	a := newActWorld(t)
 	for _, there := range []bool{false, true} {
-		home, args := a.Home, []string{"push", "b-1"}
+		home, args := a.Home, []string{"task", "push", "b-1"}
 		if there {
 			home, args = a.vps.Home, append(args, "--machine", "vps")
 		}
@@ -527,8 +527,8 @@ func TestPush(t *testing.T) {
 	if !strings.Contains(a.log(), "--name push-b-1 ") {
 		t.Errorf("calls: %s", a.log())
 	}
-	wants(t, a.harlo("push", "b-none"), 1, "no task b-none")
-	if r := a.harlo("push", "b-1", "--force"); r.code != 2 {
+	wants(t, a.harlo("task", "push", "b-none"), 1, "no task b-none")
+	if r := a.harlo("task", "push", "b-1", "--force"); r.code != 2 {
 		t.Error(r.code, r.said())
 	}
 }
@@ -540,7 +540,7 @@ func TestPushWithHooks(t *testing.T) {
 	repo, origin := pushRepo(t, a.vps.Home, "landed")
 	push := func(hook string) ran {
 		writeExe(t, repo+"/.git/hooks/pre-push", "#!/bin/sh\n"+hook+"\n")
-		return a.harlo("push", "b-1", "--machine", "vps")
+		return a.harlo("task", "push", "b-1", "--machine", "vps")
 	}
 	wants(t, push("kill -9 $PPID"), 4, "may have been pushed")
 	wants(t, push("echo the tests fail >&2; exit 1"), 1, "the tests fail")
@@ -566,7 +566,7 @@ func TestPushIsPlainGitAndKeepsTheUsersSSH(t *testing.T) {
 			exec.Command("git", "-C", repo, "config", "core.sshCommand", c.config).Run()
 		}
 		writeExe(t, a.vps.Home+"/.local/bin/git", "#!/bin/sh\ncase \" $* \" in *\" push \"*|*\" push\") printf '%s|' \"$@\" >\"$HOME/git.push\"; echo \"$GIT_TERMINAL_PROMPT $GIT_SSH_COMMAND\" >\"$HOME/git.env\"; exit 0;; esac\nexec "+git+" \"$@\"\n")
-		wants(t, a.harlo("push", "b-1", "--machine", "vps"), 0)
+		wants(t, a.harlo("task", "push", "b-1", "--machine", "vps"), 0)
 		if got := contents(a.vps.Home + "/git.push"); got != "-C|"+repo+"|push|" {
 			t.Errorf("git ran with %q", got)
 		}
@@ -581,7 +581,7 @@ func TestPushIsPlainGitAndKeepsTheUsersSSH(t *testing.T) {
 func TestTerminalNamesOfLongWork(t *testing.T) {
 	long := "b-1229-a-very-long-task-slug-number-"
 	seen := map[string]string{}
-	for _, action := range []string{"land", "pr-open", "pr-merge", "push", "trust"} {
+	for _, action := range []string{"task", "land", "pr-open", "pr-merge", "push", "trust"} {
 		for _, id := range []string{"b-1", "B-1", "b.1", "b_1", long + "one", long + "two", long, "r-1229-ünïcode"} {
 			name := workName(action, id)
 			if len(name) > 32 || notInAName.MatchString(name) {
@@ -600,7 +600,7 @@ func TestTerminalNamesOfLongWork(t *testing.T) {
 
 func TestTrustNeedsATerminal(t *testing.T) {
 	a := newActWorld(t)
-	for _, args := range [][]string{{"trust", "b-1"}, {"trust", "b-1", "--machine", "vps"}} {
+	for _, args := range [][]string{{"task", "trust", "b-1"}, {"task", "trust", "b-1", "--machine", "vps"}} {
 		wants(t, a.harlo(args...), 1, "needs a terminal")
 	}
 	if runs(a.Home, "launch-checks.sh")+runs(a.vps.Home, "launch-checks.sh") != 0 {
@@ -637,7 +637,7 @@ func TestWhatTheBoardCalls(t *testing.T) {
 	a := newActWorld(t)
 	put2(t, a.vps.Home+"/land.sh.out", "Landed.\nPush with: git -C /r push\n")
 	out, err := runThere("vps", landAction, "b-1")
-	if err != nil || out != "Landed.\nPush with: harlo push b-1 --machine vps" {
+	if err != nil || out != "Landed.\nPush with: harlo task push b-1 --machine vps" {
 		t.Errorf("%q %v", out, err)
 	}
 	put2(t, a.vps.Home+"/pr.sh.out", "pr: no\n")

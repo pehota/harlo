@@ -1,4 +1,4 @@
-// A card of another machine opened: its chat, its Summary and texts from `harlo show` and the read, and
+// A card of another machine opened: its chat, its Summary and texts from `harlo task show` and the read, and
 // the keys of its popups, which act on that machine (docs/delegation/machines.md §3).
 package main
 
@@ -10,7 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// remoteShowMsg is `harlo show` of a task, or of a failed intake, on another machine. intent is that of
+// remoteShowMsg is `harlo task show` of a task, or of a failed intake, on another machine. intent is that of
 // summaryMsg, and "intake" for the output of an intake.
 type remoteShowMsg struct {
 	card   Card
@@ -26,7 +26,7 @@ func showThereCmd(m hcMachine, c Card, intent string) tea.Cmd {
 		if c.Kind == cardIntake {
 			id = c.Intake.ID
 		}
-		out, err := askThere(m, "show", id)
+		out, err := askThere(m, "task", "show", id)
 		if err == nil {
 			msg.report, err = decodeShow(out)
 		}
@@ -57,7 +57,7 @@ func (r *remoteMachine) unusable() string {
 	case r.conn == connOffline:
 		return r.hc.Name + " is not reachable"
 	case r.failure != "":
-		return r.hc.Name + ": harlo ls fails there"
+		return r.hc.Name + ": harlo task ls fails there"
 	case r.other:
 		return r.hc.Name + ": incompatible harlo"
 	case r.snap == nil:
@@ -158,7 +158,7 @@ func (m model) openRemote(c Card, attach bool) (tea.Model, tea.Cmd) {
 	return m, showThereCmd(r.hc, c, "")
 }
 
-// openShown opens the popup what `harlo show` sent was read for.
+// openShown opens the popup what `harlo task show` sent was read for.
 func (m model) openShown(msg remoteShowMsg) model {
 	c := msg.card
 	in := msg.report.SummaryInput

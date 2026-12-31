@@ -1,6 +1,6 @@
 {
   "commit": "abc1234",
-  "compatibility": 1,
+  "compatibility": 2,
   "errors": [],
   "failed_requests": [
     {

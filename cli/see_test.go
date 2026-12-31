@@ -107,7 +107,7 @@ func TestLsSample(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(pretty)+"\n" != string(want) {
-		t.Errorf("`harlo ls --json` differs from %s.\nIf a harlo on another machine could no longer read it, raise `compatibility` in version.go (machines.md §6).\nThen save the new sample: UPDATE_SAMPLE=1 go test -run TestLsSample\n\ngot:\n%s", sample, pretty)
+		t.Errorf("`harlo task ls --json` differs from %s.\nIf a harlo on another machine could no longer read it, raise `compatibility` in version.go (machines.md §6).\nThen save the new sample: UPDATE_SAMPLE=1 go test -run TestLsSample\n\ngot:\n%s", sample, pretty)
 	}
 }
 
@@ -166,10 +166,11 @@ func TestAStampThatCannotBeReadStays(t *testing.T) {
 
 func TestReportsThatCannotBeRead(t *testing.T) {
 	for out, incompatibleOne := range map[string]bool{
-		`{"version":"2.0.0","compatibility":2,"tasks":"another shape"}`: true,
+		`{"version":"3.0.0","compatibility":3,"tasks":"another shape"}`: true,
+		`{"version":"1.0.0","compatibility":1,"tasks":"another shape"}`: true,
 		`usage: harlo`: false,
 		`{}`:           false,
-		`{"version":"1.0.0","compatibility":1,"tasks":"another shape"}`: false,
+		`{"version":"2.0.0","compatibility":2,"tasks":"another shape"}`: false,
 	} {
 		_, _, err := decodeLs([]byte(out))
 		if err == nil || errors.Is(err, errIncompatible) != incompatibleOne {
@@ -269,7 +270,7 @@ func TestShowOfNoTask(t *testing.T) {
 	}
 	for _, id := range []string{"..", "a/b", "../x", ".", ""} {
 		var s session
-		if code := see(s.io(false, ""), commandLine{Command: "show", Operand: id}); code != 1 || !strings.Contains(s.err.String(), "not a task id") {
+		if code := see(s.io(false, ""), commandLine{Command: "task show", Operand: id}); code != 1 || !strings.Contains(s.err.String(), "not a task id") {
 			t.Error(id, code, s.err.String())
 		}
 	}
@@ -332,7 +333,7 @@ func TestCommandsForAnotherMachine(t *testing.T) {
 		{name: "its own code", err: "harlo: cannot find the skills\n", exit: "1", code: 1, says: "vps: cannot find the skills"},
 		{name: "no raw cause", err: `harlo: {"error":{"message":"disk full"}}`, exit: "1", code: 1, says: "vps: disk full"},
 		{name: "older harlo", err: "usage: harlo board\n", exit: "2", code: 5, says: "older"},
-		{name: "incompatible", out: `{"version":"2.0.0","compatibility":2}`, code: 5, says: "incompatible"},
+		{name: "incompatible", out: `{"version":"1.0.0","compatibility":1}`, code: 5, says: "incompatible"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t)
@@ -349,7 +350,7 @@ func TestCommandsForAnotherMachine(t *testing.T) {
 			if code != c.code || !strings.Contains(said, c.says) {
 				t.Errorf("code %d: %s", code, said)
 			}
-			if asked, _ := os.ReadFile(filepath.Join(m.Home, "asked")); string(asked) != "ls --json\n" {
+			if asked, _ := os.ReadFile(filepath.Join(m.Home, "asked")); string(asked) != "task ls --json\n" {
 				t.Errorf("asked %q", asked)
 			}
 		})
@@ -364,7 +365,7 @@ func TestTheSmallerCommandsRunThere(t *testing.T) {
 	}{
 		{"pings seen 3 --json", `{"seen":2}`, "pings seen: 2", func(c console) int { return pingsSeen(c, cfg, 3, "vps") }},
 		{"watcher start --json", `{"watcher_live":true}`, "the watcher is live", func(c console) int { return watcherStart(c, cfg, "vps") }},
-		{"show b-x --json", `{"version":"1","compatibility":1,"task_md":"# b-x\n","report":"found\n"}`, "# b-x\n\n---- report.md ----\n\nfound\n",
+		{"task show b-x --json", `{"version":"1","compatibility":2,"task_md":"# b-x\n","report":"found\n"}`, "# b-x\n\n---- report.md ----\n\nfound\n",
 			func(c console) int { return showTask(c, cfg, commandLine{Operand: "b-x", Machine: "vps"}) }},
 	} {
 		w := newWorld(t)
@@ -434,7 +435,7 @@ func TestAttachOnAnotherMachine(t *testing.T) {
 			if code != c.code || !strings.Contains(s.err.String(), c.says) {
 				t.Errorf("code %d: %s\n%s", code, s.err.String(), w.log())
 			}
-			if !strings.Contains(w.log(), "harlo attach b-x") {
+			if !strings.Contains(w.log(), "harlo lead attach b-x") {
 				t.Error(w.log())
 			}
 			w.load()
@@ -456,18 +457,18 @@ func TestEachAttachHasItsOwnName(t *testing.T) {
 
 func TestParseTheNewCommands(t *testing.T) {
 	for args, want := range map[string]commandLine{
-		"ls --machine m":         {Command: "ls", Machine: "m"},
-		"show b-1 --json":        {Command: "show", Operand: "b-1"},
-		"attach --machine m b-1": {Command: "attach", Machine: "m", Operand: "b-1"},
-		"pings seen 4":           {Command: "pings seen", Operand: "4"},
-		"watcher start":          {Command: "watcher start"},
+		"task ls --machine m":         {Command: "task ls", Machine: "m"},
+		"task show b-1 --json":        {Command: "task show", Operand: "b-1"},
+		"lead attach --machine m b-1": {Command: "lead attach", Machine: "m", Operand: "b-1"},
+		"pings seen 4":                {Command: "pings seen", Operand: "4"},
+		"watcher start":               {Command: "watcher start"},
 	} {
 		got, err := parseArgs(strings.Fields(args))
 		if err != nil || got.Command != want.Command || got.Operand != want.Operand || got.Machine != want.Machine {
 			t.Errorf("%s: %+v %v", args, got, err)
 		}
 	}
-	for _, args := range []string{"show", "attach b-1 --json", "pings seen", "pings", "watcher stop", "ls extra"} {
+	for _, args := range []string{"task show", "lead attach b-1 --json", "pings seen", "pings", "watcher stop", "task ls extra"} {
 		if _, err := parseArgs(strings.Fields(args)); err == nil {
 			t.Errorf("%s: accepted", args)
 		}

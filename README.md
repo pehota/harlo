@@ -32,9 +32,9 @@ meeting.md, and in `artifacts/` the results, such as report.md).
 ## Read what a task produced
 
 ```
-harlo artifacts <id>              # its results, the report or the code change first
-harlo artifacts <id> report.md    # that file's text; pipe it anywhere
-harlo artifacts <id> change       # a build's diff, before and after landing
+harlo task artifacts <id>              # its results, the report or the code change first
+harlo task artifacts <id> report.md    # that file's text; pipe it anywhere
+harlo task artifacts <id> change       # a build's diff, before and after landing
 ```
 
 On `harlo board`, open a card's Summary and press `a`. For a task on another machine add `--machine <name>`.
@@ -47,7 +47,7 @@ records stay, and a checkout with uncommitted work is never removed. A done buil
 drop it.
 
 ```
-harlo drop <id>     # stop a task you no longer want; its branch build/<id> stays
+harlo task drop <id>     # stop a task you no longer want; its branch build/<id> stays
 ```
 
 On `harlo board` press `D` twice on the card. What goes and what stays: [`build-tasks.md`](docs/delegation/build-tasks.md) §9, Cleanup.
@@ -93,20 +93,20 @@ harlo machine ls                       # state, harlo version, logins
 harlo machine login vps                # opens only the SSH, Claude or GitHub login that is needed
 harlo install --machine vps            # install there, cloning only when there is no checkout
 harlo install --check --machine vps
-harlo ls --machine vps                 # its tasks; also show <id> and attach <id>
-harlo artifacts <id> --machine vps     # its results; add report.md or change to read one
-harlo new "<task>" --repo ~/work/app --machine vps   # start a task there; also answer <id> "<text>", retry <id>
-harlo land <id> --machine vps          # also pr open|merge <id> and trust <id>
-harlo push <id> --machine vps          # push the main it landed on; a land pushes nothing
+harlo task ls --machine vps            # its tasks; also task show <id> and lead attach <id>
+harlo task artifacts <id> --machine vps   # its results; add report.md or change to read one
+harlo task new "<task>" --repo ~/work/app --machine vps   # start a task there; also task answer <id> "<text>", task retry <id>
+harlo task land <id> --machine vps     # also pr open|merge <id> and task trust <id>
+harlo task push <id> --machine vps     # push the main it landed on; a land pushes nothing
 harlo update --machine vps             # push harlo first: machines get it from GitHub
 ```
 
 `harlo board` shows the tasks of all of them on one board: `m` chooses a machine, `u` updates and `a` logs
 in to one that has a line above the footer. Every key works on their cards, and `n` asks which machine. In a Claude
-chat, "delegate this on vps" does the same as `harlo new --machine vps`.
+chat, "delegate this on vps" does the same as `harlo task new --machine vps`.
 
 Without `--machine` these commands act on this computer. Exit 3 means nothing was sent, 4 that it may have been:
-look with `harlo ls --machine vps` before you send again.
+look with `harlo task ls --machine vps` before you send again.
 
 See [`machines.md`](docs/delegation/machines.md).
 

@@ -1,4 +1,4 @@
-// `harlo attach`: the chat of a task's lead, here or on another machine (docs/delegation/machines.md §3).
+// `harlo lead attach`: the chat of a task's lead, here or on another machine (docs/delegation/machines.md §3).
 package main
 
 import (
@@ -50,7 +50,7 @@ func (c *chat) here() error {
 	return nil
 }
 
-// there opens a terminal on the machine that runs `harlo attach` there, and attaches the user to it. The
+// there opens a terminal on the machine that runs `harlo lead attach` there, and attaches the user to it. The
 // terminal is removed when the user is back; the lead keeps running.
 func (c *chat) there() error {
 	m, err := findMachine(c.machine)
@@ -62,7 +62,7 @@ func (c *chat) there() error {
 	t := remoteTerminal{
 		m:     m,
 		name:  chatName(c.id),
-		argv:  []string{"sh", "-c", harloRun + `harlo_run "$@"`, "harlo", "attach", c.id},
+		argv:  []string{"sh", "-c", harloRun + `harlo_run "$@"`, "harlo", "lead", "attach", c.id},
 		ended: func(address string) error { return whyChatFailed(m, address) },
 		left:  "its end of the chat",
 	}
@@ -97,7 +97,7 @@ func chatName(id string) string {
 	return fmt.Sprintf("chat-%s-%x", task[:min(len(task), 20)], random)
 }
 
-// whyChatFailed is the failure of `harlo attach` in the terminal at address: nil when it still runs, as
+// whyChatFailed is the failure of `harlo lead attach` in the terminal at address: nil when it still runs, as
 // after the user detached, or ended well.
 func whyChatFailed(m hcMachine, address string) error {
 	state, err := terminalState(address)

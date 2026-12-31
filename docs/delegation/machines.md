@@ -9,8 +9,8 @@ how a machine is installed, updated and logged in. Decision record:
 ```
 laptop                                   big-mac
 harlo board ─┬─ local tasks              ~/.harlo/delegations, intake
-             └─ hc exec --on big-mac ──► harlo ls --json ──► its files and scripts
-agent ─────────  harlo new --machine ──► harlo new ──► request.sh ──► its watcher, its leads
+             └─ hc exec --on big-mac ──► harlo task ls --json ──► its files and scripts
+agent ─────────  harlo task new --machine ──► harlo task new ──► request.sh ──► its watcher, its leads
 ```
 
 ## 1. Rules
@@ -31,9 +31,9 @@ agent ─────────  harlo new --machine ──► harlo new ─�
 
 | Kind | Commands | Way |
 |---|---|---|
-| reads and short writes | `ls`, `show`, `artifacts`, `version`, `new`, `answer`, `retry`, `request`, `intake` | `hc exec --on m` |
-| long work | `land`, `pr`, `push`, `install`, `update` | an hc terminal there: `hc run --on m --bg --no-parent`, then `hc wait` and `hc read` |
-| needs the user's keyboard | `attach`, logins, accepting a repo's trust | an hc terminal there that the user attaches to |
+| reads and short writes | `task ls`, `task new`, `task show`, `task artifacts`, `task answer`, `task retry`, `request`, `intake`, `version` | `hc exec --on m` |
+| long work | `task land`, `task push`, `pr`, `install`, `update` | an hc terminal there: `hc run --on m --bg --no-parent`, then `hc wait` and `hc read` |
+| needs the user's keyboard | `lead attach`, logins, accepting a repo's trust | an hc terminal there that the user attaches to |
 | the two hc cannot talk to each other | `version`, `update` | plain ssh in the user's terminal, to the address hc has for `m` |
 | hc is not there yet | the first `machine add` | plain ssh in the user's terminal, to the target given |
 
@@ -50,7 +50,7 @@ agent ─────────  harlo new --machine ──► harlo new ─�
   null and failed. The text comes from `hc read` and is only shown, never parsed. The terminal is removed after that.
   Two callers can wait on one run: the one that comes too late for the text still reports how it ended, or exits 4 when
   it did not learn even that.
-- Nobody is there to type while a `land`, `pr` or `push` runs, so git and ssh fail in it instead of asking.
+- Nobody is there to type while a `task land`, `task push` or `pr` runs, so git and ssh fail in it instead of asking.
 
 A command with `--machine` exits with the code of the command that ran there (`install` and `update`: 1 when it
 failed), else with 3 (nothing was sent),
@@ -66,32 +66,34 @@ incompatible harlo: `u` updates that checkout and never makes a second one.
 
 ## 2. Commands
 
+A command is `harlo <thing> <action> <id>`; `board`, `version`, `install` and `update` stay at the top level.
+
 All take `--machine <name>`, except `board` and `machine`. Without it they act on this machine.
-All but `board`, `attach` and `trust` print JSON with `--json` and when piped. A `harlo install` that another machine runs for its user
-prints text also when piped. The content of an artifact (`harlo artifacts <id> <path>`) prints as it is, also when
+All but `board`, `lead attach` and `task trust` print JSON with `--json` and when piped. A `harlo install` that another machine runs for its user
+prints text also when piped. The content of an artifact (`harlo task artifacts <id> <path>`) prints as it is, also when
 piped; only `--json` wraps it. Its list follows the rule.
 
 | Command | Does | Wraps |
 |---|---|---|
-| `harlo board` | the interactive board, all machines | |
-| `harlo version` | version, commit and compatibility number | |
-| `harlo ls` | everything the board needs from one machine, in one call: the same version fields, whether that machine needs an update, whether the watcher is live, tasks, Requests (pending and failed), intakes, live leads, pings and the seen count | `task_rows`, `hc ls` |
-| `harlo show <id>` | Summary data, `task.md`, for research the report, and the output of a failed intake | |
-| `harlo artifacts <id> [<path>]` | lists a task's results; prints one file of its folder, or with `change` a build's diff | `git diff` |
-| `harlo attach <id>` | opens the current lead's chat | `hc attach` |
+| `harlo task ls` | everything the board needs from one machine, in one call: the same version fields, whether that machine needs an update, whether the watcher is live, tasks, Requests (pending and failed), intakes, live leads, pings and the seen count | `task_rows`, `hc ls` |
+| `harlo task new "<text>" [--repo <path>]` | writes a Request | `request.sh` |
+| `harlo task show <id>` | Summary data, `task.md`, for research the report, and the output of a failed intake | |
+| `harlo task artifacts <id> [<path>]` | lists a task's results; prints one file of its folder, or with `change` a build's diff | `git diff` |
+| `harlo task answer <id> "<text>"` | answers a paused task | `request.sh --id --answer` |
+| `harlo task retry <id>` | retries a task that could not launch | `request.sh --id` |
+| `harlo task trust <id>` | accepts the repo's trust for a paused task, in a terminal | `launch-checks.sh accept` |
+| `harlo task land <id>` | lands a done build | `land.sh` |
+| `harlo task push <id>` | pushes the local main of a landed task's repo, never forced (§3, Landing) | `git push` |
+| `harlo task drop <id>` | drops a task: stops its lead, removes what it created and its checkout, keeps the branch and the results; refuses a landed task and one with a pull request | `drop.sh` |
+| `harlo lead attach <id>` | opens the current lead's chat | `hc attach` |
+| `harlo pr open\|merge <id>` | delivers through a pull request | `pr.sh` |
+| `harlo machine add\|ls\|login\|rm` | manages machines (§4) | `hc machine` |
 | `harlo pings seen <count>` | marks the first `<count>` lines of the inbox as seen | |
 | `harlo watcher start` | starts the watcher when it is not live | `request.sh` |
-| `harlo new "<text>" [--repo <path>]` | writes a Request | `request.sh` |
-| `harlo answer <id> "<text>"` | answers a paused task | `request.sh --id --answer` |
-| `harlo retry <id>` | retries a task that could not launch | `request.sh --id` |
-| `harlo land <id>` | lands a done build | `land.sh` |
-| `harlo drop <id>` | drops a task: stops its lead, removes what it created and its checkout, keeps the branch and the results; refuses a landed task and one with a pull request | `drop.sh` |
-| `harlo pr open\|merge <id>` | delivers through a pull request | `pr.sh` |
-| `harlo push <id>` | pushes the local main of a landed task's repo, never forced (§3, Landing) | `git push` |
-| `harlo trust <id>` | accepts the repo's trust for a paused task, in a terminal | `launch-checks.sh accept` |
+| `harlo board` | the interactive board, all machines | |
+| `harlo version` | version, commit and compatibility number | |
 | `harlo install [--check]` | installs or repairs harlo (§5) | |
 | `harlo update` | pulls, rebuilds, installs (§6) | |
-| `harlo machine add\|ls\|login\|rm` | manages machines (§4) | `hc machine` |
 
 The board's smaller actions also have commands, since the board needs them on other machines:
 
@@ -103,7 +105,7 @@ The board's smaller actions also have commands, since the board needs them on ot
 
 - A text goes last; `--` before it lets it start with a `-`.
 - `--repo` with `--machine` is a path there: a full one, or one from `~/`.
-- A lead and its roles are denied `land`, `drop`, `pr`, `push` and `trust`, here and with `--machine`
+- A lead and its roles are denied `task land`, `task push`, `task trust`, `task drop` and `pr`, here and with `--machine`
   ([build-tasks.md](build-tasks.md) §9, Delivery fence).
 
 ### Artifacts
@@ -112,7 +114,7 @@ A task's results are what lies in `<task folder>/artifacts/`; the research repor
 made before that folder has `report.md` at the top level: every reader takes `artifacts/report.md`, else that one,
 and no file is moved.
 
-`harlo artifacts <id>` lists the results: first `change` (build), then `report.md`, then every other file in
+`harlo task artifacts <id>` lists the results: first `change` (build), then `report.md`, then every other file in
 `artifacts/`, those of a subfolder with their path. There are no folder rows. A name means the file in
 `artifacts/`, else the one in the task folder, so a cited source such as `raw/x.txt` opens too.
 
@@ -128,7 +130,7 @@ Piped, content is byte for byte, of any type and size. On a terminal, with `--js
 board, a binary file or one over 1 MiB is not printed: harlo says what it is and where it lies (a large `change`:
 the `git` command that shows it). Text on a terminal and on the board has its escape sequences removed.
 
-Times in `harlo ls --json` carry their UTC offset, so machines in different time zones agree on ages.
+Times in `harlo task ls --json` carry their UTC offset, so machines in different time zones agree on ages.
 
 ## 3. Board
 
@@ -154,7 +156,7 @@ Times in `harlo ls --json` carry their UTC offset, so machines in different time
 - Every key works on a remote card as on a local one. One land, pull request, merge or drop runs at a time per machine.
 - A fix the user must run (`Next: run: …`, a script's "finish with …") is shown in the form that runs on the
   card's machine.
-- Enter on a remote card opens a terminal on that machine that runs `harlo attach <id>` (`hc attach` in its leads
+- Enter on a remote card opens a terminal on that machine that runs `harlo lead attach <id>` (`hc attach` in its leads
   session), and attaches to it. When the user returns to the board, the board kills and removes that terminal; the
   lead behind it keeps running. When the line was lost meanwhile, the board removes it once the machine can be read again.
 
@@ -181,7 +183,7 @@ Times in `harlo ls --json` carry their UTC offset, so machines in different time
 ### Refresh
 
 - Local tasks refresh as in [board.md](board.md) (folder watch and `hc events`).
-- Each other machine gets one `harlo ls` every 15 s, and at once after an action on it. At most one
+- Each other machine gets one `harlo task ls` every 15 s, and at once after an action on it. At most one
   call per machine runs at a time. A call's cost is one pass over that machine's task folders.
 - Reconnecting: hc reports `connecting`, or it reports `connected` and a read failed with hc's error kind
   `unavailable`. Offline: hc reports `unreachable`, `needs_login` or `needs_update`, or the machine has no harlo. An
@@ -204,7 +206,7 @@ versions only (§6); without one on either side there is no such line.
 | unreachable, also when ssh waits for a browser check | `○ small-mack: unreachable · a log in` | the last known ones of this board run, marked `○`, actions off |
 | SSH login expired | `○ big-mac: needs login · a log in` | same |
 | harlo not installed | `○ vps: harlo not installed · u install` | none |
-| `harlo ls` failed | `big-mac: harlo ls failed: <cause>` | the last known ones, actions off |
+| `harlo task ls` failed | `big-mac: harlo task ls failed: <cause>` | the last known ones, actions off |
 | older, compatible | `big-mac: harlo runs an older version (1.2.0 d2bae16 → 1.3.0 1481a49) · u update` | shown, actions work |
 | newer, compatible | `big-mac: harlo runs a newer version (1.4.0 … ← 1.3.0 …) · u update this machine` | shown, actions work |
 | incompatible | `big-mac: incompatible harlo (1.3.0 → 2.0.0) · u update` | none |
@@ -226,8 +228,8 @@ says that the machine is unreachable, still connecting or needs a login was noth
 counts as may have been sent. The form keeps the text, says
 `may have been sent`, and blocks sending again until that machine was read successfully and the user can see
 whether the Request is there: the form then lists what is new there since the send. Closing the form keeps the text
-and the block. An answer and a retry are Requests too and follow the same rule. `harlo new --machine` reports this case with its own exit code and
-`may have been sent, check harlo ls --machine <m>`, so an agent does not simply retry.
+and the block. An answer and a retry are Requests too and follow the same rule. `harlo task new --machine` reports this case with its own exit code and
+`may have been sent, check harlo task ls --machine <m>`, so an agent does not simply retry.
 
 ### Pings
 
@@ -239,10 +241,10 @@ the ping waits.
 ### Landing
 
 `L` lands on the local main of the machine that holds the task. Nothing is pushed. The result shows
-the push command in a form that runs from here: `harlo push <id> --machine big-mac`. On this machine it shows the
+the push command in a form that runs from here: `harlo task push <id> --machine big-mac`. On this machine it shows the
 `git push` of `land.sh`.
 
-`harlo push <id>` runs a plain `git push` in the task's repo on the machine that holds it. It refuses when the task is
+`harlo task push <id>` runs a plain `git push` in the task's repo on the machine that holds it. It refuses when the task is
 not landed or when main is not checked out there. It has no time limit, since the repo's hooks run in it, and exits 4
 when git was stopped halfway. Only the user runs it: no board, lead, script or skill does.
 
@@ -283,7 +285,7 @@ hc reports an SSH login that waits for a browser check (Tailscale) as `unreachab
 state too: there ssh shows the link, or the reason why the machine cannot be reached.
 
 SSH state is read on every refresh. Claude is checked on `harlo machine ls`, when the board opens and before
-`harlo new`: a new task on a machine with Claude logged out is refused. GitHub is checked on
+`harlo task new`: a new task on a machine with Claude logged out is refused. GitHub is checked on
 `harlo machine ls` and before `harlo pr`. The command that needs the login checks it on the machine it runs on;
 a check that gives no answer does not block.
 `claude auth status` only says that a credential is configured; it does not ask the server. Claude counts as logged out
@@ -365,8 +367,10 @@ harlo nor hc. Where harlo is installed, the harlo there installs its own hc.
   `git describe --match 'v*'`, so commits after a release show: `1.2.0-4-g1481a49`. Before the first
   release it is `0.0.0-<commits>-g<sha>`. The rule is in `cli/update.sh`, for `install.sh` and `harlo update`.
 - The major number is also a constant in the code: the compatibility number. It is raised in the same commit
-  that breaks the output of `harlo ls --json`. `harlo ls` and `harlo version` send it as its own field, and
-  compatibility compares only that field. Another number is incompatible, and so is a harlo without `harlo ls`.
+  that breaks the output of `harlo task ls --json` or renames or removes a command. `version`, `install` and
+  `update` keep their names, since the version check and the way out of an incompatible pair use them.
+  `harlo task ls` and `harlo version` send it as its own field, and compatibility compares only that field. Another
+  number is incompatible, and so is a harlo without `harlo task ls`.
 - With the same number, only the released versions `X.Y.Z` are compared, in `harlo machine ls` and on the board:
   another release is compatible and warns as older or newer. Commits after a release count as that release, so
   `1.2.0-4-g…` is the same as `1.2.0`. A side without a release (`dev` from a plain `go build`, or `0.0.0-…`) is not
@@ -381,7 +385,7 @@ harlo nor hc. Where harlo is installed, the harlo there installs its own hc.
   types (docs, refactor, chore) are left out. It refuses a `CHANGELOG.md` with uncommitted edits, and a failed release
   leaves the file, the commits and the tags as they were.
 - No other commit carries a version bump or a changelog line, since parallel builds would conflict on it.
-- A test compares the output of `harlo ls --json` with a saved sample, so a breaking change is noticed.
+- A test compares the output of `harlo task ls --json` with a saved sample, so a breaking change is noticed.
 - The hc pin is one constant in the repo. Raising it is its own commit, after the test suite and one
   real task pass on the new hc.
 
@@ -405,7 +409,7 @@ harlo nor hc. Where harlo is installed, the harlo there installs its own hc.
 
 ## 7. Delegating from a chat
 
-"Delegate this on big-mac" in a Claude session becomes one `harlo new --machine big-mac`. The intake
+"Delegate this on big-mac" in a Claude session becomes one `harlo task new --machine big-mac`. The intake
 runs there and pings the board, not the chat. It cannot see the chat, local files or unpushed commits,
 so the session writes a self-contained text, and stops and says so when the task needs something that
 exists only on this machine. The steps are in `skills/delegate/on-machine.md`, which the `/delegate` skill reads when
@@ -417,9 +421,9 @@ Each is one build task, landed before the next starts.
 
 1. **Install:** `install.sh`, `harlo install`, `harlo version`, the first tag and the release script, the hc pin.
 2. **Machines:** `harlo machine`, logins, `harlo update`, install and update on another machine.
-3. **See:** `ls`, `show`, `attach`, mark pings seen, start the watcher, the merged board, the machine lines and
+3. **See:** `task ls`, `task show`, `lead attach`, mark pings seen, start the watcher, the merged board, the machine lines and
    popup, `u` and `a`. Action keys on a remote card say that they do not work there yet.
-4. **Act:** `new`, `answer`, `retry`, `trust`, `land`, `pr`, the smaller board actions, delegating from a chat.
+4. **Act:** `task new`, `task answer`, `task retry`, `task trust`, `task land`, `pr`, the smaller board actions, delegating from a chat.
 
 Questions a build must settle by testing on a real machine:
 

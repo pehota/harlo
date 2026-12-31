@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// chatWorld is a world with one machine whose `harlo attach` ends well.
+// chatWorld is a world with one machine whose `harlo lead attach` ends well.
 func chatWorld(t *testing.T) (*world, *fakeMachine) {
 	t.Helper()
 	w := newWorld(t)
@@ -17,7 +17,7 @@ func chatWorld(t *testing.T) (*world, *fakeMachine) {
 	return w, there
 }
 
-// attachThere runs `harlo attach --machine vps` and returns its exit code and what it said.
+// attachThere runs `harlo lead attach --machine vps` and returns its exit code and what it said.
 func attachThere(t *testing.T) (int, string) {
 	t.Helper()
 	var s session

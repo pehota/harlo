@@ -34,10 +34,10 @@ type action struct {
 }
 
 var (
-	landAction   = action{script: "land.sh", words: []string{"land"}, name: "land", running: "landing", success: "landed", timeout: &landTimeout}
+	landAction   = action{script: "land.sh", words: []string{"task", "land"}, name: "land", running: "landing", success: "landed", timeout: &landTimeout}
 	openPRAction = action{script: "pr.sh", command: []string{"open"}, words: []string{"pr", "open"}, name: "open PR", running: "opening PR for", success: "opening PR", timeout: &openPRTimeout}
 	mergeAction  = action{script: "pr.sh", command: []string{"merge"}, words: []string{"pr", "merge"}, name: "merge", running: "merging", success: "merged", timeout: &mergeTimeout}
-	dropAction   = action{script: "drop.sh", words: []string{"drop"}, name: "drop", running: "dropping", success: "dropped", timeout: &dropTimeout}
+	dropAction   = action{script: "drop.sh", words: []string{"task", "drop"}, name: "drop", running: "dropping", success: "dropped", timeout: &dropTimeout}
 )
 
 // runningAction is the action in flight; a zero id means none.

@@ -74,7 +74,7 @@ type fleetMsg struct {
 	at       time.Time
 }
 
-// remoteReadMsg is one `harlo ls` of another machine. version is what the harlo there said, when it did.
+// remoteReadMsg is one `harlo task ls` of another machine. version is what the harlo there said, when it did.
 type remoteReadMsg struct {
 	id      string
 	version versionInfo
@@ -125,11 +125,11 @@ func listCmd() tea.Cmd {
 	}
 }
 
-// readRemoteCmd reads one machine. A harlo too old for `ls` is asked for its version alone.
+// readRemoteCmd reads one machine. A harlo too old for `task ls` is asked for its version alone.
 func readRemoteCmd(m hcMachine) tea.Cmd {
 	return func() tea.Msg {
 		msg := remoteReadMsg{id: m.ID, started: time.Now()}
-		out, err := askThere(m, "ls")
+		out, err := askThere(m, "task", "ls")
 		if err == nil {
 			msg.version, msg.snap, err = decodeLs(out)
 		} else if isKind(err, tooOld) {
@@ -481,9 +481,9 @@ func (m model) input(r *remoteMachine) BuildInput {
 func fixThere(text, id, machine string) string {
 	switch {
 	case strings.HasPrefix(text, "run: ") && strings.Contains(text, "launch-checks.sh accept "):
-		return "run: harlo trust " + id + " --machine " + machine
+		return "run: harlo task trust " + id + " --machine " + machine
 	case strings.HasPrefix(text, "git -C ") && strings.HasSuffix(text, " push"):
-		return "harlo push " + id + " --machine " + machine
+		return "harlo task push " + id + " --machine " + machine
 	}
 	if command, ok := strings.CutPrefix(text, "run: "); ok {
 		return "on " + machine + ": " + command

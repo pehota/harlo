@@ -1,5 +1,5 @@
-// The commands that show one machine and the smaller actions on it: `harlo ls`, `show`, `artifacts`,
-// `attach`, `pings seen` and `watcher start`, here and with --machine (docs/delegation/machines.md §2).
+// The commands that show one machine and the smaller actions on it: `harlo task ls|show|artifacts`,
+// `lead attach`, `pings seen` and `watcher start`, here and with --machine (docs/delegation/machines.md §2).
 package main
 
 import (
@@ -20,7 +20,7 @@ func see(c console, line commandLine) int {
 	// must not believe the same of itself.
 	os.Unsetenv("HARLO_ELSEWHERE")
 	switch line.Command {
-	case "show", "attach", "artifacts":
+	case "task show", "lead attach", "task artifacts":
 		if !validID(line.Operand) {
 			return c.fail(fmt.Errorf("%q is not a task id", line.Operand))
 		}
@@ -34,13 +34,13 @@ func see(c console, line commandLine) int {
 		return c.fail(errors.New(causeOf(err)))
 	}
 	switch line.Command {
-	case "ls":
+	case "task ls":
 		return listTasks(c, cfg, line.Machine)
-	case "show":
+	case "task show":
 		return showTask(c, cfg, line)
-	case "artifacts":
+	case "task artifacts":
 		return showArtifacts(c, cfg, line)
-	case "attach":
+	case "lead attach":
 		if err := (&chat{cfg: cfg, machine: line.Machine, id: line.Operand, console: c}).Run(); err != nil {
 			return c.fail(err)
 		}
@@ -60,7 +60,7 @@ func validID(id string) bool {
 func listTasks(c console, cfg Config, machine string) int {
 	now := time.Now()
 	if machine != "" {
-		return c.fromThere(machine, []string{"ls"}, func(out []byte) error {
+		return c.fromThere(machine, []string{"task", "ls"}, func(out []byte) error {
 			_, s, err := decodeLs(out)
 			if err == nil {
 				writeList(c, s, cfg, s.buildInput(now, machine))
@@ -80,14 +80,14 @@ func listTasks(c console, cfg Config, machine string) int {
 	return 0
 }
 
-// localSnapshot is the read of this machine that `harlo ls` reports.
+// localSnapshot is the read of this machine that `harlo task ls` reports.
 func localSnapshot(cfg Config, now time.Time) snapshot {
 	s, _ := readSnapshot(cfg, now) // the error is among its Errors
 	s.NeedsUpdate = setupIsBehind()
 	return s
 }
 
-// writeList is `harlo ls` for a person: the cards by column.
+// writeList is `harlo task ls` for a person: the cards by column.
 func writeList(c console, s snapshot, cfg Config, in BuildInput) {
 	watcher := "unknown"
 	switch {
@@ -134,7 +134,7 @@ func writeList(c console, s snapshot, cfg Config, in BuildInput) {
 
 func showTask(c console, cfg Config, line commandLine) int {
 	if line.Machine != "" {
-		return c.fromThere(line.Machine, []string{"show", line.Operand}, func(out []byte) error {
+		return c.fromThere(line.Machine, []string{"task", "show", line.Operand}, func(out []byte) error {
 			r, err := decodeShow(out)
 			if err == nil {
 				writeShow(c.Out, r)
@@ -154,7 +154,7 @@ func showTask(c console, cfg Config, line commandLine) int {
 	return 0
 }
 
-// readShow reads one task for `harlo show`.
+// readShow reads one task for `harlo task show`.
 func readShow(cfg Config, id string) (showReport, error) {
 	intake := intakeOutput(cfg, id)
 	in, err := loadSummaryInput(cfg, Card{ID: id})
@@ -188,7 +188,7 @@ func intakeOutput(cfg Config, id string) string {
 	return ""
 }
 
-// writeShow is `harlo show` for a person: the files as they are.
+// writeShow is `harlo task show` for a person: the files as they are.
 func writeShow(w io.Writer, r showReport) {
 	io.WriteString(w, r.TaskMD)
 	if r.Report != "" {

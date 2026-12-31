@@ -74,7 +74,7 @@ func (r *remoteMachine) line() (machineLine, bool) {
 	case r.conn == connReconnecting:
 		return say("reconnecting", "", "")
 	case r.failure != "":
-		return say("harlo ls failed", "", ": harlo ls failed: "+r.failure)
+		return say("harlo task ls failed", "", ": harlo task ls failed: "+r.failure)
 	case r.other:
 		fix := "u update"
 		if l.here = r.hereIsOlder(); l.here {
@@ -108,7 +108,7 @@ func release(v versionInfo) string { return strings.TrimSpace(v.Version + " " + 
 
 // hereIsOlder: of two harlo that do not fit together this machine's is the older one.
 func (r *remoteMachine) hereIsOlder() bool {
-	return r.other && r.missing == "" && r.version.Version != "" && compareVersions(r.version, buildVersion()) == orderThereNewer
+	return r.other && r.version.Version != "" && compareVersions(r.version, buildVersion()) == orderThereNewer
 }
 
 // versions is ` (there → here)` of an incompatible pair, the arrow towards the newer one; "" when the

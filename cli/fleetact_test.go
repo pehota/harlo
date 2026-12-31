@@ -195,10 +195,10 @@ func TestUpdateAndLoginActOnTheLinesMachine(t *testing.T) {
 		args      string
 		here      bool
 	}{
-		{name: "older", key: "u", msg: remoteReadMsg{id: "id-vps", version: versionInfo{Version: "1.2.0", Compatibility: 1}, snap: tasksThere()}, args: "update --machine vps"},
+		{name: "older", key: "u", msg: remoteReadMsg{id: "id-vps", version: versionInfo{Version: "1.2.0", Compatibility: compatibility}, snap: tasksThere()}, args: "update --machine vps"},
 		{name: "not installed", key: "u", msg: readFailed("vps", &remoteError{Kind: notInstalled}), args: "install --machine vps"},
 		{name: "not built", key: "u", msg: readFailed("vps", &remoteError{Kind: notBuilt}), args: "update --machine vps"},
-		{name: "this is older", key: "u", msg: remoteReadMsg{id: "id-vps", version: versionInfo{Version: "1.4.0", Compatibility: 1}, snap: tasksThere()}, args: "update", here: true},
+		{name: "this is older", key: "u", msg: remoteReadMsg{id: "id-vps", version: versionInfo{Version: "1.4.0", Compatibility: compatibility}, snap: tasksThere()}, args: "update", here: true},
 		{name: "claude", key: "a", msg: claudeMsg{id: "id-vps", state: loggedOut}, args: "machine login vps"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

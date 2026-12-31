@@ -553,7 +553,7 @@ A repo whose own docs say its Jira status follows PRs is left to that flow.
    | in `pr`, after a round was published; its PR closed without a merge | `pr.sh publish`, `finish` | the same |
    | `landed` | `land.sh`, `pr.sh finish` | the same, the checkout, and the branch once nothing needs it (below) |
    | stopped | the sweep, once the lead is gone | the same and the checkout; the branch stays |
-   | dropped | `drop.sh` (`harlo drop`, `D` on the board) | as stopped |
+   | dropped | `drop.sh` (`harlo task drop`, `D` on the board) | as stopped |
    | declined, cancelled, never launched | `intake.sh`, the watcher's chain cancel | as stopped |
    | anything else (paused, a round running, a crashed lead) | nobody; a call is refused | nothing, the task goes on |
 
@@ -670,8 +670,9 @@ redirect. No lead needs them: the user, the board and the watcher run them, and 
 them passes (`cat`, `grep`, `git diff`, `shellcheck`, `bash -n`), and so do their tests (`test-pr.sh`). It goes by the
 file name, so a script of the repo that is called `pr.sh`, `land.sh` or `drop.sh` is denied too. Known limits: those of the GitHub
 fence, a copy under another name, and the script fed to a shell on stdin (`bash < pr.sh`).
-`harlo land`, `drop`, `pr`, `push` and `trust` are denied the same way, here and with `--machine`, also through `go run`: they
-run these scripts, push main or grant trust ([machines.md](machines.md) §2).
+`harlo pr` and `harlo task land|push|trust|drop` are denied the same way, here and with `--machine`, also through `go run`: they
+run these scripts, push main or grant trust ([machines.md](machines.md) §2). The same words right after `harlo` are denied
+too, since another installed harlo may know them.
 Proof: `test-handoff-gate.sh`.
 
 **Accepted risks of the repo cwd** (he accepted them 2026-12-06):

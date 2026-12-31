@@ -592,7 +592,7 @@ done
 DELIVERY='bash "$HARLO_DELEGATE/pr.sh" merge x'
 fence_of() { case "$1" in gh*) echo gh_fence ;; git*) echo git_stash ;; *) echo delivery ;; esac; }
 delivery() { in_process block_delivery "$1"; }
-for c in 'gh pr merge 5' 'git stash pop' "$DELIVERY" 'harlo land x'; do
+for c in 'gh pr merge 5' 'git stash pop' "$DELIVERY" 'harlo task land x'; do
   for before in 'gtimeout 30' 'timeout --signal KILL 30' 'nice' 'nice -n 10' 'caffeinate -t 60' 'caffeinate -i' 'stdbuf -oL' 'stdbuf -o L' '/usr/bin/env' '/usr/bin/nice -10' \
     '2>/dev/null' '2> /dev/null' '</dev/null' '>out 2>&1' '2>&1' '>&2' '&>/dev/null' '>| out' '<<<x' '{fd}>out' 'env 2>/dev/null' 'timeout 2>/dev/null 5' 'X=1 >out nice'; do
     "$(fence_of "$c")" "$before $c"; assert_eq "2|" "$RC|$OUT" "fence: '$before $c' -> exit 2"
@@ -633,22 +633,31 @@ for c in 'harlo land x' 'harlo pr open x' 'harlo pr merge x' 'harlo push x' 'har
   'HARLO_ELSEWHERE=1 harlo land x' 'sudo -E harlo land x' 'caffeinate -s harlo land x' 'cd /w && harlo push x' 'echo "$(harlo land x)"' 'harlo --machine $(cat m) land x' \
   'echo x | xargs harlo land' 'harlo \
   land x' 'go run . land x' 'go run ./cli push x' 'cd cli && go run . pr merge x' 'go -C cli run . trust x' 'go run -race ./cli --machine box land x' \
-  'go run /w/cli land x' 'go run github.com/pehota/harlo/cli land x' 'go run *.go land x' 'harlo drop x' 'harlo drop x --machine box' 'harlo --machine box drop x' 'go run ./cli drop x'; do
+  'go run /w/cli land x' 'go run github.com/pehota/harlo/cli land x' 'go run *.go land x' 'harlo drop x' 'harlo drop x --machine box' 'harlo --machine box drop x' 'go run ./cli drop x' \
+  'harlo task land x' 'harlo task push x' 'harlo task trust x' 'harlo task drop x' 'harlo --machine box task land x' 'harlo --machine=box task push x' 'harlo task --machine box land x' \
+  'harlo task land x --machine box' 'harlo task land --json x' 'harlo --json task --repo /r trust x' 'harlo -- task land x' 'harlo task -- drop x' '/usr/local/bin/harlo task land x' \
+  '"/a b/harlo" task push x' 'harlo "task" "land" x' "harlo ta'sk' la\nd x" 'sudo -E harlo task land x' 'HARLO_ELSEWHERE=1 harlo task push x' 'cd /w && harlo task drop x' \
+  'echo "$(harlo task land x)"' 'echo x | xargs harlo task land' 'harlo task \
+  land x' 'go run . task land x' 'go run ./cli task push x' 'cd cli && go run . task trust x' 'go -C cli run . task drop x' 'go run -race ./cli --machine box task land x' \
+  'go run github.com/pehota/harlo/cli task land x' 'go run *.go task land x'; do
   delivery "$c"; assert_eq "2|" "$RC|$OUT" "delivery: '$c' -> exit 2"
 done
-assert_has "harlo land, pr, push, trust and drop" "$ERR" "delivery: the deny names the harlo commands"
+assert_has "harlo pr and harlo task land, push, trust and drop" "$ERR" "delivery: the deny names the harlo commands"
 assert_has "user" "$ERR" "delivery: the deny says who may"
 for c in 'harlo ls' 'harlo ls --machine box --json' 'harlo show x' 'harlo version' 'harlo new "land the plane"' 'harlo new --machine box --repo /r -- "push it"' \
   'harlo answer x land' 'harlo answer x "trust me"' 'harlo --machine box retry x' 'harlo machine ls' 'harlo board' 'harlo' 'which harlo' 'command -v harlo' \
   'echo harlo land x' 'grep -n "harlo land" README.md' 'cat cli/land.go' 'git commit -m "feat: harlo push"' 'go run . ls' 'go test ./cli' 'go build ./cli' \
-  'go run ./cmd/tool push' "cat > f <<'EOF'
+  'go run ./cmd/tool push' 'harlo task' 'harlo task ls' 'harlo task ls --machine box --json' 'harlo task show x' 'harlo task show land' 'harlo task new "land it"' 'harlo task new land' \
+  'harlo task new --machine box --repo /r -- "push it"' 'harlo task answer x land' 'harlo task answer x "trust me"' 'harlo --machine box task retry x' 'harlo task artifacts x drop' 'harlo lead attach x' \
+  'harlo lead attach land' 'echo harlo task land x' 'grep -n "harlo task land" README.md' 'git commit -m "feat: harlo task push"' 'go run . task ls' 'go run ./cmd/tool task push' "cat > f <<'EOF'
 harlo land x
+harlo task land x
 EOF"; do
   delivery "$c"; assert_eq "0||" "$RC|$OUT|$ERR" "delivery: '$c' -> exit 0, silent"
 done
-run_hook 'harlo --machine box land x'; assert_eq "2|" "$RC|$OUT" "hook: harlo land -> exit 2"
-RC="$(jq -n '{tool_name:"Bash",agent_type:"verifier",tool_input:{command:"harlo push x --machine box"}}' | DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" >/dev/null 2>&1; echo $?)"
-assert_eq 2 "$RC" "hook: harlo push in a role -> exit 2"
+run_hook 'harlo --machine box task land x'; assert_eq "2|" "$RC|$OUT" "hook: harlo task land -> exit 2"
+RC="$(jq -n '{tool_name:"Bash",agent_type:"verifier",tool_input:{command:"harlo task push x --machine box"}}' | DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" >/dev/null 2>&1; echo $?)"
+assert_eq 2 "$RC" "hook: harlo task push in a role -> exit 2"
 
 run_hook 'bash "$HARLO_DELEGATE/pr.sh" merge x'; assert_eq "2|" "$RC|$OUT" "hook: pr.sh merge -> exit 2"
 RC="$(jq -n '{tool_name:"Bash",agent_type:"implementor",tool_input:{command:"bash /h/land.sh x"}}' | DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" >/dev/null 2>&1; echo $?)"

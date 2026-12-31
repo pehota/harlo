@@ -1,6 +1,6 @@
 package main
 
-// The real scripts of skills/delegate behind `harlo drop`, on a scratch delegations folder with the
+// The real scripts of skills/delegate behind `harlo task drop`, on a scratch delegations folder with the
 // package's fake hc.
 
 import (
@@ -66,7 +66,7 @@ func TestDropRealScriptDropsAndRefuses(t *testing.T) {
 	repo.git("worktree", "add", "-q", "-b", "build/finished", checkout)
 
 	drop := func(id string) ran {
-		cmd := exec.Command(self, "drop", id)
+		cmd := exec.Command(self, "task", "drop", id)
 		cmd.Env = append(os.Environ(), "HARLO_AS_CLI=1")
 		cmd.Dir = w.Home
 		var out, errOut strings.Builder
@@ -111,7 +111,8 @@ func TestDropIsDeniedToALeadByTheRealHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	for _, command := range []string{"harlo drop b-1", "harlo drop b-1 --machine box", "harlo --machine box drop b-1"} {
+	for _, command := range []string{"harlo task drop b-1", "harlo task drop b-1 --machine box", "harlo --machine box task drop b-1",
+		"harlo drop b-1", "harlo drop b-1 --machine box", "harlo --machine box drop b-1"} {
 		input, err := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]string{"command": command}})
 		if err != nil {
 			t.Fatal(err)

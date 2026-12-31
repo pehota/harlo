@@ -70,7 +70,7 @@ the user's words, Done when, open questions, last verdict, checks. Never stored.
 **Artifact**:
 A result of a task that the user or an agent reads: a file in the task folder's `artifacts/`
 (the research report is `artifacts/report.md`; an older task has it as `report.md` beside `task.md`), or the code change of a build. Task state and
-working files are not artifacts. `harlo artifacts` lists and prints them
+working files are not artifacts. `harlo task artifacts` lists and prints them
 ([machines.md](docs/delegation/machines.md) §2). A split plan's `artifact` names the one a later task
 reads: `report`, or `branch`, which holds the code change.
 
@@ -148,7 +148,7 @@ elsewhere), and with a landed or stopped build the worktree too. Results and rec
 ([build-tasks.md](docs/delegation/build-tasks.md) §9).
 
 **Dropped**:
-A task the user no longer wants, ended with `harlo drop` or `D` on the board: `Status: done | Now: stopped, dropped`.
+A task the user no longer wants, ended with `harlo task drop` or `D` on the board: `Status: done | Now: stopped, dropped`.
 Its lead is stopped and its cleanup runs; the branch stays.
 
 **run-checks.sh / checks.md**:

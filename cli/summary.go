@@ -24,7 +24,7 @@ type Summary struct {
 	Items      []SummaryItem
 }
 
-// SummaryInput is what projectSummary reads. `harlo show` sends it, all but the Card, which the reading
+// SummaryInput is what projectSummary reads. `harlo task show` sends it, all but the Card, which the reading
 // board has: its json names are part of the contract between machines.
 type SummaryInput struct {
 	Card       Card   `json:"-"`

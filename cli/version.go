@@ -8,8 +8,8 @@ import (
 )
 
 // compatibility is the major version number: it is raised in the commit that breaks what one machine
-// reads from another. release.sh reads this line.
-const compatibility = 1
+// reads from another, incl. by renaming or removing a command. release.sh reads this line.
+const compatibility = 2
 
 // version and commit are set by install.sh with -ldflags -X.
 var version, commit string

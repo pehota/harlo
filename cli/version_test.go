@@ -12,14 +12,14 @@ func TestVersionOutput(t *testing.T) {
 	var plain, asJSON strings.Builder
 	printVersion(&plain, false)
 	printVersion(&asJSON, true)
-	if want := "harlo 1.2.0-4-g1481a49 (commit 1481a49, compatibility 1)\n"; plain.String() != want {
+	if want := "harlo 1.2.0-4-g1481a49 (commit 1481a49, compatibility 2)\n"; plain.String() != want {
 		t.Errorf("plain %q", plain.String())
 	}
 	var got map[string]any
 	if err := json.Unmarshal([]byte(asJSON.String()), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["version"] != "1.2.0-4-g1481a49" || got["commit"] != "1481a49" || got["compatibility"] != float64(1) || len(got) != 3 {
+	if got["version"] != "1.2.0-4-g1481a49" || got["commit"] != "1481a49" || got["compatibility"] != float64(2) || len(got) != 3 {
 		t.Errorf("json %v", got)
 	}
 }

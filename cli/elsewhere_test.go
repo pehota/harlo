@@ -371,7 +371,7 @@ func TestUpdateOfAnotherMachineRefuses(t *testing.T) {
 			u.repo.commit(root, "unpushed", "unpushed")
 		}, "push harlo first"},
 		"this machine older": {func(u updateWorld) {
-			put(t, u.repo.m.Root+"/cli/harlo", "#!/bin/sh\necho '{\"version\": \"9.0.0\", \"commit\": \"0000000\", \"compatibility\": 1}'\n")
+			put(t, u.repo.m.Root+"/cli/harlo", "#!/bin/sh\necho '{\"version\": \"9.0.0\", \"commit\": \"0000000\", \"compatibility\": "+itoa(compatibility)+"}'\n")
 		}, "run `harlo update` here first"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -416,7 +416,7 @@ func TestUpdateFinishesASetupThatIsBehind(t *testing.T) {
 	u := newUpdateWorld(t)
 	head := u.repo.head()
 	put(t, u.repo.m.Root+"/cli/harlo", "#!/bin/sh\n[ \"$1\" != install ] || { echo '{\"ok\":false,\"items\":[{\"part\":\"harlo setup\",\"state\":\"different\"}]}'; exit 1; }\n"+
-		"echo '{\"version\": \""+untagged(1, head)+"\", \"commit\": \""+head[:7]+"\", \"compatibility\": 1}'\n")
+		"echo '{\"version\": \""+untagged(1, head)+"\", \"commit\": \""+head[:7]+"\", \"compatibility\": "+itoa(compatibility)+"}'\n")
 	wants(t, u.run(t, false, "", true), 0)
 	if u.repo.installs() == "" {
 		t.Error("not installed")
@@ -462,7 +462,7 @@ func TestInstallCheckAndUpdateGoOverSSHWhenTheTwoCannotTalk(t *testing.T) {
 	before := u.repo.head()
 	u.repo.publish("feat: one")
 	put(t, u.repo.m.Root+"/cli/harlo", "#!/bin/sh\n[ \"$1\" != install ] || { echo '{\"ok\":true,\"items\":[]}'; exit 0; }\n"+
-		"echo '{\"version\": \"0.1.0\", \"commit\": \""+before[:7]+"\", \"compatibility\": 1}'\n")
+		"echo '{\"version\": \"0.1.0\", \"commit\": \""+before[:7]+"\", \"compatibility\": "+itoa(compatibility)+"}'\n")
 	old := version
 	version = "1.0.0"
 	t.Cleanup(func() { version = old })
@@ -482,7 +482,7 @@ func TestUpdateWhenThisMachineIsBehindSaysToUpdateHere(t *testing.T) {
 	u.save()
 	u.repo.publish("feat: one")
 	head := u.repo.head()
-	put(t, u.repo.m.Root+"/cli/harlo", "#!/bin/sh\necho '{\"version\": \"9.0.0\", \"commit\": \"0000000\", \"compatibility\": 1}'\n")
+	put(t, u.repo.m.Root+"/cli/harlo", "#!/bin/sh\necho '{\"version\": \"9.0.0\", \"commit\": \"0000000\", \"compatibility\": "+itoa(compatibility)+"}'\n")
 	old := version
 	version = "1.0.0"
 	t.Cleanup(func() { version = old })

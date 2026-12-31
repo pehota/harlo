@@ -1,4 +1,4 @@
-// The one read of a machine's tasks, and the report `harlo ls --json` makes of it for the board of another
+// The one read of a machine's tasks, and the report `harlo task ls --json` makes of it for the board of another
 // machine (docs/delegation/machines.md §2, §3). It carries what was read, not cards: the board that reads
 // it computes those with its own rules.
 //
@@ -17,7 +17,7 @@ import (
 
 // snapshot is one read of this machine or, decoded, of another one.
 type snapshot struct {
-	// NeedsUpdate: what harlo there needs is older than pinned. Only `harlo ls` sets it.
+	// NeedsUpdate: what harlo there needs is older than pinned. Only `harlo task ls` sets it.
 	NeedsUpdate bool `json:"needs_update"`
 	// WatcherLive is nil when the live leads could not be read, so nobody knows.
 	WatcherLive *bool        `json:"watcher_live"`
@@ -131,7 +131,7 @@ func toLocal(value, layout string) string {
 	return t.In(time.Local).Format(layout)
 }
 
-// lsReport is what `harlo ls --json` prints.
+// lsReport is what `harlo task ls --json` prints.
 type lsReport struct {
 	versionInfo
 	snapshot
@@ -199,7 +199,7 @@ func decodeReport(stdout []byte, into any) (versionInfo, error) {
 	return v, nil
 }
 
-// decodeLs reads what `harlo ls --json` printed on another machine; its stamps become this machine's.
+// decodeLs reads what `harlo task ls --json` printed on another machine; its stamps become this machine's.
 func decodeLs(stdout []byte) (versionInfo, snapshot, error) {
 	var r lsReport
 	v, err := decodeReport(stdout, &r)
@@ -215,7 +215,7 @@ func decodeLs(stdout []byte) (versionInfo, snapshot, error) {
 	return v, s, nil
 }
 
-// showReport is what `harlo show <id> --json` prints: what the Summary and task.md popups need.
+// showReport is what `harlo task show <id> --json` prints: what the Summary and task.md popups need.
 type showReport struct {
 	versionInfo
 	ID string `json:"id"`
@@ -224,7 +224,7 @@ type showReport struct {
 	Intake string `json:"intake_output"` // what a finished intake of the task said
 }
 
-// decodeShow reads what `harlo show --json` printed on another machine. The reader sets Card.
+// decodeShow reads what `harlo task show --json` printed on another machine. The reader sets Card.
 func decodeShow(stdout []byte) (showReport, error) {
 	var r showReport
 	_, err := decodeReport(stdout, &r)

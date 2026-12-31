@@ -1,5 +1,5 @@
-// The commands that act on a task: `harlo new`, `answer`, `retry`, `request rm|requeue`, `intake rm`,
-// `land`, `drop`, `pr`, `push` and `trust`, here and with --machine (docs/delegation/machines.md §2), and what the
+// The commands that act on a task: `harlo task new|answer|retry|land|drop|push|trust`,
+// `request rm|requeue`, `intake rm` and `pr`, here and with --machine (docs/delegation/machines.md §2), and what the
 // board calls for another machine.
 package main
 
@@ -32,11 +32,11 @@ func act(c console, line commandLine) int {
 	elsewhere := os.Getenv("HARLO_ELSEWHERE") == "1"
 	os.Unsetenv("HARLO_ELSEWHERE")
 	switch line.Command {
-	case "new":
+	case "task new":
 		return sendCommand(c, newRequest{Cwd: line.Repo, Text: line.Text}, sending{line.Machine, elsewhere})
-	case "answer":
+	case "task answer":
 		return sendCommand(c, newRequest{ID: line.Operand, Answer: true, Text: line.Text}, sending{line.Machine, elsewhere})
-	case "retry":
+	case "task retry":
 		return sendCommand(c, newRequest{ID: line.Operand, Text: "-"}, sending{line.Machine, elsewhere})
 	case "request rm":
 		if line.Flags["--failed"] {
@@ -52,22 +52,22 @@ func act(c console, line commandLine) int {
 		return c.fail(fmt.Errorf("%q is not a task id", line.Operand))
 	}
 	switch line.Command {
-	case "trust":
+	case "task trust":
 		return trust(c, line.Operand, line.Machine)
-	case "push":
+	case "task push":
 		if line.Machine != "" {
-			return workCommand(c, remoteWork{line.Machine, []string{"push"}, line.Operand})
+			return workCommand(c, remoteWork{line.Machine, []string{"task", "push"}, line.Operand})
 		}
 		return push(c, line.Operand, elsewhere)
 	}
-	a := map[string]action{"land": landAction, "drop": dropAction, "pr open": openPRAction, "pr merge": mergeAction}[line.Command]
+	a := map[string]action{"task land": landAction, "task drop": dropAction, "pr open": openPRAction, "pr merge": mergeAction}[line.Command]
 	if line.Machine != "" {
 		return workCommand(c, remoteWork{line.Machine, a.words, line.Operand})
 	}
 	return deliver(c, a, line.Operand, elsewhere)
 }
 
-// --- new, answer, retry ---
+// --- task new, answer, retry ---
 
 // sending is where a Request goes from here: to another machine, or into this one's queue, which
 // another machine may have asked for.
@@ -91,16 +91,16 @@ func (r newRequest) check() error {
 func (r newRequest) words() ([]string, error) {
 	switch {
 	case r.ID == "" && r.Cwd == "":
-		return []string{"new", "--", r.Text}, nil
+		return []string{"task", "new", "--", r.Text}, nil
 	case r.ID == "":
 		if !filepath.IsAbs(r.Cwd) && r.Cwd != "~" && !strings.HasPrefix(r.Cwd, "~/") {
 			return nil, fmt.Errorf("--repo %s: give the full path as it is on that machine, or one from ~/", r.Cwd)
 		}
-		return []string{"new", "--repo", r.Cwd, "--", r.Text}, nil
+		return []string{"task", "new", "--repo", r.Cwd, "--", r.Text}, nil
 	case r.Answer:
-		return []string{"answer", "--", r.ID, r.Text}, nil
+		return []string{"task", "answer", "--", r.ID, r.Text}, nil
 	}
-	return []string{"retry", "--", r.ID}, nil
+	return []string{"task", "retry", "--", r.ID}, nil
 }
 
 // requestOn sends r to a machine and returns what `harlo` there printed.
@@ -139,7 +139,7 @@ func sendCommand(c console, r newRequest, to sending) int {
 		var remote *remoteError
 		switch {
 		case errors.As(err, &remote) && remote.Kind == mayHaveRun:
-			return c.mayHaveBeenSent("harlo ls --machine "+to.machine, remote.Cause)
+			return c.mayHaveBeenSent("harlo task ls --machine "+to.machine, remote.Cause)
 		case err != nil:
 			return c.fail(err)
 		case c.JSON:
@@ -148,7 +148,7 @@ func sendCommand(c console, r newRequest, to sending) int {
 		}
 		var sent requestSent
 		if err := json.Unmarshal(out, &sent); err != nil {
-			return c.mayHaveBeenSent("harlo ls --machine "+to.machine, "the answer could not be read")
+			return c.mayHaveBeenSent("harlo task ls --machine "+to.machine, "the answer could not be read")
 		}
 		fmt.Fprintln(c.Out, words(sent.Request))
 		return 0
@@ -178,7 +178,7 @@ func sendCommand(c console, r newRequest, to sending) int {
 	case err != nil:
 		return c.fail(err)
 	case res.Code < 0:
-		return c.mayHaveBeenSent("harlo ls", "request.sh was stopped before it ended")
+		return c.mayHaveBeenSent("harlo task ls", "request.sh was stopped before it ended")
 	case res.Code != 0:
 		return c.fail(errors.New(res.Said))
 	}
@@ -444,7 +444,7 @@ func quietGitEnv(repo string) []string {
 // unattended: no keyboard of this run's user is there for git or ssh to read from.
 func (c console) unattended(elsewhere bool) bool { return elsewhere || !c.TTY }
 
-// deliver is `harlo land` and `harlo pr` on this machine.
+// deliver is `harlo task land` and `harlo pr` on this machine.
 func deliver(c console, a action, id string, elsewhere bool) int {
 	if a.script == "pr.sh" {
 		if err := githubLogin.require(elsewhere); err != nil {
@@ -488,7 +488,7 @@ func withoutPushLine(out string) string {
 	return strings.Join(kept, "\n")
 }
 
-// push is `harlo push` on this machine: plain `git push` of the main of a landed task's repo.
+// push is `harlo task push` on this machine: plain `git push` of the main of a landed task's repo.
 func push(c console, id string, elsewhere bool) int {
 	cfg, err := loadConfig()
 	if err != nil {
@@ -521,7 +521,7 @@ func push(c console, id string, elsewhere bool) int {
 	return 0
 }
 
-// landedRepo is the repo that `harlo push <id>` may push: the task is a landed build and the repo has
+// landedRepo is the repo that `harlo task push <id>` may push: the task is a landed build and the repo has
 // main checked out, which is what a plain `git push` pushes.
 func landedRepo(cfg Config, id string) (string, error) {
 	if _, err := os.Stat(filepath.Join(cfg.DelegationsDir, id, "task.md")); err != nil {
@@ -575,7 +575,7 @@ func runThere(machine string, a action, id string) (string, error) {
 
 // --- trust ---
 
-// trust is `harlo trust <id>`: the user accepts, in a terminal, the trust a paused task waits for.
+// trust is `harlo task trust <id>`: the user accepts, in a terminal, the trust a paused task waits for.
 func trust(c console, id, machine string) int {
 	if !validID(id) {
 		return c.fail(fmt.Errorf("%q is not a task id", id))

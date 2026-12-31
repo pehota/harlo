@@ -161,7 +161,7 @@ sha() { g rev-parse --short HEAD; }
 inst
 assert_eq "0.0.0-1-g$(sha)" "$(ver | jq -r .version)" "no tag: 0.0.0-<commits>-g<sha>"
 assert_eq "$(sha)" "$(ver | jq -r .commit)" "commit is the short sha"
-assert_eq 1 "$(ver | jq -r .compatibility)" "compatibility"
+assert_eq 2 "$(ver | jq -r .compatibility)" "compatibility"
 assert_eq "$(ver)" "$("$HOME/.local/bin/harlo" version)" "piped version is JSON"
 g tag -a v1.0.0 -m v1.0.0
 inst

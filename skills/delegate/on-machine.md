@@ -8,7 +8,7 @@ so and stop.
    `git status --short`, `git log --oneline @{u}..`) or a service running here, send nothing: say what is missing
    and how the user can get it there (commit and push it, copy the file), and stop.
 2. **The repo**, only when the task has one, as a path on that machine: take it from the tasks' `repo` in
-   `harlo ls --machine <name> --json`, else use the same path as here.
+   `harlo task ls --machine <name> --json`, else use the same path as here.
 3. **The text**: the user's words verbatim, then, under `Context from the chat (not my words):`, what the task
    needs from this chat. It must read on its own.
 4. **Send once**, the text in a quoted heredoc so newlines, quotes and `$` arrive unchanged:
@@ -17,15 +17,15 @@ so and stop.
 IFS= read -r -d '' text <<'HARLO_TEXT'
 <the text>
 HARLO_TEXT
-harlo new --machine <name> --repo <path there> -- "$text"
+harlo task new --machine <name> --repo <path there> -- "$text"
 ```
 
 5. **Report** by exit code. Never send a second time on your own, and never reach the machine with ssh or hc.
    - 0: sent. The intake there pings the board, not this chat.
    - 3: nothing was sent.
-   - 4: may have been sent. The user checks `harlo ls --machine <name>` before anyone sends again.
+   - 4: may have been sent. The user checks `harlo task ls --machine <name>` before anyone sends again.
    - 5: no usable harlo there.
    - 1: refused; give the cause it printed.
 
-**Reading a result** of a task there: `harlo artifacts <id> --machine <name>` lists it; add `report.md` or `change` to
+**Reading a result** of a task there: `harlo task artifacts <id> --machine <name>` lists it; add `report.md` or `change` to
 print one.

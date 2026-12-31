@@ -97,7 +97,7 @@ Task file
   task.md by absolute path only, never relative: a build lead's cwd is the repo worktree, so a
   relative write lands in the user's repo tree.
 - A file made for the user (the report, a ready text, a design) goes into <delegations folder>/<id>/artifacts/, so
-  that `harlo artifacts <id>` lists it, for a build too, never into the repo; working files stay outside it (raw/,
+  that `harlo task artifacts <id>` lists it, for a build too, never into the repo; working files stay outside it (raw/,
   tmp/). A task folder without `artifacts/` was made before this: there the report stays at the top level, as
   report.md, the only place that task's pinned scripts know.
 - A scratch `claude -p` probe uses `--model haiku` unless it tests lead behaviour.

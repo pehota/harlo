@@ -15,7 +15,7 @@ Terms (Board, Summary, Lead, Task) are defined in [`CONTEXT.md`](../../CONTEXT.m
   the board (cards, machine lines, refresh, pings) is specified in [machines.md](machines.md) §3; this
   document says how it shows here. With no other machine on the list the board reads only this one.
 - Every key works on a card of another machine and acts there. While that machine is reconnecting, offline or its
-  `harlo ls` fails, the keys that act say why and do nothing.
+  `harlo task ls` fails, the keys that act say why and do nothing.
 - No herdr app calls, so no workspace or tab placement.
 
 ## Stack and layout
@@ -230,7 +230,7 @@ an env var of the same name; `DELEGATIONS_DIR`, `HARLO_LEADS_SESSION` and `INTAK
 - With other machines on the list: each one that needs attention has one line above the footer
   ([machines.md](machines.md) §3, Machine lines), and the footer names `m machines`. While one machine is chosen,
   the top line reads `Showing <name> · m to change`. A machine has one line even with several causes, the first of:
-  unknown to this machine (`<id>: unknown · harlo machine rm <id>`), offline, reconnecting, `harlo ls` failed,
+  unknown to this machine (`<id>: unknown · harlo machine rm <id>`), offline, reconnecting, `harlo task ls` failed,
   incompatible, Claude logged out, `cannot start the watcher: <cause>`, needs an update, an older or newer version, a read that
   worked only in part.
 - With no tty it prints the board of this machine once, every card uncut (rows wrap to the column width instead of
@@ -293,10 +293,10 @@ a pull request `D` puts the reason on the footer.
 result popup replaces any popup open when the script ends; a new task or answer form keeps its text and
 gets the result as a footer line.
 
-On a card of another machine they run `harlo land`, `harlo pr` or `harlo drop` there. Closing the board leaves the run going, and a
+On a card of another machine they run `harlo task land`, `harlo pr` or `harlo task drop` there. Closing the board leaves the run going, and a
 second board that presses the same key waits for the same run. Its popup names the machine: `<id> · landed · <machine>`,
 `… failed` (it ran and failed), `… not confirmed` (the line was lost, it may have run) or `… not started` (nothing was
-sent). A land there shows `harlo push <id> --machine <machine>`.
+sent). A land there shows `harlo task push <id> --machine <machine>`.
 
 `u` and `a` run `harlo update`, `harlo install` or `harlo machine login` in the whole terminal, wait for
 `Press Enter to return to the board.` and read that machine again. When several lines offer the key, a popup asks
@@ -313,9 +313,9 @@ and returns to the board. The current lead is the live terminal labelled
 `task=<id>` (`hc ls --json --label task=<id>`), so a handoff (`t-<id>-<n>`) needs no
 action from the user. A task with no live lead (launching, queued, dead, done,
 landed) opens its Summary popup instead. On another machine the board opens a terminal there that runs
-`harlo attach <id>`, attaches to it, and removes it when the user is back, or once the machine can be read again when the line was lost; the lead keeps running. Summary, task.md
-and the output of a failed intake there come from `harlo show <id>`, artifacts from `harlo artifacts <id>`. While that machine cannot be read, Enter
-says why. A fix that must run there shows as `on <machine>: <command>`, a missing repo trust as `run: harlo trust <id> --machine <machine>`. A Request card (see New task) opens its text in a text popup instead.
+`harlo lead attach <id>`, attaches to it, and removes it when the user is back, or once the machine can be read again when the line was lost; the lead keeps running. Summary, task.md
+and the output of a failed intake there come from `harlo task show <id>`, artifacts from `harlo task artifacts <id>`. While that machine cannot be read, Enter
+says why. A fix that must run there shows as `on <machine>: <command>`, a missing repo trust as `run: harlo task trust <id> --machine <machine>`. A Request card (see New task) opens its text in a text popup instead.
 
 ## State
 
@@ -329,7 +329,7 @@ once after an attach returns or a Request is written:
    `hc-session.sh`, plus `default` for legacy leads).
 3. Column and card state: the rules of the Screen section, in Go.
 
-Nothing is cached on disk; every load reads the files again. `harlo ls` prints the same read for another board,
+Nothing is cached on disk; every load reads the files again. `harlo task ls` prints the same read for another board,
 which computes the cards from it with its own rules.
 
 ### Refresh
@@ -430,7 +430,7 @@ hidden. A missing or broken `pr/` file hides the rows it feeds. Left out on purp
 
 ### Artifacts popup
 
-`a` in the Summary popup, of a local or a remote card, opens the list of `harlo artifacts <id>`
+`a` in the Summary popup, of a local or a remote card, opens the list of `harlo task artifacts <id>`
 ([machines.md](machines.md) §2, Artifacts: what is listed and what is closed). `Enter` opens a file in a
 text popup, and `esc` there returns to the list with its selection. A binary or large file
 shows what it is and where it lies instead, a `change` that is not there shows why.

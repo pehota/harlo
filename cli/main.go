@@ -1,7 +1,7 @@
 // Command harlo is the delegation harness CLI: `harlo board`, the interactive kanban board of the
-// delegated tasks (docs/delegation/board.md), and the commands of docs/delegation/machines.md: `ls`, `show`,
-// `artifacts`, `attach`, `pings seen`, `watcher start`, `new`, `answer`, `retry`, `request`, `intake`, `land`, `drop`,
-// `pr`, `push`, `trust`, `version`, `install`, `update` and `machine`.
+// delegated tasks (docs/delegation/board.md), and the commands of docs/delegation/machines.md, `harlo <thing> <action>`: `task`,
+// `lead attach`, `pr`, `request`, `intake`, `machine`, `pings seen` and `watcher start`; `version`, `install` and
+// `update` stay at the top.
 package main
 
 import (
@@ -18,23 +18,23 @@ import (
 )
 
 const usage = `usage: harlo board
-       harlo ls [--machine <name>] [--json]
-       harlo show <id> [--machine <name>] [--json]
-       harlo artifacts <id> [<path>] [--machine <name>] [--json]
-       harlo attach <id> [--machine <name>]
-       harlo pings seen <count> [--machine <name>] [--json]
-       harlo watcher start [--machine <name>] [--json]
-       harlo new [--repo <path>] [--machine <name>] [--json] [--] "<text>"
-       harlo answer <id> [--machine <name>] [--json] [--] "<text>"
-       harlo retry <id> [--machine <name>] [--json]
+       harlo task ls [--machine <name>] [--json]
+       harlo task new [--repo <path>] [--machine <name>] [--json] [--] "<text>"
+       harlo task show <id> [--machine <name>] [--json]
+       harlo task artifacts <id> [<path>] [--machine <name>] [--json]
+       harlo task answer <id> [--machine <name>] [--json] [--] "<text>"
+       harlo task retry <id> [--machine <name>] [--json]
+       harlo task trust <id> [--machine <name>]
+       harlo task land <id> [--machine <name>] [--json]
+       harlo task push <id> [--machine <name>] [--json]
+       harlo task drop <id> [--machine <name>] [--json]
+       harlo lead attach <id> [--machine <name>]
+       harlo pr open|merge <id> [--machine <name>] [--json]
        harlo request rm [--failed] <name> [--machine <name>] [--json]
        harlo request requeue <name> [--machine <name>] [--json]
        harlo intake rm <id> [--machine <name>] [--json]
-       harlo land <id> [--machine <name>] [--json]
-       harlo drop <id> [--machine <name>] [--json]
-       harlo pr open|merge <id> [--machine <name>] [--json]
-       harlo push <id> [--machine <name>] [--json]
-       harlo trust <id> [--machine <name>]
+       harlo pings seen <count> [--machine <name>] [--json]
+       harlo watcher start [--machine <name>] [--json]
        harlo version [--machine <name>] [--json]
        harlo install [--check] [--yes] [--machine <name>] [--json]
        harlo update [--yes] [--machine <name>] [--json]
@@ -67,24 +67,24 @@ var commands = map[string]struct {
 	text    bool
 }{
 	"board":           {},
-	"ls":              {flags: []string{"--json", "--machine"}},
-	"show":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
-	"artifacts":       {flags: []string{"--json", "--machine"}, operand: "a task id", path: true},
-	"attach":          {flags: []string{"--machine"}, operand: "a task id"},
-	"pings seen":      {flags: []string{"--json", "--machine"}, operand: "a count"},
-	"watcher start":   {flags: []string{"--json", "--machine"}},
-	"new":             {flags: []string{"--repo", "--json", "--machine"}, text: true},
-	"answer":          {flags: []string{"--json", "--machine"}, operand: "a task id", text: true},
-	"retry":           {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"task ls":         {flags: []string{"--json", "--machine"}},
+	"task new":        {flags: []string{"--repo", "--json", "--machine"}, text: true},
+	"task show":       {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"task artifacts":  {flags: []string{"--json", "--machine"}, operand: "a task id", path: true},
+	"task answer":     {flags: []string{"--json", "--machine"}, operand: "a task id", text: true},
+	"task retry":      {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"task trust":      {flags: []string{"--machine"}, operand: "a task id"},
+	"task land":       {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"task push":       {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"task drop":       {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"lead attach":     {flags: []string{"--machine"}, operand: "a task id"},
+	"pr open":         {flags: []string{"--json", "--machine"}, operand: "a task id"},
+	"pr merge":        {flags: []string{"--json", "--machine"}, operand: "a task id"},
 	"request rm":      {flags: []string{"--failed", "--json", "--machine"}, operand: "a Request"},
 	"request requeue": {flags: []string{"--json", "--machine"}, operand: "a Request"},
 	"intake rm":       {flags: []string{"--json", "--machine"}, operand: "a task id"},
-	"land":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
-	"drop":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
-	"pr open":         {flags: []string{"--json", "--machine"}, operand: "a task id"},
-	"pr merge":        {flags: []string{"--json", "--machine"}, operand: "a task id"},
-	"push":            {flags: []string{"--json", "--machine"}, operand: "a task id"},
-	"trust":           {flags: []string{"--machine"}, operand: "a task id"},
+	"pings seen":      {flags: []string{"--json", "--machine"}, operand: "a count"},
+	"watcher start":   {flags: []string{"--json", "--machine"}},
 	"version":         {flags: []string{"--json", "--machine"}},
 	"install":         {flags: []string{"--check", "--yes", "--json", "--machine"}},
 	"update":          {flags: []string{"--yes", "--json", "--machine"}},
@@ -126,7 +126,7 @@ func parseArgs(args []string) (commandLine, error) {
 		return line, errors.New("no command")
 	}
 	line.Command, words = words[0], words[1:]
-	if slices.Contains([]string{"machine", "pings", "watcher", "request", "intake", "pr"}, line.Command) && len(words) > 0 {
+	if slices.Contains([]string{"task", "lead", "machine", "pings", "watcher", "request", "intake", "pr"}, line.Command) && len(words) > 0 {
 		line.Command, words = line.Command+" "+words[0], words[1:]
 	}
 	takes, known := commands[line.Command]
@@ -174,19 +174,19 @@ func run(args []string) int {
 		(line.Command != "machine login" || isTerminal(os.Stdout))
 	c := console{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, TTY: tty, JSON: asJSON}
 	switch line.Command {
-	case "attach":
+	case "lead attach":
 		if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
-			return c.fail(errors.New("attach needs a terminal"))
+			return c.fail(errors.New("lead attach needs a terminal"))
 		}
 		return see(c, line)
-	case "ls", "show", "artifacts", "pings seen", "watcher start":
+	case "task ls", "task show", "task artifacts", "pings seen", "watcher start":
 		return see(c, line)
-	case "trust":
+	case "task trust":
 		if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
-			return c.fail(errors.New("trust needs a terminal"))
+			return c.fail(errors.New("task trust needs a terminal"))
 		}
 		return act(c, line)
-	case "new", "answer", "retry", "request rm", "request requeue", "intake rm", "land", "drop", "pr open", "pr merge", "push":
+	case "task new", "task answer", "task retry", "request rm", "request requeue", "intake rm", "task land", "task drop", "pr open", "pr merge", "task push":
 		// What another machine runs in a terminal for its user is shown to them there.
 		c.JSON = installReportsJSON(line.Flags["--json"], !isTerminal(os.Stdout))
 		return act(c, line)

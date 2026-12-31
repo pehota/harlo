@@ -28,7 +28,7 @@ echo "$* elsewhere=$HARLO_ELSEWHERE" >>"$root/../installs"
 mkdir -p "$root/cli"
 commit=$(git -C "$root" rev-parse --short HEAD)
 version=$(sh "$root/cli/update.sh" version "$root")
-printf '#!/bin/sh\necho '\''{"version": "%s", "commit": "%s", "compatibility": 1}'\''\n' "$version" "$commit" >"$root/cli/harlo"
+printf '#!/bin/sh\necho '\''{"version": "%s", "commit": "%s", "compatibility": 2}'\''\n' "$version" "$commit" >"$root/cli/harlo"
 chmod +x "$root/cli/harlo"
 `
 

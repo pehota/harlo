@@ -259,7 +259,7 @@ func unreachableErr(kind string, k failureKind, cause string) error {
 
 func TestEveryMachineLine(t *testing.T) {
 	builtAs(t, "1.3.0", "1481a49")
-	older := versionInfo{Version: "1.2.0", Commit: "d2bae16", Compatibility: 1}
+	older := versionInfo{Version: "1.2.0", Commit: "d2bae16", Compatibility: compatibility}
 	read := func(v versionInfo) remoteReadMsg {
 		return remoteReadMsg{id: "id-big-mac", version: v, snap: tasksThere(task("c", "implement", "2026-12-12 14:00")), at: testNow}
 	}
@@ -288,21 +288,21 @@ func TestEveryMachineLine(t *testing.T) {
 		{name: "not installed", state: "connected", msgs: []tea.Msg{good, readFailed("big-mac", &remoteError{Kind: notInstalled})},
 			line: "○ big-mac: harlo not installed · u install", conn: connOffline, off: true},
 		{name: "ls failed", state: "connected", msgs: []tea.Msg{good, readFailed("big-mac", &thereError{Machine: "big-mac", Code: 1, Cause: "disk full"})},
-			line: "big-mac: harlo ls failed: disk full", cards: true, off: true},
+			line: "big-mac: harlo task ls failed: disk full", cards: true, off: true},
 		{name: "ls timed out", state: "connected", msgs: []tea.Msg{good, readFailed("big-mac", unreachableErr("", mayHaveRun, "no answer in time"))},
-			line: "big-mac: harlo ls failed: no answer in time", cards: true, off: true},
+			line: "big-mac: harlo task ls failed: no answer in time", cards: true, off: true},
 		{name: "older", state: "connected", msgs: []tea.Msg{read(older)},
 			line: "big-mac: harlo runs an older version (1.2.0 d2bae16 → 1.3.0 1481a49) · u update", cards: true},
-		{name: "newer", state: "connected", msgs: []tea.Msg{read(versionInfo{Version: "1.4.0", Commit: "aaaaaaa", Compatibility: 1})},
+		{name: "newer", state: "connected", msgs: []tea.Msg{read(versionInfo{Version: "1.4.0", Commit: "aaaaaaa", Compatibility: compatibility})},
 			line: "big-mac: harlo runs a newer version (1.4.0 aaaaaaa ← 1.3.0 1481a49) · u update this machine", cards: true},
-		{name: "same release, other commits", state: "connected", here: "1.3.0-2-g1481a49", msgs: []tea.Msg{read(versionInfo{Version: "1.3.0-5-gd2bae16", Commit: "d2bae16", Compatibility: 1})}, cards: true},
-		{name: "no release there", state: "connected", msgs: []tea.Msg{read(versionInfo{Version: "dev", Commit: "d2bae16", Compatibility: 1})}, cards: true},
+		{name: "same release, other commits", state: "connected", here: "1.3.0-2-g1481a49", msgs: []tea.Msg{read(versionInfo{Version: "1.3.0-5-gd2bae16", Commit: "d2bae16", Compatibility: compatibility})}, cards: true},
+		{name: "no release there", state: "connected", msgs: []tea.Msg{read(versionInfo{Version: "dev", Commit: "d2bae16", Compatibility: compatibility})}, cards: true},
 		{name: "no release here", state: "connected", here: "dev", msgs: []tea.Msg{read(older)}, cards: true},
 		{name: "incompatible there behind", state: "connected", here: "2.0.0", msgs: []tea.Msg{good,
-			remoteReadMsg{id: "id-big-mac", version: versionInfo{Version: "1.3.0", Compatibility: 0}, err: errIncompatible, at: testNow}},
+			remoteReadMsg{id: "id-big-mac", version: versionInfo{Version: "1.3.0", Compatibility: compatibility - 1}, err: errIncompatible, at: testNow}},
 			line: "big-mac: incompatible harlo (1.3.0 → 2.0.0) · u update"},
 		{name: "incompatible here behind", state: "connected", msgs: []tea.Msg{
-			remoteReadMsg{id: "id-big-mac", version: versionInfo{Version: "2.0.0", Compatibility: 2}, err: errIncompatible, at: testNow}},
+			remoteReadMsg{id: "id-big-mac", version: versionInfo{Version: "2.0.0", Compatibility: compatibility + 1}, err: errIncompatible, at: testNow}},
 			line: "big-mac: incompatible harlo (2.0.0 ← 1.3.0) · u update this machine"},
 		{name: "too old, no version", state: "connected", msgs: []tea.Msg{readFailed("big-mac", &remoteError{Kind: tooOld})},
 			line: "big-mac: incompatible harlo · u update"},
@@ -395,8 +395,8 @@ func TestAnOfflineMachineStaysOfflineUntilHarloThereAnswers(t *testing.T) {
 		line string
 	}{
 		"with its tasks":     {answered("big-mac", tasksThere()), ""},
-		"with a failure":     {readFailed("big-mac", &thereError{Machine: "big-mac", Code: 1, Cause: "disk full"}), "big-mac: harlo ls failed: disk full"},
-		"with a broken text": {readFailed("big-mac", errors.New("cannot read the report of harlo there")), "big-mac: harlo ls failed: cannot read the report of harlo there"},
+		"with a failure":     {readFailed("big-mac", &thereError{Machine: "big-mac", Code: 1, Cause: "disk full"}), "big-mac: harlo task ls failed: disk full"},
+		"with a broken text": {readFailed("big-mac", errors.New("cannot read the report of harlo there")), "big-mac: harlo task ls failed: cannot read the report of harlo there"},
 	}
 	for offline, line := range map[string]string{
 		"needs_login": "○ big-mac: needs login · a log in",
@@ -500,7 +500,7 @@ func TestTheListIsReadFromTheFileAndHc(t *testing.T) {
 func TestAFailedListingSaysWhyOnEveryMachine(t *testing.T) {
 	m := fleetModel(t, onList("big-mac", "connected"))
 	m, _ = send(m, fleetMsg{ids: []string{"id-big-mac"}, err: errors.New("cannot read the machines: no answer in time"), at: testNow})
-	if got := m.machineLines()[0].plain(); got != "big-mac: harlo ls failed: cannot read the machines: no answer in time" {
+	if got := m.machineLines()[0].plain(); got != "big-mac: harlo task ls failed: cannot read the machines: no answer in time" {
 		t.Errorf("%q", got)
 	}
 }

@@ -115,7 +115,7 @@ func TestLandAndPRActOnTheMachineOfTheCard(t *testing.T) {
 	if got := w.ran("land.sh"); got != [3]int{0, 1, 0} {
 		t.Fatalf("land.sh ran %v", got)
 	}
-	wantShows(t, popupText_(m), "a · landed · vps", "harlo push a --machine vps")
+	wantShows(t, popupText_(m), "a · landed · vps", "harlo task push a --machine vps")
 	if !m.remote("id-vps").loading || strings.Contains(m.footer(), "landing") {
 		t.Errorf("read at once, footer %q", m.footer())
 	}
@@ -331,7 +331,7 @@ func cantLaunchPopup(t *testing.T, m model, machine string) model {
 func TestRRetriesATaskOnItsMachine(t *testing.T) {
 	w := newFleetWorld(t)
 	m := cantLaunchPopup(t, w.board(stuckTask()), "mac")
-	wantShows(t, popupText_(m), "Fix: run: harlo trust s --machine mac", "r retry the task")
+	wantShows(t, popupText_(m), "Fix: run: harlo task trust s --machine mac", "r retry the task")
 	m, cmd := press(m, "r")
 	if again, second := press(m, "r"); second != nil {
 		t.Errorf("a second r while it is sent: %q", again.actErr)
@@ -352,8 +352,8 @@ func TestRRetriesATaskOnItsMachine(t *testing.T) {
 
 func TestFixesThereRunFromHere(t *testing.T) {
 	for _, c := range [][2]string{
-		{"run: bash ~/.claude/skills/delegate/launch-checks.sh accept b-1", "run: harlo trust b-1 --machine vps"},
-		{"git -C /home/u/my repo push", "harlo push b-1 --machine vps"},
+		{"run: bash ~/.claude/skills/delegate/launch-checks.sh accept b-1", "run: harlo task trust b-1 --machine vps"},
+		{"git -C /home/u/my repo push", "harlo task push b-1 --machine vps"},
 		{"run: make it", "on vps: make it"},
 		{"finish with git -C /w push", "finish on vps with git -C /w push"},
 		{"review", "review"},
