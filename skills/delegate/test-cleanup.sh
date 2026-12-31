@@ -93,7 +93,7 @@ echo base > "$TEMPLATE/f"; echo other > "$TEMPLATE/g"; echo '*.ignored' > "$TEMP
 git -C "$TEMPLATE" add -A; git -C "$TEMPLATE" commit -qm base
 
 # The files of a task folder that are never removed.
-RECORDS="task.md scorecard.md scorecard.log agent-time.log checks.md full.md findings.md verdict-1.md spawn-counts.log"
+RECORDS="task.md scorecard.md scorecard.log agent-time.log checks.md full.md full.log findings.md verdict-1.md spawn-counts.log"
 KEPT_FILES="artifacts/report.md raw/data.csv pr/body.md"
 
 set_status() { bash "$SRC/task-field.sh" set-line "$TASK" Status "Status: $1 | Next: - | Blocked on: - | Updated: 2026-01-01 00:00"; }

@@ -692,6 +692,7 @@ assert_contains '| ok part | `true` | pass | 0 |' "$FULLMD" "full.md: pass row"
 assert_contains '| broken | `test ! -f new.txt` | fail | 1 |' "$FULLMD" "full.md: fail row"
 assert_contains "base: broken broken by the change" "$FULLMD" "full.md: base label noted"
 assert_contains "nope" "$FULLMD" "full.md: failing part output"
+assert_contains "nope" "$(cat "$FT/full.log")" "full.log: failing part output"
 BASEMD="$(cat "$FT/base.md")"
 assert_contains "$(printf 'full\ttest ! -f new.txt\tpass')" "$BASEMD" "full: the base result is cached in base.md"
 assert_eq 1 "$(git -C "$FW" worktree list | wc -l | tr -d ' ')" "full: no base worktree is left behind"
@@ -704,11 +705,18 @@ assert_eq 1 "$rc" "full: a tree that changed during the run exits 1"
 assert_eq "FAILED: the files changed during the check" "$(sed -n 's/^Result: //p' "$FT/full.md")" "full.md: Result is FAILED when the files changed during the run"
 rm -f "$FW/made.txt"
 
-printf '# Repo\n\n## Verify\n\n- ok part: `true`\n' > "$FW/CLAUDE.md"
+printf '# Repo\n\n## Verify\n\n- ok part: `seq -f "suite %%g took 7 s" 30`\n' > "$FW/CLAUDE.md"
 hfw="$(diff_hash "$FW")"
 out="$(bash "$RUNNER" --full "$FT" "$FW" 2>&1)"; rc=$?
 assert_eq "0|full: 1/1 pass @ diff $hfw" "$rc|$out" "full: all parts pass -> the summary only, exit 0"
 assert_eq "passed" "$(sed -n 's/^Result: //p' "$FT/full.md")" "full.md: Result is passed when every part passes"
+FULLLOG="$(cat "$FT/full.log")"
+assert_eq "# Full check output @ diff $hfw" "${FULLLOG%%$'\n'*}" "full.log: starts anew at a new diff hash"
+assert_contains "## ok part: pass" "$FULLLOG" "full.log: names the passing part"
+assert_eq 30 "$(grep -c 'took 7 s' "$FT/full.log")" "full.log: the whole output of a passing part, not its last lines"
+bash "$RUNNER" --full "$FT" "$FW" >/dev/null 2>&1
+assert_contains "(reused from full" "$(cat "$FT/full.md")" "full: a second run reuses the pass"
+assert_eq "$FULLLOG" "$(cat "$FT/full.log")" "full.log: a reused part keeps the output of its run"
 
 # ## Full check in task.md: the lead's choice, when CLAUDE.md declares no ## Verify
 rm -f "$FW/CLAUDE.md" "$FT/full.md"

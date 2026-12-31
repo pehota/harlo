@@ -55,6 +55,8 @@
 # failing on main, or: the files changed during the check>`, `FAILED, also on main without this build:
 # <parts>` or `nothing ran`; the diff hash) and prints as the last line
 #   full: <passed>/<parts> pass @ diff <hash12>
+# The whole output of every part that ran, passed or failed, is kept in <task dir>/full.log
+# (keep_full_output), for example the seconds per suite of a test run.
 # Each failing part, except an invalid line (never run), is re-run alone on the base commit (run_on_base, cached in base.md) and
 # one line per part is printed before the summary and noted in full.md:
 #   base: <name> failing on main (also fails on base <sha12>)
@@ -88,7 +90,7 @@
 # Results are cached in <task dir>/base.md by base sha + workspace + command (--full uses workspace `full`).
 #
 # Shape: table_rows, scoped_rows, verify_parts, parse_checks, lint_checks, kept_rows, reusable_checks, summary_line, escape_cell (pure) -> diff_hash,
-# load_kept, load_reuse, run_rows, write_checks (impure). Sourcing this file only defines the functions; main
+# load_kept, load_reuse, run_rows, write_checks, keep_full_output (impure). Sourcing this file only defines the functions; main
 # runs only when executed, so test-run-checks.sh can drive the pure parts.
 
 set -u
@@ -677,6 +679,19 @@ main_stop_full() {
   exit 0
 }
 
+# Keep the output of each part this run ran in full.log. A part reused from an earlier run at the same hash
+# has no output now, so a log of that hash is added to, and only one of another hash is started anew.
+# Args: <full.log> <hash12>
+keep_full_output() {
+  local log="$1" header="# Full check output @ diff $2" i
+  [ "$(head -n 1 "$log" 2>/dev/null)" = "$header" ] || printf '%s\n' "$header" > "$log" || return 1
+  for ((i = 1; i <= N_ROWS; i++)); do
+    [ -z "${R_NOTE[$i]:-}" ] || continue
+    printf '\n## %s: %s, %s\n\n' "${R_LABEL[$i]}" "${R_RESULT[$i]}" "$(date '+%Y-%m-%d %H:%M')"
+    awk 1 "$RUN_TMP/out.$i"
+  done >> "$log"
+}
+
 # The --full mode. Args: <task dir> <worktree>
 main_full() {
   local task_dir="$1" wt="$2" before after changed="" source
@@ -708,6 +723,7 @@ main_full() {
   FULL_SOURCE="$source"
   full_result_line "$changed"
   write_checks "$task_dir/full.md" "$after" "$before" "Full check" || exit 2
+  keep_full_output "$task_dir/full.log" "$after" || exit 2
   [ ${#BASE_NOTES[@]} -eq 0 ] || printf '%s\n' "${BASE_NOTES[@]}"
   print_reused
   printf 'full: %s/%s pass @ diff %s%s\n' "$N_PASS" "$N_CMD" "$after" "${changed:+ (changed during checks)}"
