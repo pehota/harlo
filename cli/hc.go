@@ -158,9 +158,16 @@ func listAllLive(cfg Config) ([]LiveLead, []error) {
 	return live, errs
 }
 
-// currentLead finds the live lead of a task by its task=<id> label, in the leads session,
-// then in the default session. ok is false when no session has one.
+// currentLead finds the live lead of a task: the one its task file names in `Lead:`, since right after a
+// handoff the old lead can be live too; else the first with the label task=<id>, in the leads session, then
+// in the default session. ok is false when no session has one.
 func currentLead(cfg Config, id string) (LiveLead, bool, error) {
+	if fields, err := readHeaderFields(cfg, []string{id}, []string{"Lead"}); err == nil {
+		live, _ := listAllLive(cfg) // a session that cannot be listed fails again below, with its error
+		if lead, ok := findLead(live, fields[id]["Lead"]); ok {
+			return lead, true, nil
+		}
+	}
 	var firstErr error
 	for _, session := range []string{cfg.LeadsSession, "default"} {
 		out, err := runHC(session, "ls", "--json", "--label", "task="+id)

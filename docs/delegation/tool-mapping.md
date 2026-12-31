@@ -39,7 +39,7 @@ Claude Code + hc only.
      |  The watcher only pings dead, hung, stalled or never-started leads and starts queued chained tasks (Several units); hooks close leftover and done leads (D12).
      |  he sees: "Delegated <id>: <title>", Done when, Done means table, how to stop it (info only)
      v
- LEAD (hc terminal t-<id>, Claude Code, auto mode set by the launch line)   <-- he can `hc attach` and steer
+ LEAD (hc terminal t-<id>, Claude Code, auto mode set by the launch line)   <-- he can open it with `harlo lead attach <id>` and steer
    |-- reads/writes ~/.harlo/delegations/<id>/task.md  (C1: goal, status, decisions, findings, questions)
    |-- Agent tool ---> researcher | implementor          (do the work)
    |-- Agent tool ---> researchers in parallel          (fan-out, sourced JSON back)
@@ -542,12 +542,9 @@ could land on a different terminal than the one meant.
 Look at the leads:
 
 ```
-HC_SESSION=leads hc            # picker
-HC_SESSION=leads hc ls --label role=lead
-HC_SESSION=leads hc attach t-<id>
+harlo board                # the tasks and the state of their leads
+harlo lead attach <id>     # opens the chat of a task's lead
 ```
-
-Suggested fish alias (not installed by this repo): `alias hcl 'HC_SESSION=leads hc'`, then `hcl`, `hcl ls`, `hcl attach t-<id>`.
 
 ## 7. Steering vs fencing
 

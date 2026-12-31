@@ -405,6 +405,44 @@ func TestAttachHere(t *testing.T) {
 	}
 }
 
+// After a handoff both leads can be live: the chat that opens is the one of the lead `Lead:` names.
+func TestTheLeadOfTheTaskFileIsOpened(t *testing.T) {
+	const id = "b-1212-login"
+	lead := func(name string) fakeTerm {
+		return fakeTerm{Name: name, State: "live", Labels: []string{"task=" + id, "role=lead"}}
+	}
+	older, named, gone := lead("t-"+id+"-old"), lead("t-"+id), lead("t-"+id)
+	gone.State = "exited"
+	for _, c := range []struct {
+		name            string
+		leads, defaults []fakeTerm
+		session, opened string
+	}{
+		{"the old lead first", []fakeTerm{older, named}, nil, "scratch-leads", named.Name},
+		{"the new lead first", []fakeTerm{named, older}, nil, "scratch-leads", named.Name},
+		{"the old lead in the other session", []fakeTerm{older}, []fakeTerm{named}, "default", named.Name},
+		{"the named lead is over", []fakeTerm{gone, older}, nil, "scratch-leads", older.Name},
+		{"the named lead is not there", []fakeTerm{older}, nil, "scratch-leads", older.Name},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w, cfg := seeWorld(t)
+			w.Listed = map[string][]fakeTerm{cfg.LeadsSession: c.leads, "default": c.defaults}
+			w.save()
+			var s session
+			if err := (&chat{cfg: cfg, id: id, console: s.io(true, "")}).Run(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix(strings.TrimSpace(w.log()), "["+c.session+"] hc attach "+c.opened) {
+				t.Errorf("the command: %s", w.log())
+			}
+			board := leadCmd(cfg, Card{ID: id})().(leadMsg)
+			if !board.found || board.lead.Name != c.opened || board.lead.Session != c.session {
+				t.Errorf("the board: %+v", board)
+			}
+		})
+	}
+}
+
 func TestAttachOnAnotherMachine(t *testing.T) {
 	for _, c := range []struct {
 		name, script string
