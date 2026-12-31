@@ -430,7 +430,7 @@ Done
   finish only by removing each blocking claim or correcting it to the refuter's checked source, listed
   under "Decisions I made" (done ping: `no PASS after the last fix`); any other finding: need-you.
 - Polish on the lead's own report that does not change the answer: the lead applies it and logs it under "Decisions I made"; skipped polish goes under "Polish skipped" with the reason. Never asked, never in a ping.
-- His session relays a research done ping the same way (`skills/delegate/pings.md`): it reads task.md, reports the report path instead of a commit, applied polish under "Decisions I made" and skipped polish as a list, decides every follow-up and shows them as one table, never asks about polish, and asks only for the same five (blocking finding the lead could not resolve, round cap hit with blockers left, scope change, push, credentials).
+- His session relays a research done ping the same way (`skills/delegate/pings.md`): it reads task.md, reports the report path instead of a commit, applied polish under "Decisions I made" and skipped polish as a list, decides every follow-up and shows them as one table, never asks about polish, and asks only for the same five (blocking finding the lead could not resolve, round cap hit with blockers left, change of scope or agreed behaviour, push, credentials).
 
 Stop
 - Stop exactly at the stop point. Push, deploy, merge and secrets are his: prepare it, then ask.

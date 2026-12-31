@@ -39,7 +39,8 @@ exception is `launch-checks.sh trust`, which keeps checking the real delegations
 in one message, and chain commands as the steps say.
 
 `${CLAUDE_SKILL_DIR}/intake.sh` writes the task files and launches: `new`, `update`, `start`, `decline`,
-`cancel-chain`. You do not write task.md, goal.txt, findings.md or a launch line yourself.
+`cancel-chain`. You do not write task.md, goal.txt, findings.md or a launch line yourself; the one exception is a
+follow-up's decision, after the done ping (`pings.md`).
 
 ## Intake mode
 

@@ -25,7 +25,7 @@ Skipped polish:
 Follow-ups:
 | # | Finding | Type | Decision | Why |
 |---|---|---|---|---|
-| 1 | <finding> | <Real or Polish, how likely or serious> | <fix: task id, or dropped> | <reason> |
+| 1 | <finding> | <Real or Polish, how likely or serious> | <fix: task id, dropped, or asked> | <reason> |
 ```
 
 A file made for the user belongs in the task folder's `artifacts/`, so that `harlo task artifacts <id>` lists it; working
@@ -39,13 +39,16 @@ fixed, the user starts a new task: `/delegate build: fix polish <n> from <id>`.
 session that handles the ping decides each one in the same turn, without asking:
 
 - **Fix:** start or queue one task with `/delegate`. Several small ones that fit together share one task.
-- **Drop,** with a reason. A risk nobody has observed is dropped as an accepted risk, not guarded with new code.
+  Its text quotes the finding and names the task it came from, marked as your words, not the user's.
+- **Drop** it, with a reason. A risk nobody has observed is dropped as an accepted risk, not guarded with new code.
 
 Write the decision behind the item in `## Follow-ups`: `-> <task id>` or `-> dropped: <reason>`. An item without one is
 undecided. For a task on another machine the table is the record: read its task.md with
 `harlo task artifacts <id> task.md --machine <name>` and do not try to write it.
 Ask the user only when a fix changes behaviour the user agreed to, or the scope: that is case 3 below, and the item's
 decision in the table is `asked`. Follow-ups of older tasks are not reopened.
+A task whose ping goes to the board (`Ping: board`) reaches no session: decide its follow-ups when you first handle that
+task, for example when the user asks about it or has you land it.
 
 **A build at its review cap.** When what is left is a small, low-risk fix with a known solution, and the task has no
 `Tech lead round:` line under `## Goal` yet, allow one more review round yourself, without asking the user:
@@ -58,7 +61,7 @@ your report that you allowed it.
 
 1. A blocking finding the lead could not resolve.
 2. The review-round cap hit with blockers left, unless the rule above allows one more round.
-3. A scope change.
+3. A change of the scope, or of behaviour the user agreed to.
 4. Push.
 5. A step that needs the user's credentials.
 
