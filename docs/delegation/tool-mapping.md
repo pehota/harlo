@@ -304,7 +304,7 @@ from the diff, running each as it goes: the touched project's own granular scrip
 `run-checks.sh` runs it with the Done means rows, and the reviewer treats a gap in it as blocking. The lead also runs
 `run-checks.sh --full`, which must pass on the final code.
 "Full" is the repo CLAUDE.md `## Verify` (`- <name>: <cmd>` lines) when it has one, else the lead's
-`## Full check` in task.md (each touched project's own composite check, or a focused run, one
+`## Full check` in task.md (each touched project's own composite check, never a focused run, one
 `- \`<cmd>\` — <reason>` line each, [build-tasks.md §5.1](build-tasks.md)), else `full: none`; the info block tells at launch, when the repo declares no `## Verify`, that the lead
 picks the checks. A failing part is re-run alone on the base commit (the
 merge-base with local main, a temporary worktree, cached in `base.md`) and labelled `failing on main` (a

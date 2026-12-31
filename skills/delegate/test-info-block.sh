@@ -60,7 +60,7 @@ make_task() {
 }
 
 # The full-check line: a build whose repo CLAUDE.md (task.md Worktree, else Repo) declares none says so.
-NONE_LINE="full check: the repo declares none (no ## Verify in CLAUDE.md); at the end the lead picks each touched project's own composite check, or the repo's focused run (task.md ## Full check, one-line reason each)"
+NONE_LINE="full check: the repo declares none (no ## Verify in CLAUDE.md); at the end the lead picks each touched project's own composite check (task.md ## Full check, one-line reason each)"
 out="$(bash "$BLOCK" "$(make_task v1 build "$CLEAN" 'bash test.sh')")"
 has "$out" "$NONE_LINE" "build: no CLAUDE.md -> says no full check"
 out="$(bash "$BLOCK" "$(make_task v2 research - -)")"

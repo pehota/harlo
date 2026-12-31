@@ -15,7 +15,7 @@
 # while the worktree does not exist yet, a chained task) instead of the cp lines and their hint.
 # A build whose repo CLAUDE.md (the Worktree's, else the Repo's) declares no full check
 # (no `- <name>: <cmd>` line under `## Verify`, read with verify_parts from run-checks.sh)
-# gets one line saying so and that the lead picks each touched project's own composite check or the repo's focused run.
+# gets one line saying so and that the lead picks each touched project's own composite check.
 # The stop line is text only; the guard in test-hc-session.sh forbids a bare
 # hc call here, so the command name is held in a variable.
 
@@ -80,7 +80,7 @@ if [ "$(task_field "$task_md" Type)" = "build" ]; then
     fi
   fi
   if [ ! -f "$claude_md" ] || [ -z "$(verify_parts < "$claude_md")" ]; then
-    echo "full check: the repo declares none (no ## Verify in CLAUDE.md); at the end the lead picks each touched project's own composite check, or the repo's focused run (task.md ## Full check, one-line reason each)"
+    echo "full check: the repo declares none (no ## Verify in CLAUDE.md); at the end the lead picks each touched project's own composite check (task.md ## Full check, one-line reason each)"
   fi
 fi
 

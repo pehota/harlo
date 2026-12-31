@@ -67,7 +67,7 @@ Task file
   re-read task.md before the next step and quote Done when and the Done means rows again. A
   compaction summary can drop task state and the quote.
 - Write `## Plan` as a checklist, the board counts it: one short `- [ ] <step>` line per step, not indented, details on
-  indented lines below it. The closing work is steps of its own (build: checks, commit and rebase, full check, review;
+  indented lines below it. The closing work is steps of its own (build: commit and rebase, full check, checks, review;
   research: report, refuter). Work that runs side by side gets one step per piece (each researcher, implementor or
   verifier started together). Mark a step `- [~] <step>` when its work starts, in the same edit as the Status line
   where possible, so it costs no extra request: the board's bar shows it half-lit. Tick it (`- [x] <step>`) in the same
@@ -453,22 +453,20 @@ Build tasks (Type: build)
 - Checks: the goal is proof that the touched projects are intact. You choose them from the diff and the project's own
   scripts, the reviewer judges the choice. In task.md, one line each, `- \`<cmd>\` — <reason>`:
   - `## Scoped checks`: the granular scripts of the touched projects (e.g. `frontend:compile`), run as you go.
-  - `## Full check`: each touched project's composite check (e.g. `frontend:complete-check`); a `## Verify` in the
-    repo's CLAUDE.md overrides it. Copy a command that is also a Done means row character for character, so
-    its pass is reused instead of run twice.
-- Tests: while building only focused runs; at verification the focused run again on the final code. The whole
-  suite only when the blast radius is big (shared scripts or parsers, the test runner itself, many areas).
-  Say in one line why you ran it or not, as the reason of the `## Full check` line.
-- A repo with a focused runner may name the focused run as its `## Full check` line (harlo:
-  `bash run-tests.sh --changed main`; exit 3 = the whole suite is needed, then name `bash run-tests.sh`).
-  Its `broken by the change` label proves nothing (build-tasks.md §5.1): run the failed suite by name on main's code.
-  Focused Go tests can miss a failure, so for harlo a change to `cli/*.go` also names all Go tests there, next to the
-  focused run: `bash run-tests.sh go`, about two minutes, once per task, on the final code.
+  - `## Full check`: always the full run, never a focused one: each touched project's composite check (e.g.
+    `frontend:complete-check`; harlo: `bash run-tests.sh`); a `## Verify` in the repo's CLAUDE.md overrides it. Copy a
+    command that is also a Done means row character for character, so its pass is reused instead of run twice.
+- Tests: while building only focused runs, called directly (harlo: `bash run-tests.sh --changed`), not through
+  `run-checks.sh`: the Done means rows hold the full run. At verification always one full run, on the committed and
+  rebased code (a rebase changes the diff hash): `run-checks.sh --full` in the background, beside the review if you
+  like, and when it has ended the plain `run-checks.sh`, which reuses its pass. A later fix changes the diff, so both
+  run again. Only a change to nothing but Markdown that no test reads needs no full run (harlo:
+  `bash run-tests.sh --changed main --list` names no test): say so in plain text, no `- ` line, under `## Full check`.
 - Briefs to implementors, reviewers and verifiers never ask them to run the whole suite: the check runner
   runs it once per diff and they read checks.md and full.md.
 - Run the checks, and quote each result line here:
-    bash "$HARLO_DELEGATE/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>
     bash "$HARLO_DELEGATE/run-checks.sh" --full "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>
+    bash "$HARLO_DELEGATE/run-checks.sh" "${DELEGATIONS_DIR:-$HOME/.harlo/delegations}/<id>" <worktree>
     bash "$HARLO_DELEGATE/run-checks.sh" --hash <worktree>
   `--stop-full <task dir>` stops a full check whose result you no longer need. A verifier does the `verifier:` rows;
   evidence it marks `PROXY (faked: <what>)` keeps that label in findings.md and the done ping.

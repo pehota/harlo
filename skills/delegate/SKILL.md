@@ -145,12 +145,12 @@ things from the user's words (modelled on the dod plugin's `works_when` and `pro
   Only commands the lookup found in the repo; never invent one. A logic change's Check runs the unit test
   next to the changed unit. Name no other test file in Done means or Findings. Command rows come before
   verifier rows in the table.
-  The tests row is the focused command (harlo: `bash run-tests.sh --changed main`). Write no whole-suite
-  row by default, only when the change's blast radius is clearly big. The lead's full check reuses a row's
+  The tests row is the full run, never a focused one: the touched project's composite check, or the test command of
+  the repo's `## Verify` (harlo: `bash run-tests.sh`). The lead's full check reuses a row's
   pass when the command string is the same, so write the exact command.
   Every build has at least one
-  command row (the repo's tests or build). A repo with none: say so in a verifier row
-  (`verifier: no test or build command in the repo; ...`). Escape a literal `|` in a cell as `\|`
+  command row (the repo's tests or build). A repo with none, or a change to nothing but Markdown that no test reads:
+  say so in a verifier row (`verifier: no test or build command in the repo; ...`). Escape a literal `|` in a cell as `\|`
   (`a \|\| b`); the check runner unescapes it.
   Write a Check cell so `--lint` (step 5) passes: one bare or backticked command, or `verifier: <prose>`;
   never prose and a command in one cell, no `--fix`/`--write`, no inline script (`node -e`, a heredoc).

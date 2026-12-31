@@ -49,7 +49,7 @@ Supersedes the build sketch in [tool-mapping.md §5](tool-mapping.md) where they
 | lead | `agents/lead.md` (build section) | Plans, writes the triage, chairs a meeting when the triage says so, chooses the path and spawns roles, may make a small edit itself (logged in findings.md), writes the scoped checks, runs the check runner and the full check, commits, rebases, pings | Judges its own work; pushes; touches his main checkout |
 | researcher | [`agents/researcher.md`](../../agents/researcher.md), sonnet, read-only | Build meetings only: attends with a lens (e.g. "argue from the ops angle"), reads the repo and its docs, returns sourced claims (`path:line` or doc reference), then takes turns | Gives verdicts; edits; attends as a judge |
 | implementor | [`agents/implementor.md`](../../agents/implementor.md), sonnet, `disallowedTools: Agent, Skill` (a specifier entry such as `Bash(git push:*)` removes the whole Bash tool from a subagent, so Bash stays allowed); never committing or pushing is steered in its prompt, the hard push fence is the git push fence in the build launch line's env (§11 q1) | Edits code in the worktree for one plan step or one blocking-findings list; follows the repo's conventions and `skills/delegate/house-rules.md`, test-first for logic; runs only the focused tests of what it changes, never the whole suite and never waiting on another process's suite (it reads checks.md and full.md); returns files changed, what it ran, what it could not do | Commits, pushes, reviews its own work, applies polish, edits outside the worktree |
-| reviewer | [`agents/reviewer.md`](../../agents/reviewer.md), opus, `disallowedTools: Edit, Write, NotebookEdit, Agent, Skill` | Fresh context; reads only Goal (the user's words), Done when and Done means from task.md; reads `skills/delegate/house-rules.md` (a broken House rule is a finding, blocking only when it names what breaks); reviews the diff from `merge-base HEAD main` (local main) plus untracked files; judges new tests against the house rules and the lead's reason for running or not running the whole suite; runs only the tests for what it reviews (never the whole suite, never waiting on another's; it reads checks.md and full.md); labels findings blocking (names what breaks; scope creep, a change the user's words do not ask for even when a Done means row covers it, and gaps are blocking), polish, or follow-up (untouched code); round 2 reconfirms the round-1 blocking list and judges what changed since round 1; returns `Reviewed: <commit>` and `Verdict: PASS\|FAIL` | Edits, runs fixes, reviews code outside the diff |
+| reviewer | [`agents/reviewer.md`](../../agents/reviewer.md), opus, `disallowedTools: Edit, Write, NotebookEdit, Agent, Skill` | Fresh context; reads only Goal (the user's words), Done when and Done means from task.md; reads `skills/delegate/house-rules.md` (a broken House rule is a finding, blocking only when it names what breaks); reviews the diff from `merge-base HEAD main` (local main) plus untracked files; judges new tests against the house rules; treats a missing or focused-only full check as a gap (§5.1); runs only the tests for what it reviews (never the whole suite, never waiting on another's; it reads checks.md and full.md); labels findings blocking (names what breaks; scope creep, a change the user's words do not ask for even when a Done means row covers it, and gaps are blocking), polish, or follow-up (untouched code); round 2 reconfirms the round-1 blocking list and judges what changed since round 1; returns `Reviewed: <commit>` and `Verdict: PASS\|FAIL` | Edits, runs fixes, reviews code outside the diff |
 | verifier | [`agents/verifier.md`](../../agents/verifier.md), sonnet, `disallowedTools: Edit, Write, NotebookEdit, Agent, Skill` | Checks the `verifier:` Done-means rows the lead names by exercising the behaviour on the local target (app, CLI, browser via Chrome DevTools MCP); runs no tests and never the whole suite or waits on one; returns per row what it did, what it observed and met/not met (PROXY); cleans up what it started; scratch files go in the task folder, not the worktree (they would change the diff hash) | Edits; reports a local check as more than `PROXY` |
 
 No role runs the whole suite or waits for another task's: each role file says what it may run.
@@ -69,11 +69,10 @@ flowchart TD
   C --> R["lead: plan and triage: the risk and the path it chose"]
   R --> E["change the code: implementors, or a small edit by the lead"]
   E --> S["lead: runs the touched project's granular scripts, adds them to Scoped checks"]
-  S --> F["check runner: Done means rows + scoped rows, result + diff hash"]
-  F -->|a row fails| E
-  F --> G["verifier: rows without a command (PROXY)"]
+  S -->|one fails| E
+  S --> G["verifier: rows without a command (PROXY)"]
   G --> K["lead: commit, rebase onto local main"]
-  K --> FU["checks and run-checks.sh --full pass on that commit"]
+  K --> FU["one full run on that commit: run-checks.sh --full, then the check runner"]
   K --> H["reviewer (fresh): diff vs Done when / Done means, a check gap is blocking"]
   FU -->|failing on main| U["need-you ping"]
   FU -->|broken by the change| E
@@ -93,7 +92,7 @@ Phases for self-handoff (long-running.md D1, D14): plan, meeting (only if the tr
 | plan | plan steps covering every Done means row (the worktree and repo setup exist already, §9) |
 | meeting | only when the triage verdict is `meeting` (§4.2): lensed researchers, then rounds; the outcome goes into the Plan. No start ping |
 | implement | the change, by implementors (two at once only on different files) or, for a small edit, by the lead; each implementor's return is logged in findings.md when it arrives |
-| check | the touched project's granular scripts as the lead goes, added to `## Scoped checks`; the check runner (Done means rows and scoped rows); the full check; a verifier for the `verifier:` rows. Max 2 fix attempts per failing row or part, then need-you |
+| check | the touched project's granular scripts as the lead goes, added to `## Scoped checks`; once committed and rebased, the full check, then the check runner (Done means rows and scoped rows, §5.1); a verifier for the `verifier:` rows. Max 2 fix attempts per failing row or part, then need-you |
 | commit | one commit per logical bundle, fixes as new plain commits, rebase onto local main; before the last review |
 | review | a fresh reviewer (§6). Max 2 rounds plus the user change rounds. Before the last round every check already passes, because a fix after it could not be reviewed any more. Any commit or rebase after a PASS needs a new review. Then `git status` is empty, both fixed rules hold and their lines are quoted, also those an earlier lead produced (the /goal evaluator reads only the current conversation), Status: done, done ping |
 
@@ -188,8 +187,7 @@ Example Done means for a build:
 | Done means | Proves | Check |
 |---|---|---|
 | The CSV export of a 50k-row report finishes | the timeout is gone | `pnpm test -- export.spec.ts` |
-| Existing export tests still pass | nothing else broke | `pnpm test -- src/export` |
-| Types and lint are clean | the change builds | `pnpm typecheck && pnpm lint` |
+| All tests, types and lint pass | nothing else broke | `pnpm run complete-check` |
 | Export button on the reports page downloads the file | it works for him | `verifier: run the app locally, click Export on /reports, file downloads (PROXY)` |
 
 ### 5.1 Scoped checks and the full check
@@ -219,21 +217,19 @@ whatever the project calls them, not a fixed trio. One line each:
 - The reviewer reads `## Scoped checks`, `## Full check` and `checks.md`, `full.md` next to the diff. A gap
   is blocking: a touched project whose granular scripts or full check the lead did not run.
 
-**Focused run or whole suite.** Tests are slow mostly because they start many programs, so a whole suite
-is not run by default. How to write a test: `skills/delegate/house-rules.md`.
+**Focused while building, one full run at verification.** While building only the focused tests of what changed
+run. At verification the full check is always the full run, because a focused run can miss a broken suite. The only
+change without one touches nothing but Markdown that no test reads. How to write a test:
+`skills/delegate/house-rules.md`.
 
-- When which one runs, and the one line of reason the lead writes: `agents/lead.md`, Build tasks. What the
-  intake writes as the tests row: `skills/delegate/SKILL.md`. harlo's commands: its CLAUDE.md, Conventions.
-- A failing focused run is re-run on the base like any part, but there nothing has changed, so it passes and
-  the label is always `broken by the change`. Whether main fails too, the lead sees by running the failed
-  suite by name on main's code.
-- A build that skipped the whole suite is still checked before it leaves the Mac: the pre-push hook
-  runs everything (§9).
+- One full run per diff: the intake writes the full run as the tests row (`skills/delegate/SKILL.md`), the lead's
+  `## Full check` copies that command, and whichever of the two runs second reuses the pass (Reuse, below). So the
+  lead starts them one after the other, and only at verification (`agents/lead.md`, Build tasks).
+- harlo's commands: its CLAUDE.md, Conventions.
 
 **The full check: must pass on the final code.** The lead also writes a
 `## Full check` section into task.md: each touched project's own composite check (e.g. a
-`frontend:complete-check` script), or in a repo with a focused runner the focused run (what harlo adds
-to it for a Go change: `agents/lead.md`, Build tasks), one line each,
+`frontend:complete-check` script), never a focused run, one line each,
 same format and mandatory reason as the scoped checks.
 The lead chooses when to run `run-checks.sh --full <task dir> <worktree>`, in the background; before the
 last review round it has already passed. The parts are the first of these that exists:
@@ -251,8 +247,8 @@ last review round it has already passed. The parts are the first of these that e
    root, the part labelled by its reason. A line without a reason or a backticked command is a failing
    part.
 3. Else none: it prints `full: none (no ## Verify in CLAUDE.md, no ## Full check in task.md)` and exits
-   0. The reviewer judges that as a gap unless the lead says why no touched project has a composite
-   check; the lead names it in the done ping. The info block tells the user at launch (`full check: the
+   0. The reviewer judges that as a gap unless the lead says why: no touched project has a composite
+   check, or only Markdown that no test reads changed; the lead names it in the done ping. The info block tells the user at launch (`full check: the
    repo declares none ...`) when the repo's CLAUDE.md has no `## Verify`, and that the lead picks the
    checks. It is not a failure.
 
