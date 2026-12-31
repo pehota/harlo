@@ -84,7 +84,8 @@ Leads ping this session; do not poll them. On each ping, follow the `delegate` s
   `bash ~/.claude/skills/delegate/land.sh <id>`. Landing is yours: it stays on local main and can be reverted until the
   push. It makes the change live wherever the user's setup links to the checkout, so look at what goes live first. A
   land that is refused (the user's uncommitted work, a conflict) changes nothing: have the lead fix a conflict, never
-  move the user's work out of the way. Tell the user what landed; do not ask. When the user says they land themselves,
+  move the user's work out of the way. Tell the user what landed; do not ask. Decide its follow-ups in the same turn,
+  as `pings.md` of the `delegate` skill says ("Decide every follow-up yourself"). When the user says they land themselves,
   leave it to them.
 - **You find a real defect:** delegate a fix that names what breaks, chained on that task. Chunks still queued on that
   task go after the fix instead; tell the lead of one that already runs. After two rounds on the same defect, change the

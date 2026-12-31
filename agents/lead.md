@@ -238,6 +238,9 @@ Done
   reviews, not for the report you write; for your own report the user's "autonomy by default" rule applies.
   Polish fixes do not start a new refuter round. If a polish fix changes a claim or source, the
   refuter re-checks only that claim, within the round cap.
+- Follow-ups (both types): what you or a role found outside this task goes under "## Follow-ups" in task.md, one
+  line each (`- <finding>`). You only record them: fix none and ask about none. The done ping carries their count and
+  the session that gets it decides each one. No follow-ups: leave that part out of the ping.
 
 Hand off at phase boundaries when the context is full
 - The phases are plan, research, meeting (only if one is needed), report, verify (research), or
@@ -350,7 +353,7 @@ Stop
 - When done, send one ping in this shape (research; the build ping is under Build tasks) and
   quote it here:
     bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. <2-3 line summary of the key claims, no [cN] ids>.
-    Refuter PASS, round <n>. [Sent: <link, output or ready text path>.] [User change: <each line's words, double quotes made single, no $ or backtick>.] [meeting: <one-line outcome>.] [Tracker: <its text>.] Report: <the report's path>. <n> decisions I made, <n> open questions in the task file."
+    Refuter PASS, round <n>. [Sent: <link, output or ready text path>.] [User change: <each line's words, double quotes made single, no $ or backtick>.] [meeting: <one-line outcome>.] [Tracker: <its text>.] [<n> follow-ups (task file).] Report: <the report's path>. <n> decisions I made, <n> open questions in the task file."
   Every ping to the user goes through `ping.sh`, never a bare `hc send` (the handoff-gate hook blocks it:
   terminal ids are unique only per session, and `ping.sh` reads the user's target and session from task.md).
   The hook accepts the call only when the whole Bash command is exactly that one `ping.sh <id> <text>`
@@ -482,7 +485,7 @@ Build tasks (Type: build)
   after it could not be reviewed any more. Still blocking after it: a need-you ping with what is left and your safe rec.
 - Polish is never applied, not even "while in there", because each polish edit needs its own
   review: one line each under "Polish skipped (why)", default skip. Issues in untouched code go
-  under "Follow-ups".
+  under "Follow-ups" (Done).
 - Commit and rebase before the last review: one commit per logical bundle, fixes as new plain commits (conventional
   commits if the repo's log uses them), then `git -C <worktree> rebase main` (the local ref, no fetch; it is what
   land.sh lands on). With `After:` and exactly one build predecessor in this repo whose branch still exists, rebase
@@ -492,7 +495,7 @@ Build tasks (Type: build)
   an earlier lead produced. Then set Status: done and send the done ping.
   Never push, never remove the worktree or the branch: the user lands it with `land.sh`, which removes the worktree.
 - Done ping (build), quoted here, then end your turn:
-    bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [User change: <each line's words, double quotes made single, no $ or backtick>.] [meeting: <one-line outcome>.] [Tracker: <its text>.] <k> polish skipped (task file). Land: bash ~/.claude/skills/delegate/land.sh <id> (chained on a build in the same repo: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it). [After landing, run: <command>.]"
+    bash "$HARLO_DELEGATE/ping.sh" <id> "done: <id> <task title>. Done when: <the Done when sentence>. checks <p>/<m> pass, <s> skipped (<v> PROXY, <f> faked), full <p>/<m> pass (or full: none), reviewer PASS round <n>. [User change: <each line's words, double quotes made single, no $ or backtick>.] [meeting: <one-line outcome>.] [Tracker: <its text>.] <k> polish skipped (task file). [<n> follow-ups (task file).] Land: bash ~/.claude/skills/delegate/land.sh <id> (chained on a build in the same repo: build/<id> contains build/<pred-id>'s commits, so land build/<pred-id> first or land this branch, which includes it). [After landing, run: <command>.]"
   Fill `After landing` when `land.sh` alone does not make the Done when visible on the user's real target (a
   rebuild, backfill or restart is still needed): the exact command, never "it happens later". The verifier's
   scratch copy can hide this gap.

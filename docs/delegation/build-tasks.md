@@ -337,8 +337,8 @@ evidence are in the QT notes, which live outside this repo on purpose, so no del
 | **Round 2 judges only what changed.** The round-2 reviewer gets the round-1 blocking list and everything changed since round 1. It confirms each finding fixed or not, and judges the changes as in round 1. No new findings on code round 1 already saw, no new polish. | Fresh nits every round, the main source of endless loops |
 | **Cap: 2 review rounds,** plus one per `User change:` line (§9, Review cap). Still blocking after the last round: the lead sends a need-you ping with its safe rec as `rec:` (done needs a reviewer PASS). | Reviewer-implementor ping-pong |
 | **Cap: 2 fix attempts per check row** (check phase, command or verifier row). Still failing: need-you ping with the row, its failing output from checks.md (or what blocked the verifier) and a safe rec, e.g. "looks pre-existing: fails on main too". | A row that can never pass (pre-existing failure, app that will not start) spinning inside a phase, where the iteration cap does not reach |
-| **Scope: the diff only,** checked against Done when and the Done means. Issues in untouched code go under Follow-ups. | Review drift into old code |
-| **Polish is listed, default skip.** One line each under "Polish skipped (why)" in task.md. The done ping shows only the count. He can start a follow-up: `/delegate build: fix polish 2,4 from <id>`. | Per-item decisions for him |
+| **Scope: the diff only,** checked against Done when and the Done means. Issues in untouched code go under Follow-ups: the lead records and counts them, the session that gets the done ping decides each one (§9 relay, `skills/delegate/pings.md`). | Review drift into old code |
+| **Polish is listed, default skip.** One line each under "Polish skipped (why)" in task.md. The done ping shows only the count. He can start a new task: `/delegate build: fix polish 2,4 from <id>`. | Per-item decisions for him |
 
 **Proposed line for MY_RULES.md** (his file; he edits it), DoD item 3:
 > Delegated tasks: non-blocking findings are listed in the task file, default skip; I start a follow-up for the ones I want.
@@ -410,7 +410,7 @@ Wrong? Stop it: HC_SESSION=leads hc send t-b-1205-csv-export "stop". I'll ping y
 **Done ping:**
 ```
 done: b-1205-csv-export Fix the CSV export timeout. Done when: <sentence>.
-checks 4/4 pass (1 PROXY: local app), full 2/2 pass, reviewer PASS round 1. 3 polish skipped (task file).
+checks 4/4 pass (1 PROXY: local app), full 2/2 pass, reviewer PASS round 1. 3 polish skipped (task file). 2 follow-ups (task file).
 Land: bash ~/.claude/skills/delegate/land.sh b-1205-csv-export
 ```
 It ends with `After landing, run: <command>.` when landing alone does not make the Done when visible on
@@ -425,8 +425,10 @@ the exit conditions (long-running.md).
 - Done: it reads task.md first, then reports the outcome, the commit (branch and Land line), how each
   Done means row was verified (PROXY rows marked) and the polish as a plain skipped list, one line
   each: what, why.
+- Follow-ups: it decides each one in the same turn, fix or drop, writes the decision behind the item in task.md
+  and shows him one table. The rule and when it asks: `pings.md`, "Decide every follow-up yourself".
 - It never asks him about polish. This overrides any global "I decide on non-blocking findings" rule
-  for delegated tasks. To fix one, he starts a follow-up task.
+  for delegated tasks. To fix one, he starts a new task.
 - It asks him only for five things, each with exactly one safe rec: a blocking finding the lead could
   not resolve, the review-round cap hit with blockers left, a scope change, push, a step that needs
   his credentials. The lead's other need-you cases count as the first.
