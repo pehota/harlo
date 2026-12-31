@@ -3,6 +3,32 @@
 What changed in each released version of harlo, newest first. `release.sh` adds an entry with every release: its
 breaking changes, features and fixes. Documentation and internal changes are left out.
 
+## v2.0.0 - 2026-12-31
+
+Works only with harlo 2.x on your other machines: update them too.
+
+### Breaking changes
+
+- **cli:** every command is harlo <thing> <action> <id>
+
+### Features
+
+- **board:** the footer shows what fits the selected card, other action keys do nothing
+- **delegate:** a lead with a full context is told to hand off at a phase change
+- **delegate:** one more review round for a small fix, without the user
+- **delegate:** every follow-up gets a decision when the done ping arrives
+- **delegate:** the full check keeps the output of every part in full.log
+- **cli:** harlo task answer also reaches a lead that asked and waits
+- **board:** L lands a build only on the second press
+- **delegate:** every build passes one full test run before it is done
+
+### Fixes
+
+- **cli:** opening a task's lead opens the one its task file names
+- **delegate:** the not-started ping and the failed launch name harlo lead attach, not hc
+- **delegate:** the publish-failed ping names harlo lead attach, not hc
+- **delegate:** a failed full run is not repeated on the same code
+
 ## v1.2.0 - 2026-12-30
 
 ### Features
