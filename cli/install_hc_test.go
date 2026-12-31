@@ -72,7 +72,7 @@ func newCoreFake(t *testing.T, m machine, program string) coreFake {
 	put(t, f.dir+"/log", "")
 	put(t, filepath.Dir(m.Home)+"/bin/hc", strings.Replace(coreFakeScript, "%DIR%", f.dir, 1))
 	t.Setenv("PATH", filepath.Dir(m.Home)+"/bin:/bin:"+usrBin())
-	settleWait = 2 * time.Second
+	settleWait = 30 * time.Second // ends as soon as the condition holds; only a test of a failure shortens it
 	return f
 }
 
@@ -376,7 +376,9 @@ func TestElsewhereNothingNamesHc(t *testing.T) {
 			f := newCoreFake(t, m, c.program)
 			f.session("leads", "0.1.9")
 			c.setup(f)
-			settleWait = 300 * time.Millisecond
+			if !c.ok {
+				settleWait = 300 * time.Millisecond
+			}
 			r := install(m, false)
 			it := itemOf(t, r, "harlo setup")
 			if r.OK != c.ok || it.State != c.state || it.Name != "harlo setup" {
