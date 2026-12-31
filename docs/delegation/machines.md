@@ -79,7 +79,7 @@ piped; only `--json` wraps it. Its list follows the rule.
 | `harlo task new "<text>" [--repo <path>]` | writes a Request | `request.sh` |
 | `harlo task show <id>` | Summary data, `task.md`, for research the report, and the output of a failed intake | |
 | `harlo task artifacts <id> [<path>]` | lists a task's results; prints one file of its folder, or with `change` a build's diff | `git diff` |
-| `harlo task answer <id> "<text>"` | answers a paused task | `request.sh --id --answer` |
+| `harlo task answer <id> "<text>"` | answers a task that waits for the user: the intake's question, or a lead that asked (Answering, below) | `request.sh --id --answer`, `hc send` |
 | `harlo task retry <id>` | retries a task that could not launch | `request.sh --id` |
 | `harlo task trust <id>` | accepts the repo's trust for a paused task, in a terminal | `launch-checks.sh accept` |
 | `harlo task land <id>` | lands a done build | `land.sh` |
@@ -105,8 +105,22 @@ The board's smaller actions also have commands, since the board needs them on ot
 
 - A text goes last; `--` before it lets it start with a `-`.
 - `--repo` with `--machine` is a path there: a full one, or one from `~/`.
-- A lead and its roles are denied `task land`, `task push`, `task trust`, `task drop` and `pr`, here and with `--machine`
+- A lead and its roles are denied `task land`, `task push`, `task trust`, `task drop`, `task answer` and `pr`, here and with `--machine`
   ([build-tasks.md](build-tasks.md) §9, Delivery fence).
+
+### Answering
+
+`harlo task answer <id> "<text>"` answers whoever asked:
+
+- **The intake** (`Now: intake question`): the text becomes a Request, as the board's answer popup writes it.
+- **A lead** that asked and waits: the text is typed into its chat unchanged, quotes and several lines included,
+  never as a shell command: a text that starts with `!` or `/`, which the chat would run, that is only `quit`,
+  `exit` or a like word, which would end it, or that holds a control character is refused. A lead waits when the Status is `paused`, the board shows the task as the user's turn,
+  and the lead named in `Lead:` is live and idle.
+
+Anything else is refused and nothing is sent, so an answer never interrupts a working lead: a lead that is working
+or sits at a permission or trust dialog, a task that waits for another task, one without a live lead, a finished one.
+The reason names `harlo lead attach <id>`. Exit 4 means the text may have been sent, which is not a refusal.
 
 ### Artifacts
 
@@ -228,7 +242,7 @@ says that the machine is unreachable, still connecting or needs a login was noth
 counts as may have been sent. The form keeps the text, says
 `may have been sent`, and blocks sending again until that machine was read successfully and the user can see
 whether the Request is there: the form then lists what is new there since the send. Closing the form keeps the text
-and the block. An answer and a retry are Requests too and follow the same rule. `harlo task new --machine` reports this case with its own exit code and
+and the block. An answer to an intake question and a retry are Requests too and follow the same rule. `harlo task new --machine` reports this case with its own exit code and
 `may have been sent, check harlo task ls --machine <m>`, so an agent does not simply retry.
 
 ### Pings

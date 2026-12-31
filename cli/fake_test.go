@@ -47,6 +47,14 @@ type fakeHc struct {
 	Ending     int                   // `rm` calls that find the program not ended yet
 	Removed    bool                  // a connection was removed, so the next one gets another id
 	Pty        bool                  // an attached terminal is a real one for its program
+	SendErr    string                // typing into a terminal fails with this error
+	SendHang   bool                  // and here it does not return
+}
+
+// fakeSent is one text typed into a terminal.
+type fakeSent struct {
+	Session, If string
+	Argv        []string // the terminal and the text
 }
 
 // fakeTerm is one terminal of `hc ls`.
@@ -370,7 +378,20 @@ func fakeHcRun(dir string, f *fakeHc, args []string) int {
 	_, args = flagValue(args, "--timeout")
 	_, args = flagValue(args, "--lines")
 	label, args := flagValue(args, "--label")
+	ifStatus, args := flagValue(args, "--if")
 	switch args[0] {
+	case "send":
+		b, _ := json.Marshal(fakeSent{os.Getenv("HC_SESSION"), ifStatus, argv})
+		sent, _ := os.OpenFile(filepath.Join(dir, "sent"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		fmt.Fprintf(sent, "%s\n", b)
+		sent.Close()
+		if f.SendHang {
+			time.Sleep(5 * time.Second)
+		}
+		if f.SendErr != "" {
+			return hcFail(f.SendErr, "t1 is "+f.SendErr)
+		}
+		return printJSON(map[string]any{"started": true})
 	case "--version":
 		fmt.Println(cmp.Or(f.Version, "hc "+hcPin))
 		return 0

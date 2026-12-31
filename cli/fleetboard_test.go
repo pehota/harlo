@@ -597,6 +597,7 @@ func questionPopup(t *testing.T, m model, machine string) model {
 
 func TestAnAnswerGoesToTheTasksMachine(t *testing.T) {
 	w := newFleetWorld(t)
+	putTask(t, w.mac.Home, "q", "paused", "intake question")
 	m := questionPopup(t, w.board(askingTask()), "mac")
 	wantShows(t, popupText_(m), "Intake question for q · mac", "Which one?")
 	m.popup.answer.text.SetValue(nasty)

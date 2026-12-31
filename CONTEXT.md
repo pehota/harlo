@@ -200,7 +200,7 @@ by an Intake) gets it as a line in the board's inbox, and the board rings.
 
 **Need-you**:
 The ping sent when the lead cannot proceed without the user. The task goes to
-`Status: paused`.
+`Status: paused`. The user answers with `harlo task answer <id> "<text>"`.
 
 **Watcher**:
 `delegation-watch`, its own hc terminal. Checks every task on a fixed interval;

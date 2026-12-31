@@ -1078,7 +1078,7 @@ func failedThere(m hcMachine, end thereEnd) error {
 	if end.Code == mayHaveRunExit {
 		return &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: cause}
 	}
-	return &thereError{Machine: m.Name, Code: end.Code, Cause: withLoginFix(cause, m.Name)}
+	return &thereError{Machine: m.Name, Code: end.Code, Cause: fromHere(cause, m.Name)}
 }
 
 // mayHaveRunExit is what harlo exits with when what it was to do may have happened.
@@ -1090,17 +1090,22 @@ var writeTimeout = 50 * time.Second
 // writeThere runs a short write on a machine. A *remoteError of kind mayHaveRun says that it may have
 // happened; after any other failure nothing was changed.
 func writeThere(machine string, args ...string) ([]byte, error) {
+	return writeWithin(machine, writeTimeout, args...)
+}
+
+// writeWithin is writeThere with the time the command gets there.
+func writeWithin(machine string, timeout time.Duration, args ...string) ([]byte, error) {
 	m, err := findMachine(machine)
 	if err != nil {
 		return nil, err
 	}
-	out, err := askWithin(m, writeTimeout, args...)
+	out, err := askWithin(m, timeout, args...)
 	var there *thereError
 	if errors.As(err, &there) {
+		there.Cause = fromHere(there.Cause, m.Name)
 		if there.Code == mayHaveRunExit {
 			return nil, &remoteError{Kind: mayHaveRun, Machine: m.Name, Cause: there.Cause}
 		}
-		there.Cause = withLoginFix(there.Cause, m.Name)
 	}
 	return out, err
 }

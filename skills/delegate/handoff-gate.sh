@@ -21,7 +21,7 @@
 # `model` on a harlo role. Bash tool (hook mode, lead and roles alike): denies
 # any `git stash` (refs/stash is shared across worktrees; see block_git_stash), every
 # `gh` command that is not a known read (see block_gh_write), every run of pr.sh or land.sh and of harlo pr or
-# harlo task land, push, trust or drop (see block_delivery) and, in the leads session, a bare `hc send` (see block_bare_send).
+# harlo task land, push, trust, drop or answer (see block_delivery) and, in the leads session, a bare `hc send` (see block_bare_send).
 #
 # Also the one home of the task.md parsers; delegation-watch.sh sources it.
 # Sourcing this file only defines the functions; main runs only when executed,
@@ -396,13 +396,13 @@ function gh_writes(s,   group, sub_) {
   }
   return group " " sub_ !~ /^(pr (view|list|diff|checks|status)|run (view|list|watch|download)|issue (view|list)|repo view)$/
 }
-# Whether the harlo arguments after W[k] name a command that delivers or trusts: task land|push|trust|drop, pr, or
-# the same word right after harlo, which another installed harlo may know. Flags may stand anywhere.
+# Whether the harlo arguments after W[k] name a command that only the user runs: task land|push|trust|drop|answer, pr,
+# or land|pr|push|trust|drop right after harlo, which another installed harlo may know. Flags may stand anywhere.
 function harlo_delivers(k,   task) {
   for (k++; k <= m; k++) {
     if (W[k] ~ /^--(machine|repo)$/) k++
     else if (W[k] == "" || W[k] ~ /^-/) continue
-    else if (task) return W[k] ~ /^(land|push|trust|drop)$/
+    else if (task) return W[k] ~ /^(land|push|trust|drop|answer)$/
     else if (W[k] == "task") task = 1
     else return W[k] ~ /^(land|pr|push|trust|drop)$/
   }
@@ -484,10 +484,12 @@ block_gh_write() {
 # pr.sh and land.sh deliver a build, and a merge deploys; harlo pr and harlo task land, push and trust do the same or
 # grant trust, here or with --machine; drop.sh and harlo task drop end a task and remove its checkout. Only the user, the
 # board and the watcher run them, none of which is behind this hook. A lead needs none: it writes the outbox, the watcher publishes. Reading them is fine.
+# harlo task answer types into a waiting lead's terminal, so it would get round block_bare_send, up to a lead
+# answering its own question as the user.
 # The parser of the gh fence (words stay whole). Exits 2 on a run. Args: <command, newlines kept>
 block_delivery() {
   printf '%s\n' "$1" | awk -v gh=1 -v delivery=1 "$SEGMENT_AWK" || return 0
-  echo 'blocked by handoff-gate.sh: pr.sh, land.sh, drop.sh and harlo pr and harlo task land, push, trust and drop. Landing, publishing, merging, pushing, trusting and dropping a task are the user'"'"'s, the board'"'"'s and the watcher'"'"'s (a push, a trust and a drop: the user'"'"'s alone), and a merge deploys. A pull request round ends with its outbox, pr/round-<n>.json, and Status: pr | Now: publish round <n>; the watcher publishes it. Reading the scripts is fine.' >&2
+  echo 'blocked by handoff-gate.sh: pr.sh, land.sh, drop.sh and harlo pr and harlo task land, push, trust, drop and answer. Landing, publishing, merging, pushing, trusting and dropping a task are the user'"'"'s, the board'"'"'s and the watcher'"'"'s (a push, a trust and a drop: the user'"'"'s alone), and a merge deploys. Answering a task is the user'"'"'s too: harlo task answer types into a waiting lead'"'"'s terminal, a way around the block on sending to terminals, up to a lead that would answer its own question as the user. A pull request round ends with its outbox, pr/round-<n>.json, and Status: pr | Now: publish round <n>; the watcher publishes it. Reading the scripts is fine.' >&2
   exit 2
 }
 

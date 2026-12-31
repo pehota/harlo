@@ -639,16 +639,20 @@ for c in 'harlo land x' 'harlo pr open x' 'harlo pr merge x' 'harlo push x' 'har
   '"/a b/harlo" task push x' 'harlo "task" "land" x' "harlo ta'sk' la\nd x" 'sudo -E harlo task land x' 'HARLO_ELSEWHERE=1 harlo task push x' 'cd /w && harlo task drop x' \
   'echo "$(harlo task land x)"' 'echo x | xargs harlo task land' 'harlo task \
   land x' 'go run . task land x' 'go run ./cli task push x' 'cd cli && go run . task trust x' 'go -C cli run . task drop x' 'go run -race ./cli --machine box task land x' \
-  'go run github.com/pehota/harlo/cli task land x' 'go run *.go task land x'; do
+  'go run github.com/pehota/harlo/cli task land x' 'go run *.go task land x' \
+  'harlo task answer x land' 'harlo task answer x "trust me"' 'harlo task answer x yes --machine box' 'harlo --machine box task answer x yes' 'harlo task --machine=box answer x yes' \
+  'harlo --json task answer x yes' 'harlo task -- answer x yes' '/usr/local/bin/harlo task answer x yes' '"/a b/harlo" task answer x yes' "harlo ta'sk' an\\swer x yes" \
+  'sudo -E harlo task answer x yes' 'echo yes | xargs harlo task answer x' 'cd /w && harlo task answer x yes' 'echo "$(harlo task answer x yes)"' 'go run ./cli task answer x yes' 'go -C cli run . task answer x yes'; do
   delivery "$c"; assert_eq "2|" "$RC|$OUT" "delivery: '$c' -> exit 2"
 done
-assert_has "harlo pr and harlo task land, push, trust and drop" "$ERR" "delivery: the deny names the harlo commands"
+assert_has "harlo pr and harlo task land, push, trust, drop and answer" "$ERR" "delivery: the deny names the harlo commands"
+assert_has "answer its own question as the user" "$ERR" "delivery: the deny says why task answer is the user's"
 assert_has "user" "$ERR" "delivery: the deny says who may"
 for c in 'harlo ls' 'harlo ls --machine box --json' 'harlo show x' 'harlo version' 'harlo new "land the plane"' 'harlo new --machine box --repo /r -- "push it"' \
   'harlo answer x land' 'harlo answer x "trust me"' 'harlo --machine box retry x' 'harlo machine ls' 'harlo board' 'harlo' 'which harlo' 'command -v harlo' \
   'echo harlo land x' 'grep -n "harlo land" README.md' 'cat cli/land.go' 'git commit -m "feat: harlo push"' 'go run . ls' 'go test ./cli' 'go build ./cli' \
   'go run ./cmd/tool push' 'harlo task' 'harlo task ls' 'harlo task ls --machine box --json' 'harlo task show x' 'harlo task show land' 'harlo task new "land it"' 'harlo task new land' \
-  'harlo task new --machine box --repo /r -- "push it"' 'harlo task answer x land' 'harlo task answer x "trust me"' 'harlo --machine box task retry x' 'harlo task artifacts x drop' 'harlo lead attach x' \
+  'harlo task new --machine box --repo /r -- "push it"' 'harlo task new "answer it"' 'harlo task show answer' 'harlo --machine box task retry x' 'harlo task artifacts x drop' 'harlo lead attach x' \
   'harlo lead attach land' 'echo harlo task land x' 'grep -n "harlo task land" README.md' 'git commit -m "feat: harlo task push"' 'go run . task ls' 'go run ./cmd/tool task push' "cat > f <<'EOF'
 harlo land x
 harlo task land x
@@ -656,6 +660,9 @@ EOF"; do
   delivery "$c"; assert_eq "0||" "$RC|$OUT|$ERR" "delivery: '$c' -> exit 0, silent"
 done
 run_hook 'harlo --machine box task land x'; assert_eq "2|" "$RC|$OUT" "hook: harlo task land -> exit 2"
+run_hook "harlo task answer x 'yes'"; assert_eq "2|" "$RC|$OUT" "hook: harlo task answer -> exit 2"
+run_hook "bash \"\$HARLO_DELEGATE/ping.sh\" b-1 \"need you: go? reply: harlo task answer b-1 '<answer>'\""
+assert_eq "0||" "$RC|$OUT|$ERR" "hook: ping.sh with the harlo reply line passes"
 RC="$(jq -n '{tool_name:"Bash",agent_type:"verifier",tool_input:{command:"harlo task push x --machine box"}}' | DELEGATIONS_DIR="$FIX_DIR" bash "$GATE" >/dev/null 2>&1; echo $?)"
 assert_eq 2 "$RC" "hook: harlo task push in a role -> exit 2"
 

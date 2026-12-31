@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -35,7 +36,7 @@ func act(c console, line commandLine) int {
 	case "task new":
 		return sendCommand(c, newRequest{Cwd: line.Repo, Text: line.Text}, sending{line.Machine, elsewhere})
 	case "task answer":
-		return sendCommand(c, newRequest{ID: line.Operand, Answer: true, Text: line.Text}, sending{line.Machine, elsewhere})
+		return answerCommand(c, newRequest{ID: line.Operand, Answer: true, Text: line.Text}, sending{line.Machine, elsewhere})
 	case "task retry":
 		return sendCommand(c, newRequest{ID: line.Operand, Text: "-"}, sending{line.Machine, elsewhere})
 	case "request rm":
@@ -112,6 +113,9 @@ func requestOn(machine string, r newRequest) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.Answer {
+		return writeWithin(machine, answerTimeout, words...)
+	}
 	return writeThere(machine, words...)
 }
 
@@ -122,8 +126,10 @@ func sendThere(machine string, r newRequest) error {
 	return err
 }
 
-type requestSent struct {
-	Request string `json:"request"`
+// sentReply says where a text went: into the queue as a Request, or to a waiting lead.
+type sentReply struct {
+	Request string `json:"request,omitempty"`
+	Lead    string `json:"lead,omitempty"`
 }
 
 // mayHaveBeenSent is the end of a send whose outcome is not known, so it is not simply repeated.
@@ -139,6 +145,11 @@ func sendCommand(c console, r newRequest, to sending) int {
 		var remote *remoteError
 		switch {
 		case errors.As(err, &remote) && remote.Kind == mayHaveRun:
+			// Typed to a lead there: the harlo there says it already, and names the lead to check.
+			if said, ok := strings.CutPrefix(remote.Cause, "may have been sent, check harlo lead attach "); ok {
+				lead, cause, _ := strings.Cut(said, ": ")
+				return c.mayHaveBeenSent("harlo lead attach "+lead, cause)
+			}
 			return c.mayHaveBeenSent("harlo task ls --machine "+to.machine, remote.Cause)
 		case err != nil:
 			return c.fail(err)
@@ -146,9 +157,13 @@ func sendCommand(c console, r newRequest, to sending) int {
 			c.Out.Write(out)
 			return 0
 		}
-		var sent requestSent
+		var sent sentReply
 		if err := json.Unmarshal(out, &sent); err != nil {
 			return c.mayHaveBeenSent("harlo task ls --machine "+to.machine, "the answer could not be read")
+		}
+		if sent.Lead != "" {
+			fmt.Fprintln(c.Out, "sent to the lead of "+r.ID)
+			return 0
 		}
 		fmt.Fprintln(c.Out, words(sent.Request))
 		return 0
@@ -185,7 +200,7 @@ func sendCommand(c console, r newRequest, to sending) int {
 	if res.Said != "" {
 		fmt.Fprintln(c.Err, res.Said) // the Request is written; what is left to say about it
 	}
-	c.print(requestSent{res.Out}, words(res.Out))
+	c.print(sentReply{Request: res.Out}, words(res.Out))
 	return 0
 }
 
@@ -263,8 +278,12 @@ func (l loginCheck) require(elsewhere bool) error {
 	return refuse(l.out, l.login)
 }
 
-// withLoginFix adds, to a login refusal of the harlo on a machine, the command that fixes it from here.
-func withLoginFix(cause, machine string) string {
+// namedFixes are the commands a refusal names, which from here take --machine.
+var namedFixes = regexp.MustCompile("harlo (lead attach|task retry|pr open) [^\\s`:]+")
+
+// fromHere words a refusal of the harlo on a machine so that the command it names works from here, and
+// adds that command to a login refusal.
+func fromHere(cause, machine string) string {
 	for _, l := range []loginCheck{claudeLogin, githubLogin} {
 		switch cause {
 		case l.out:
@@ -273,7 +292,7 @@ func withLoginFix(cause, machine string) string {
 			return cause + ": run `harlo install --check --machine " + machine + "`"
 		}
 	}
-	return cause
+	return namedFixes.ReplaceAllString(cause, "$0 --machine "+machine)
 }
 
 // --- the smaller board actions ---

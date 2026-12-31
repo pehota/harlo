@@ -27,5 +27,9 @@ harlo task new --machine <name> --repo <path there> -- "$text"
    - 5: no usable harlo there.
    - 1: refused; give the cause it printed.
 
+**Answering a task** there that waits for the user: `harlo task answer <id> "<text>" --machine <name>`, the text in
+a quoted heredoc as above. It answers the intake's question or a lead that asked and waits, and refuses any other
+task with nothing sent, giving the reason. The exit codes are those of step 5.
+
 **Reading a result** of a task there: `harlo task artifacts <id> --machine <name>` lists it; add `report.md` or `change` to
 print one.

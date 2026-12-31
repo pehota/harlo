@@ -673,6 +673,8 @@ fence, a copy under another name, and the script fed to a shell on stdin (`bash 
 `harlo pr` and `harlo task land|push|trust|drop` are denied the same way, here and with `--machine`, also through `go run`: they
 run these scripts, push main or grant trust ([machines.md](machines.md) §2). The same words right after `harlo` are denied
 too, since another installed harlo may know them.
+`harlo task answer` is denied as well: it types into a waiting lead's terminal, so it would be a way around the block
+on sending to terminals, up to a lead answering its own question as the user.
 Proof: `test-handoff-gate.sh`.
 
 **Accepted risks of the repo cwd** (he accepted them 2026-12-06):

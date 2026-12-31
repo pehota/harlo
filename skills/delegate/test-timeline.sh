@@ -143,6 +143,8 @@ TL_BLOCKED=b-2 TL_ON_UNBLOCK='resume "rebase onto main and go on"'
 giver() { timeline_giver "$2"; assert_eq "$1" "$TL_GIVER" "answer: $3"; }
 giver user "yes, SECRETANSWER" "his own words"
 giver "tech lead" "From the tech lead, not the user: go" "the tech lead, typed in"
+giver "tech lead" 'From the tech lead, not the user: take "A".
+Then $HOME stays as it is.' "the tech lead, several lines typed in"
 giver "tech lead" 'Another Claude session sent a message:
 <agent-message from="t9">
 From the tech lead, not the user: go

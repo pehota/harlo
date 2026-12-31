@@ -43,6 +43,12 @@ line. The lead's other need-you cases (a non-mechanical rebase conflict, a check
 after 2 attempts, the iteration cap or no-progress "continue or stop?") count as case 1, so the
 list stays at five.
 
+**The user answers in this chat.** Run `harlo task answer <id> "<their words>"` (a task on another machine: add
+`--machine <name>`). It reaches a lead that asked and waits, unchanged. It refuses, with nothing sent, a lead that
+is working, sits at a permission or trust dialog or waits for another task, a task without a live lead and a
+finished one: pass the reason on, which names `harlo lead attach <id>` for the user to run. Exit 4: the answer may
+have been sent, so do not send it again before the user looked.
+
 **An issue you spot yourself in the result.** Apply the reviewer's breaks test
 (`agents/reviewer.md`): it is blocking only when you can name what breaks (a Done means row, a
 test, a bug, a security hole, a spec violation, scope creep: a change the user's words do not ask for).

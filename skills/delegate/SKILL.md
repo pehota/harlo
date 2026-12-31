@@ -272,7 +272,7 @@ once, and never kill that watcher yourself.
 `t-<id>` in the stop line is the first lead, which plans the task, so it is the lead while the user reads the
 block, the moment the user is most likely to spot a wrong Done when. After its first handoff the lead is
 `t-<id>-<n>`; a "stop" sent to the old name then fails with an hc error instead of vanishing (the live name is in
-`HC_SESSION=leads hc ls --label task=<id>` and in any need-you `reply:` line).
+`HC_SESSION=leads hc ls --label task=<id>`).
 
 ## 10. When the ping comes back
 

@@ -208,7 +208,7 @@ lead is told not to claim done without the verdict; no code stops it.
 | Existing fence | none | dod plugin's Stop gate runs in git repos as today |
 | Before push | n/a | Local or staging check is written as `PROXY`, never done |
 | Push | n/a | **Stays his.** Precondition for every task: the lead is launched with the git push fence (open question 6). Lead commits locally, then `hc send me "need you: commit abc ready on main. Push? rec: push, verifier PROXY ok"`, quotes it, writes `Status: paused`, and ends its turn. The /goal paused exit counts as met, so /goal stops driving the lead |
-| After push | n/a | He pushes and replies in the lead's terminal (`hc send t-<id> "pushed"` or attach). The lead re-arms its /goal from the task file (Resume, §6), watches the pipeline, then `verifier` checks the LITERAL prod URL vs baseline |
+| After push | n/a | He pushes and answers the lead (`harlo task answer <id> "pushed"` or attach). The lead re-arms its /goal from the task file (Resume, §6), watches the pipeline, then `verifier` checks the LITERAL prod URL vs baseline |
 | Stop point | report ready | after post-push verify on prod |
 | Pings | 1 | 2 (push ask, done) |
 
@@ -369,7 +369,7 @@ turn (the stopped exit); his session's next-prompt sweep closes it (§6 Hooks). 
 forwards `stop` to the live lead named in `Lead:`. Limit: the info block names `t-<id>`, the first
 lead, which plans the task and is the lead while he reads the block. After its first handoff the
 lead is `t-<id>-<n>`, and a send to `t-<id>` fails with an hc error (loud, not lost); the live name
-is in `hc ls --label task=<id>` and in any need-you `reply:` line.
+is in `hc ls --label task=<id>`.
 
 Why the paused exit: while the condition is "not yet met", /goal keeps the lead working and feeds
 the evaluator's reason in as guidance (https://code.claude.com/docs/en/goal). Without it, a lead
@@ -379,7 +379,7 @@ The handed-off exit does the same for a lead whose successor (or another live le
 `Lead:`) carries the task; without it the Stop hook keeps the old lead running until the
 successor's SessionStart hook closes it (long-running.md D12).
 
-**Resume:** when he answers (`hc send t-<id> "<answer>"` or attach), the lead writes the answer
+**Resume:** when he answers (`harlo task answer <id> "<answer>"` or attach), the lead writes the answer
 into the task file under "Decisions", sets `Status: execute`, and re-arms the /goal from goal.txt (the answer
 lives in task.md; only a research send he asks for, withdraws or redirects changes its `Stop at:` and `Done means:` lines first). A paused /goal is spent; a new one is needed to keep going.
 A model cannot type a slash command itself, so the lead re-arms with `hc send "$HARLO_LEAD" "$(cat goal.txt)"`
@@ -445,7 +445,7 @@ Need the user
     <1-2 line brief a cold reader understands, no internal IDs>
     Q: <one question>
     rec: <exactly one recommendation, safe to accept, and why>
-    reply: hc send t-<id> "<answer>"
+    reply: harlo task answer <id> '<answer>'
 - Write the same text under "Open questions (need you)" and the ready /goal for resuming
   under "Resume goal" (record only), quote the sent text in this conversation, set Status: paused, and end
   your turn. That is the /goal paused exit.
@@ -593,7 +593,7 @@ push would happen.
 | Enforce rounds, verdict-before-done or stop point | Steered only. Measured, then fenced on evidence (§7) |
 | Stop a judge from editing through Bash | Refuter has no Bash. Verifier has Bash for checks; steered not to edit |
 | Isolate parallel tasks on one repo | One worktree per build task ([build-tasks.md §9](build-tasks.md)); research tasks share nothing. Overlapping units are chained instead: the later worktree branches from the earlier task's branch |
-| Stop a lead by a fixed name | The info block's stop line names `t-<id>`, the first lead. After its first handoff the lead is `t-<id>-<n>` and a send to `t-<id>` fails with an hc error; he finds the live name with `hc ls --label task=<id>` or in a need-you `reply:` line (§6 Stop command) |
+| Stop a lead by a fixed name | The info block's stop line names `t-<id>`, the first lead. After its first handoff the lead is `t-<id>-<n>` and a send to `t-<id>` fails with an hc error; he finds the live name with `hc ls --label task=<id>` (§6 Stop command) |
 | Survive the lead dying mid-task | The `delegation-watch` watcher pings him once; he or `/delegate` restarts a fresh lead with the Restart line in the task file (no `--resume`). See [long-running.md](long-running.md) §3.3, §3.6 |
 | Wall-time budget | None. Visible only on the board |
 

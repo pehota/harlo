@@ -68,7 +68,8 @@ can start? Start it, or say in one line why nothing can.
 
 Leads ping this session; do not poll them. On each ping, follow the `delegate` skill's handling, with these differences:
 
-- **A lead needs an answer:** answer it yourself through the ping's `reply:` line, unless it is critical (section 5).
+- **A lead needs an answer:** answer it yourself through the ping's `reply:` line (`harlo task answer <id> "<text>"`,
+  with `--machine <name>` for a task on another machine), unless it is critical (section 5).
   Check first what the user's words, the spec, the repo or a test say; when still unsure, have a fresh agent argue
   against your answer, then take the option that is easiest to undo. Log the decision. Start the answer with `From the
   tech lead, not the user:`, because a lead records replies as the user's words.

@@ -140,6 +140,9 @@ func TestNewAnswerAndRetryHereAndThereCarryTheTextUnchanged(t *testing.T) {
 		put2(t, home+"/request.sh.out", "/q/20260101-000000-1.md\n")
 		os.MkdirAll(home+"/code/my app", 0o755)
 	}
+	for _, home := range []string{a.Home, a.vps.Home} {
+		putTask(t, home, "b-1", "paused", "intake question")
+	}
 	for _, there := range []bool{false, true} {
 		home, machine := a.Home, []string{}
 		if there {
@@ -635,6 +638,7 @@ func TestTrustOnATerminal(t *testing.T) {
 // The functions the board calls for another machine.
 func TestWhatTheBoardCalls(t *testing.T) {
 	a := newActWorld(t)
+	putTask(t, a.vps.Home, "b-1", "paused", "intake question")
 	put2(t, a.vps.Home+"/land.sh.out", "Landed.\nPush with: git -C /r push\n")
 	out, err := runThere("vps", landAction, "b-1")
 	if err != nil || out != "Landed.\nPush with: harlo task push b-1 --machine vps" {

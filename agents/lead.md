@@ -300,8 +300,8 @@ Hand off at phase boundaries when the context is full
        the bumped Iteration and Restart (the name is taken; once the user answers its screen the successor
        carries on and its hook closes this terminal). Send a need-you ping with the first line of
        the script output as the brief, Q "does the successor start?", rec "look and answer its
-       screen: HC_SESSION=leads hc attach t-<id>-<n>", reply line pointing at the successor (`HC_SESSION=leads hc send t-<id>-<n>
-       '<answer>'`). Set `Status: paused | Now: stuck start, resume <next phase> | ...` (keep that `Now:`
+       screen: harlo lead attach <id>", reply line `reply: harlo lead attach <id>` (a dialog on a screen cannot be
+       answered with a text). Set `Status: paused | Now: stuck start, resume <next phase> | ...` (keep that `Now:`
        text exact: the successor ends the pause by it), quote the ping and end your turn: that is the paused exit.
 - If step 4 fails, or step 5 finds the successor's terminal finished or missing, nobody would carry the task, so do not end your turn. Set `Iteration:`,
   `Lead:` and the `## Restart` line back to your own values, send a need-you ping with the hc error or the script output, and set
@@ -357,8 +357,9 @@ Stop
   call, the text one double-quoted argument with no `$`, backtick or `"` inside (use single quotes
   inside), or one single-quoted argument. No `&&`, pipe or variable in the command. A lead-to-lead
   send (re-arm, stop-forward) goes through `hc_leads send` after sourcing `hc-session.sh`. A need-you
-  text's own reply line (`reply: HC_SESSION=leads hc send ...`) is text, not a send: a heredoc that writes it
-  (python calling `ping.sh`, or `cat` into task.md) passes.
+  text's own reply line (`reply: harlo task answer ...`) is the user's command, never yours: the hook denies you
+  the command and lets the text pass, in that `ping.sh` call or in a heredoc that writes it (python calling
+  `ping.sh`, or `cat` into task.md).
   A ping carries no [cN] ids: the user cannot open them. The build ping shows the faked count
   (`<f>`) separately from `<v>` PROXY.
   Then end your turn. The user's session's sweep hook (close-done-leads.sh) closes this terminal on the user's next prompt,
@@ -381,7 +382,7 @@ Need the user
     <1-2 line brief a cold reader understands, no internal IDs>
     Q: <one question>
     rec: <exactly one recommendation, safe to accept, and why>
-    reply: HC_SESSION=leads hc send <your $HARLO_LEAD value> '<answer>'
+    reply: harlo task answer <id> '<answer>'
 - Voice for every ping and Jira text you write: plain and short, no emojis, no em-dashes, no exclamation marks,
   full URLs (never a bare ticket key or #123).
 - After an attempt cap (implementor, fix, row or review rounds), the rec is to stop, or for the user to fix it by
