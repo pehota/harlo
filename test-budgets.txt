@@ -9,4 +9,4 @@ test-install.sh 40
 test-intake.sh 90
 test-land.sh 40
 test-pr-flow.sh 60
-test-pr.sh 200
+test-pr.sh 120
