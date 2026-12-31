@@ -47,10 +47,11 @@ func wants(t *testing.T, r ran, code int, texts ...string) {
 	}
 }
 
-// quickly shortens the waits of a long run.
+// quickly shortens the pauses of a long run. A line that comes back ends its wait at once, however slow
+// the machine is; only a test of a line that stays down shortens lineWait.
 func quickly(t *testing.T) {
 	short(t, &waitPause, time.Millisecond)
-	short(t, &lineWait, 500*time.Millisecond)
+	short(t, &lineWait, 30*time.Second)
 }
 
 // --- install --check ---
@@ -233,6 +234,7 @@ func TestLongRunThatFailedOrWasStoppedBySignal(t *testing.T) {
 
 func TestLongRunWhoseLineStaysDownMayStillRun(t *testing.T) {
 	w, _, _ := installWorld(t)
+	short(t, &lineWait, 500*time.Millisecond)
 	w.Next = fakeNext{Drops: 1 << 20}
 	w.save()
 	wants(t, installVps(t, false, "", true), 4, "may still be running", "same command again")
